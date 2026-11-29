@@ -269,6 +269,17 @@ pub fn init(
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     seed(ui, &store, &pings);
     prefetch_dns(&store, &runtime);
+    // A native tunnel outlives the activity. Reset the event dedupe so the
+    // backend's next status poll repaints this fresh UI as Connected instead
+    // of leaving it on "Disconnected".
+    #[cfg(target_os = "android")]
+    {
+        crate::reset_native_event_state();
+        crate::logcat(&format!(
+            "UI attached (Bamdad {})",
+            env!("CARGO_PKG_VERSION")
+        ));
+    }
     setup_callbacks(
         ui,
         engine.clone(),

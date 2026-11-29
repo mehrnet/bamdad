@@ -23,11 +23,16 @@ object OpenVpnNative {
         username: String,
         password: String,
         keyPassword: String,
+        guiVersion: String,
     )
 
     /** Requests the running session to stop. */
     @JvmStatic
     external fun nativeStop()
+
+    /** Stops and waits (bounded) for the core to release the tun fd. */
+    @JvmStatic
+    external fun nativeShutdown()
 
     /**
      * Detaches the destroyed service. Late events/tun requests from the old

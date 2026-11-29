@@ -7,6 +7,8 @@
 #include "native_bridge.hpp"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <sstream>
@@ -51,6 +53,9 @@ static std::mutex g_thread_mutex;
 /// arrive after the next VpnService attached (the JNI target is
 /// process-global); it must not touch the new service's tun or state.
 static std::atomic<std::uint64_t> g_generation{0};
+static std::mutex g_done_mutex;
+static std::condition_variable g_done_cv;
+static bool g_running = false;
 
 // ---------------------------------------------------------------------------
 // JNI helpers
@@ -363,13 +368,17 @@ static void emit_fatal(std::uint64_t generation, const std::string &name,
 
 static void run_connect(const std::string &profile, const std::string &username,
                         const std::string &password, const std::string &private_key_password,
-                        std::uint64_t generation) {
+                        const std::string &gui_version, std::uint64_t generation) {
   Client client(generation);
   g_client.store(&client);
 
   Config config;
   config.content = profile;
-  config.guiVersion = "Bamdad 1.0";
+  config.guiVersion = gui_version.empty() ? "Bamdad" : gui_version;
+  // Session-token reuse across a transport restart is what produced the
+  // "TLS Keying material export error" followed by TCP_SIZE_ERROR on some
+  // servers. A full TLS handshake on reconnect is slower but reliable.
+  config.autologinSessions = false;
   config.compressionMode = "asym";
   config.enableLegacyAlgorithms = true;
   config.enableNonPreferredDCAlgorithms = true;
@@ -412,7 +421,8 @@ static void run_connect(const std::string &profile, const std::string &username,
 }
 
 void connect(const std::string &profile, const std::string &username,
-             const std::string &password, const std::string &private_key_password) {
+             const std::string &password, const std::string &private_key_password,
+             const std::string &gui_version) {
   std::lock_guard<std::mutex> lock(g_thread_mutex);
   if (g_thread.joinable()) {
     // Never join a live client without stopping it: a connected session would
@@ -425,8 +435,18 @@ void connect(const std::string &profile, const std::string &username,
   const std::uint64_t generation =
       g_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
   g_stop.store(false);
-  g_thread = std::thread([profile, username, password, private_key_password, generation]() {
-    run_connect(profile, username, password, private_key_password, generation);
+  {
+    std::lock_guard<std::mutex> done(g_done_mutex);
+    g_running = true;
+  }
+  g_thread = std::thread([profile, username, password, private_key_password, gui_version,
+                          generation]() {
+    run_connect(profile, username, password, private_key_password, gui_version, generation);
+    {
+      std::lock_guard<std::mutex> done(g_done_mutex);
+      g_running = false;
+    }
+    g_done_cv.notify_all();
     // The worker thread attached itself to the JVM via callbacks; detach so
     // the JVM does not keep the (now dead) native thread registered.
     if (g_vm) g_vm->DetachCurrentThread();
@@ -451,6 +471,29 @@ void detach() {
   if (Client *client = g_client.load()) client->stop();
 }
 
+/// Stops the session and waits (bounded) for the worker to release the tun.
+/// Without this the detached tun fd could outlive the VpnService, keeping the
+/// Android VPN "connected" with no service or notification.
+void shutdown() {
+  g_generation.fetch_add(1, std::memory_order_acq_rel);
+  g_stop.store(true);
+  if (Client *client = g_client.load()) client->stop();
+
+  std::unique_lock<std::mutex> lock(g_thread_mutex);
+  if (!g_thread.joinable()) return;
+  {
+    std::unique_lock<std::mutex> done(g_done_mutex);
+    g_done_cv.wait_for(done, std::chrono::seconds(3), [] { return !g_running; });
+  }
+  if (g_running) {
+    // The core is wedged; leave it detached rather than blocking the caller
+    // (and possibly the UI) forever. Its tun will close when it unwinds.
+    g_thread.detach();
+  } else {
+    g_thread.join();
+  }
+}
+
 std::string stats() {
   Client *client = g_client.load();
   if (!client) return "{\"in\":0,\"out\":0}";
@@ -464,7 +507,7 @@ std::string eval(const std::string &profile) {
   Client client(g_generation.load(std::memory_order_acquire));
   Config config;
   config.content = profile;
-  config.guiVersion = "Bamdad 1.0";
+  config.guiVersion = "Bamdad";
   config.compressionMode = "asym";
   config.enableLegacyAlgorithms = true;
   config.enableNonPreferredDCAlgorithms = true;
@@ -538,16 +581,19 @@ JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeAttach(
 
 JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeConnect(
     JNIEnv *env, jclass, jstring profile, jstring username, jstring password,
-    jstring keyPassword) {
+    jstring keyPassword, jstring guiVersion) {
   const char *p = profile ? env->GetStringUTFChars(profile, nullptr) : nullptr;
   const char *u = username ? env->GetStringUTFChars(username, nullptr) : nullptr;
   const char *pw = password ? env->GetStringUTFChars(password, nullptr) : nullptr;
   const char *k = keyPassword ? env->GetStringUTFChars(keyPassword, nullptr) : nullptr;
-  bamdad::ovpn3::connect(p ? p : "", u ? u : "", pw ? pw : "", k ? k : "");
+  const char *v = guiVersion ? env->GetStringUTFChars(guiVersion, nullptr) : nullptr;
+  bamdad::ovpn3::connect(p ? p : "", u ? u : "", pw ? pw : "", k ? k : "",
+                         v ? v : "");
   if (p) env->ReleaseStringUTFChars(profile, p);
   if (u) env->ReleaseStringUTFChars(username, u);
   if (pw) env->ReleaseStringUTFChars(password, pw);
   if (k) env->ReleaseStringUTFChars(keyPassword, k);
+  if (v) env->ReleaseStringUTFChars(guiVersion, v);
 }
 
 JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeStop(JNIEnv *, jclass) {
@@ -556,6 +602,10 @@ JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeStop(JNIEnv *
 
 JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeDetach(JNIEnv *, jclass) {
   bamdad::ovpn3::detach();
+}
+
+JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeShutdown(JNIEnv *, jclass) {
+  bamdad::ovpn3::shutdown();
 }
 
 JNIEXPORT jstring JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeStats(JNIEnv *env,

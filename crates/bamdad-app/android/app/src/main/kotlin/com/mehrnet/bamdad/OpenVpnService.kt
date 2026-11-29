@@ -71,6 +71,10 @@ class OpenVpnService : VpnService() {
 
         fun stop(context: Context) {
             runCatching { OpenVpnNative.nativeStop() }
+            // The detached tun fd belongs to the core. Wait for it to close
+            // before the service goes away, otherwise the Android VPN can stay
+            // "connected" with no notification and no service to stop it.
+            runCatching { OpenVpnNative.nativeShutdown() }
             runCatching {
                 context.stopService(Intent(context, OpenVpnService::class.java))
             }
@@ -132,9 +136,12 @@ class OpenVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 starting = true
+                val guiVersion = "Bamdad " + runCatching {
+                    packageManager.getPackageInfo(packageName, 0).versionName
+                }.getOrNull().orEmpty().ifBlank { "unknown" }
                 Thread({
                     try {
-                        OpenVpnNative.nativeConnect(config, username, password, "")
+                        OpenVpnNative.nativeConnect(config, username, password, "", guiVersion)
                     } catch (error: Throwable) {
                         Log.e(TAG, "native connect failed", error)
                         update(
