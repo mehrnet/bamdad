@@ -197,6 +197,10 @@ for cycle in 1 2 3; do
 done
 echo "restart-cycles-ok ($cycles)"
 
+# The test server renegotiates every 10 s. With epoch keys the mbedTLS backend
+# used to fail the key export here ("TLS Keying material export error") and
+# then desynchronize the TCP stream (TCP_SIZE_ERROR).
+sleep 25
 adb logcat -d -v threadtime > "$OUT/logcat-final.txt" || true
 if grep -qE 'TCP_SIZE_ERROR|TLS Keying material export error' "$OUT/logcat-final.txt"; then
     echo 'tls-transport-corruption'

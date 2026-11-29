@@ -63,6 +63,9 @@ server 10.8.0.0 255.255.255.0
 push "redirect-gateway def1 bypass-dhcp"
 push "dhcp-option DNS 1.1.1.1"
 keepalive 10 60
+# Exercise the TLS key exporter on every client: a rekey every 10 s would hit
+# the aead-epoch key-export path that mbedTLS cannot provide.
+reneg-sec 10
 persist-key
 persist-tun
 verb 3

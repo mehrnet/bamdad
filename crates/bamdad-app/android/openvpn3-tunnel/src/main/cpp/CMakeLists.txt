@@ -15,6 +15,36 @@ if(NOT EXISTS "${OPENVPN3_SOURCE}/client/ovpncli.cpp")
     "Run: git submodule update --init --recursive")
 endif()
 
+# --- Pinned OpenVPN 3 patches ------------------------------------------------
+# The library advertises data-v3/aead-epoch support unconditionally, but its
+# mbedTLS backend cannot export TLS keying material
+# (openvpn/mbedtls/ssl/sslctx.hpp: export_keying_material returns false). When
+# the server selects aead-epoch, the first rekey throws
+# "TLS Keying material export error" and the TCP stream loses framing
+# (TCP_SIZE_ERROR). Advertise the capability only when the SSL backend can
+# actually provide the exporter, and ignore the server flag otherwise.
+set(O3_BUILDER_CLIENT "${OPENVPN3_SOURCE}/openvpn/tun/builder/client.hpp")
+file(READ "${O3_BUILDER_CLIENT}" _o3_builder_client)
+string(REPLACE
+  "bool supports_epoch_data() override\n    {\n        return true;\n    }"
+  "bool supports_epoch_data() override\n    {\n        return false; /* mbedTLS has no key exporter */\n    }"
+  _o3_builder_client_patched "${_o3_builder_client}")
+if(NOT _o3_builder_client_patched STREQUAL _o3_builder_client)
+  file(WRITE "${O3_BUILDER_CLIENT}" "${_o3_builder_client_patched}")
+  message(STATUS "Patched OpenVPN 3 tun builder: epoch data gated on key export")
+endif()
+
+set(O3_PROTO "${OPENVPN3_SOURCE}/openvpn/ssl/proto.hpp")
+file(READ "${O3_PROTO}" _o3_proto)
+string(REPLACE
+  "dc.set_use_epoch_keys(true);"
+  "dc.set_use_epoch_keys(SSLLib::SSLAPI::support_key_material_export());"
+  _o3_proto_patched "${_o3_proto}")
+if(NOT _o3_proto_patched STREQUAL _o3_proto)
+  file(WRITE "${O3_PROTO}" "${_o3_proto_patched}")
+  message(STATUS "Patched OpenVPN 3 protocol: aead-epoch ignored without key export")
+endif()
+
 # Static dependencies produced by scripts/build-openvpn3-deps.sh.
 set(O3_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../../../deps/${ANDROID_ABI}"
     CACHE PATH "OpenVPN 3 per-ABI dependency prefix")
