@@ -149,9 +149,22 @@ can block, and only the current attempt may change it.
   that drops a live server and restores it, then runs three stop/start cycles.
 - Each OpenVPN session is tagged with a native generation. A destroyed
   service's late events or tun requests are dropped, so a rapid profile
-  switch cannot feed the old core's state into the next session (which
-  produced TLS keying/TCP framing errors). The native bridge also stops a
-  live client before joining it instead of waiting forever.
+  switch cannot feed the old core's state into the next session. The native
+  bridge also stops a live client before joining it instead of waiting
+  forever.
+- The OpenVPN core is stopped and joined (bounded) **before** its VpnService
+  is destroyed. The tun fd is owned by the core; without this wait, a wedged
+  core could leave Android's VPN "connected" with no service, notification, or
+  way to stop it.
+- Recreating the Android activity resets the native event dedupe, so a running
+  WireGuard/AmneziaWG/OpenVPN/IPSec tunnel repaints as Connected instead of
+  leaving the fresh window on Disconnected.
+- OpenVPN 3's mbedTLS backend cannot export TLS keying material. The pinned
+  library is patched at build time to stop advertising `aead-epoch` and
+  `dyn-tls-crypt`, which otherwise make the first rekey fail with
+  `TLS Keying material export error` and desynchronize the TCP stream
+  (`TCP_SIZE_ERROR`). The OpenVPN test server renegotiates every 10 s and the
+  reconnect smoke holds the session through it.
 - Picking a profile while a connection is still coming up switches to it right
   away; the pick is no longer deferred until a tunnel that may never arrive.
 - A failed connection never switches to another profile. The selected config
@@ -286,8 +299,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.2.2
-git push origin v1.2.2
+git tag v1.2.3
+git push origin v1.2.3
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -586,4 +599,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.2.2`.
+`v1.2.3`.
