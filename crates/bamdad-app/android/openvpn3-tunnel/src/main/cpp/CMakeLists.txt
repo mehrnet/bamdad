@@ -25,24 +25,42 @@ endif()
 # actually provide the exporter, and ignore the server flag otherwise.
 set(O3_BUILDER_CLIENT "${OPENVPN3_SOURCE}/openvpn/tun/builder/client.hpp")
 file(READ "${O3_BUILDER_CLIENT}" _o3_builder_client)
-string(REPLACE
-  "bool supports_epoch_data() override\n    {\n        return true;\n    }"
-  "bool supports_epoch_data() override\n    {\n        return false; /* mbedTLS has no key exporter */\n    }"
-  _o3_builder_client_patched "${_o3_builder_client}")
-if(NOT _o3_builder_client_patched STREQUAL _o3_builder_client)
+if(_o3_builder_client MATCHES "mbedTLS has no key exporter")
+  message(STATUS "OpenVPN 3 tun builder already patched")
+else()
+  string(REPLACE
+    "bool supports_epoch_data() override\n    {\n        return true;\n    }"
+    "bool supports_epoch_data() override\n    {\n        return false; /* mbedTLS has no key exporter */\n    }"
+    _o3_builder_client_patched "${_o3_builder_client}")
+  if(_o3_builder_client_patched STREQUAL _o3_builder_client)
+    message(FATAL_ERROR "OpenVPN 3 tun builder patch did not apply; refresh the pinned patch")
+  endif()
   file(WRITE "${O3_BUILDER_CLIENT}" "${_o3_builder_client_patched}")
-  message(STATUS "Patched OpenVPN 3 tun builder: epoch data gated on key export")
+  message(STATUS "Patched OpenVPN 3 tun builder: epoch data disabled")
 endif()
 
 set(O3_PROTO "${OPENVPN3_SOURCE}/openvpn/ssl/proto.hpp")
 file(READ "${O3_PROTO}" _o3_proto)
+if(_o3_proto MATCHES "support_key_material_export\\(\\)\\) enable_dynamic_tls_crypt")
+  message(STATUS "OpenVPN 3 protocol already patched")
+else()
 string(REPLACE
   "dc.set_use_epoch_keys(true);"
   "dc.set_use_epoch_keys(SSLLib::SSLAPI::support_key_material_export());"
   _o3_proto_patched "${_o3_proto}")
-if(NOT _o3_proto_patched STREQUAL _o3_proto)
-  file(WRITE "${O3_PROTO}" "${_o3_proto_patched}")
-  message(STATUS "Patched OpenVPN 3 protocol: aead-epoch ignored without key export")
+string(REPLACE
+  "if (CryptoAlgs::lookup(\"SHA256\") != CryptoAlgs::NONE && CryptoAlgs::lookup(\"AES-256-CTR\") != CryptoAlgs::NONE)"
+  "if (SSLLib::SSLAPI::support_key_material_export() && CryptoAlgs::lookup(\"SHA256\") != CryptoAlgs::NONE && CryptoAlgs::lookup(\"AES-256-CTR\") != CryptoAlgs::NONE)"
+  _o3_proto_patched2 "${_o3_proto_patched}")
+string(REPLACE
+  "enable_dynamic_tls_crypt();"
+  "if (SSLLib::SSLAPI::support_key_material_export()) enable_dynamic_tls_crypt();"
+  _o3_proto_patched3 "${_o3_proto_patched2}")
+if(_o3_proto_patched3 STREQUAL _o3_proto)
+  message(FATAL_ERROR "OpenVPN 3 proto patch did not apply; refresh the pinned patch")
+endif()
+file(WRITE "${O3_PROTO}" "${_o3_proto_patched3}")
+message(STATUS "Patched OpenVPN 3 protocol: no epoch/dyn-tls-crypt without key export")
 endif()
 
 # Static dependencies produced by scripts/build-openvpn3-deps.sh.
