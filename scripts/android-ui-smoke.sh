@@ -103,6 +103,12 @@ tap_ratio() {
     adb shell input tap $((W * $1 / 1000)) $((H * $2 / 1000))
 }
 
+relaunch() {
+    adb shell am force-stop com.mehrnet.bamdad
+    adb shell am start -W -n "$COMPONENT" >/dev/null
+    sleep 5
+}
+
 echo '--- settings page ---'
 tap_ratio 921 66
 sleep 2
@@ -113,7 +119,7 @@ sleep 1
 adb exec-out screencap -p > "$OUT/settings-scrolled.png"
 
 echo '--- split apps picker ---'
-tap_ratio 880 620
+tap_ratio 781 442
 sleep 1
 dump_ui picker
 if grep -q 'Split tunneling apps' "$OUT/picker.xml" 2>/dev/null; then
@@ -144,9 +150,9 @@ fi
 adb exec-out screencap -p > "$OUT/split-apps-after.png"
 
 echo '--- import menu: file / QR / manual ---'
-# Back to Profiles, then open the + menu.
-adb shell input keyevent 4
-sleep 1
+# Start each flow from a clean activity so a menu left open by the previous
+# step cannot swallow the next tap.
+relaunch
 tap_ratio 796 66
 sleep 1
 adb exec-out screencap -p > "$OUT/menu.png"
@@ -165,12 +171,14 @@ else
 fi
 adb shell input keyevent 4
 sleep 1
+relaunch
 
 # Add from QR code → embedded ZXing CaptureActivity.
 tap_ratio 796 66
 sleep 1
 tap_ratio 420 214
 sleep 3
+adb logcat -d -v threadtime > "$OUT/qr-logcat.txt"
 adb shell dumpsys activity activities 2>/dev/null | grep -E 'ResumedActivity|mResumedActivity' \
     > "$OUT/qr-activity.txt" || true
 if grep -q 'CaptureActivity' "$OUT/qr-activity.txt"; then
@@ -183,6 +191,7 @@ fi
 adb exec-out screencap -p > "$OUT/qr-scanner.png"
 adb shell input keyevent 4
 sleep 1
+relaunch
 
 # Create manually → Slint form.
 tap_ratio 796 66
