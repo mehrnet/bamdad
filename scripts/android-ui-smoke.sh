@@ -156,6 +156,7 @@ if $opened; then
     fi
 else
     echo 'split-apps-picker-not-found'
+    exit 1
 fi
 adb exec-out screencap -p > "$OUT/split-apps-after.png"
 

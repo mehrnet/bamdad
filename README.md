@@ -67,8 +67,10 @@ Settings values use an explicit edit cycle: the pencil next to a port, custom
 DNS, bypass routes or tunnel routes opens a draft, and only the checkmark (or
 Enter) commits it. Switches and pills apply immediately, so there is no separate
 Save button. Split tunneling uses the native Android app picker and shows the
-selected packages as a read-only summary. The listeners/DNS/bypass fields sit on
-a two-column grid on desktop and stack on phones.
+selected packages as a read-only icon summary. The listeners/DNS/bypass fields
+use a two-column grid whenever the width allows it (desktop and most phones),
+and stack only on very narrow screens. Kill switch lives in the Network card
+next to Allow LAN and the proxy/tunnel switches.
 
 The default screen is **Profiles**. A circular connect control sits in the
 center of the bottom navigation on phones and at the bottom of the sidebar on
@@ -113,13 +115,28 @@ The **+** menu has five entry points:
 - **Add from clipboard** — loads the clipboard into the review dialog.
 - **Add from URL** — a share link or config is imported immediately; an
   `http(s)` URL is treated as a subscription and fetched in the background.
-- **Create manually** — builds a VLESS, VMess, Trojan, Shadowsocks or WireGuard
-  profile from a form, then feeds it through the same import path.
+- **Create manually** — builds a VLESS, VMess, Trojan, Shadowsocks, WireGuard or
+  AmneziaWG profile. The form exposes TLS/Reality (SNI, fingerprint, ALPN,
+  Reality key/short id, SpiderX, allow-insecure), TCP HTTP headers, WebSocket
+  early data, gRPC multi mode, HTTP/2, XHTTP modes, VLESS Vision, VMess alter
+  id/cipher, and WireGuard MTU/keepalive/allowed IPs/preshared key.
 
 A manual rename is sticky. Subscription refreshes replace node objects, so
-Bamdad matches nodes by their stable share link and keeps a name the user set
-(`name_customized`, with a fallback that recognizes older stores by comparing
-the name with the one encoded in the link).
+Bamdad matches nodes by a stable identity (protocol, server, port and
+credential) instead of the full link. Provider labels live in the URL fragment,
+so a provider rename no longer loses the user's name. Older stores are
+recognized by comparing the stored name with the one encoded in the link. Group
+names renamed by the user are stored separately and survive refreshes too.
+
+Subscription URLs may carry a fragment: `https://example.com/abcdef#test` is
+fetched from `/abcdef` and names the group `test`; without a fragment the host
+is used.
+
+A subscription is visible immediately, before the network request finishes: a
+placeholder row shows a spinner, and a failed fetch becomes a red,
+retryable "Subscription failed" row (Update profile retries it). The loading
+flag is persisted, so an app restart converts an interrupted fetch into the
+same retryable failed state.
 
 ### Local network and split tunneling
 
@@ -129,7 +146,8 @@ the name with the one encoded in the link).
   builders, and the desktop TUN helper's bypass routes.
 - **Split tunneling** offers off / only selected / exclude selected and feeds
   the native Android picker. The selected packages are shown as a read-only
-  summary so the list and the saved setting cannot drift apart.
+  summary with their launcher icons and labels, so the list and the saved
+  setting cannot drift apart.
 
 ### How each core is launched
 
