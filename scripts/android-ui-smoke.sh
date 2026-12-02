@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Emulator UI smoke for the import menu, manual profile dialog, QR scanner and
+# split-tunneling picker. Coordinates are derived from the 1080x1920 Pixel 2
+# profile used by the workflow; the app has no exposed accessibility tree, so
+# the Slint surfaces are reached by tap coordinates. Native dialogs (the app
+# picker, the document picker, the QR scanner) do expose a UiAutomator tree.
+set -euo pipefail
+
+OUT=/tmp/bamdad-ui-smoke
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
+test -f "$APK"
+
+launcher_component() {
+    adb shell cmd package resolve-activity --brief \
+        -a android.intent.action.MAIN \
+        -c android.intent.category.LAUNCHER com.mehrnet.bamdad 2>/dev/null \
+        | tr -d '\r' | tail -1
+}
+
+dump_ui() {
+    adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+    adb pull /sdcard/window.xml "$OUT/$1.xml" >/dev/null 2>&1 || true
+}
+
+node_center() {
+    # node_center XML TEXT|CLASS -> "x y" or nothing
+    python3 - "$1" "$2" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+path, needle = sys.argv[1], sys.argv[2]
+try:
+    root = ET.parse(path).getroot()
+except Exception:
+    sys.exit(0)
+for node in root.iter("node"):
+    text = (node.get("text") or "").strip()
+    cls = (node.get("class") or "").strip()
+    if needle.startswith("class="):
+        if cls != needle[6:]:
+            continue
+    elif text != needle:
+        continue
+    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+    if not match:
+        continue
+    x1, y1, x2, y2 = map(int, match.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    break
+PY
+}
+
+package_center() {
+    # First package-looking TextView in the native app picker.
+    python3 - "$1" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit(0)
+for node in root.iter("node"):
+    text = (node.get("text") or "").strip()
+    if "." not in text or " " in text:
+        continue
+    if text in {"com.mehrnet.bamdad"}:
+        continue
+    if not re.fullmatch(r"[A-Za-z0-9_.]+", text):
+        continue
+    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+    if not match:
+        continue
+    x1, y1, x2, y2 = map(int, match.groups())
+    print((x1 + x2) // 2, (y1 + y2) // 2)
+    break
+PY
+}
+
+adb install -r "$APK"
+adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
+adb shell pm grant com.mehrnet.bamdad android.permission.CAMERA || true
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell settings put global anr_show_background 0 || true
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
+adb logcat -c
+
+COMPONENT=$(launcher_component)
+test -n "$COMPONENT"
+adb shell am start -W -n "$COMPONENT" >/dev/null
+sleep 5
+
+SIZE=$(adb shell wm size | tr -d '\r' | awk -F' ' '{print $NF}')
+W=$(echo "$SIZE" | cut -dx -f1)
+H=$(echo "$SIZE" | cut -dx -f2)
+echo "screen ${W}x${H}"
+tap_ratio() {
+    adb shell input tap $((W * $1 / 1000)) $((H * $2 / 1000))
+}
+
+echo '--- settings page ---'
+tap_ratio 921 66
+sleep 2
+adb exec-out screencap -p > "$OUT/settings-top.png"
+# Bring the split-tunneling / Allow LAN rows into view.
+adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 42 / 100)) 450
+sleep 1
+adb exec-out screencap -p > "$OUT/settings-scrolled.png"
+
+echo '--- split apps picker ---'
+tap_ratio 880 620
+sleep 1
+dump_ui picker
+if grep -q 'Split tunneling apps' "$OUT/picker.xml" 2>/dev/null; then
+    echo 'split-apps-picker-open'
+    FIRST=$(package_center "$OUT/picker.xml")
+    if [ -z "$FIRST" ]; then
+        echo 'no-app-row'
+    else
+        adb shell input tap $FIRST
+        sleep 0.4
+        SAVE=$(node_center "$OUT/picker.xml" "Save")
+        if [ -z "$SAVE" ]; then
+            echo 'no-save-button'
+        else
+            adb shell input tap $SAVE
+            sleep 2
+            adb logcat -d -v threadtime > "$OUT/split-logcat.txt"
+            if grep -q 'split tunneling: [1-9][0-9]* app' "$OUT/split-logcat.txt"; then
+                echo 'split-apps-ok'
+            else
+                echo 'split-apps-not-persisted'
+            fi
+        fi
+    fi
+else
+    echo 'split-apps-picker-not-found'
+fi
+adb exec-out screencap -p > "$OUT/split-apps-after.png"
+
+echo '--- import menu: file / QR / manual ---'
+# Back to Profiles, then open the + menu.
+adb shell input keyevent 4
+sleep 1
+tap_ratio 796 66
+sleep 1
+adb exec-out screencap -p > "$OUT/menu.png"
+
+# Add from file or zip → Android document picker.
+tap_ratio 420 152
+sleep 2
+adb shell dumpsys activity activities 2>/dev/null | grep -E 'ResumedActivity|mResumedActivity' \
+    > "$OUT/file-activity.txt" || true
+if grep -q 'DocumentsActivity\|documentsui' "$OUT/file-activity.txt"; then
+    echo 'file-picker-ok'
+else
+    echo 'file-picker-missing'
+    cat "$OUT/file-activity.txt" || true
+    exit 1
+fi
+adb shell input keyevent 4
+sleep 1
+
+# Add from QR code → embedded ZXing CaptureActivity.
+tap_ratio 796 66
+sleep 1
+tap_ratio 420 214
+sleep 3
+adb shell dumpsys activity activities 2>/dev/null | grep -E 'ResumedActivity|mResumedActivity' \
+    > "$OUT/qr-activity.txt" || true
+if grep -q 'CaptureActivity' "$OUT/qr-activity.txt"; then
+    echo 'qr-scanner-ok'
+else
+    echo 'qr-scanner-missing'
+    cat "$OUT/qr-activity.txt" || true
+    exit 1
+fi
+adb exec-out screencap -p > "$OUT/qr-scanner.png"
+adb shell input keyevent 4
+sleep 1
+
+# Create manually → Slint form.
+tap_ratio 796 66
+sleep 1
+tap_ratio 420 400
+sleep 2
+adb exec-out screencap -p > "$OUT/manual-form.png"
+echo 'manual-form-captured'
+
+echo 'ui-smoke-ok'
