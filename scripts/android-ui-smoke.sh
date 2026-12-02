@@ -43,7 +43,7 @@ for node in root.iter("node"):
     if needle.startswith("class="):
         if cls != needle[6:]:
             continue
-    elif text != needle:
+    elif text.lower() != needle.lower():
         continue
     match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
     if not match:
