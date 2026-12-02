@@ -119,10 +119,17 @@ sleep 1
 adb exec-out screencap -p > "$OUT/settings-scrolled.png"
 
 echo '--- split apps picker ---'
-tap_ratio 781 442
-sleep 1
-dump_ui picker
-if grep -q 'Split tunneling apps' "$OUT/picker.xml" 2>/dev/null; then
+opened=false
+for y in 900 1000 1100 1200 1300 1400 1500 1600; do
+    tap_ratio 781 "$y"
+    sleep 0.7
+    dump_ui picker
+    if grep -q 'Split tunneling apps' "$OUT/picker.xml" 2>/dev/null; then
+        opened=true
+        break
+    fi
+done
+if $opened; then
     echo 'split-apps-picker-open'
     FIRST=$(package_center "$OUT/picker.xml")
     if [ -z "$FIRST" ]; then
