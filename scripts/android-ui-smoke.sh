@@ -120,7 +120,7 @@ adb exec-out screencap -p > "$OUT/settings-scrolled.png"
 
 echo '--- split apps picker ---'
 opened=false
-for y in 900 1000 1100 1200 1300 1400 1500 1600; do
+for y in 420 440 460 480 500 520 540 560; do
     tap_ratio 781 "$y"
     sleep 0.7
     dump_ui picker
