@@ -1139,6 +1139,8 @@ pub(crate) fn split_apps_selected(csv: String) {
     }
     let text = apps.join(", ");
     let count = apps.len();
+    #[cfg(target_os = "android")]
+    crate::logcat(&format!("split tunneling: {count} app(s) selected"));
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui.upgrade() {
             ui.set_split_apps_text(text.into());

@@ -148,6 +148,7 @@ if $opened; then
                 echo 'split-apps-ok'
             else
                 echo 'split-apps-not-persisted'
+                exit 1
             fi
         fi
     fi
