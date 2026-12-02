@@ -1179,13 +1179,9 @@ pub(crate) fn qr_result(text: String) {
     });
 }
 
-fn apply_tunnel_options(settings: &config::AppSettings) {
-    let dns: Vec<&str> = settings
-        .custom_dns
-        .split(',')
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .collect();
+/// User bypass routes plus the private ranges kept outside the tunnel when
+/// "Allow LAN" is enabled.
+fn effective_bypass(settings: &config::AppSettings) -> Vec<String> {
     let mut bypass: Vec<String> = settings
         .bypass_cidrs
         .split(',')
@@ -1200,6 +1196,17 @@ fn apply_tunnel_options(settings: &config::AppSettings) {
             }
         }
     }
+    bypass
+}
+
+fn apply_tunnel_options(settings: &config::AppSettings) {
+    let dns: Vec<&str> = settings
+        .custom_dns
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect();
+    let bypass = effective_bypass(settings);
     let json = serde_json::json!({
         "dns": dns,
         "split_mode": settings.split_mode,
@@ -3679,25 +3686,11 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
     let (enabled, bypass, dns, routes) = {
         let guard = store.lock().unwrap();
         let enabled = guard.settings.tunnel_mode;
-        let mut bypass = guard
-            .selected_profile()
-            .map(|profile| crate::desktop_tun::bypass_for(&profile.address, profile.port))
-            .unwrap_or_default();
-        for cidr in guard
-            .settings
-            .bypass_cidrs
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            if !bypass.iter().any(|value| value == cidr) {
-                bypass.push(cidr.to_string());
-            }
-        }
-        if guard.settings.allow_lan {
-            for cidr in config::LAN_CIDRS {
-                if !bypass.iter().any(|value| value == cidr) {
-                    bypass.push((*cidr).to_string());
+        let mut bypass = effective_bypass(&guard.settings);
+        if let Some(profile) = guard.selected_profile() {
+            for cidr in crate::desktop_tun::bypass_for(&profile.address, profile.port) {
+                if !bypass.contains(&cidr) {
+                    bypass.push(cidr);
                 }
             }
         }
@@ -4881,6 +4874,23 @@ mod tests {
         assert_eq!(profile.transport, bamdad_core::Transport::WireGuard);
         assert_eq!(profile.address, "vpn.example.com");
         assert_eq!(profile.port, 51820);
+    }
+
+    #[test]
+    fn allow_lan_adds_private_network_bypasses() {
+        let settings = config::AppSettings {
+            bypass_cidrs: "203.0.113.0/24".to_string(),
+            allow_lan: true,
+            ..config::AppSettings::default()
+        };
+        let bypass = super::effective_bypass(&settings);
+        assert!(bypass.contains(&"203.0.113.0/24".to_string()));
+        for cidr in config::LAN_CIDRS {
+            assert!(bypass.contains(&(*cidr).to_string()), "missing {cidr}");
+        }
+
+        let off = config::AppSettings::default();
+        assert!(super::effective_bypass(&off).is_empty());
     }
 
     #[cfg(not(target_os = "android"))]
