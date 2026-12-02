@@ -113,15 +113,16 @@ echo '--- settings page ---'
 tap_ratio 921 66
 sleep 2
 adb exec-out screencap -p > "$OUT/settings-top.png"
-# Bring the split-tunneling / Allow LAN rows into view.
-adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 42 / 100)) 450
+# Bring the split-tunneling / Allow LAN rows into view. A slow swipe avoids
+# the kinetic-scroll variance that depends on the current content height.
+adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 55 / 100)) 800
 sleep 1
 adb exec-out screencap -p > "$OUT/settings-scrolled.png"
 
 echo '--- split apps picker ---'
 opened=false
-for y in 420 440 460 480 500 520 540 560; do
-    tap_ratio 781 "$y"
+for y in 250 300 350 400 450 500 550 600 650 700 750 800 850 900; do
+    tap_ratio 794 "$y"
     sleep 0.7
     dump_ui picker
     if grep -q 'Split tunneling apps' "$OUT/picker.xml" 2>/dev/null; then
