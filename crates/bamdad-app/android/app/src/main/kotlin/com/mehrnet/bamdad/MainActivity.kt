@@ -19,7 +19,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.widget.Toast
-import com.journeyapps.barcodescanner.IntentIntegrator
+import com.google.zxing.integration.android.IntentIntegrator
 
 class MainActivity : NativeActivity() {
     // Registered by Rust from android_main via RegisterNatives.
