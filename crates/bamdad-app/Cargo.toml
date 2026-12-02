@@ -28,6 +28,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 unicode-segmentation = "1"
 emojis = "0.7"
 unicode-normalization = "0.1"
+percent-encoding = "2"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }

@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow } from "models.slint";
+import { GroupRow, SplitApp } from "models.slint";
 import {
     AccentSwatch,
     Badge,
@@ -82,6 +82,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> custom-dns;
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text;
+    in property <[SplitApp]> split-apps;
+    in property <string> split-apps-summary;
     in-out property <string> bypass-cidrs;
     in-out property <string> tunnel-routes;
     in-out property <string> theme: "system";
@@ -90,6 +92,7 @@ export component SettingsPage inherits Rectangle {
     in property <bool> tunnel-mode: false;
     in-out property <bool> allow-lan: false;
     in-out property <length> scroll-y: 0px;
+    private property <bool> two-col: root.width >= 360px;
     callback set-kill-switch(bool);
     callback set-allow-lan(bool);
     callback set-tunnel-mode(bool);
@@ -126,6 +129,9 @@ export component SettingsPage inherits Rectangle {
 
     ScrollView {
         content-y <=> root.scroll-y;
+        content-width: self.visible-width;
+        horizontal-scrollbar-policy: always-off;
+        mouse-drag-pan-enabled: false;
         VerticalLayout {
             padding: root.phone ? 16px : 28px;
             spacing: 14px;
@@ -220,7 +226,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    if root.phone : VerticalLayout {
+                    if !root.two-col : VerticalLayout {
                         spacing: 10px;
                         EditField {
                             label: "SOCKS PORT";
@@ -243,7 +249,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    if !root.phone : HorizontalLayout {
+                    if root.two-col : HorizontalLayout {
                         spacing: 12px;
                         EditField {
                             horizontal-stretch: 1;
@@ -269,10 +275,10 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    if root.phone : VerticalLayout {
+                    if !root.two-col : VerticalLayout {
                         spacing: 10px;
                         EditField {
-                            label: "CUSTOM DNS (comma separated)";
+                            label: "CUSTOM DNS";
                             value: root.custom-dns;
                             placeholder: "1.1.1.1, 8.8.8.8";
                             commit(old, new) => {
@@ -283,7 +289,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         EditField {
-                            label: "BYPASS ROUTES (comma separated CIDRs)";
+                            label: "BYPASS ROUTES";
                             value: root.bypass-cidrs;
                             placeholder: "192.168.0.0/16, 10.0.0.0/8";
                             commit(old, new) => {
@@ -294,11 +300,11 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    if !root.phone : HorizontalLayout {
+                    if root.two-col : HorizontalLayout {
                         spacing: 12px;
                         EditField {
                             horizontal-stretch: 1;
-                            label: "CUSTOM DNS (comma separated)";
+                            label: "CUSTOM DNS";
                             value: root.custom-dns;
                             placeholder: "1.1.1.1, 8.8.8.8";
                             commit(old, new) => {
@@ -310,7 +316,7 @@ export component SettingsPage inherits Rectangle {
                         }
                         EditField {
                             horizontal-stretch: 1;
-                            label: "BYPASS ROUTES (comma separated CIDRs)";
+                            label: "BYPASS ROUTES";
                             value: root.bypass-cidrs;
                             placeholder: "192.168.0.0/16, 10.0.0.0/8";
                             commit(old, new) => {
@@ -347,12 +353,13 @@ export component SettingsPage inherits Rectangle {
                             cross-axis-alignment: center;
                             Rectangle {
                                 horizontal-stretch: 1;
+                                min-width: 0;
                                 height: 40px;
                                 border-radius: Theme.radius-sm;
                                 border-width: 1px;
                                 border-color: Theme.border;
                                 background: Theme.bg;
-                                Text {
+                                if root.split-apps.length == 0 : Text {
                                     x: 11px;
                                     y: 4px;
                                     width: parent.width - 22px;
@@ -367,9 +374,36 @@ export component SettingsPage inherits Rectangle {
                                     max-lines: 2;
                                     overflow: elide;
                                 }
+                                if root.split-apps.length > 0 : HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 7px;
+                                    cross-axis-alignment: center;
+                                    Rectangle {
+                                        width: Math.min(96px, root.split-apps.length * 26px);
+                                        height: 26px;
+                                        clip: true;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            for app in root.split-apps : Image {
+                                                source: app.icon;
+                                                width: 22px;
+                                                height: 22px;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.split-apps-summary;
+                                        color: Theme.text;
+                                        font-size: Theme.font-ui;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
                             }
                             SecondaryButton {
-                                width: 110px;
+                                width: 100px;
                                 text: "Select apps";
                                 clicked => { root.pick-split-apps(root.split-apps-text); }
                             }
@@ -397,6 +431,29 @@ export component SettingsPage inherits Rectangle {
                         Switch {
                             checked: root.allow-lan;
                             toggled => { root.set-allow-lan(!root.allow-lan); }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+                            Text {
+                                text: "Kill switch";
+                                color: Theme.text;
+                                font-size: 15px;
+                            }
+                            Text {
+                                text: "No leaks if the tunnel drops: Android keeps the VPN slot with a blackhole, and desktop tunnel mode stays up with traffic blocked when the core fails.";
+                                color: Theme.muted;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Switch {
+                            checked: root.kill-switch;
+                            toggled => { root.set-kill-switch(!root.kill-switch); }
                         }
                     }
                     if !root.mobile : HorizontalLayout {
@@ -449,7 +506,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                     if !root.mobile : EditField {
-                        label: "TUNNEL ROUTES (empty = all traffic)";
+                        label: "TUNNEL ROUTES";
                         value: root.tunnel-routes;
                         placeholder: "192.168.0.0/16, 10.0.0.0/8";
                         commit(old, new) => {
@@ -523,49 +580,6 @@ export component SettingsPage inherits Rectangle {
                             text: "Share logs";
                             horizontal-stretch: 1;
                             clicked => { root.share-logs(); }
-                        }
-                    }
-                }
-            }
-
-            Card {
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 10px;
-                    HorizontalLayout {
-                        spacing: 7px;
-                        cross-axis-alignment: center;
-                        SectionIcon { source: @image-url("icons/stop.svg"); tint: Theme.accent; }
-                        Text {
-                            text: "Privacy";
-                            color: Theme.text;
-                            font-size: 16px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        cross-axis-alignment: center;
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            Text {
-                                text: "Kill switch";
-                                color: Theme.text;
-                                font-size: 14px;
-                                font-weight: 600;
-                            }
-                            Text {
-                                text: "No leaks if the tunnel drops: Android keeps the VPN slot with a blackhole, and desktop tunnel mode stays up with traffic blocked when the core fails.";
-                                color: Theme.muted;
-                                font-size: 12px;
-                                wrap: word-wrap;
-                            }
-                        }
-                        Switch {
-                            checked: root.kill-switch;
-                            toggled => { root.set-kill-switch(!root.kill-switch); }
                         }
                     }
                 }

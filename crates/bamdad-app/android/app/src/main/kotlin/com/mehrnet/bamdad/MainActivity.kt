@@ -135,7 +135,7 @@ class MainActivity : NativeActivity() {
 
         /** Registered by Rust; receives the split-tunneling app selection. */
         @JvmStatic
-        external fun nativeSplitAppsSelected(csv: String)
+        external fun nativeSplitAppsSelected(csv: String, details: String)
 
         /** Registered by Rust; reports a proxy VpnService that could not start. */
         @JvmStatic
@@ -307,6 +307,17 @@ class MainActivity : NativeActivity() {
                     .setOrientationLocked(false)
                     .initiateScan()
             }
+        }
+
+        /** Metadata for an existing split-apps selection (startup repaint). */
+        @JvmStatic
+        fun appDetails(csv: String): String {
+            val activity = instance ?: return "[]"
+            val selected = csv.split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            return SplitAppsDialog.details(activity, selected)
         }
 
         /** Native picker for split-tunneling apps (search, icons, sorting). */

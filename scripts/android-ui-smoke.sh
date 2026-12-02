@@ -144,7 +144,8 @@ if $opened; then
             adb shell input tap $SAVE
             sleep 2
             adb logcat -d -v threadtime > "$OUT/split-logcat.txt"
-            if grep -q 'split tunneling: [1-9][0-9]* app' "$OUT/split-logcat.txt"; then
+            if grep -q 'split tunneling: [1-9][0-9]* app' "$OUT/split-logcat.txt" &&
+                grep -q 'split apps metadata: [1-9][0-9]* entries' "$OUT/split-logcat.txt"; then
                 echo 'split-apps-ok'
             else
                 echo 'split-apps-not-persisted'

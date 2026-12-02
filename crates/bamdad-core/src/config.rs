@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::TcpListener;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -148,6 +148,10 @@ pub struct Profile {
     /// Subscription source URL, if this node came from a subscription.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_url: Option<String>,
+    /// Set on the placeholder row shown while a new subscription is being
+    /// fetched ("loading") or after it failed ("failed:...").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription_state: Option<String>,
     /// OpenVPN username, if the profile needs auth-user-pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_user: Option<String>,
@@ -175,11 +179,26 @@ impl Profile {
             auth_user: None,
             auth_pass: None,
             name_customized: false,
+            subscription_state: None,
         }
     }
 
     pub fn is_proxy(&self) -> bool {
         self.transport.is_proxy()
+    }
+
+    pub fn subscription_loading(&self) -> bool {
+        self.subscription_state.as_deref() == Some("loading")
+    }
+
+    pub fn subscription_failed(&self) -> bool {
+        self.subscription_state
+            .as_deref()
+            .is_some_and(|state| state.starts_with("failed"))
+    }
+
+    pub fn subscription_placeholder(&self) -> bool {
+        self.subscription_state.is_some()
     }
 
     pub fn tunnel_profile(&self) -> Option<TunnelProfile> {
@@ -268,6 +287,10 @@ pub struct Store {
     /// Custom display order per group: group key -> profile ids.
     #[serde(default)]
     pub group_order: HashMap<String, Vec<String>>,
+    /// Group ids whose display name was renamed by the user. Subscription
+    /// refreshes keep the custom name instead of the provider's title.
+    #[serde(default)]
+    pub group_name_customized: HashSet<String>,
 }
 
 impl Default for Store {
@@ -279,6 +302,7 @@ impl Default for Store {
             selected_id: None,
             default_group_name: default_group_name(),
             group_order: HashMap::new(),
+            group_name_customized: HashSet::new(),
         }
     }
 }
@@ -338,6 +362,13 @@ impl Store {
     pub fn ensure_defaults(&mut self) {
         for profile in &mut self.profiles {
             profile.ensure_fields();
+            // A fetch cannot survive an app restart. Keep the placeholder row
+            // visible, but switch it to the retryable failed state.
+            if profile.subscription_loading() {
+                profile.subscription_state =
+                    Some("failed:interrupted; refresh to retry".to_string());
+                profile.name = "Subscription failed".to_string();
+            }
             // Link-based profiles are generated artifacts: re-render them so
             // transport/config fixes (for example XHTTP settings) reach users
             // without requiring a re-import.
@@ -373,12 +404,17 @@ impl Store {
             }
         }
 
-        let selected_is_valid = self
-            .selected_id
-            .as_ref()
-            .is_some_and(|id| self.profiles.iter().any(|profile| &profile.id == id));
+        let selected_is_valid = self.selected_id.as_ref().is_some_and(|id| {
+            self.profiles
+                .iter()
+                .any(|profile| &profile.id == id && !profile.subscription_placeholder())
+        });
         if !selected_is_valid {
-            self.selected_id = self.profiles.first().map(|profile| profile.id.clone());
+            self.selected_id = self
+                .profiles
+                .iter()
+                .find(|profile| !profile.subscription_placeholder())
+                .map(|profile| profile.id.clone());
         }
 
         self.selected = self
@@ -477,6 +513,7 @@ impl Store {
         let before = self.profiles.len();
         self.profiles
             .retain(|profile| profile.group_id.as_deref() != Some(group_id));
+        self.group_name_customized.remove(group_id);
         if self
             .selected_id
             .as_ref()
@@ -536,6 +573,7 @@ pub fn default_profiles() -> Vec<Profile> {
             auth_user: None,
             auth_pass: None,
             name_customized: false,
+            subscription_state: None,
             config: json!({
                 "log": { "loglevel": "warning" },
                 "inbounds": [
@@ -576,6 +614,7 @@ pub fn default_profiles() -> Vec<Profile> {
             auth_user: None,
             auth_pass: None,
             name_customized: false,
+            subscription_state: None,
             config: json!({
                 "log": { "level": "warn", "timestamp": true },
                 "inbounds": [
@@ -977,6 +1016,7 @@ mod tests {
                 auth_user: None,
                 auth_pass: None,
                 name_customized: false,
+                subscription_state: None,
             })
             .collect();
         store.selected_id = Some(ids[0].0.to_string());
@@ -1001,6 +1041,7 @@ mod tests {
             auth_user: None,
             auth_pass: None,
             name_customized: false,
+            subscription_state: None,
         }
     }
 
@@ -1204,6 +1245,7 @@ mod tests {
                 auth_user: None,
                 auth_pass: None,
                 name_customized: false,
+                subscription_state: None,
             }],
             ..Default::default()
         };
@@ -1234,6 +1276,7 @@ mod tests {
                 auth_user: None,
                 auth_pass: None,
                 name_customized: false,
+                subscription_state: None,
             }],
             ..Default::default()
         };

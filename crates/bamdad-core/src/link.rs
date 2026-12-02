@@ -362,12 +362,22 @@ fn parse_vmess(rest: &str) -> Result<ProxySpec> {
         .to_string();
 
     let mut params = HashMap::new();
-    for key in ["net", "type", "host", "path", "sni", "alpn", "fp"] {
+    for key in ["net", "host", "path", "sni", "alpn", "fp"] {
         if let Some(text) = value.get(key).and_then(Value::as_str) {
             if !text.is_empty() {
                 params.insert(key.to_string(), text.to_string());
             }
         }
+    }
+    // VMess uses `type` for the TCP header, not for the transport. Keeping it
+    // out of the generic `type` slot lets `net` select the transport.
+    if let Some(header) = value
+        .get("type")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|header| !header.is_empty() && *header != "none")
+    {
+        params.insert("headerType".to_string(), header.to_string());
     }
     if value.get("tls").and_then(Value::as_str) == Some("tls") {
         params.insert("security".into(), "tls".into());
@@ -933,6 +943,26 @@ mod tests {
         assert_eq!(spec.network, "ws");
         assert_eq!(spec.security, Security::Tls);
         assert_eq!(singbox_outbound(&spec)["transport"]["type"], "ws");
+    }
+
+    #[test]
+    fn vmess_header_type_does_not_replace_the_transport() {
+        let payload = json!({
+            "v": "2",
+            "ps": "VM",
+            "add": "example.com",
+            "port": "443",
+            "id": "11111111-2222-3333-4444-555555555555",
+            "aid": "0",
+            "net": "ws",
+            "type": "none",
+            "path": "/ws",
+            "host": "example.com",
+            "tls": "tls"
+        });
+        let encoded = base64::engine::general_purpose::STANDARD.encode(payload.to_string());
+        let spec = parse(None, &format!("vmess://{encoded}")).unwrap();
+        assert_eq!(spec.network, "ws");
     }
 
     #[test]

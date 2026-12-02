@@ -555,6 +555,7 @@ dependencies = [
  "emojis",
  "jni 0.21.1",
  "libc",
+ "percent-encoding",
  "rfd",
  "serde_json",
  "slint",

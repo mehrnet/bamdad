@@ -211,12 +211,21 @@ mod android {
             });
         }
 
-        extern "system" fn split_apps_selected(mut env: jni::JNIEnv, _class: JClass, csv: JString) {
+        extern "system" fn split_apps_selected(
+            mut env: jni::JNIEnv,
+            _class: JClass,
+            csv: JString,
+            details: JString,
+        ) {
             let selected: String = env
                 .get_string(&csv)
                 .map(|value| value.into())
                 .unwrap_or_default();
-            controller::split_apps_selected(selected);
+            let details: String = env
+                .get_string(&details)
+                .map(|value| value.into())
+                .unwrap_or_default();
+            controller::split_apps_selected(selected, details);
         }
 
         extern "system" fn native_qr_result(mut env: jni::JNIEnv, _class: JClass, text: JString) {
@@ -351,7 +360,7 @@ mod android {
             },
             NativeMethod {
                 name: "nativeSplitAppsSelected".into(),
-                sig: "(Ljava/lang/String;)V".into(),
+                sig: "(Ljava/lang/String;Ljava/lang/String;)V".into(),
                 fn_ptr: split_apps_selected as *mut c_void,
             },
             NativeMethod {
@@ -430,6 +439,30 @@ mod android {
                 .ok()
                 .map(|string| String::from(string))
         })
+    }
+
+    fn android_string_arg_call(method: &str, value: &str) -> Option<String> {
+        with_activity(|env, class| {
+            let method_id = env
+                .get_static_method_id(class, method, "(Ljava/lang/String;)Ljava/lang/String;")
+                .ok()?;
+            let text = env.new_string(value).ok()?;
+            let args = [JValue::Object(&text).as_jni()];
+            // SAFETY: method_id was resolved from this exact jclass.
+            let value = unsafe {
+                env.call_static_method_unchecked(class, method_id, ReturnType::Object, &args)
+                    .ok()?
+            };
+            let object = value.l().ok()?;
+            let text = JString::from(object);
+            env.get_string(&text)
+                .ok()
+                .map(|string| String::from(string))
+        })
+    }
+
+    pub(super) fn app_details(csv: &str) -> Option<String> {
+        android_string_arg_call("appDetails", csv)
     }
 
     pub(super) fn system_theme() -> Option<String> {
@@ -715,6 +748,16 @@ pub fn open_import_file() {
 
 #[cfg(not(target_os = "android"))]
 pub fn open_import_file() {}
+
+#[cfg(target_os = "android")]
+pub fn app_details(csv: &str) -> Option<String> {
+    android::app_details(csv)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn app_details(_csv: &str) -> Option<String> {
+    None
+}
 
 #[cfg(target_os = "android")]
 pub fn scan_qr() {

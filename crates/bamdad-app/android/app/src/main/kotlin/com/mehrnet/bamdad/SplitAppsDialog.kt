@@ -4,6 +4,8 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.text.Editable
@@ -24,6 +26,9 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.PopupMenu
 import android.widget.TextView
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 /**
@@ -245,6 +250,7 @@ object SplitAppsDialog {
                 MainActivity.nativeLog("split apps picker: ${selected.size} selected, saving")
                 MainActivity.nativeSplitAppsSelected(
                     selected.sorted().joinToString(", "),
+                    details(activity, selected),
                 )
             }
             .setNegativeButton("Cancel", null)
@@ -252,6 +258,54 @@ object SplitAppsDialog {
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
         dialog.show()
     }
+
+    /** JSON metadata for the selected packages, used to render their icons in
+     * the Settings summary without reopening the picker. */
+    fun details(activity: MainActivity, selected: Set<String>): String {
+        if (selected.isEmpty()) return "[]"
+        val packageManager = activity.packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val entries = packageManager.queryIntentActivities(launcher, 0)
+            .mapNotNull { it.activityInfo?.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName in selected }
+        val array = JSONArray()
+        for (info in entries) {
+            val icon = info.loadIcon(packageManager)
+            val entry = JSONObject()
+                .put("package", info.packageName)
+                .put("label", packageManager.getApplicationLabel(info).toString())
+            val pixels = rgba(icon)
+            if (pixels != null) {
+                entry.put("w", pixels.first)
+                entry.put("h", pixels.second)
+                entry.put("rgba", pixels.third)
+            }
+            array.put(entry)
+        }
+        return array.toString()
+    }
+
+    /** 48x48 drawable as (width, height, base64 RGBA). Slint can upload the
+     * pixels directly, so no PNG decoder is needed in Rust. */
+    private fun rgba(drawable: Drawable): Triple<Int, Int, String>? = runCatching {
+        val size = 48
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(canvas)
+        val pixels = IntArray(size * size)
+        bitmap.getPixels(pixels, 0, size, 0, 0, size, size)
+        val bytes = ByteArray(size * size * 4)
+        for (index in pixels.indices) {
+            val color = pixels[index]
+            bytes[index * 4] = ((color shr 16) and 0xFF).toByte()
+            bytes[index * 4 + 1] = ((color shr 8) and 0xFF).toByte()
+            bytes[index * 4 + 2] = (color and 0xFF).toByte()
+            bytes[index * 4 + 3] = ((color ushr 24) and 0xFF).toByte()
+        }
+        Triple(size, size, Base64.encodeToString(bytes, Base64.NO_WRAP))
+    }.getOrNull()
 
     private fun themeColor(context: Context, attr: Int, fallback: Int): Int {
         val value = TypedValue()

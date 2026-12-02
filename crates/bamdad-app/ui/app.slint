@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, LicenseRow } from "models.slint";
+import { GroupRow, LicenseRow, ManualDraft, SplitApp } from "models.slint";
 import {
     Badge,
     Card,
@@ -152,6 +152,14 @@ component ConnectionBar inherits Rectangle {
     }
 }
 
+/// A no-op surface above the scrim, so clicks inside a dialog or menu do not
+/// reach the "click outside to close" TouchArea underneath it.
+component ModalBlocker inherits TouchArea {
+    width: 100%;
+    height: 100%;
+    clicked => { }
+}
+
 component ImportMenu inherits Rectangle {
     in property <bool> mobile: false;
     callback import-file();
@@ -165,6 +173,7 @@ component ImportMenu inherits Rectangle {
     background: transparent;
 
     Card {
+        ModalBlocker {}
         width: 100%;
         height: 100%;
         drop-shadow-blur: 18px;
@@ -219,6 +228,7 @@ component ImportDialog inherits Rectangle {
     }
 
     Card {
+        ModalBlocker {}
         width: root.phone ? parent.width - 32px : 560px;
         height: root.phone ? Math.min(parent.height - 32px, 480px) : 396px;
         x: (parent.width - self.width) / 2;
@@ -279,17 +289,46 @@ component CreateManualDialog inherits Rectangle {
     in-out property <string> port: "443";
     in-out property <string> secret;
     in-out property <string> method: "aes-256-gcm";
-    in-out property <bool> tls: true;
+    in-out property <string> security: "tls";
     in-out property <string> sni;
+    in-out property <string> fingerprint: "chrome";
+    in-out property <string> alpn;
+    in-out property <string> flow;
     in-out property <string> network: "tcp";
+    in-out property <string> host;
     in-out property <string> path;
+    in-out property <string> header-type: "none";
+    in-out property <string> xhttp-mode: "auto";
+    in-out property <string> reality-public-key;
+    in-out property <string> reality-short-id;
+    in-out property <string> spider-x;
+    in-out property <bool> allow-insecure: false;
+    in-out property <bool> grpc-multi: false;
+    in-out property <string> ws-early-data;
+    in-out property <string> ws-early-data-header;
+    in-out property <string> vmess-alter-id: "0";
+    in-out property <string> vmess-encryption: "auto";
     in-out property <string> wg-private-key;
     in-out property <string> wg-address: "10.0.0.2/32";
     in-out property <string> wg-peer-key;
     in-out property <string> wg-endpoint;
+    in-out property <string> wg-allowed-ips: "0.0.0.0/0, ::/0";
     in-out property <string> wg-dns;
+    in-out property <string> wg-mtu: "1420";
+    in-out property <string> wg-preshared-key;
+    in-out property <string> wg-keepalive: "25";
+    in-out property <string> awg-jc: "3";
+    in-out property <string> awg-jmin: "50";
+    in-out property <string> awg-jmax: "1000";
+    in-out property <string> awg-s1: "86";
+    in-out property <string> awg-s2: "574";
+    in-out property <string> awg-h1;
+    in-out property <string> awg-h2;
+    in-out property <string> awg-h3;
+    in-out property <string> awg-h4;
+    private property <bool> two-col: root.width >= 360px;
     callback close();
-    callback create(string, string, string, string, string, string, bool, string, string, string, string, string, string, string, string) -> bool;
+    callback create(ManualDraft) -> bool;
 
     width: 100%;
     height: 100%;
@@ -298,6 +337,7 @@ component CreateManualDialog inherits Rectangle {
     TouchArea { clicked => { root.close(); } }
 
     Card {
+        ModalBlocker {}
         width: root.phone ? parent.width - 16px : 580px;
         height: root.phone ? parent.height - 100px : 640px;
         x: (parent.width - self.width) / 2;
@@ -312,25 +352,28 @@ component CreateManualDialog inherits Rectangle {
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 700;
+                vertical-stretch: 0;
             }
             Text {
                 text: "Enter the connection details. To paste a whole config instead, use Add from clipboard.";
                 color: Theme.muted;
                 font-size: 12px;
                 wrap: word-wrap;
+                vertical-stretch: 0;
             }
 
             FieldLabel { text: "PROTOCOL"; }
             HorizontalLayout {
                 spacing: 6px;
                 ChoicePill { horizontal-stretch: 1; text: "VLESS"; active: root.protocol == "vless"; clicked => { root.protocol = "vless"; } }
-                ChoicePill { horizontal-stretch: 1; text: "VMess"; active: root.protocol == "vmess"; clicked => { root.protocol = "vmess"; } }
+                ChoicePill { horizontal-stretch: 1; text: "VMess"; active: root.protocol == "vmess"; clicked => { root.protocol = "vmess"; if (root.security == "reality") { root.security = "tls"; } } }
                 ChoicePill { horizontal-stretch: 1; text: "Trojan"; active: root.protocol == "trojan"; clicked => { root.protocol = "trojan"; } }
             }
             HorizontalLayout {
                 spacing: 6px;
                 ChoicePill { horizontal-stretch: 1; text: "SS"; active: root.protocol == "ss"; clicked => { root.protocol = "ss"; } }
                 ChoicePill { horizontal-stretch: 1; text: "WireGuard"; active: root.protocol == "wg"; clicked => { root.protocol = "wg"; } }
+                ChoicePill { horizontal-stretch: 1; text: "Amnezia"; active: root.protocol == "amneziawg"; clicked => { root.protocol = "amneziawg"; } }
             }
 
             ScrollView {
@@ -343,7 +386,7 @@ component CreateManualDialog inherits Rectangle {
                     spacing: 9px;
                     padding-right: 4px;
 
-                    if root.protocol == "wg" : VerticalLayout {
+                    if root.protocol == "wg" || root.protocol == "amneziawg" : VerticalLayout {
                         spacing: 9px;
                         FormField {
                             label: "NAME (OPTIONAL)";
@@ -371,9 +414,73 @@ component CreateManualDialog inherits Rectangle {
                             placeholder: "vpn.example.com:51820";
                         }
                         FormField {
+                            label: "ALLOWED IPS";
+                            text <=> root.wg-allowed-ips;
+                            placeholder: "0.0.0.0/0, ::/0";
+                        }
+                        FormField {
                             label: "DNS (OPTIONAL)";
                             text <=> root.wg-dns;
                             placeholder: "1.1.1.1";
+                        }
+                        if root.two-col : HorizontalLayout {
+                            spacing: 12px;
+                            FormField {
+                                horizontal-stretch: 1;
+                                label: "MTU";
+                                text <=> root.wg-mtu;
+                                placeholder: "1420";
+                            }
+                            FormField {
+                                horizontal-stretch: 1;
+                                label: "KEEPALIVE";
+                                text <=> root.wg-keepalive;
+                                placeholder: "25";
+                            }
+                        }
+                        if !root.two-col : VerticalLayout {
+                            spacing: 9px;
+                            FormField {
+                                label: "MTU";
+                                text <=> root.wg-mtu;
+                                placeholder: "1420";
+                            }
+                            FormField {
+                                label: "KEEPALIVE";
+                                text <=> root.wg-keepalive;
+                                placeholder: "25";
+                            }
+                        }
+                        FormField {
+                            label: "PRESHARED KEY (OPTIONAL)";
+                            text <=> root.wg-preshared-key;
+                            placeholder: "Base64 preshared key";
+                        }
+                        if root.protocol == "amneziawg" : VerticalLayout {
+                            spacing: 9px;
+                            FieldLabel { text: "AMNEZIAWG OBFUSCATION"; }
+                            if root.two-col : HorizontalLayout {
+                                spacing: 12px;
+                                FormField { horizontal-stretch: 1; label: "JC"; text <=> root.awg-jc; placeholder: "3"; }
+                                FormField { horizontal-stretch: 1; label: "JMIN"; text <=> root.awg-jmin; placeholder: "50"; }
+                            }
+                            if root.two-col : HorizontalLayout {
+                                spacing: 12px;
+                                FormField { horizontal-stretch: 1; label: "JMAX"; text <=> root.awg-jmax; placeholder: "1000"; }
+                                FormField { horizontal-stretch: 1; label: "S1"; text <=> root.awg-s1; placeholder: "86"; }
+                            }
+                            if !root.two-col : VerticalLayout {
+                                spacing: 9px;
+                                FormField { label: "JC"; text <=> root.awg-jc; placeholder: "3"; }
+                                FormField { label: "JMIN"; text <=> root.awg-jmin; placeholder: "50"; }
+                                FormField { label: "JMAX"; text <=> root.awg-jmax; placeholder: "1000"; }
+                                FormField { label: "S1"; text <=> root.awg-s1; placeholder: "86"; }
+                            }
+                            FormField { label: "S2"; text <=> root.awg-s2; placeholder: "574"; }
+                            FormField { label: "H1"; text <=> root.awg-h1; placeholder: "Random 32-bit value"; }
+                            FormField { label: "H2"; text <=> root.awg-h2; placeholder: "Random 32-bit value"; }
+                            FormField { label: "H3"; text <=> root.awg-h3; placeholder: "Random 32-bit value"; }
+                            FormField { label: "H4"; text <=> root.awg-h4; placeholder: "Random 32-bit value"; }
                         }
                     }
 
@@ -384,7 +491,7 @@ component CreateManualDialog inherits Rectangle {
                             text <=> root.name;
                             placeholder: "My server";
                         }
-                        if root.phone : VerticalLayout {
+                        if !root.two-col : VerticalLayout {
                             spacing: 9px;
                             FormField {
                                 label: "SERVER ADDRESS";
@@ -397,7 +504,7 @@ component CreateManualDialog inherits Rectangle {
                                 placeholder: "443";
                             }
                         }
-                        if !root.phone : HorizontalLayout {
+                        if root.two-col : HorizontalLayout {
                             spacing: 12px;
                             FormField {
                                 horizontal-stretch: 1;
@@ -413,7 +520,7 @@ component CreateManualDialog inherits Rectangle {
                             }
                         }
                         FormField {
-                            label: root.protocol == "ss" ? "PASSWORD" : "UUID / PASSWORD";
+                            label: root.protocol == "vmess" ? "UUID" : (root.protocol == "ss" || root.protocol == "trojan" ? "PASSWORD" : "UUID / PASSWORD");
                             text <=> root.secret;
                             placeholder: "Required";
                         }
@@ -422,39 +529,170 @@ component CreateManualDialog inherits Rectangle {
                             text <=> root.method;
                             placeholder: "aes-256-gcm";
                         }
-                        if root.protocol != "ss" : HorizontalLayout {
-                            spacing: 10px;
-                            cross-axis-alignment: center;
-                            Text {
-                                text: "TLS";
-                                color: Theme.text;
-                                font-size: 14px;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
+                        if root.protocol == "vmess" : VerticalLayout {
+                            spacing: 9px;
+                            FormField {
+                                label: "ALTER ID";
+                                text <=> root.vmess-alter-id;
+                                placeholder: "0";
                             }
-                            Switch {
-                                checked: root.tls;
-                                toggled => { root.tls = !root.tls; }
+                            VerticalLayout {
+                                spacing: 5px;
+                                FieldLabel { text: "VMESS ENCRYPTION"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ChoicePill { horizontal-stretch: 1; text: "Auto"; active: root.vmess-encryption == "auto"; clicked => { root.vmess-encryption = "auto"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "AES-GCM"; active: root.vmess-encryption == "aes-128-gcm"; clicked => { root.vmess-encryption = "aes-128-gcm"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "ChaCha"; active: root.vmess-encryption == "chacha20-poly1305"; clicked => { root.vmess-encryption = "chacha20-poly1305"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "None"; active: root.vmess-encryption == "none"; clicked => { root.vmess-encryption = "none"; } }
+                                }
                             }
                         }
-                        if root.protocol != "ss" && root.tls : FormField {
-                            label: "SNI (OPTIONAL)";
-                            text <=> root.sni;
-                            placeholder: "vpn.example.com";
-                        }
-                        if root.protocol != "ss" : VerticalLayout {
+                        if root.protocol == "vless" : VerticalLayout {
                             spacing: 5px;
-                            FieldLabel { text: "TRANSPORT"; }
+                            FieldLabel { text: "FLOW"; }
                             HorizontalLayout {
                                 spacing: 6px;
-                                ChoicePill { horizontal-stretch: 1; text: "TCP"; active: root.network == "tcp"; clicked => { root.network = "tcp"; } }
-                                ChoicePill { horizontal-stretch: 1; text: "WebSocket"; active: root.network == "ws"; clicked => { root.network = "ws"; } }
-                                ChoicePill { horizontal-stretch: 1; text: "gRPC"; active: root.network == "grpc"; clicked => { root.network = "grpc"; } }
+                                ChoicePill { horizontal-stretch: 1; text: "None"; active: root.flow == ""; clicked => { root.flow = ""; } }
+                                ChoicePill { horizontal-stretch: 1; text: "XTLS Vision"; active: root.flow == "xtls-rprx-vision"; clicked => { root.flow = "xtls-rprx-vision"; } }
                             }
-                            if root.network != "tcp" : FormField {
-                                label: root.network == "grpc" ? "SERVICE NAME" : "PATH";
+                        }
+                        if root.protocol != "ss" : VerticalLayout {
+                            spacing: 9px;
+                            VerticalLayout {
+                                spacing: 5px;
+                                FieldLabel { text: "SECURITY"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ChoicePill { horizontal-stretch: 1; text: "None"; active: root.security == "none"; clicked => { root.security = "none"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "TLS"; active: root.security == "tls"; clicked => { root.security = "tls"; } }
+                                    if root.protocol != "vmess" : ChoicePill { horizontal-stretch: 1; text: "Reality"; active: root.security == "reality"; clicked => { root.security = "reality"; } }
+                                }
+                            }
+                            if root.security != "none" : FormField {
+                                label: "SNI (OPTIONAL)";
+                                text <=> root.sni;
+                                placeholder: "vpn.example.com";
+                            }
+                            if root.security == "reality" : VerticalLayout {
+                                spacing: 9px;
+                                FormField {
+                                    label: "REALITY PUBLIC KEY";
+                                    text <=> root.reality-public-key;
+                                    placeholder: "Base64 public key";
+                                }
+                                FormField {
+                                    label: "REALITY SHORT ID";
+                                    text <=> root.reality-short-id;
+                                    placeholder: "Hex short id";
+                                }
+                                FormField {
+                                    label: "SPIDER X (OPTIONAL)";
+                                    text <=> root.spider-x;
+                                    placeholder: "/";
+                                }
+                            }
+                            if root.security != "none" : VerticalLayout {
+                                spacing: 9px;
+                                FormField {
+                                    label: "FINGERPRINT";
+                                    text <=> root.fingerprint;
+                                    placeholder: "chrome";
+                                }
+                                FormField {
+                                    label: "ALPN (COMMA SEPARATED)";
+                                    text <=> root.alpn;
+                                    placeholder: "h2, http/1.1";
+                                }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    cross-axis-alignment: center;
+                                    Text {
+                                        text: "Allow insecure TLS";
+                                        color: Theme.text;
+                                        font-size: 14px;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+                                    Switch {
+                                        checked: root.allow-insecure;
+                                        toggled => { root.allow-insecure = !root.allow-insecure; }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 5px;
+                                FieldLabel { text: "TRANSPORT"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ChoicePill { horizontal-stretch: 1; text: "TCP"; active: root.network == "tcp"; clicked => { root.network = "tcp"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "WS"; active: root.network == "ws"; clicked => { root.network = "ws"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "gRPC"; active: root.network == "grpc"; clicked => { root.network = "grpc"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "H2"; active: root.network == "h2"; clicked => { root.network = "h2"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "XHTTP"; active: root.network == "xhttp"; clicked => { root.network = "xhttp"; } }
+                                }
+                            }
+                            if root.network == "tcp" : VerticalLayout {
+                                spacing: 5px;
+                                FieldLabel { text: "HEADER TYPE"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ChoicePill { horizontal-stretch: 1; text: "None"; active: root.header-type == "none"; clicked => { root.header-type = "none"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "HTTP"; active: root.header-type == "http"; clicked => { root.header-type = "http"; } }
+                                }
+                            }
+                            if root.network == "grpc" : HorizontalLayout {
+                                spacing: 10px;
+                                cross-axis-alignment: center;
+                                Text {
+                                    text: "gRPC multi mode";
+                                    color: Theme.text;
+                                    font-size: 14px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+                                Switch {
+                                    checked: root.grpc-multi;
+                                    toggled => { root.grpc-multi = !root.grpc-multi; }
+                                }
+                            }
+                            if root.network == "ws" : VerticalLayout {
+                                spacing: 9px;
+                                FormField {
+                                    label: "WS EARLY DATA (BYTES, OPTIONAL)";
+                                    text <=> root.ws-early-data;
+                                    placeholder: "2048";
+                                }
+                                FormField {
+                                    label: "WS EARLY DATA HEADER (OPTIONAL)";
+                                    text <=> root.ws-early-data-header;
+                                    placeholder: "Sec-WebSocket-Protocol";
+                                }
+                            }
+                            if root.network != "tcp" || root.header-type == "http" : FormField {
+                                label: "HOST HEADER (OPTIONAL)";
+                                text <=> root.host;
+                                placeholder: "cdn.example.com";
+                            }
+                            if root.network == "grpc" : FormField {
+                                label: "SERVICE NAME";
                                 text <=> root.path;
-                                placeholder: root.network == "grpc" ? "grpc" : "/ws";
+                                placeholder: "grpc";
+                            }
+                            if root.network == "ws" || root.network == "h2" || root.network == "xhttp" : FormField {
+                                label: "PATH";
+                                text <=> root.path;
+                                placeholder: "/ws";
+                            }
+                            if root.network == "xhttp" : VerticalLayout {
+                                spacing: 5px;
+                                FieldLabel { text: "XHTTP MODE"; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ChoicePill { horizontal-stretch: 1; text: "Auto"; active: root.xhttp-mode == "auto"; clicked => { root.xhttp-mode = "auto"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "Packet-up"; active: root.xhttp-mode == "packet-up"; clicked => { root.xhttp-mode = "packet-up"; } }
+                                    ChoicePill { horizontal-stretch: 1; text: "Stream-up"; active: root.xhttp-mode == "stream-up"; clicked => { root.xhttp-mode = "stream-up"; } }
+                                }
                             }
                         }
                     }
@@ -473,27 +711,55 @@ component CreateManualDialog inherits Rectangle {
                 PrimaryButton {
                     width: 96px;
                     text: "Create";
-                    enabled: root.protocol == "wg"
+                    enabled: root.protocol == "wg" || root.protocol == "amneziawg"
                         ? root.wg-private-key != "" && root.wg-peer-key != "" && root.wg-endpoint != ""
                         : root.address != "" && root.port != "" && root.secret != "";
                     clicked => {
-                        root.create(
-                            root.protocol,
-                            root.name,
-                            root.address,
-                            root.port,
-                            root.secret,
-                            root.method,
-                            root.tls,
-                            root.sni,
-                            root.network,
-                            root.path,
-                            root.wg-private-key,
-                            root.wg-address,
-                            root.wg-peer-key,
-                            root.wg-endpoint,
-                            root.wg-dns,
-                        );
+                        root.create({
+                            protocol: root.protocol,
+                            name: root.name,
+                            address: root.address,
+                            port: root.port,
+                            secret: root.secret,
+                            method: root.method,
+                            security: root.security,
+                            sni: root.sni,
+                            fingerprint: root.fingerprint,
+                            alpn: root.alpn,
+                            flow: root.flow,
+                            network: root.network,
+                            host: root.host,
+                            path: root.path,
+                            header-type: root.header-type,
+                            xhttp-mode: root.xhttp-mode,
+                            reality-public-key: root.reality-public-key,
+                            reality-short-id: root.reality-short-id,
+                            spider-x: root.spider-x,
+                            allow-insecure: root.allow-insecure,
+                            grpc-multi: root.grpc-multi,
+                            ws-early-data: root.ws-early-data,
+                            ws-early-data-header: root.ws-early-data-header,
+                            vmess-alter-id: root.vmess-alter-id,
+                            vmess-encryption: root.vmess-encryption,
+                            wg-private-key: root.wg-private-key,
+                            wg-address: root.wg-address,
+                            wg-peer-key: root.wg-peer-key,
+                            wg-endpoint: root.wg-endpoint,
+                            wg-allowed-ips: root.wg-allowed-ips,
+                            wg-dns: root.wg-dns,
+                            wg-mtu: root.wg-mtu,
+                            wg-preshared-key: root.wg-preshared-key,
+                            wg-keepalive: root.wg-keepalive,
+                            awg-jc: root.awg-jc,
+                            awg-jmin: root.awg-jmin,
+                            awg-jmax: root.awg-jmax,
+                            awg-s1: root.awg-s1,
+                            awg-s2: root.awg-s2,
+                            awg-h1: root.awg-h1,
+                            awg-h2: root.awg-h2,
+                            awg-h3: root.awg-h3,
+                            awg-h4: root.awg-h4,
+                        });
                     }
                 }
             }
@@ -514,6 +780,7 @@ component SubscriptionDialog inherits Rectangle {
     TouchArea { clicked => { root.close(); } }
 
     Card {
+        ModalBlocker {}
         width: root.phone ? parent.width - 32px : 520px;
         height: 226px;
         x: (parent.width - self.width) / 2;
@@ -574,6 +841,7 @@ component EditGroupDialog inherits Rectangle {
     TouchArea { clicked => { root.close(); } }
 
     Card {
+        ModalBlocker {}
         width: root.phone ? parent.width - 32px : 520px;
         height: 314px;
         x: (parent.width - self.width) / 2;
@@ -645,6 +913,7 @@ component GroupActionsMenu inherits Rectangle {
     background: transparent;
 
     Card {
+        ModalBlocker {}
         width: 100%;
         height: 100%;
         drop-shadow-blur: 18px;
@@ -701,6 +970,7 @@ component ConfigActionsMenu inherits Rectangle {
     background: transparent;
 
     Card {
+        ModalBlocker {}
         width: 100%;
         height: 100%;
         drop-shadow-blur: 18px;
@@ -745,6 +1015,7 @@ component CredentialsDialog inherits Rectangle {
     TouchArea { clicked => { root.close(); } }
 
     Card {
+        ModalBlocker {}
         width: root.phone ? parent.width - 32px : 420px;
         height: 300px;
         x: (parent.width - self.width) / 2;
@@ -801,6 +1072,7 @@ component RenameDialog inherits Rectangle {
     TouchArea { clicked => { root.close(); } }
 
     Card {
+        ModalBlocker {}
         width: root.phone ? parent.width - 32px : 420px;
         height: 218px;
         x: (parent.width - self.width) / 2;
@@ -1042,6 +1314,8 @@ export component AppWindow inherits Window {
     in-out property <string> custom-dns: "";
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text: "";
+    in-out property <[SplitApp]> split-apps;
+    in-out property <string> split-apps-summary: "";
     in-out property <string> bypass-cidrs: "";
     in-out property <string> tunnel-routes: "";
     in-out property <string> socks-port: "10808";
@@ -1132,7 +1406,7 @@ export component AppWindow inherits Window {
     callback close-subscription();
     callback add-subscription-url(string);
     callback add-manual();
-    callback create-manual(string, string, string, string, string, string, bool, string, string, string, string, string, string, string, string) -> bool;
+    callback create-manual(ManualDraft) -> bool;
     callback edit-group(string);
     callback refresh-group(string);
     callback close-edit();
@@ -1244,6 +1518,8 @@ export component AppWindow inherits Window {
                     custom-dns: root.custom-dns;
                     split-mode: root.split-mode;
                     split-apps-text: root.split-apps-text;
+                    split-apps: root.split-apps;
+                    split-apps-summary: root.split-apps-summary;
                     bypass-cidrs: root.bypass-cidrs;
                     tunnel-routes: root.tunnel-routes;
                     app-version: root.app-version;
@@ -1331,24 +1607,8 @@ export component AppWindow inherits Window {
         if root.manual-open : CreateManualDialog {
             phone: root.phone;
             close => { root.manual-open = false; }
-            create(protocol, name, address, port, secret, method, tls, sni, network, path, wg-private, wg-address, wg-peer, wg-endpoint, wg-dns) => {
-                if (root.create-manual(
-                    protocol,
-                    name,
-                    address,
-                    port,
-                    secret,
-                    method,
-                    tls,
-                    sni,
-                    network,
-                    path,
-                    wg-private,
-                    wg-address,
-                    wg-peer,
-                    wg-endpoint,
-                    wg-dns,
-                )) {
+            create(draft) => {
+                if (root.create-manual(draft)) {
                     root.manual-open = false;
                     return true;
                 }

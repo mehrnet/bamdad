@@ -4,6 +4,58 @@ export struct NamePart {
     is-emoji: bool,
 }
 
+export struct SplitApp {
+    package: string,
+    label: string,
+    icon: image,
+}
+
+export struct ManualDraft {
+    protocol: string,
+    name: string,
+    address: string,
+    port: string,
+    secret: string,
+    method: string,
+    security: string,
+    sni: string,
+    fingerprint: string,
+    alpn: string,
+    flow: string,
+    network: string,
+    host: string,
+    path: string,
+    header-type: string,
+    xhttp-mode: string,
+    reality-public-key: string,
+    reality-short-id: string,
+    spider-x: string,
+    allow-insecure: bool,
+    grpc-multi: bool,
+    ws-early-data: string,
+    ws-early-data-header: string,
+    vmess-alter-id: string,
+    vmess-encryption: string,
+    wg-private-key: string,
+    wg-address: string,
+    wg-peer-key: string,
+    wg-endpoint: string,
+    wg-allowed-ips: string,
+    wg-dns: string,
+    wg-mtu: string,
+    wg-preshared-key: string,
+    wg-keepalive: string,
+    awg-jc: string,
+    awg-jmin: string,
+    awg-jmax: string,
+    awg-s1: string,
+    awg-s2: string,
+    awg-h1: string,
+    awg-h2: string,
+    awg-h3: string,
+    awg-h4: string,
+}
+
 export struct ProfileRow {
     id: string,
     name: string,
@@ -17,6 +69,9 @@ export struct ProfileRow {
     ping-state: int,
     selected: bool,
     rtl: bool,
+    loading: bool,
+    failed: bool,
+    placeholder: bool,
 }
 
 export struct GroupRow {
@@ -29,6 +84,8 @@ export struct GroupRow {
     ping-state: int,
     nodes: [ProfileRow],
     rtl: bool,
+    loading: bool,
+    failed: bool,
 }
 
 export struct LicenseRow {

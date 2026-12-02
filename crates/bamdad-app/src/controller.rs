@@ -287,62 +287,123 @@ pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
 
 /// Builds a share link or native config from the manual profile form.
 /// Returns `(text, suggested name, is_native_config)`.
-#[allow(clippy::too_many_arguments)]
-fn manual_profile_text(
-    protocol: &str,
-    name: &str,
-    address: &str,
-    port: &str,
-    secret: &str,
-    method: &str,
-    tls: bool,
-    sni: &str,
-    network: &str,
-    path: &str,
-    wg_private: &str,
-    wg_address: &str,
-    wg_peer: &str,
-    wg_endpoint: &str,
-    wg_dns: &str,
-) -> Result<(String, String, bool), String> {
-    let protocol = protocol.trim().to_ascii_lowercase();
-    let name = name.trim();
-    let address = address.trim();
-    let secret = secret.trim();
-    let sni = sni.trim();
-    let path = path.trim();
-    let network = match network.trim() {
-        "ws" | "grpc" => network.trim(),
+fn manual_profile_text(draft: &crate::ManualDraft) -> Result<(String, String, bool), String> {
+    let protocol = draft.protocol.trim().to_ascii_lowercase();
+    let name = draft.name.trim();
+    let address = draft.address.trim();
+    let secret = draft.secret.trim();
+    let method = draft.method.trim();
+    let sni = draft.sni.trim();
+    let host = draft.host.trim();
+    let path = draft.path.trim();
+    let fingerprint = draft.fingerprint.trim();
+    let alpn = draft.alpn.trim();
+    let flow = draft.flow.trim();
+    let header_type = match draft.header_type.trim() {
+        "http" => "http",
+        _ => "none",
+    };
+    let spider_x = draft.spider_x.trim();
+    let ws_early_data = draft.ws_early_data.trim();
+    let ws_early_data_header = draft.ws_early_data_header.trim();
+    let security = match draft.security.trim() {
+        "reality" => "reality",
+        "tls" => "tls",
+        _ => "none",
+    };
+    let network = match draft.network.trim() {
+        "ws" | "grpc" | "h2" | "xhttp" => draft.network.trim(),
         _ => "tcp",
     };
 
-    if protocol == "wg" {
-        let private = wg_private.trim();
-        let peer = wg_peer.trim();
-        let endpoint = wg_endpoint.trim();
-        let iface = wg_address.trim();
+    if protocol == "wg" || protocol == "amneziawg" {
+        let private = draft.wg_private_key.trim();
+        let peer = draft.wg_peer_key.trim();
+        let endpoint = draft.wg_endpoint.trim();
+        let iface = draft.wg_address.trim();
         if private.is_empty() || peer.is_empty() || endpoint.is_empty() || iface.is_empty() {
             return Err("private key, address, peer key and endpoint are required".into());
         }
+        let allowed = if draft.wg_allowed_ips.trim().is_empty() {
+            "0.0.0.0/0, ::/0"
+        } else {
+            draft.wg_allowed_ips.trim()
+        };
+        let mtu: u16 = if draft.wg_mtu.trim().is_empty() {
+            1420
+        } else {
+            draft
+                .wg_mtu
+                .trim()
+                .parse()
+                .map_err(|_| "MTU must be a number between 576 and 9000".to_string())?
+        };
+        if !(576..=9000).contains(&mtu) {
+            return Err("MTU must be a number between 576 and 9000".into());
+        }
+        let keepalive: u16 = if draft.wg_keepalive.trim().is_empty() {
+            25
+        } else {
+            draft
+                .wg_keepalive
+                .trim()
+                .parse()
+                .map_err(|_| "keepalive must be a number".to_string())?
+        };
         let suggestion = if name.is_empty() {
-            format!("WireGuard · {endpoint}")
+            format!(
+                "{} · {endpoint}",
+                if protocol == "amneziawg" {
+                    "AmneziaWG"
+                } else {
+                    "WireGuard"
+                }
+            )
         } else {
             name.to_string()
         };
-        let mut config = format!("[Interface]\nPrivateKey = {private}\nAddress = {iface}\n");
-        if !wg_dns.trim().is_empty() {
-            config.push_str(&format!("DNS = {}\n", wg_dns.trim()));
+        let mut config =
+            format!("[Interface]\nPrivateKey = {private}\nAddress = {iface}\nMTU = {mtu}\n");
+        if !draft.wg_dns.trim().is_empty() {
+            config.push_str(&format!("DNS = {}\n", draft.wg_dns.trim()));
+        }
+        if protocol == "amneziawg" {
+            for (key, value) in [
+                ("Jc", draft.awg_jc.trim()),
+                ("Jmin", draft.awg_jmin.trim()),
+                ("Jmax", draft.awg_jmax.trim()),
+                ("S1", draft.awg_s1.trim()),
+                ("S2", draft.awg_s2.trim()),
+                ("H1", draft.awg_h1.trim()),
+                ("H2", draft.awg_h2.trim()),
+                ("H3", draft.awg_h3.trim()),
+                ("H4", draft.awg_h4.trim()),
+            ] {
+                if !value.is_empty() {
+                    config.push_str(&format!("{key} = {value}\n"));
+                }
+            }
         }
         config.push_str(&format!(
-            "\n[Peer]\nPublicKey = {peer}\nEndpoint = {endpoint}\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n"
+            "\n[Peer]\nPublicKey = {peer}\nEndpoint = {endpoint}\nAllowedIPs = {allowed}\n"
         ));
+        if !draft.wg_preshared_key.trim().is_empty() {
+            config.push_str(&format!(
+                "PresharedKey = {}\n",
+                draft.wg_preshared_key.trim()
+            ));
+        }
+        if keepalive > 0 {
+            config.push_str(&format!("PersistentKeepalive = {keepalive}\n"));
+        }
         return Ok((config, suggestion, true));
     }
 
     if address.is_empty() {
         return Err("server address is required".into());
     }
-    let port: u16 = port
+    let port: u16 = draft
+        .port
         .trim()
         .parse()
         .map_err(|_| "port must be a number between 1 and 65535".to_string())?;
@@ -357,7 +418,7 @@ fn manual_profile_text(
     } else {
         name.to_string()
     };
-    let host = if address.contains(':') && !address.starts_with('[') {
+    let host_for_url = if address.contains(':') && !address.starts_with('[') {
         format!("[{address}]")
     } else {
         address.to_string()
@@ -369,57 +430,126 @@ fn manual_profile_text(
     match protocol.as_str() {
         "vless" | "trojan" => {
             let scheme = protocol.as_str();
-            let mut url = url::Url::parse(&format!("{scheme}://{}@{host}:{port}", encode(secret)))
-                .map_err(|error| format!("invalid address: {error}"))?;
+            let mut url = url::Url::parse(&format!(
+                "{scheme}://{}@{host_for_url}:{port}",
+                encode(secret)
+            ))
+            .map_err(|error| format!("invalid address: {error}"))?;
             {
                 let mut query = url.query_pairs_mut();
                 if scheme == "vless" {
                     query.append_pair("encryption", "none");
+                    if !flow.is_empty() {
+                        query.append_pair("flow", flow);
+                    }
                 }
-                query.append_pair("security", if tls { "tls" } else { "none" });
-                if tls && !sni.is_empty() {
+                query.append_pair("security", security);
+                if !sni.is_empty() {
                     query.append_pair("sni", sni);
                 }
+                if security != "none" {
+                    if !fingerprint.is_empty() {
+                        query.append_pair("fp", fingerprint);
+                    }
+                    if !alpn.is_empty() {
+                        query.append_pair("alpn", alpn);
+                    }
+                    if draft.allow_insecure {
+                        query.append_pair("allowInsecure", "1");
+                    }
+                }
+                if security == "reality" {
+                    if !draft.reality_public_key.trim().is_empty() {
+                        query.append_pair("pbk", draft.reality_public_key.trim());
+                    }
+                    if !draft.reality_short_id.trim().is_empty() {
+                        query.append_pair("sid", draft.reality_short_id.trim());
+                    }
+                    if !spider_x.is_empty() {
+                        query.append_pair("spx", spider_x);
+                    }
+                }
                 query.append_pair("type", network);
+                if network == "tcp" && header_type == "http" {
+                    query.append_pair("headerType", "http");
+                }
+                if network == "grpc" && draft.grpc_multi {
+                    query.append_pair("mode", "multi");
+                }
+                if network == "ws" {
+                    if !ws_early_data.is_empty() {
+                        if let Ok(value) = ws_early_data.parse::<u32>() {
+                            query.append_pair("ed", &value.to_string());
+                        }
+                    }
+                    if !ws_early_data_header.is_empty() {
+                        query.append_pair("eh", ws_early_data_header);
+                    }
+                }
+                if !host.is_empty() {
+                    query.append_pair("host", host);
+                }
                 if !path.is_empty() {
                     if network == "grpc" {
                         query.append_pair("serviceName", path);
-                    } else if network == "ws" {
+                    } else if matches!(network, "ws" | "h2" | "xhttp") {
                         query.append_pair("path", path);
                     }
+                }
+                if network == "xhttp" {
+                    let mode = match draft.xhttp_mode.trim() {
+                        "packet-up" | "stream-up" => draft.xhttp_mode.trim(),
+                        _ => "auto",
+                    };
+                    query.append_pair("mode", mode);
                 }
             }
             url.set_fragment(Some(&suggestion));
             Ok((url.into(), suggestion, false))
         }
         "vmess" => {
+            let alter_id: u32 = if draft.vmess_alter_id.trim().is_empty() {
+                0
+            } else {
+                draft
+                    .vmess_alter_id
+                    .trim()
+                    .parse()
+                    .map_err(|_| "alter ID must be a number".to_string())?
+            };
+            let cipher = match draft.vmess_encryption.trim() {
+                "aes-128-gcm" | "chacha20-poly1305" | "none" => draft.vmess_encryption.trim(),
+                _ => "auto",
+            };
             let payload = serde_json::json!({
                 "v": "2",
                 "ps": suggestion,
                 "add": address,
                 "port": port.to_string(),
                 "id": secret,
-                "aid": "0",
-                "scy": "auto",
+                "aid": alter_id.to_string(),
+                "scy": cipher,
                 "net": network,
-                "type": "none",
-                "host": sni,
+                "type": if header_type == "http" { "http" } else { "none" },
+                "host": if host.is_empty() { sni } else { host },
                 "path": path,
-                "tls": if tls { "tls" } else { "" },
+                "tls": if security == "none" { "" } else { "tls" },
                 "sni": sni,
+                "alpn": alpn,
+                "fp": fingerprint,
             });
             let encoded = base64::engine::general_purpose::STANDARD.encode(payload.to_string());
             Ok((format!("vmess://{encoded}"), suggestion, false))
         }
         "ss" => {
-            let method = if method.trim().is_empty() {
+            let method = if method.is_empty() {
                 "aes-256-gcm"
             } else {
-                method.trim()
+                method
             };
             let credentials = base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(format!("{method}:{secret}"));
-            let mut url = url::Url::parse(&format!("ss://{credentials}@{host}:{port}"))
+            let mut url = url::Url::parse(&format!("ss://{credentials}@{host_for_url}:{port}"))
                 .map_err(|error| format!("invalid address: {error}"))?;
             url.set_fragment(Some(&suggestion));
             Ok((url.into(), suggestion, false))
@@ -462,6 +592,7 @@ fn profiles_from_text(name: &str, text: &str) -> Vec<config::Profile> {
                     auth_user: None,
                     auth_pass: None,
                     name_customized: false,
+                    subscription_state: None,
                 }];
             }
         }
@@ -566,7 +697,23 @@ pub fn init(
         }
     }
     if let Ok(apps) = std::env::var("BAMDAD_PREVIEW_SPLIT_APPS") {
-        split_apps_selected(apps);
+        split_apps_selected(apps, String::new());
+    }
+    if let Ok(state) = std::env::var("BAMDAD_PREVIEW_SUBSCRIPTION") {
+        let id = config::new_id();
+        let mut profile = subscription_placeholder(&id, "example.com", "https://example.com/sub");
+        if state == "failed" {
+            profile.name = "Subscription failed".to_string();
+            profile.subscription_state = Some("failed:could not reach the server".to_string());
+        }
+        let profile_id = profile.id.clone();
+        let mut guard = store.lock().unwrap();
+        guard.profiles.push(profile);
+        guard.group_order.insert(id.clone(), vec![profile_id]);
+        GROUP_STATE.with(|groups| {
+            groups.borrow_mut().insert(id.clone(), true);
+        });
+        publish_groups(&ui, &guard, &pings);
     }
     if let Ok(open) = std::env::var("BAMDAD_PREVIEW_OPEN") {
         match open.as_str() {
@@ -1112,7 +1259,7 @@ fn fetch_exit_ips(port: u16) -> Option<(Option<std::net::IpAddr>, Option<std::ne
 }
 
 /// Called from the Android split-tunneling app picker.
-pub(crate) fn split_apps_selected(csv: String) {
+pub(crate) fn split_apps_selected(csv: String, details: String) {
     let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
         guard.as_ref().map(|context| {
             (
@@ -1143,7 +1290,18 @@ pub(crate) fn split_apps_selected(csv: String) {
     crate::logcat(&format!("split tunneling: {count} app(s) selected"));
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui.upgrade() {
+            // Slint images are not Send, so decode the icon payload on the
+            // UI thread.
+            let split_apps = split_apps_from_details(&details);
+            let summary = split_apps_summary(&split_apps);
+            #[cfg(target_os = "android")]
+            crate::logcat(&format!(
+                "split apps metadata: {} entries",
+                split_apps.len()
+            ));
             ui.set_split_apps_text(text.into());
+            ui.set_split_apps(ModelRc::new(VecModel::from(split_apps)));
+            ui.set_split_apps_summary(summary.into());
             push_log(
                 &ui,
                 &logs,
@@ -1151,6 +1309,57 @@ pub(crate) fn split_apps_selected(csv: String) {
             );
         }
     });
+}
+
+/// Decode the Android app icons (`rgba` is base64-encoded RGBA pixels).
+fn split_apps_from_details(details: &str) -> Vec<crate::SplitApp> {
+    let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(details) else {
+        return Vec::new();
+    };
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let package = entry.get("package")?.as_str()?.to_string();
+            let label = entry
+                .get("label")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(&package)
+                .to_string();
+            let icon = (|| {
+                let width = entry.get("w")?.as_u64()? as u32;
+                let height = entry.get("h")?.as_u64()? as u32;
+                if width == 0 || height == 0 || width > 256 || height > 256 {
+                    return None;
+                }
+                let encoded = entry.get("rgba")?.as_str()?;
+                let rgba = base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .ok()?;
+                if rgba.len() != (width * height * 4) as usize {
+                    return None;
+                }
+                let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                    &rgba, width, height,
+                );
+                Some(slint::Image::from_rgba8(buffer))
+            })()
+            .unwrap_or_default();
+            Some(crate::SplitApp {
+                package: package.into(),
+                label: label.into(),
+                icon,
+            })
+        })
+        .collect()
+}
+
+fn split_apps_summary(apps: &[crate::SplitApp]) -> String {
+    match apps {
+        [] => String::new(),
+        [one] => one.label.to_string(),
+        [first, second] => format!("{}, {}", first.label, second.label),
+        many => format!("{} apps selected", many.len()),
+    }
 }
 
 /// Called from the Android QR scanner. Subscription URLs open the usual
@@ -1258,6 +1467,25 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_allow_lan(store.settings.allow_lan);
     ui.set_split_mode(store.settings.split_mode.clone().into());
     ui.set_split_apps_text(store.settings.split_apps.join(", ").into());
+    #[cfg(target_os = "android")]
+    {
+        let csv = store.settings.split_apps.join(", ");
+        if !csv.is_empty() {
+            let weak = ui.as_weak();
+            std::thread::spawn(move || {
+                if let Some(details) = crate::app_details(&csv) {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            let apps = split_apps_from_details(&details);
+                            let summary = split_apps_summary(&apps);
+                            ui.set_split_apps(ModelRc::new(VecModel::from(apps)));
+                            ui.set_split_apps_summary(summary.into());
+                        }
+                    });
+                }
+            });
+        }
+    }
     KILL_SWITCH.store(store.settings.kill_switch, Ordering::SeqCst);
     apply_tunnel_options(&store.settings);
     ui.set_theme_mode(store.settings.theme.clone().into());
@@ -1469,34 +1697,52 @@ fn node_row(
     pings: &HashMap<String, (String, i32)>,
     selected_id: Option<&str>,
 ) -> ProfileRow {
-    let (ping, ping_state) = pings
-        .get(&profile.id)
-        .cloned()
-        .unwrap_or_else(|| (initial_ping(profile), 0));
+    let placeholder = profile.subscription_placeholder();
+    let loading = profile.subscription_loading();
+    let failed = profile.subscription_failed();
+    let (ping, ping_state) = if placeholder {
+        (if loading { "…" } else { "—" }.to_string(), 0)
+    } else {
+        pings
+            .get(&profile.id)
+            .cloned()
+            .unwrap_or_else(|| (initial_ping(profile), 0))
+    };
     let rtl = is_rtl_name(&profile.name);
     let plain_name = display_name(&profile.name);
     let mut parts = name_parts(&plain_name);
     if rtl {
         parts.reverse();
     }
+    let detail = match profile.subscription_state.as_deref() {
+        Some("loading") => "Waiting for the provider…".to_string(),
+        Some(state) if state.starts_with("failed:") => state
+            .strip_prefix("failed:")
+            .unwrap_or("Subscription failed")
+            .to_string(),
+        Some(_) => "Subscription unavailable".to_string(),
+        None => format!(
+            "{} · {}",
+            protocol_label(&profile.protocol),
+            profile.endpoint()
+        ),
+    };
     ProfileRow {
         id: profile.id.as_str().into(),
         name: profile.name.as_str().into(),
         plain_name: plain_name.as_str().into(),
         long_name: plain_name.chars().count() > 36,
         name_parts: ModelRc::new(VecModel::from(parts)),
-        detail: format!(
-            "{} · {}",
-            protocol_label(&profile.protocol),
-            profile.endpoint()
-        )
-        .into(),
+        detail: detail.into(),
         protocol: protocol_label(&profile.protocol).into(),
         core: profile.transport_label().into(),
         ping: ping.into(),
         ping_state,
         selected: selected_id == Some(profile.id.as_str()),
         rtl,
+        loading,
+        failed,
+        placeholder,
     }
 }
 
@@ -1612,7 +1858,13 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
                 node_row(profile, &pings, store.selected_id.as_deref())
             })
             .collect();
-        let (ping, ping_state) = group_ping(&nodes, &pings);
+        let loading = nodes.iter().any(|profile| profile.subscription_loading());
+        let failed = nodes.iter().any(|profile| profile.subscription_failed());
+        let (ping, ping_state) = if loading || failed {
+            ("—".to_string(), 0)
+        } else {
+            group_ping(&nodes, &pings)
+        };
         let rtl = is_rtl_name(&title);
         let display_title = display_name(&title);
         let row_model: ModelRc<ProfileRow> = ModelRc::new(VecModel::from(node_rows));
@@ -1627,6 +1879,8 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             ping_state,
             nodes: row_model,
             rtl,
+            loading,
+            failed,
         });
     }
 
@@ -1828,6 +2082,7 @@ fn setup_callbacks(
                             auth_user: None,
                             auth_pass: None,
                             name_customized: false,
+                            subscription_state: None,
                         };
                         {
                             let mut guard = store.lock().unwrap();
@@ -2030,7 +2285,7 @@ fn setup_callbacks(
 
     {
         ui.on_set_split_apps(move |apps| {
-            split_apps_selected(apps.to_string());
+            split_apps_selected(apps.to_string(), String::new());
         });
     }
 
@@ -2328,6 +2583,26 @@ fn setup_callbacks(
             }
             ui.set_subscription_open(false);
             ui.set_subscription_url("".into());
+
+            let group_id = config::new_id();
+            let group_name = subscription_name(&url);
+            let placeholder = subscription_placeholder(&group_id, &group_name, &url);
+            let placeholder_id = placeholder.id.clone();
+            {
+                let mut guard = store.lock().unwrap();
+                guard.profiles.push(placeholder);
+                guard
+                    .group_order
+                    .insert(group_id.clone(), vec![placeholder_id]);
+                crate::persist::save(&guard);
+            }
+            GROUP_STATE.with(|state| {
+                state.borrow_mut().insert(group_id.clone(), true);
+            });
+            {
+                let guard = store.lock().unwrap();
+                publish_groups(&ui, &guard, &pings);
+            }
             push_log(&ui, &logs, "fetching subscription…".to_string());
 
             let weak = weak.clone();
@@ -2339,44 +2614,102 @@ fn setup_callbacks(
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     match result {
-                        Ok((group_name, nodes)) => {
-                            if nodes.is_empty() {
-                                push_log(
-                                    &ui,
-                                    &logs,
-                                    "subscription contains no supported configs".to_string(),
-                                );
+                        Ok((new_name, nodes)) if !nodes.is_empty() => {
+                            let previous = store.lock().unwrap().selected_profile().cloned();
+                            let selected_key = previous
+                                .as_ref()
+                                .filter(|profile| profile.group_key() == group_id)
+                                .and_then(|profile| profile.source.as_deref())
+                                .map(subscription_node_key);
+                            let mut guard = store.lock().unwrap();
+                            // The user may have deleted the loading row while
+                            // the request was in flight.
+                            if !guard
+                                .profiles
+                                .iter()
+                                .any(|profile| profile.group_key() == group_id)
+                            {
                                 return;
                             }
-                            let group_id = config::new_id();
-                            let group_name = group_name.unwrap_or_else(|| "Subscription".into());
-                            let first_id = nodes[0].id.clone();
-                            let mut guard = store.lock().unwrap();
+                            let current_name = guard
+                                .profiles
+                                .iter()
+                                .find(|profile| profile.group_key() == group_id)
+                                .and_then(|profile| profile.group_name.clone())
+                                .unwrap_or_else(|| group_name.clone());
+                            let group_name = if guard.group_name_customized.contains(&group_id) {
+                                current_name
+                            } else {
+                                new_name.unwrap_or(current_name)
+                            };
+                            let mut first_id = None;
+                            let mut keep_id = None;
+                            let mut replacement = Vec::with_capacity(nodes.len());
                             for mut node in nodes {
                                 node.group_id = Some(group_id.clone());
                                 node.group_name = Some(group_name.clone());
                                 node.group_url = Some(url.clone());
-                                guard.profiles.push(node);
+                                if first_id.is_none() {
+                                    first_id = Some(node.id.clone());
+                                }
+                                if selected_key.as_ref()
+                                    == node.source.as_deref().map(subscription_node_key).as_ref()
+                                {
+                                    keep_id = Some(node.id.clone());
+                                }
+                                replacement.push(node);
                             }
-                            guard.selected_id = Some(first_id.clone());
+                            let first_id = first_id.unwrap_or_default();
+                            guard.replace_group(&group_id, replacement);
+                            let order: Vec<String> = guard
+                                .profiles
+                                .iter()
+                                .filter(|profile| profile.group_key() == group_id)
+                                .map(|profile| profile.id.clone())
+                                .collect();
+                            guard.group_order.insert(group_id.clone(), order);
+                            let selected = keep_id.unwrap_or_else(|| first_id.clone());
+                            guard.selected_id = Some(selected.clone());
                             guard.selected = guard
                                 .profiles
                                 .iter()
-                                .find(|profile| profile.id == first_id)
+                                .find(|profile| profile.id == selected)
                                 .map(|profile| profile.name.clone());
                             crate::persist::save(&guard);
                             publish_groups(&ui, &guard, &pings);
-                            ui.set_selected_id(first_id.into());
+                            ui.set_selected_id(selected.into());
                             let count = guard
                                 .profiles
                                 .iter()
-                                .filter(|profile| profile.group_id == Some(group_id.clone()))
+                                .filter(|profile| profile.group_key() == group_id)
                                 .count();
                             drop(guard);
                             push_log(&ui, &logs, format!("subscription added: {count} configs"));
                         }
+                        Ok(_) => {
+                            let mut guard = store.lock().unwrap();
+                            mark_subscription_failed(
+                                &mut guard,
+                                &group_id,
+                                "no supported configs in the response",
+                            );
+                            crate::persist::save(&guard);
+                            publish_groups(&ui, &guard, &pings);
+                            drop(guard);
+                            push_log(
+                                &ui,
+                                &logs,
+                                "subscription contains no supported configs".to_string(),
+                            );
+                        }
                         Err(error) => {
-                            push_log(&ui, &logs, format!("subscription failed: {error}"));
+                            let message = error.to_string();
+                            let mut guard = store.lock().unwrap();
+                            mark_subscription_failed(&mut guard, &group_id, &message);
+                            crate::persist::save(&guard);
+                            publish_groups(&ui, &guard, &pings);
+                            drop(guard);
+                            push_log(&ui, &logs, format!("subscription failed: {message}"));
                         }
                     }
                 });
@@ -2415,81 +2748,47 @@ fn setup_callbacks(
         let store = store.clone();
         let pings = pings.clone();
         let logs = logs.clone();
-        ui.on_create_manual(
-            move |protocol,
-                  name,
-                  address,
-                  port,
-                  secret,
-                  method,
-                  tls,
-                  sni,
-                  network,
-                  path,
-                  wg_private,
-                  wg_address,
-                  wg_peer,
-                  wg_endpoint,
-                  wg_dns|
-                  -> bool {
-                let Some(ui) = weak.upgrade() else {
-                    return false;
-                };
-                let (text, name_hint, native) = match manual_profile_text(
-                    protocol.as_str(),
-                    name.as_str(),
-                    address.as_str(),
-                    port.as_str(),
-                    secret.as_str(),
-                    method.as_str(),
-                    tls,
-                    sni.as_str(),
-                    network.as_str(),
-                    path.as_str(),
-                    wg_private.as_str(),
-                    wg_address.as_str(),
-                    wg_peer.as_str(),
-                    wg_endpoint.as_str(),
-                    wg_dns.as_str(),
-                ) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        push_log(&ui, &logs, format!("create profile: {error}"));
-                        ui.set_status_text("Invalid profile".into());
-                        return false;
-                    }
-                };
-                if !native {
-                    ui.invoke_import_link(text.into());
-                    return true;
-                }
-                let Some(profile) = bamdad_core::native::profile_from_config(
-                    Some(name_hint.as_str()),
-                    text.as_str(),
-                ) else {
-                    push_log(
-                        &ui,
-                        &logs,
-                        "create profile: could not parse the generated config",
-                    );
+        ui.on_create_manual(move |draft| -> bool {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            let (text, name_hint, native) = match manual_profile_text(&draft) {
+                Ok(value) => value,
+                Err(error) => {
+                    push_log(&ui, &logs, format!("create profile: {error}"));
                     ui.set_status_text("Invalid profile".into());
                     return false;
-                };
-                let label = profile.name.clone();
-                {
-                    let mut guard = store.lock().unwrap();
-                    guard.add_profile(profile);
-                    crate::persist::save(&guard);
                 }
-                let guard = store.lock().unwrap();
-                publish_groups(&ui, &guard, &pings);
-                ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
-                drop(guard);
-                push_log(&ui, &logs, format!("imported {label}"));
-                ui.set_status_text("Imported".into());
-                true
-            },
-        );
+            };
+            if !native {
+                ui.invoke_import_link(text.into());
+                return true;
+            }
+            let Some(profile) =
+                bamdad_core::native::profile_from_config(Some(name_hint.as_str()), text.as_str())
+            else {
+                push_log(
+                    &ui,
+                    &logs,
+                    "create profile: could not parse the generated config",
+                );
+                ui.set_status_text("Invalid profile".into());
+                return false;
+            };
+            let label = profile.name.clone();
+            {
+                let mut guard = store.lock().unwrap();
+                guard.add_profile(profile);
+                crate::persist::save(&guard);
+            }
+            let guard = store.lock().unwrap();
+            publish_groups(&ui, &guard, &pings);
+            ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
+            drop(guard);
+            push_log(&ui, &logs, format!("imported {label}"));
+            ui.set_status_text("Imported".into());
+            true
+        });
     }
 
     {
@@ -2923,6 +3222,12 @@ fn setup_callbacks(
             }
             let url = url.trim();
             let mut guard = store.lock().unwrap();
+            let renamed = guard
+                .profiles
+                .iter()
+                .filter(|profile| profile.group_key() == id.as_str())
+                .find_map(|profile| profile.group_name.as_deref())
+                .is_some_and(|current| current != name);
             let mut changed = false;
             for profile in &mut guard.profiles {
                 if profile.group_key() == id.as_str() {
@@ -2932,6 +3237,9 @@ fn setup_callbacks(
                     }
                     changed = true;
                 }
+            }
+            if renamed {
+                guard.group_name_customized.insert(id.to_string());
             }
             if changed {
                 crate::persist::save(&guard);
@@ -2958,9 +3266,15 @@ fn setup_callbacks(
                     .profiles
                     .iter()
                     .find(|profile| profile.group_key() == id)
-                    .map(|profile| (profile.group_url.clone(), profile.group_title()))
+                    .map(|profile| {
+                        (
+                            profile.group_url.clone(),
+                            profile.group_title(),
+                            guard.group_name_customized.contains(&id),
+                        )
+                    })
             };
-            let Some((Some(url), old_name)) = info else {
+            let Some((Some(url), old_name, customized)) = info else {
                 push_log(
                     &ui,
                     &logs,
@@ -2980,31 +3294,46 @@ fn setup_callbacks(
                     let Some(ui) = weak.upgrade() else { return };
                     match result {
                         Ok((new_name, nodes)) if !nodes.is_empty() => {
-                            let group_name = new_name.unwrap_or(old_name);
                             let previous = store.lock().unwrap().selected_profile().cloned();
                             let selected_in_group = previous
                                 .as_ref()
                                 .is_some_and(|profile| profile.group_key() == id);
-                            let selected_source = previous
+                            let selected_key = previous
                                 .as_ref()
                                 .filter(|profile| profile.group_key() == id)
-                                .and_then(|profile| profile.source.clone());
+                                .and_then(|profile| profile.source.as_deref())
+                                .map(subscription_node_key);
 
                             let mut guard = store.lock().unwrap();
+                            // The group may have been deleted while the request
+                            // was in flight; do not resurrect it.
+                            if !guard
+                                .profiles
+                                .iter()
+                                .any(|profile| profile.group_key() == id)
+                            {
+                                return;
+                            }
+                            let group_name = if customized {
+                                old_name.clone()
+                            } else {
+                                new_name.unwrap_or_else(|| old_name.clone())
+                            };
                             // Names the user set on nodes of this subscription,
-                            // keyed by the stable link. A refresh replaces the
-                            // node objects, so this is the only way to keep a
-                            // manual rename.
+                            // keyed by the stable node identity. A refresh
+                            // replaces the node objects, so this is the only
+                            // way to keep a manual rename.
                             let custom_names = customized_subscription_names(&guard.profiles, &id);
-                            let old_sources: HashMap<String, String> = guard
+                            let old_keys: HashMap<String, String> = guard
                                 .profiles
                                 .iter()
                                 .filter(|profile| profile.group_key() == id)
                                 .filter_map(|profile| {
                                     profile
                                         .source
-                                        .clone()
-                                        .map(|source| (profile.id.clone(), source))
+                                        .as_deref()
+                                        .map(subscription_node_key)
+                                        .map(|key| (profile.id.clone(), key))
                                 })
                                 .collect();
                             let old_order = guard.group_order.get(&id).cloned().unwrap_or_default();
@@ -3015,18 +3344,18 @@ fn setup_callbacks(
                                 node.group_id = Some(id.clone());
                                 node.group_name = Some(group_name.clone());
                                 node.group_url = Some(url.clone());
-                                if let Some(name) = node
-                                    .source
-                                    .as_deref()
-                                    .and_then(|source| custom_names.get(source))
-                                {
+                                if let Some(name) = node.source.as_deref().and_then(|source| {
+                                    custom_names.get(&subscription_node_key(source))
+                                }) {
                                     node.name = name.clone();
                                     node.name_customized = true;
                                 }
                                 if first_id.is_none() {
                                     first_id = Some(node.id.clone());
                                 }
-                                if selected_source.as_deref() == node.source.as_deref() {
+                                if selected_key.as_ref()
+                                    == node.source.as_deref().map(subscription_node_key).as_ref()
+                                {
                                     keep_id = Some(node.id.clone());
                                 }
                                 replacement.push(node);
@@ -3035,24 +3364,25 @@ fn setup_callbacks(
                             // group to the end of the list on every refresh.
                             guard.replace_group(&id, replacement);
                             // Keep the user's custom order across subscription
-                            // refreshes by matching stable link sources.
-                            let new_by_source: HashMap<String, String> = guard
+                            // refreshes by matching stable node identities.
+                            let new_by_key: HashMap<String, String> = guard
                                 .profiles
                                 .iter()
                                 .filter(|profile| profile.group_key() == id)
                                 .filter_map(|profile| {
                                     profile
                                         .source
-                                        .clone()
-                                        .map(|source| (source, profile.id.clone()))
+                                        .as_deref()
+                                        .map(subscription_node_key)
+                                        .map(|key| (key, profile.id.clone()))
                                 })
                                 .collect();
                             let mut order: Vec<String> = old_order
                                 .iter()
                                 .filter_map(|old_id| {
-                                    old_sources
+                                    old_keys
                                         .get(old_id)
-                                        .and_then(|source| new_by_source.get(source).cloned())
+                                        .and_then(|key| new_by_key.get(key).cloned())
                                 })
                                 .collect();
                             for profile in guard
@@ -3087,10 +3417,24 @@ fn setup_callbacks(
                             push_log(&ui, &logs, format!("subscription updated: {count} configs"));
                         }
                         Ok(_) => {
-                            push_log(&ui, &logs, "subscription is empty".to_string());
+                            let message = "no supported configs in the response";
+                            let mut guard = store.lock().unwrap();
+                            if mark_subscription_failed(&mut guard, &id, message) {
+                                crate::persist::save(&guard);
+                                publish_groups(&ui, &guard, &pings);
+                            }
+                            drop(guard);
+                            push_log(&ui, &logs, format!("subscription failed: {message}"));
                         }
                         Err(error) => {
-                            push_log(&ui, &logs, format!("subscription failed: {error}"));
+                            let message = error.to_string();
+                            let mut guard = store.lock().unwrap();
+                            if mark_subscription_failed(&mut guard, &id, &message) {
+                                crate::persist::save(&guard);
+                                publish_groups(&ui, &guard, &pings);
+                            }
+                            drop(guard);
+                            push_log(&ui, &logs, format!("subscription failed: {message}"));
                         }
                     }
                 });
@@ -3109,6 +3453,7 @@ fn setup_callbacks(
                 guard
                     .profiles
                     .iter()
+                    .filter(|profile| !profile.subscription_placeholder())
                     .map(|profile| profile.id.clone())
                     .collect()
             };
@@ -3117,9 +3462,30 @@ fn setup_callbacks(
     }
 }
 
-/// Names the user set on subscription nodes, keyed by their stable link.
-/// Stores written before `name_customized` existed are recognized by comparing
-/// the stored name with the name that its own source link parses back to.
+/// A stable identity for a subscription node. Provider labels live in the URL
+/// fragment, so matching the whole link loses a rename whenever the provider
+/// renames the node. Match the connection fields instead.
+fn subscription_node_key(source: &str) -> String {
+    let Ok(spec) = link::parse(None, source) else {
+        return source.split('#').next().unwrap_or(source).to_string();
+    };
+    // Deliberately ignore the provider label (URL fragment), SNI, path and
+    // other transport knobs: those may change in a refresh while the node is
+    // still the same server/credential pair.
+    format!(
+        "{}|{}|{}|{}|{}",
+        spec.protocol.as_str(),
+        spec.address,
+        spec.port,
+        spec.secret,
+        spec.method,
+    )
+}
+
+/// Names the user set on subscription nodes, keyed by their stable node
+/// identity. Stores written before `name_customized` existed are recognized by
+/// comparing the stored name with the name that its own source link parses
+/// back to.
 fn customized_subscription_names(
     profiles: &[config::Profile],
     group: &str,
@@ -3134,13 +3500,86 @@ fn customized_subscription_names(
                 || parsed_name
                     .as_deref()
                     .is_some_and(|parsed| parsed != profile.name);
-            customized.then(|| (source.to_string(), profile.name.clone()))
+            customized.then(|| (subscription_node_key(source), profile.name.clone()))
         })
         .collect()
 }
 
+/// The `#fragment` of a subscription URL, decoded and trimmed.
+fn subscription_fragment(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    let fragment = parsed.fragment()?;
+    let decoded = percent_encoding::percent_decode_str(fragment)
+        .decode_utf8_lossy()
+        .trim()
+        .to_string();
+    (!decoded.is_empty()).then_some(decoded)
+}
+
+/// Display name for a subscription before it has been fetched: its fragment,
+/// else its host.
+fn subscription_name(url: &str) -> String {
+    subscription_fragment(url)
+        .or_else(|| {
+            url::Url::parse(url)
+                .ok()
+                .and_then(|url| url.host_str().map(ToOwned::to_owned))
+        })
+        .unwrap_or_else(|| "Subscription".to_string())
+}
+
+/// Placeholder row that keeps a new subscription visible while it is fetched.
+fn subscription_placeholder(group_id: &str, group_name: &str, url: &str) -> config::Profile {
+    config::Profile {
+        id: config::new_id(),
+        name: "Fetching subscription…".to_string(),
+        core: CoreKind::Xray,
+        transport: bamdad_core::Transport::Proxy,
+        protocol: "subscription".to_string(),
+        address: url::Url::parse(url)
+            .ok()
+            .and_then(|url| url.host_str().map(ToOwned::to_owned))
+            .unwrap_or_default(),
+        port: 0,
+        config: serde_json::Value::Null,
+        raw_config: None,
+        source: None,
+        group_id: Some(group_id.to_string()),
+        group_name: Some(group_name.to_string()),
+        group_url: Some(url.to_string()),
+        subscription_state: Some("loading".to_string()),
+        auth_user: None,
+        auth_pass: None,
+        name_customized: false,
+    }
+}
+
+/// Turns the loading placeholder into a retryable failed state. Returns
+/// whether a placeholder was present.
+fn mark_subscription_failed(store: &mut Store, group_id: &str, message: &str) -> bool {
+    let mut changed = false;
+    for profile in &mut store.profiles {
+        if profile.group_key() == group_id && profile.subscription_placeholder() {
+            profile.name = "Subscription failed".to_string();
+            profile.subscription_state = Some(format!("failed:{message}"));
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::Profile>)> {
-    let response = ureq::get(url)
+    let fragment = subscription_fragment(url);
+    let parsed = url::Url::parse(url).ok();
+    let request_url = parsed
+        .as_ref()
+        .map(|parsed| {
+            let mut parsed = parsed.clone();
+            parsed.set_fragment(None);
+            parsed.to_string()
+        })
+        .unwrap_or_else(|| url.to_string());
+    let response = ureq::get(&request_url)
         .timeout(Duration::from_secs(25))
         .call()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -3203,9 +3642,12 @@ fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::
 
     // Providers often ship a `base64:` title that decodes to the generic word
     // "Subscription"; the domain is more useful than either.
-    let title = title.or_else(|| {
-        url::Url::parse(url)
-            .ok()
+    // A fragment in the URL is an explicit name chosen by the user, so it wins
+    // over the provider's `profile-title` header. The fragment is not sent to
+    // the server.
+    let title = fragment.or(title).or_else(|| {
+        parsed
+            .as_ref()
             .and_then(|url| url.host_str().map(ToOwned::to_owned))
     });
     Ok((title, nodes))
@@ -3849,6 +4291,11 @@ fn start_connection(
         cancel_starting(ui, was_connected);
         return;
     };
+    if profile.subscription_placeholder() {
+        push_log(ui, logs, "subscription is still loading".to_string());
+        cancel_starting(ui, was_connected);
+        return;
+    }
     ui.set_active_profile(profile.name.clone().into());
     set_active_profile_name(&profile.name);
     set_active_profile_id(&profile.id);
@@ -4709,6 +5156,7 @@ mod tests {
                 auth_user: None,
                 auth_pass: None,
                 name_customized: false,
+                subscription_state: None,
             });
         }
         let pings: super::PingState = Arc::new(Mutex::new(
@@ -4732,6 +5180,54 @@ mod tests {
         eprintln!("store.clone(300): {:?}", start.elapsed() / rounds);
     }
 
+    fn manual_draft(protocol: &str) -> crate::ManualDraft {
+        crate::ManualDraft {
+            protocol: protocol.into(),
+            name: "".into(),
+            address: "".into(),
+            port: "443".into(),
+            secret: "".into(),
+            method: "aes-256-gcm".into(),
+            security: "tls".into(),
+            sni: "".into(),
+            fingerprint: "chrome".into(),
+            alpn: "".into(),
+            flow: "".into(),
+            network: "tcp".into(),
+            host: "".into(),
+            path: "".into(),
+            header_type: "none".into(),
+            xhttp_mode: "auto".into(),
+            reality_public_key: "".into(),
+            reality_short_id: "".into(),
+            spider_x: "".into(),
+            allow_insecure: false,
+            grpc_multi: false,
+            ws_early_data: "".into(),
+            ws_early_data_header: "".into(),
+            vmess_alter_id: "0".into(),
+            vmess_encryption: "auto".into(),
+            wg_private_key: "".into(),
+            wg_address: "10.0.0.2/32".into(),
+            wg_peer_key: "".into(),
+            wg_endpoint: "".into(),
+            wg_allowed_ips: "0.0.0.0/0, ::/0".into(),
+            wg_dns: "".into(),
+            wg_mtu: "1420".into(),
+            wg_preshared_key: "".into(),
+            wg_keepalive: "25".into(),
+            awg_jc: "3".into(),
+            awg_jmin: "50".into(),
+            awg_jmax: "1000".into(),
+            awg_s1: "86".into(),
+            awg_s2: "574".into(),
+            awg_h1: "1".into(),
+            awg_h2: "2".into(),
+            awg_h3: "3".into(),
+            awg_h4: "4".into(),
+        }
+    }
+
     #[test]
     fn keeps_names_the_user_set_on_subscription_nodes() {
         let source =
@@ -4743,7 +5239,33 @@ mod tests {
         profile.name_customized = true;
 
         let names = super::customized_subscription_names(&[profile], "sub");
-        assert_eq!(names.get(source).map(String::as_str), Some("My server"));
+        assert_eq!(
+            names
+                .get(&super::subscription_node_key(source))
+                .map(String::as_str),
+            Some("My server")
+        );
+    }
+
+    #[test]
+    fn a_provider_rename_does_not_lose_the_custom_name() {
+        let old =
+            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Original";
+        let new =
+            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Renamed";
+        let spec = bamdad_core::link::parse(None, old).unwrap();
+        let mut profile = config::Profile::from_spec(&spec, CoreKind::Xray);
+        profile.group_id = Some("sub".into());
+        profile.name = "My server".into();
+        profile.name_customized = true;
+
+        let names = super::customized_subscription_names(&[profile], "sub");
+        assert_eq!(
+            names
+                .get(&super::subscription_node_key(new))
+                .map(String::as_str),
+            Some("My server")
+        );
     }
 
     #[test]
@@ -4762,7 +5284,7 @@ mod tests {
 
         assert_eq!(
             super::customized_subscription_names(&[renamed], "sub")
-                .get(source)
+                .get(&super::subscription_node_key(source))
                 .map(String::as_str),
             Some("My server")
         );
@@ -4770,25 +5292,66 @@ mod tests {
     }
 
     #[test]
+    fn subscription_url_fragment_becomes_the_group_name() {
+        assert_eq!(
+            super::subscription_name("https://example.com/abcdef#test"),
+            "test"
+        );
+        assert_eq!(
+            super::subscription_name("https://example.com/abcdef#My%20Sub"),
+            "My Sub"
+        );
+        assert_eq!(
+            super::subscription_name("https://example.com/abcdef"),
+            "example.com"
+        );
+    }
+
+    #[test]
+    fn failed_subscription_keeps_a_retryable_placeholder() {
+        let placeholder =
+            super::subscription_placeholder("group-1", "Example", "https://example.com/sub");
+        assert!(placeholder.subscription_loading());
+        let mut store = config::Store {
+            profiles: vec![placeholder],
+            ..config::Store::default()
+        };
+        assert!(super::mark_subscription_failed(
+            &mut store, "group-1", "timeout"
+        ));
+        assert!(store.profiles[0].subscription_failed());
+        assert_eq!(store.profiles[0].name, "Subscription failed");
+    }
+
+    #[test]
+    fn split_apps_summary_uses_labels() {
+        let app = |label: &str| crate::SplitApp {
+            package: "pkg".into(),
+            label: label.into(),
+            icon: Default::default(),
+        };
+        assert_eq!(super::split_apps_summary(&[]), "");
+        assert_eq!(super::split_apps_summary(&[app("Chrome")]), "Chrome");
+        assert_eq!(
+            super::split_apps_summary(&[app("Chrome"), app("Firefox")]),
+            "Chrome, Firefox"
+        );
+        assert_eq!(
+            super::split_apps_summary(&[app("A"), app("B"), app("C")]),
+            "3 apps selected"
+        );
+    }
+
+    #[test]
     fn manual_vless_profile_round_trips() {
-        let (link, name, native) = super::manual_profile_text(
-            "vless",
-            "",
-            "vpn.example.com",
-            "443",
-            "00000000-0000-0000-0000-000000000000",
-            "",
-            true,
-            "cdn.example.com",
-            "ws",
-            "/ws",
-            "",
-            "",
-            "",
-            "",
-            "",
-        )
-        .unwrap();
+        let mut draft = manual_draft("vless");
+        draft.address = "vpn.example.com".into();
+        draft.secret = "00000000-0000-0000-0000-000000000000".into();
+        draft.sni = "cdn.example.com".into();
+        draft.network = "ws".into();
+        draft.path = "/ws".into();
+        draft.flow = "xtls-rprx-vision".into();
+        let (link, name, native) = super::manual_profile_text(&draft).unwrap();
         assert!(!native);
         assert_eq!(name, "VLESS · vpn.example.com:443");
         let spec = bamdad_core::link::parse(None, &link).unwrap();
@@ -4797,52 +5360,74 @@ mod tests {
         assert_eq!(spec.network, "ws");
         assert_eq!(spec.path, "/ws");
         assert_eq!(spec.sni, "cdn.example.com");
+        assert_eq!(spec.flow, "xtls-rprx-vision");
         assert_eq!(spec.name, name);
     }
 
     #[test]
+    fn manual_reality_profile_round_trips() {
+        let mut draft = manual_draft("vless");
+        draft.address = "vpn.example.com".into();
+        draft.secret = "00000000-0000-0000-0000-000000000000".into();
+        draft.security = "reality".into();
+        draft.sni = "cdn.example.com".into();
+        draft.reality_public_key = "public-key".into();
+        draft.reality_short_id = "abcd".into();
+        draft.spider_x = "/spider".into();
+        draft.allow_insecure = true;
+        let (link, _, _) = super::manual_profile_text(&draft).unwrap();
+        let spec = bamdad_core::link::parse(None, &link).unwrap();
+        assert_eq!(spec.security, bamdad_core::link::Security::Reality);
+        assert_eq!(spec.public_key, "public-key");
+        assert_eq!(spec.short_id, "abcd");
+        assert_eq!(spec.spider_x, "/spider");
+        assert!(spec.allow_insecure);
+    }
+
+    #[test]
+    fn manual_tcp_header_and_ws_early_data_round_trip() {
+        let mut draft = manual_draft("vless");
+        draft.address = "vpn.example.com".into();
+        draft.secret = "00000000-0000-0000-0000-000000000000".into();
+        draft.header_type = "http".into();
+        draft.host = "cdn.example.com".into();
+        let (link, _, _) = super::manual_profile_text(&draft).unwrap();
+        let spec = bamdad_core::link::parse(None, &link).unwrap();
+        assert_eq!(spec.header_type, "http");
+        assert_eq!(spec.host_header, "cdn.example.com");
+
+        draft.network = "ws".into();
+        draft.path = "/ws".into();
+        draft.ws_early_data = "2048".into();
+        draft.ws_early_data_header = "X-Early".into();
+        let (link, _, _) = super::manual_profile_text(&draft).unwrap();
+        let spec = bamdad_core::link::parse(None, &link).unwrap();
+        assert_eq!(spec.ws_max_early_data, 2048);
+        assert_eq!(spec.ws_early_data_header, "X-Early");
+    }
+
+    #[test]
     fn manual_vmess_and_shadowsocks_links_parse() {
-        let (vmess, _, _) = super::manual_profile_text(
-            "vmess",
-            "VM",
-            "vpn.example.com",
-            "443",
-            "00000000-0000-0000-0000-000000000000",
-            "",
-            true,
-            "",
-            "tcp",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-        )
-        .unwrap();
-        let spec = bamdad_core::link::parse(None, &vmess).unwrap();
+        let mut vmess = manual_draft("vmess");
+        vmess.name = "VM".into();
+        vmess.address = "vpn.example.com".into();
+        vmess.secret = "00000000-0000-0000-0000-000000000000".into();
+        vmess.vmess_alter_id = "4".into();
+        vmess.vmess_encryption = "aes-128-gcm".into();
+        let (link, _, _) = super::manual_profile_text(&vmess).unwrap();
+        let spec = bamdad_core::link::parse(None, &link).unwrap();
         assert_eq!(spec.name, "VM");
         assert_eq!(spec.port, 443);
+        assert_eq!(spec.alter_id, 4);
+        assert_eq!(spec.encryption, "aes-128-gcm");
 
-        let (ss, _, _) = super::manual_profile_text(
-            "ss",
-            "",
-            "vpn.example.com",
-            "8388",
-            "hunter2",
-            "aes-256-gcm",
-            false,
-            "",
-            "tcp",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-        )
-        .unwrap();
-        let spec = bamdad_core::link::parse(None, &ss).unwrap();
+        let mut ss = manual_draft("ss");
+        ss.address = "vpn.example.com".into();
+        ss.port = "8388".into();
+        ss.secret = "hunter2".into();
+        ss.method = "aes-256-gcm".into();
+        let (link, _, _) = super::manual_profile_text(&ss).unwrap();
+        let spec = bamdad_core::link::parse(None, &link).unwrap();
         assert_eq!(spec.protocol, bamdad_core::link::Protocol::Shadowsocks);
         assert_eq!(spec.secret, "hunter2");
         assert_eq!(spec.method, "aes-256-gcm");
@@ -4850,30 +5435,40 @@ mod tests {
 
     #[test]
     fn manual_wireguard_config_is_native() {
-        let (config, name, native) = super::manual_profile_text(
-            "wg",
-            "Home",
-            "",
-            "",
-            "",
-            "",
-            false,
-            "",
-            "tcp",
-            "",
-            "private-key",
-            "10.0.0.2/32",
-            "peer-key",
-            "vpn.example.com:51820",
-            "1.1.1.1",
-        )
-        .unwrap();
+        let mut draft = manual_draft("wg");
+        draft.name = "Home".into();
+        draft.wg_private_key = "private-key".into();
+        draft.wg_peer_key = "peer-key".into();
+        draft.wg_endpoint = "vpn.example.com:51820".into();
+        draft.wg_dns = "1.1.1.1".into();
+        draft.wg_mtu = "1380".into();
+        draft.wg_preshared_key = "psk".into();
+        draft.wg_keepalive = "15".into();
+        let (config, name, native) = super::manual_profile_text(&draft).unwrap();
         assert!(native);
         assert_eq!(name, "Home");
+        assert!(config.contains("MTU = 1380"));
+        assert!(config.contains("PresharedKey = psk"));
+        assert!(config.contains("PersistentKeepalive = 15"));
         let profile = bamdad_core::native::profile_from_config(Some(&name), &config).unwrap();
         assert_eq!(profile.transport, bamdad_core::Transport::WireGuard);
         assert_eq!(profile.address, "vpn.example.com");
         assert_eq!(profile.port, 51820);
+    }
+
+    #[test]
+    fn manual_amneziawg_config_is_detected() {
+        let mut draft = manual_draft("amneziawg");
+        draft.name = "AWG".into();
+        draft.wg_private_key = "private-key".into();
+        draft.wg_peer_key = "peer-key".into();
+        draft.wg_endpoint = "vpn.example.com:51820".into();
+        let (config, name, native) = super::manual_profile_text(&draft).unwrap();
+        assert!(native);
+        assert!(config.contains("Jc = 3"));
+        assert!(config.contains("H4 = 4"));
+        let profile = bamdad_core::native::profile_from_config(Some(&name), &config).unwrap();
+        assert_eq!(profile.transport, bamdad_core::Transport::AmneziaWg);
     }
 
     #[test]
@@ -4954,6 +5549,7 @@ mod tests {
             auth_user: user.map(str::to_string),
             auth_pass: pass.map(str::to_string),
             name_customized: false,
+            subscription_state: None,
         }
     }
 
