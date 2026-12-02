@@ -389,6 +389,11 @@ Useful options:
   data directory (caged runs cannot scroll the log view).
 - `BAMDAD_PREVIEW_LICENSES=1` — open the open-source licenses screen.
 - `BAMDAD_PREVIEW_CONNECT=1` — connect the selected profile at startup.
+- `BAMDAD_PREVIEW_MOBILE=1` — force the phone layout on the desktop build.
+- `BAMDAD_PREVIEW_SETTINGS_SCROLL=-430` — scroll Settings by that many pixels
+  (negative scrolls down).
+- `BAMDAD_PREVIEW_OPEN=menu|manual|import|subscription` — open an overlay.
+- `BAMDAD_PREVIEW_SPLIT_APPS="pkg.one, pkg.two"` — feed a split-apps selection.
 
 The preview hooks are development-only environment variables.
 
@@ -407,7 +412,11 @@ The suite includes:
 - a real sing-box smoke test (file config, SOCKS listener, Clash API, clean stop).
 
 Both smoke tests skip automatically when the corresponding core is not
-installed.
+installed. Android behavior is covered by emulator jobs in
+`.github/workflows/android-smoke.yml`: the launch/VPN smoke
+(`scripts/android-smoke.sh`) plus a UI smoke (`scripts/android-ui-smoke.sh`)
+that opens Settings, saves a split-apps selection, opens the document picker,
+launches the QR scanner, and renders the manual profile form.
 
 ## Supported profiles
 
