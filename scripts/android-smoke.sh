@@ -50,6 +50,9 @@ adb shell settings put global anr_show_background 0 || true
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
 adb logcat -c
 capture_splash
+adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+adb pull /sdcard/window.xml "$OUT/launch-window.xml" >/dev/null 2>&1 || true
+grep -o 'text="[^"]*"' "$OUT/launch-window.xml" | head -60 > "$OUT/launch-texts.txt" || true
 adb exec-out screencap -p > "$OUT/before.png"
 adb shell dumpsys activity activities 2>/dev/null | grep -E 'bamdad|ResumedActivity' > "$OUT/activities-before.txt" || true
 
