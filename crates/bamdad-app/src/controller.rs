@@ -5308,6 +5308,38 @@ mod tests {
     }
 
     #[test]
+    fn subscription_fragment_names_the_group_and_is_not_requested() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let read = stream.read(&mut buffer).unwrap();
+            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+            let body =
+                "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Node";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nprofile-title: base64:UHJvdmlkZXI=\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+            request
+        });
+
+        let url = format!("http://127.0.0.1:{port}/sub#My%20Sub");
+        let (title, nodes) = super::fetch_subscription(&url).unwrap();
+        assert_eq!(title.as_deref(), Some("My Sub"));
+        assert_eq!(nodes.len(), 1);
+        let request = server.join().unwrap();
+        assert!(request.starts_with("GET /sub "), "{request}");
+        assert!(!request.contains("My%20Sub"));
+    }
+
+    #[test]
     fn failed_subscription_keeps_a_retryable_placeholder() {
         let placeholder =
             super::subscription_placeholder("group-1", "Example", "https://example.com/sub");
