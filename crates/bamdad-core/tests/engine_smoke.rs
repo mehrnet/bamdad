@@ -53,6 +53,7 @@ async fn starts_core_and_queries_stats() {
         bypass_cidrs: String::new(),
         tunnel_mode: false,
         tunnel_routes: String::new(),
+        allow_lan: false,
     };
     let api_port = config::free_port().unwrap();
     let profile = config::default_profile();

@@ -242,6 +242,7 @@ object SplitAppsDialog {
             .setTitle("Split tunneling apps")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
+                MainActivity.nativeLog("split apps picker: ${selected.size} selected, saving")
                 MainActivity.nativeSplitAppsSelected(
                     selected.sorted().joinToString(", "),
                 )

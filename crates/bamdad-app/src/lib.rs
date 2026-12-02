@@ -219,6 +219,14 @@ mod android {
             controller::split_apps_selected(selected);
         }
 
+        extern "system" fn native_qr_result(mut env: jni::JNIEnv, _class: JClass, text: JString) {
+            let text: String = env
+                .get_string(&text)
+                .map(|value| value.into())
+                .unwrap_or_default();
+            controller::qr_result(text);
+        }
+
         extern "system" fn native_import(
             mut env: jni::JNIEnv,
             _class: JClass,
@@ -370,6 +378,11 @@ mod android {
                 name: "nativeLog".into(),
                 sig: "(Ljava/lang/String;)V".into(),
                 fn_ptr: native_log as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeQrResult".into(),
+                sig: "(Ljava/lang/String;)V".into(),
+                fn_ptr: native_qr_result as *mut c_void,
             },
         ];
         if let Err(error) = env.register_native_methods(class, &methods) {
@@ -537,6 +550,10 @@ mod android {
         android_ping_call("openImportFile");
     }
 
+    pub(super) fn scan_qr() {
+        android_ping_call("scanQr");
+    }
+
     pub(super) fn read_clipboard() -> String {
         android_string_call("readClipboard").unwrap_or_default()
     }
@@ -698,6 +715,14 @@ pub fn open_import_file() {
 
 #[cfg(not(target_os = "android"))]
 pub fn open_import_file() {}
+
+#[cfg(target_os = "android")]
+pub fn scan_qr() {
+    android::scan_qr();
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn scan_qr() {}
 
 #[cfg(target_os = "android")]
 pub fn start_android_vpn(port: u16) {

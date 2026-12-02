@@ -30,6 +30,7 @@ emojis = "0.7"
 unicode-normalization = "0.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 slint = { version = "1.18", default-features = false, features = [
     "std",
     "compat-1-2",

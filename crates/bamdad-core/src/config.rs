@@ -44,6 +44,9 @@ pub struct AppSettings {
     /// When set, only these CIDRs go through the desktop tunnel.
     #[serde(default)]
     pub tunnel_routes: String,
+    /// Keep RFC1918/link-local/ULA destinations on the physical network.
+    #[serde(default)]
+    pub allow_lan: bool,
 }
 
 impl Default for AppSettings {
@@ -62,9 +65,21 @@ impl Default for AppSettings {
             bypass_cidrs: String::new(),
             tunnel_mode: false,
             tunnel_routes: String::new(),
+            allow_lan: false,
         }
     }
 }
+
+/// Prefixes that are treated as local network when "Allow LAN" is enabled:
+/// RFC1918, IPv4 link-local, and IPv6 ULA/link-local.
+pub const LAN_CIDRS: &[&str] = &[
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "fc00::/7",
+    "fe80::/10",
+];
 
 fn default_socks_port() -> u16 {
     10808
@@ -100,6 +115,10 @@ pub struct Profile {
     #[serde(default)]
     pub id: String,
     pub name: String,
+    /// Set when the user renamed this profile. Subscription refreshes keep the
+    /// custom name instead of replacing it with the provider's label.
+    #[serde(default)]
+    pub name_customized: bool,
     #[serde(default)]
     pub core: CoreKind,
     #[serde(default)]
@@ -155,6 +174,7 @@ impl Profile {
             group_url: None,
             auth_user: None,
             auth_pass: None,
+            name_customized: false,
         }
     }
 
@@ -515,6 +535,7 @@ pub fn default_profiles() -> Vec<Profile> {
             group_url: None,
             auth_user: None,
             auth_pass: None,
+            name_customized: false,
             config: json!({
                 "log": { "loglevel": "warning" },
                 "inbounds": [
@@ -554,6 +575,7 @@ pub fn default_profiles() -> Vec<Profile> {
             group_url: None,
             auth_user: None,
             auth_pass: None,
+            name_customized: false,
             config: json!({
                 "log": { "level": "warn", "timestamp": true },
                 "inbounds": [
@@ -954,6 +976,7 @@ mod tests {
                 group_url: None,
                 auth_user: None,
                 auth_pass: None,
+                name_customized: false,
             })
             .collect();
         store.selected_id = Some(ids[0].0.to_string());
@@ -977,6 +1000,7 @@ mod tests {
             group_url: None,
             auth_user: None,
             auth_pass: None,
+            name_customized: false,
         }
     }
 
@@ -1179,6 +1203,7 @@ mod tests {
                 group_url: None,
                 auth_user: None,
                 auth_pass: None,
+                name_customized: false,
             }],
             ..Default::default()
         };
@@ -1208,6 +1233,7 @@ mod tests {
                 group_url: None,
                 auth_user: None,
                 auth_pass: None,
+                name_customized: false,
             }],
             ..Default::default()
         };

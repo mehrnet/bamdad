@@ -19,6 +19,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.widget.Toast
+import com.journeyapps.barcodescanner.IntentIntegrator
 
 class MainActivity : NativeActivity() {
     // Registered by Rust from android_main via RegisterNatives.
@@ -32,6 +33,17 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val qr = runCatching { IntentIntegrator.parseActivityResult(requestCode, resultCode, data) }
+            .getOrNull()
+        if (qr != null) {
+            val contents = qr.contents
+            if (contents.isNullOrBlank()) {
+                Log.w(TAG, "QR scan cancelled")
+            } else {
+                nativeQrResult(contents)
+            }
+            return
+        }
         if (requestCode == VPN_REQUEST) {
             if (resultCode == RESULT_OK) {
                 awaitVpnSlot(includeNative = true) { startVpnService(this, pendingVpnPort) }
@@ -136,6 +148,10 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; adds a native transport log line to the app log. */
         @JvmStatic
         external fun nativeLog(line: String)
+
+        /** Registered by Rust; receives the text scanned from a QR code. */
+        @JvmStatic
+        external fun nativeQrResult(text: String)
 
         @JvmStatic
         fun nativeLibraryDir(): String =
@@ -275,6 +291,21 @@ class MainActivity : NativeActivity() {
             val activity = instance ?: return
             Handler(Looper.getMainLooper()).post {
                 FileImporter.pick(activity)
+            }
+        }
+
+        /** Opens the embedded ZXing scanner. The result comes back through
+         * onActivityResult and is forwarded to Rust as nativeQrResult. */
+        @JvmStatic
+        fun scanQr() {
+            val activity = instance ?: return
+            Handler(Looper.getMainLooper()).post {
+                IntentIntegrator(activity)
+                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt("Scan a Bamdad config or subscription")
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false)
+                    .initiateScan()
             }
         }
 

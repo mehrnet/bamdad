@@ -5,6 +5,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use bamdad_core::config::{self, load_store, Store};
@@ -78,6 +79,123 @@ fn set_import_context(
             logs,
         });
     }
+}
+
+/// Desktop file/ZIP picker. The file is read off the UI thread and handed to
+/// the same importer the Android picker uses.
+#[cfg(not(target_os = "android"))]
+pub(crate) fn pick_import_file() {
+    // Native file dialogs expect the UI thread on macOS (and behave best
+    // there elsewhere). Only the file parsing and import run off-thread.
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter(
+            "VPN profiles",
+            &["conf", "ovpn", "sswan", "json", "txt", "zip"],
+        )
+        .set_title("Add from file or zip")
+        .pick_file()
+    else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let (group, files) = match read_import_entries(&path) {
+            Ok(value) => value,
+            Err(error) => {
+                post_import_log(format!("import failed: {error}"));
+                return;
+            }
+        };
+        if files.is_empty() {
+            post_import_log("import found no readable configs".to_string());
+            return;
+        }
+        let json = serde_json::to_string(&files).unwrap_or_default();
+        import_native_files(&group, &json);
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn post_import_log(line: String) {
+    let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .map(|context| (context.ui.clone(), context.logs.clone()))
+    });
+    let Some((ui, logs)) = context else { return };
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui.upgrade() {
+            push_log(&ui, &logs, line);
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn read_import_entries(path: &std::path::Path) -> Result<(String, Vec<serde_json::Value>), String> {
+    use std::io::Read as _;
+
+    const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
+    const MAX_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+    const MAX_ENTRIES: usize = 40;
+
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let file_name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("imported")
+        .to_string();
+    let is_zip = bytes.len() >= 4
+        && bytes[0] == b'P'
+        && bytes[1] == b'K'
+        && (bytes[2] == 3 || bytes[2] == 5);
+    if !is_zip {
+        if bytes.len() > MAX_FILE_BYTES {
+            return Err("file is larger than 2 MB".into());
+        }
+        let text = String::from_utf8(bytes).map_err(|_| "file is not UTF-8 text".to_string())?;
+        return Ok((
+            String::new(),
+            vec![serde_json::json!({ "name": file_name, "text": text })],
+        ));
+    }
+
+    let group = file_name
+        .trim_end_matches(".zip")
+        .trim_end_matches(".ZIP")
+        .to_string();
+    let reader = std::io::Cursor::new(bytes);
+    let mut archive = zip::ZipArchive::new(reader).map_err(|error| error.to_string())?;
+    let mut files = Vec::new();
+    let mut total = 0usize;
+    for index in 0..archive.len() {
+        if files.len() >= MAX_ENTRIES {
+            break;
+        }
+        let mut entry = archive.by_index(index).map_err(|error| error.to_string())?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().replace('\\', "/");
+        if name.starts_with("__MACOSX/")
+            || name
+                .rsplit('/')
+                .next()
+                .is_some_and(|part| part.starts_with('.'))
+        {
+            continue;
+        }
+        let size = entry.size() as usize;
+        if size > MAX_FILE_BYTES || total + size > MAX_TOTAL_BYTES {
+            continue;
+        }
+        total += size;
+        let mut text = String::new();
+        if entry.read_to_string(&mut text).is_err() || text.trim().is_empty() {
+            continue;
+        }
+        let short = name.rsplit('/').next().unwrap_or(&name).to_string();
+        files.push(serde_json::json!({ "name": short, "text": text }));
+    }
+    Ok((group, files))
 }
 
 /// Import one or more config bodies from the Android file/ZIP picker.
@@ -167,6 +285,149 @@ pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
     count
 }
 
+/// Builds a share link or native config from the manual profile form.
+/// Returns `(text, suggested name, is_native_config)`.
+#[allow(clippy::too_many_arguments)]
+fn manual_profile_text(
+    protocol: &str,
+    name: &str,
+    address: &str,
+    port: &str,
+    secret: &str,
+    method: &str,
+    tls: bool,
+    sni: &str,
+    network: &str,
+    path: &str,
+    wg_private: &str,
+    wg_address: &str,
+    wg_peer: &str,
+    wg_endpoint: &str,
+    wg_dns: &str,
+) -> Result<(String, String, bool), String> {
+    let protocol = protocol.trim().to_ascii_lowercase();
+    let name = name.trim();
+    let address = address.trim();
+    let secret = secret.trim();
+    let sni = sni.trim();
+    let path = path.trim();
+    let network = match network.trim() {
+        "ws" | "grpc" => network.trim(),
+        _ => "tcp",
+    };
+
+    if protocol == "wg" {
+        let private = wg_private.trim();
+        let peer = wg_peer.trim();
+        let endpoint = wg_endpoint.trim();
+        let iface = wg_address.trim();
+        if private.is_empty() || peer.is_empty() || endpoint.is_empty() || iface.is_empty() {
+            return Err("private key, address, peer key and endpoint are required".into());
+        }
+        let suggestion = if name.is_empty() {
+            format!("WireGuard · {endpoint}")
+        } else {
+            name.to_string()
+        };
+        let mut config = format!("[Interface]\nPrivateKey = {private}\nAddress = {iface}\n");
+        if !wg_dns.trim().is_empty() {
+            config.push_str(&format!("DNS = {}\n", wg_dns.trim()));
+        }
+        config.push_str(&format!(
+            "\n[Peer]\nPublicKey = {peer}\nEndpoint = {endpoint}\nAllowedIPs = 0.0.0.0/0, ::/0\nPersistentKeepalive = 25\n"
+        ));
+        return Ok((config, suggestion, true));
+    }
+
+    if address.is_empty() {
+        return Err("server address is required".into());
+    }
+    let port: u16 = port
+        .trim()
+        .parse()
+        .map_err(|_| "port must be a number between 1 and 65535".to_string())?;
+    if port == 0 {
+        return Err("port must be a number between 1 and 65535".into());
+    }
+    if secret.is_empty() {
+        return Err("UUID or password is required".into());
+    }
+    let suggestion = if name.is_empty() {
+        format!("{} · {address}:{port}", protocol.to_ascii_uppercase())
+    } else {
+        name.to_string()
+    };
+    let host = if address.contains(':') && !address.starts_with('[') {
+        format!("[{address}]")
+    } else {
+        address.to_string()
+    };
+    let encode = |value: &str| -> String {
+        url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+    };
+
+    match protocol.as_str() {
+        "vless" | "trojan" => {
+            let scheme = protocol.as_str();
+            let mut url = url::Url::parse(&format!("{scheme}://{}@{host}:{port}", encode(secret)))
+                .map_err(|error| format!("invalid address: {error}"))?;
+            {
+                let mut query = url.query_pairs_mut();
+                if scheme == "vless" {
+                    query.append_pair("encryption", "none");
+                }
+                query.append_pair("security", if tls { "tls" } else { "none" });
+                if tls && !sni.is_empty() {
+                    query.append_pair("sni", sni);
+                }
+                query.append_pair("type", network);
+                if !path.is_empty() {
+                    if network == "grpc" {
+                        query.append_pair("serviceName", path);
+                    } else if network == "ws" {
+                        query.append_pair("path", path);
+                    }
+                }
+            }
+            url.set_fragment(Some(&suggestion));
+            Ok((url.into(), suggestion, false))
+        }
+        "vmess" => {
+            let payload = serde_json::json!({
+                "v": "2",
+                "ps": suggestion,
+                "add": address,
+                "port": port.to_string(),
+                "id": secret,
+                "aid": "0",
+                "scy": "auto",
+                "net": network,
+                "type": "none",
+                "host": sni,
+                "path": path,
+                "tls": if tls { "tls" } else { "" },
+                "sni": sni,
+            });
+            let encoded = base64::engine::general_purpose::STANDARD.encode(payload.to_string());
+            Ok((format!("vmess://{encoded}"), suggestion, false))
+        }
+        "ss" => {
+            let method = if method.trim().is_empty() {
+                "aes-256-gcm"
+            } else {
+                method.trim()
+            };
+            let credentials = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(format!("{method}:{secret}"));
+            let mut url = url::Url::parse(&format!("ss://{credentials}@{host}:{port}"))
+                .map_err(|error| format!("invalid address: {error}"))?;
+            url.set_fragment(Some(&suggestion));
+            Ok((url.into(), suggestion, false))
+        }
+        other => Err(format!("unsupported protocol: {other}")),
+    }
+}
+
 fn profiles_from_text(name: &str, text: &str) -> Vec<config::Profile> {
     if let Some(profile) = bamdad_core::native::profile_from_config(Some(name), text) {
         return vec![profile];
@@ -200,6 +461,7 @@ fn profiles_from_text(name: &str, text: &str) -> Vec<config::Profile> {
                     group_url: None,
                     auth_user: None,
                     auth_pass: None,
+                    name_customized: false,
                 }];
             }
         }
@@ -295,9 +557,42 @@ pub fn init(
     }
 
     // Headless visual-test hooks (used by caged Wayland previews).
+    if std::env::var("BAMDAD_PREVIEW_MOBILE").is_ok() {
+        ui.set_mobile(true);
+    }
     if let Ok(page) = std::env::var("BAMDAD_PREVIEW_PAGE") {
         if let Ok(page) = page.parse::<i32>() {
             ui.set_page(page);
+        }
+    }
+    if let Ok(apps) = std::env::var("BAMDAD_PREVIEW_SPLIT_APPS") {
+        split_apps_selected(apps);
+    }
+    if let Ok(open) = std::env::var("BAMDAD_PREVIEW_OPEN") {
+        match open.as_str() {
+            "menu" => ui.set_menu_open(true),
+            "manual" => ui.set_manual_open(true),
+            "import" | "url" => ui.set_import_open(true),
+            "subscription" => ui.set_subscription_open(true),
+            _ => {}
+        }
+    }
+    if let Ok(offset) = std::env::var("BAMDAD_PREVIEW_SETTINGS_SCROLL") {
+        if let Ok(offset) = offset.trim().parse::<f32>() {
+            // The settings layout has not been measured yet; setting content-y
+            // here would be clamped to zero.
+            let weak = ui.as_weak();
+            let timer = slint::Timer::default();
+            timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(400),
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_settings_scroll_y(offset);
+                    }
+                },
+            );
+            std::mem::forget(timer);
         }
     }
     if std::env::var("BAMDAD_PREVIEW_LOGS").is_ok() {
@@ -819,11 +1114,17 @@ fn fetch_exit_ips(port: u16) -> Option<(Option<std::net::IpAddr>, Option<std::ne
 /// Called from the Android split-tunneling app picker.
 pub(crate) fn split_apps_selected(csv: String) {
     let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
-        guard
-            .as_ref()
-            .map(|context| (context.ui.clone(), context.store.clone()))
+        guard.as_ref().map(|context| {
+            (
+                context.ui.clone(),
+                context.store.clone(),
+                context.logs.clone(),
+            )
+        })
     });
-    let Some((ui, store)) = context else { return };
+    let Some((ui, store, logs)) = context else {
+        return;
+    };
     let apps: Vec<String> = csv
         .split(',')
         .map(str::trim)
@@ -837,9 +1138,41 @@ pub(crate) fn split_apps_selected(csv: String) {
         crate::persist::save(&guard);
     }
     let text = apps.join(", ");
+    let count = apps.len();
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui.upgrade() {
             ui.set_split_apps_text(text.into());
+            push_log(
+                &ui,
+                &logs,
+                format!("split tunneling: {count} app(s) selected"),
+            );
+        }
+    });
+}
+
+/// Called from the Android QR scanner. Subscription URLs open the usual
+/// confirmation dialog; everything else goes through the normal import path.
+pub(crate) fn qr_result(text: String) {
+    let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .map(|context| (context.ui.clone(), context.logs.clone()))
+    });
+    let Some((ui, logs)) = context else { return };
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = ui.upgrade() else { return };
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            push_log(&ui, &logs, "QR code contained no data".to_string());
+            return;
+        }
+        ui.set_menu_open(false);
+        if text.starts_with("http://") || text.starts_with("https://") {
+            ui.set_subscription_url(text.into());
+            ui.set_subscription_open(true);
+        } else {
+            ui.invoke_import_link(text.into());
         }
     });
 }
@@ -851,12 +1184,20 @@ fn apply_tunnel_options(settings: &config::AppSettings) {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .collect();
-    let bypass: Vec<&str> = settings
+    let mut bypass: Vec<String> = settings
         .bypass_cidrs
         .split(',')
         .map(str::trim)
         .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
         .collect();
+    if settings.allow_lan {
+        for cidr in config::LAN_CIDRS {
+            if !bypass.iter().any(|value| value == cidr) {
+                bypass.push((*cidr).to_string());
+            }
+        }
+    }
     let json = serde_json::json!({
         "dns": dns,
         "split_mode": settings.split_mode,
@@ -905,6 +1246,7 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_kill_switch(store.settings.kill_switch);
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
     ui.set_bypass_cidrs(store.settings.bypass_cidrs.clone().into());
+    ui.set_allow_lan(store.settings.allow_lan);
     ui.set_split_mode(store.settings.split_mode.clone().into());
     ui.set_split_apps_text(store.settings.split_apps.join(", ").into());
     KILL_SWITCH.store(store.settings.kill_switch, Ordering::SeqCst);
@@ -919,7 +1261,6 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
         .unwrap_or_default();
     ui.set_active_profile(active_profile.clone().into());
     set_active_profile_name(&active_profile);
-    ui.set_data_dir(paths::data_dir().display().to_string().into());
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     ui.set_xray_version(core_version_name(CoreKind::Xray).into());
     {
@@ -1477,6 +1818,7 @@ fn setup_callbacks(
                             group_url: None,
                             auth_user: None,
                             auth_pass: None,
+                            name_customized: false,
                         };
                         {
                             let mut guard = store.lock().unwrap();
@@ -1551,6 +1893,8 @@ fn setup_callbacks(
             let Some(_ui) = weak.upgrade() else { return };
             #[cfg(target_os = "android")]
             crate::open_import_file();
+            #[cfg(not(target_os = "android"))]
+            pick_import_file();
         });
     }
 
@@ -1635,6 +1979,22 @@ fn setup_callbacks(
             };
             if let Some(ui) = weak.upgrade() {
                 apply_system_proxy(&ui, &logs, enabled, socks, http);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        ui.on_set_allow_lan(move |enabled| {
+            {
+                let mut guard = store.lock().unwrap();
+                guard.settings.allow_lan = enabled;
+                apply_tunnel_options(&guard.settings);
+                crate::persist::save(&guard);
+            }
+            if let Some(ui) = weak.upgrade() {
+                ui.set_allow_lan(enabled);
             }
         });
     }
@@ -2017,15 +2377,118 @@ fn setup_callbacks(
 
     {
         let weak = ui.as_weak();
-        let logs = logs.clone();
         ui.on_add_manual(move || {
             if let Some(ui) = weak.upgrade() {
-                push_log(
-                    &ui,
-                    &logs,
-                    "manual protocol setup arrives in the next update".to_string(),
-                );
                 ui.set_menu_open(false);
+                ui.set_manual_open(true);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_add_url(move |raw| {
+            let Some(ui) = weak.upgrade() else { return };
+            let raw = raw.trim().to_string();
+            if raw.is_empty() {
+                return;
+            }
+            if raw.starts_with("http://") || raw.starts_with("https://") {
+                ui.invoke_add_subscription_url(raw.into());
+            } else {
+                ui.invoke_import_link(raw.into());
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let pings = pings.clone();
+        let logs = logs.clone();
+        ui.on_create_manual(
+            move |protocol,
+                  name,
+                  address,
+                  port,
+                  secret,
+                  method,
+                  tls,
+                  sni,
+                  network,
+                  path,
+                  wg_private,
+                  wg_address,
+                  wg_peer,
+                  wg_endpoint,
+                  wg_dns|
+                  -> bool {
+                let Some(ui) = weak.upgrade() else {
+                    return false;
+                };
+                let (text, name_hint, native) = match manual_profile_text(
+                    protocol.as_str(),
+                    name.as_str(),
+                    address.as_str(),
+                    port.as_str(),
+                    secret.as_str(),
+                    method.as_str(),
+                    tls,
+                    sni.as_str(),
+                    network.as_str(),
+                    path.as_str(),
+                    wg_private.as_str(),
+                    wg_address.as_str(),
+                    wg_peer.as_str(),
+                    wg_endpoint.as_str(),
+                    wg_dns.as_str(),
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        push_log(&ui, &logs, format!("create profile: {error}"));
+                        ui.set_status_text("Invalid profile".into());
+                        return false;
+                    }
+                };
+                if !native {
+                    ui.invoke_import_link(text.into());
+                    return true;
+                }
+                let Some(profile) = bamdad_core::native::profile_from_config(
+                    Some(name_hint.as_str()),
+                    text.as_str(),
+                ) else {
+                    push_log(
+                        &ui,
+                        &logs,
+                        "create profile: could not parse the generated config",
+                    );
+                    ui.set_status_text("Invalid profile".into());
+                    return false;
+                };
+                let label = profile.name.clone();
+                {
+                    let mut guard = store.lock().unwrap();
+                    guard.add_profile(profile);
+                    crate::persist::save(&guard);
+                }
+                let guard = store.lock().unwrap();
+                publish_groups(&ui, &guard, &pings);
+                ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
+                drop(guard);
+                push_log(&ui, &logs, format!("imported {label}"));
+                ui.set_status_text("Imported".into());
+                true
+            },
+        );
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_scan_qr(move || {
+            if weak.upgrade().is_some() {
+                #[cfg(target_os = "android")]
+                crate::scan_qr();
             }
         });
     }
@@ -2356,6 +2819,7 @@ fn setup_callbacks(
             if let Some(id) = target.as_str().strip_prefix("config:") {
                 if let Some(profile) = guard.profiles.iter_mut().find(|profile| profile.id == id) {
                     profile.name = name.to_string();
+                    profile.name_customized = true;
                 }
             } else if target.as_str() == "group:default" {
                 guard.default_group_name = name.to_string();
@@ -2518,6 +2982,11 @@ fn setup_callbacks(
                                 .and_then(|profile| profile.source.clone());
 
                             let mut guard = store.lock().unwrap();
+                            // Names the user set on nodes of this subscription,
+                            // keyed by the stable link. A refresh replaces the
+                            // node objects, so this is the only way to keep a
+                            // manual rename.
+                            let custom_names = customized_subscription_names(&guard.profiles, &id);
                             let old_sources: HashMap<String, String> = guard
                                 .profiles
                                 .iter()
@@ -2537,6 +3006,14 @@ fn setup_callbacks(
                                 node.group_id = Some(id.clone());
                                 node.group_name = Some(group_name.clone());
                                 node.group_url = Some(url.clone());
+                                if let Some(name) = node
+                                    .source
+                                    .as_deref()
+                                    .and_then(|source| custom_names.get(source))
+                                {
+                                    node.name = name.clone();
+                                    node.name_customized = true;
+                                }
                                 if first_id.is_none() {
                                     first_id = Some(node.id.clone());
                                 }
@@ -2629,6 +3106,28 @@ fn setup_callbacks(
             begin_ping_batch(&weak, &runtime, &store, &pings, ids);
         });
     }
+}
+
+/// Names the user set on subscription nodes, keyed by their stable link.
+/// Stores written before `name_customized` existed are recognized by comparing
+/// the stored name with the name that its own source link parses back to.
+fn customized_subscription_names(
+    profiles: &[config::Profile],
+    group: &str,
+) -> HashMap<String, String> {
+    profiles
+        .iter()
+        .filter(|profile| profile.group_key() == group)
+        .filter_map(|profile| {
+            let source = profile.source.as_deref()?;
+            let parsed_name = link::parse(None, source).ok().map(|spec| spec.name);
+            let customized = profile.name_customized
+                || parsed_name
+                    .as_deref()
+                    .is_some_and(|parsed| parsed != profile.name);
+            customized.then(|| (source.to_string(), profile.name.clone()))
+        })
+        .collect()
 }
 
 fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::Profile>)> {
@@ -3178,10 +3677,28 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
     let (enabled, bypass, dns, routes) = {
         let guard = store.lock().unwrap();
         let enabled = guard.settings.tunnel_mode;
-        let bypass = guard
+        let mut bypass = guard
             .selected_profile()
             .map(|profile| crate::desktop_tun::bypass_for(&profile.address, profile.port))
             .unwrap_or_default();
+        for cidr in guard
+            .settings
+            .bypass_cidrs
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            if !bypass.iter().any(|value| value == cidr) {
+                bypass.push(cidr.to_string());
+            }
+        }
+        if guard.settings.allow_lan {
+            for cidr in config::LAN_CIDRS {
+                if !bypass.iter().any(|value| value == cidr) {
+                    bypass.push((*cidr).to_string());
+                }
+            }
+        }
         let mut dns: Vec<String> = guard
             .settings
             .custom_dns
@@ -4196,6 +4713,7 @@ mod tests {
                 group_url: None,
                 auth_user: None,
                 auth_pass: None,
+                name_customized: false,
             });
         }
         let pings: super::PingState = Arc::new(Mutex::new(
@@ -4219,6 +4737,193 @@ mod tests {
         eprintln!("store.clone(300): {:?}", start.elapsed() / rounds);
     }
 
+    #[test]
+    fn keeps_names_the_user_set_on_subscription_nodes() {
+        let source =
+            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Original";
+        let spec = bamdad_core::link::parse(None, source).unwrap();
+        let mut profile = config::Profile::from_spec(&spec, CoreKind::Xray);
+        profile.group_id = Some("sub".into());
+        profile.name = "My server".into();
+        profile.name_customized = true;
+
+        let names = super::customized_subscription_names(&[profile], "sub");
+        assert_eq!(names.get(source).map(String::as_str), Some("My server"));
+    }
+
+    #[test]
+    fn recognizes_legacy_renames_without_the_flag() {
+        let source =
+            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Original";
+        let spec = bamdad_core::link::parse(None, source).unwrap();
+        let mut renamed = config::Profile::from_spec(&spec, CoreKind::Xray);
+        renamed.group_id = Some("sub".into());
+        renamed.name = "My server".into();
+        renamed.name_customized = false;
+
+        let mut untouched = config::Profile::from_spec(&spec, CoreKind::Xray);
+        untouched.group_id = Some("sub".into());
+        untouched.name = "Original".into();
+
+        assert_eq!(
+            super::customized_subscription_names(&[renamed], "sub")
+                .get(source)
+                .map(String::as_str),
+            Some("My server")
+        );
+        assert!(super::customized_subscription_names(&[untouched], "sub").is_empty());
+    }
+
+    #[test]
+    fn manual_vless_profile_round_trips() {
+        let (link, name, native) = super::manual_profile_text(
+            "vless",
+            "",
+            "vpn.example.com",
+            "443",
+            "00000000-0000-0000-0000-000000000000",
+            "",
+            true,
+            "cdn.example.com",
+            "ws",
+            "/ws",
+            "",
+            "",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        assert!(!native);
+        assert_eq!(name, "VLESS · vpn.example.com:443");
+        let spec = bamdad_core::link::parse(None, &link).unwrap();
+        assert_eq!(spec.address, "vpn.example.com");
+        assert_eq!(spec.port, 443);
+        assert_eq!(spec.network, "ws");
+        assert_eq!(spec.path, "/ws");
+        assert_eq!(spec.sni, "cdn.example.com");
+        assert_eq!(spec.name, name);
+    }
+
+    #[test]
+    fn manual_vmess_and_shadowsocks_links_parse() {
+        let (vmess, _, _) = super::manual_profile_text(
+            "vmess",
+            "VM",
+            "vpn.example.com",
+            "443",
+            "00000000-0000-0000-0000-000000000000",
+            "",
+            true,
+            "",
+            "tcp",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        let spec = bamdad_core::link::parse(None, &vmess).unwrap();
+        assert_eq!(spec.name, "VM");
+        assert_eq!(spec.port, 443);
+
+        let (ss, _, _) = super::manual_profile_text(
+            "ss",
+            "",
+            "vpn.example.com",
+            "8388",
+            "hunter2",
+            "aes-256-gcm",
+            false,
+            "",
+            "tcp",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        let spec = bamdad_core::link::parse(None, &ss).unwrap();
+        assert_eq!(spec.protocol, bamdad_core::link::Protocol::Shadowsocks);
+        assert_eq!(spec.secret, "hunter2");
+        assert_eq!(spec.method, "aes-256-gcm");
+    }
+
+    #[test]
+    fn manual_wireguard_config_is_native() {
+        let (config, name, native) = super::manual_profile_text(
+            "wg",
+            "Home",
+            "",
+            "",
+            "",
+            "",
+            false,
+            "",
+            "tcp",
+            "",
+            "private-key",
+            "10.0.0.2/32",
+            "peer-key",
+            "vpn.example.com:51820",
+            "1.1.1.1",
+        )
+        .unwrap();
+        assert!(native);
+        assert_eq!(name, "Home");
+        let profile = bamdad_core::native::profile_from_config(Some(&name), &config).unwrap();
+        assert_eq!(profile.transport, bamdad_core::Transport::WireGuard);
+        assert_eq!(profile.address, "vpn.example.com");
+        assert_eq!(profile.port, 51820);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn reads_desktop_file_and_zip_imports() {
+        use std::io::Write as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bamdad-import-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let plain = dir.join("wg.conf");
+        std::fs::write(
+            &plain,
+            "[Interface]\nPrivateKey = aGVsbG8=\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = d29ybGQ=\nEndpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0\n",
+        )
+        .unwrap();
+        let (group, files) = super::read_import_entries(&plain).unwrap();
+        assert!(group.is_empty());
+        assert_eq!(files.len(), 1);
+
+        let archive = dir.join("bundle.zip");
+        let file = std::fs::File::create(&archive).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("node.ovpn", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer
+            .write_all(b"client\ndev tun\nremote vpn.example.com 1194\n")
+            .unwrap();
+        writer.finish().unwrap();
+
+        let (group, files) = super::read_import_entries(&archive).unwrap();
+        assert_eq!(group, "bundle");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0]["name"], "node.ovpn");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn openvpn_profile(raw: &str, user: Option<&str>, pass: Option<&str>) -> config::Profile {
         config::Profile {
             id: "ovpn".into(),
@@ -4236,6 +4941,7 @@ mod tests {
             group_url: None,
             auth_user: user.map(str::to_string),
             auth_pass: pass.map(str::to_string),
+            name_customized: false,
         }
     }
 

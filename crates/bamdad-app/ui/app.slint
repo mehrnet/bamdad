@@ -1,4 +1,4 @@
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { GroupRow, LicenseRow } from "models.slint";
 import {
@@ -6,11 +6,14 @@ import {
     Card,
     ChoicePill,
     ConnectSquare,
+    FieldLabel,
+    FormField,
     HeaderButton,
     IpRow,
     MenuItem,
     PrimaryButton,
     SecondaryButton,
+    Switch,
     TextArea,
     TextField,
     TransferRow,
@@ -150,13 +153,15 @@ component ConnectionBar inherits Rectangle {
 }
 
 component ImportMenu inherits Rectangle {
-    callback import-text();
+    in property <bool> mobile: false;
+    callback import-file();
+    callback import-qr();
     callback paste();
-    callback subscription();
+    callback open-url();
     callback manual();
 
     width: 260px;
-    height: 186px;
+    height: root.mobile ? 230px : 188px;
     background: transparent;
 
     Card {
@@ -171,24 +176,29 @@ component ImportMenu inherits Rectangle {
             spacing: 2px;
 
             MenuItem {
-                icon: @image-url("icons/link.svg");
-                text: "Import link or JSON";
-                clicked => { root.import-text(); }
+                icon: @image-url("icons/folder.svg");
+                text: "Add from file or zip";
+                clicked => { root.import-file(); }
+            }
+            if root.mobile : MenuItem {
+                icon: @image-url("icons/qr.svg");
+                text: "Add from QR code";
+                clicked => { root.import-qr(); }
             }
             MenuItem {
                 icon: @image-url("icons/clipboard.svg");
-                text: "Paste from clipboard";
+                text: "Add from clipboard";
                 clicked => { root.paste(); }
             }
             MenuItem {
-                icon: @image-url("icons/rss.svg");
-                text: "Add subscription";
-                clicked => { root.subscription(); }
+                icon: @image-url("icons/globe.svg");
+                text: "Add from URL";
+                clicked => { root.open-url(); }
             }
             MenuItem {
                 icon: @image-url("icons/wrench.svg");
-                text: "Add manually (soon)";
-                enabled: false;
+                text: "Create manually";
+                clicked => { root.manual(); }
             }
         }
     }
@@ -199,7 +209,6 @@ component ImportDialog inherits Rectangle {
     in-out property <string> link-input;
     callback close();
     callback import(string);
-    callback file-import();
 
     width: 100%;
     height: 100%;
@@ -211,38 +220,37 @@ component ImportDialog inherits Rectangle {
 
     Card {
         width: root.phone ? parent.width - 32px : 560px;
-        height: 430px;
+        height: root.phone ? Math.min(parent.height - 32px, 480px) : 396px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
+            alignment: start;
 
             Text {
-                text: "Import link, config or JSON";
+                text: "Add profile";
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 700;
+                vertical-stretch: 0;
             }
             Text {
-                text: "Paste a vless://, vmess://, trojan:// or ss:// link, a WireGuard/AmneziaWG .conf, an OpenVPN .ovpn, or a native Xray/sing-box JSON config.";
+                text: "Paste a share link or subscription URL. Full WireGuard/AmneziaWG/OpenVPN configs and native JSON are also accepted.";
                 color: Theme.muted;
                 font-size: 12px;
                 wrap: word-wrap;
+                vertical-stretch: 0;
             }
             TextArea {
+                height: root.phone ? 300px : 168px;
                 text <=> root.link-input;
-                placeholder: "[Interface]\nPrivateKey = ...\n\n[Peer]\nEndpoint = host:51820\n\n...or vless:// / { JSON }";
+                placeholder: "https://example.com/sub\n\nvless://...\n\n[Interface]\nPrivateKey = ...";
             }
             HorizontalLayout {
                 spacing: 7px;
                 cross-axis-alignment: center;
-                SecondaryButton {
-                    width: 110px;
-                    text: "From file";
-                    clicked => { root.file-import(); }
-                }
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
@@ -251,11 +259,241 @@ component ImportDialog inherits Rectangle {
                 }
                 PrimaryButton {
                     width: 96px;
-                    text: "Import";
+                    text: "Add";
                     enabled: root.link-input != "";
                     clicked => {
                         root.import(root.link-input);
                         root.link-input = "";
+                    }
+                }
+            }
+        }
+    }
+}
+
+component CreateManualDialog inherits Rectangle {
+    in property <bool> phone;
+    in-out property <string> protocol: "vless";
+    in-out property <string> name;
+    in-out property <string> address;
+    in-out property <string> port: "443";
+    in-out property <string> secret;
+    in-out property <string> method: "aes-256-gcm";
+    in-out property <bool> tls: true;
+    in-out property <string> sni;
+    in-out property <string> network: "tcp";
+    in-out property <string> path;
+    in-out property <string> wg-private-key;
+    in-out property <string> wg-address: "10.0.0.2/32";
+    in-out property <string> wg-peer-key;
+    in-out property <string> wg-endpoint;
+    in-out property <string> wg-dns;
+    callback close();
+    callback create(string, string, string, string, string, string, bool, string, string, string, string, string, string, string, string) -> bool;
+
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Card {
+        width: root.phone ? parent.width - 16px : 580px;
+        height: root.phone ? parent.height - 24px : 640px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            Text {
+                text: "Create profile";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            Text {
+                text: "Enter the connection details. To paste a whole config instead, use Add from clipboard.";
+                color: Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            FieldLabel { text: "PROTOCOL"; }
+            HorizontalLayout {
+                spacing: 6px;
+                ChoicePill { horizontal-stretch: 1; text: "VLESS"; active: root.protocol == "vless"; clicked => { root.protocol = "vless"; } }
+                ChoicePill { horizontal-stretch: 1; text: "VMess"; active: root.protocol == "vmess"; clicked => { root.protocol = "vmess"; } }
+                ChoicePill { horizontal-stretch: 1; text: "Trojan"; active: root.protocol == "trojan"; clicked => { root.protocol = "trojan"; } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                ChoicePill { horizontal-stretch: 1; text: "SS"; active: root.protocol == "ss"; clicked => { root.protocol = "ss"; } }
+                ChoicePill { horizontal-stretch: 1; text: "WireGuard"; active: root.protocol == "wg"; clicked => { root.protocol = "wg"; } }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                vertical-scrollbar-policy: as-needed;
+                horizontal-scrollbar-policy: always-off;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    spacing: 9px;
+                    padding-right: 4px;
+
+                    if root.protocol == "wg" : VerticalLayout {
+                        spacing: 9px;
+                        FormField {
+                            label: "NAME (OPTIONAL)";
+                            text <=> root.name;
+                            placeholder: "Home server";
+                        }
+                        FormField {
+                            label: "INTERFACE ADDRESS";
+                            text <=> root.wg-address;
+                            placeholder: "10.0.0.2/32";
+                        }
+                        FormField {
+                            label: "PRIVATE KEY";
+                            text <=> root.wg-private-key;
+                            placeholder: "Base64 private key";
+                        }
+                        FormField {
+                            label: "PEER PUBLIC KEY";
+                            text <=> root.wg-peer-key;
+                            placeholder: "Base64 public key";
+                        }
+                        FormField {
+                            label: "ENDPOINT";
+                            text <=> root.wg-endpoint;
+                            placeholder: "vpn.example.com:51820";
+                        }
+                        FormField {
+                            label: "DNS (OPTIONAL)";
+                            text <=> root.wg-dns;
+                            placeholder: "1.1.1.1";
+                        }
+                    }
+
+                    if root.protocol != "wg" : VerticalLayout {
+                        spacing: 9px;
+                        FormField {
+                            label: "NAME (OPTIONAL)";
+                            text <=> root.name;
+                            placeholder: "My server";
+                        }
+                        if root.phone : VerticalLayout {
+                            spacing: 9px;
+                            FormField {
+                                label: "SERVER ADDRESS";
+                                text <=> root.address;
+                                placeholder: "vpn.example.com";
+                            }
+                            FormField {
+                                label: "PORT";
+                                text <=> root.port;
+                                placeholder: "443";
+                            }
+                        }
+                        if !root.phone : HorizontalLayout {
+                            spacing: 12px;
+                            FormField {
+                                horizontal-stretch: 1;
+                                label: "SERVER ADDRESS";
+                                text <=> root.address;
+                                placeholder: "vpn.example.com";
+                            }
+                            FormField {
+                                width: 120px;
+                                label: "PORT";
+                                text <=> root.port;
+                                placeholder: "443";
+                            }
+                        }
+                        FormField {
+                            label: root.protocol == "ss" ? "PASSWORD" : "UUID / PASSWORD";
+                            text <=> root.secret;
+                            placeholder: "Required";
+                        }
+                        if root.protocol == "ss" : FormField {
+                            label: "METHOD";
+                            text <=> root.method;
+                            placeholder: "aes-256-gcm";
+                        }
+                        if root.protocol != "ss" : HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            Text {
+                                text: "TLS";
+                                color: Theme.text;
+                                font-size: 14px;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            Switch {
+                                checked: root.tls;
+                                toggled => { root.tls = !root.tls; }
+                            }
+                        }
+                        if root.protocol != "ss" && root.tls : FormField {
+                            label: "SNI (OPTIONAL)";
+                            text <=> root.sni;
+                            placeholder: "vpn.example.com";
+                        }
+                        if root.protocol != "ss" : VerticalLayout {
+                            spacing: 5px;
+                            FieldLabel { text: "TRANSPORT"; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                ChoicePill { horizontal-stretch: 1; text: "TCP"; active: root.network == "tcp"; clicked => { root.network = "tcp"; } }
+                                ChoicePill { horizontal-stretch: 1; text: "WebSocket"; active: root.network == "ws"; clicked => { root.network = "ws"; } }
+                                ChoicePill { horizontal-stretch: 1; text: "gRPC"; active: root.network == "grpc"; clicked => { root.network = "grpc"; } }
+                            }
+                            if root.network != "tcp" : FormField {
+                                label: root.network == "grpc" ? "SERVICE NAME" : "PATH";
+                                text <=> root.path;
+                                placeholder: root.network == "grpc" ? "grpc" : "/ws";
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 7px;
+                cross-axis-alignment: center;
+                Rectangle { horizontal-stretch: 1; }
+                SecondaryButton {
+                    width: 84px;
+                    text: "Cancel";
+                    clicked => { root.close(); }
+                }
+                PrimaryButton {
+                    width: 96px;
+                    text: "Create";
+                    enabled: root.protocol == "wg"
+                        ? root.wg-private-key != "" && root.wg-peer-key != "" && root.wg-endpoint != ""
+                        : root.address != "" && root.port != "" && root.secret != "";
+                    clicked => {
+                        root.create(
+                            root.protocol,
+                            root.name,
+                            root.address,
+                            root.port,
+                            root.secret,
+                            root.method,
+                            root.tls,
+                            root.sni,
+                            root.network,
+                            root.path,
+                            root.wg-private-key,
+                            root.wg-address,
+                            root.wg-peer-key,
+                            root.wg-endpoint,
+                            root.wg-dns,
+                        );
                     }
                 }
             }
@@ -799,6 +1037,8 @@ export component AppWindow inherits Window {
     in-out property <bool> show-ip: false;
     in-out property <bool> kill-switch: false;
     in-out property <bool> tunnel-mode: false;
+    in-out property <bool> allow-lan: false;
+    in-out property <length> settings-scroll-y: 0px;
     in-out property <string> custom-dns: "";
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text: "";
@@ -817,7 +1057,6 @@ export component AppWindow inherits Window {
     in-out property <string> singbox-version: "not installed";
     in-out property <string> wireguard-version: "Android only";
     in-out property <string> openvpn-version: "Android only";
-    in-out property <string> data-dir: "";
     in-out property <int> page: 0;
     in-out property <[GroupRow]> groups;
     in-out property <string> selected-id: "";
@@ -827,6 +1066,7 @@ export component AppWindow inherits Window {
     in-out property <length> menu-x: 0px;
     in-out property <length> menu-y: 0px;
     in-out property <bool> import-open: false;
+    in-out property <bool> manual-open: false;
     in-out property <bool> subscription-open: false;
     in-out property <string> subscription-url: "";
     in-out property <bool> edit-open: false;
@@ -860,7 +1100,9 @@ export component AppWindow inherits Window {
     callback toggle-connect();
     callback select-profile(string);
     callback import-link(string);
+    callback add-url(string);
     callback file-import();
+    callback scan-qr();
     callback save-settings(string, string, bool, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
     callback set-split-mode(string);
@@ -869,6 +1111,7 @@ export component AppWindow inherits Window {
     callback set-accent-mode(string);
     callback set-kill-switch(bool);
     callback set-tunnel-mode(bool);
+    callback set-allow-lan(bool);
     callback pick-split-apps(string);
     callback reload-profiles();
     callback clear-logs();
@@ -889,6 +1132,7 @@ export component AppWindow inherits Window {
     callback close-subscription();
     callback add-subscription-url(string);
     callback add-manual();
+    callback create-manual(string, string, string, string, string, string, bool, string, string, string, string, string, string, string, string) -> bool;
     callback edit-group(string);
     callback refresh-group(string);
     callback close-edit();
@@ -934,6 +1178,7 @@ export component AppWindow inherits Window {
                 if (root.group-menu-open) { root.close-group-menu(); return accept; }
                 if (root.edit-open) { root.close-edit(); return accept; }
                 if (root.subscription-open) { root.close-subscription(); return accept; }
+                if (root.manual-open) { root.manual-open = false; return accept; }
                 if (root.import-open) { root.close-import(); return accept; }
                 if (root.menu-open) { root.close-menu(); return accept; }
                 if (root.page == 1) { root.page = 0; return accept; }
@@ -994,6 +1239,8 @@ export component AppWindow inherits Window {
                     mobile: root.mobile;
                     kill-switch: root.kill-switch;
                     tunnel-mode: root.tunnel-mode;
+                    allow-lan: root.allow-lan;
+                    scroll-y <=> root.settings-scroll-y;
                     custom-dns: root.custom-dns;
                     split-mode: root.split-mode;
                     split-apps-text: root.split-apps-text;
@@ -1004,7 +1251,6 @@ export component AppWindow inherits Window {
                     singbox-version: root.singbox-version;
                     wireguard-version: root.wireguard-version;
                     openvpn-version: root.openvpn-version;
-                    data-dir: root.data-dir;
                     logs: root.logs;
                     socks-port <=> root.socks-port;
                     http-port <=> root.http-port;
@@ -1021,6 +1267,7 @@ export component AppWindow inherits Window {
                     set-accent(name) => { root.set-accent-mode(name); }
                     set-kill-switch(enabled) => { root.set-kill-switch(enabled); }
                     set-tunnel-mode(enabled) => { root.set-tunnel-mode(enabled); }
+                    set-allow-lan(enabled) => { root.set-allow-lan(enabled); }
                     pick-split-apps(current) => { root.pick-split-apps(current); }
                     full-logs => { root.logs-full = true; }
                     clear-logs => { root.clear-logs(); }
@@ -1055,11 +1302,19 @@ export component AppWindow inherits Window {
             clicked => { root.close-menu(); }
         }
         if root.menu-open : ImportMenu {
+            mobile: root.mobile;
             x: Math.max(8px, Math.min(root.menu-x + 38px - 260px, root.width - 268px));
-            y: Math.min(root.menu-y + 44px, root.height - 198px);
-            import-text => { root.open-import(); }
+            y: Math.min(root.menu-y + 44px, root.height - (root.mobile ? 242px : 200px));
+            import-file => {
+                root.menu-open = false;
+                root.file-import();
+            }
+            import-qr => {
+                root.menu-open = false;
+                root.scan-qr();
+            }
             paste => { root.paste-import(); }
-            subscription => { root.add-subscription(); }
+            open-url => { root.open-import(); }
             manual => { root.add-manual(); }
         }
 
@@ -1068,12 +1323,36 @@ export component AppWindow inherits Window {
             link-input <=> root.link-input;
             close => { root.close-import(); }
             import(link) => {
-                root.import-link(link);
+                root.add-url(link);
                 root.import-open = false;
             }
-            file-import => {
-                root.file-import();
-                root.import-open = false;
+        }
+
+        if root.manual-open : CreateManualDialog {
+            phone: root.phone;
+            close => { root.manual-open = false; }
+            create(protocol, name, address, port, secret, method, tls, sni, network, path, wg-private, wg-address, wg-peer, wg-endpoint, wg-dns) => {
+                if (root.create-manual(
+                    protocol,
+                    name,
+                    address,
+                    port,
+                    secret,
+                    method,
+                    tls,
+                    sni,
+                    network,
+                    path,
+                    wg-private,
+                    wg-address,
+                    wg-peer,
+                    wg-endpoint,
+                    wg-dns,
+                )) {
+                    root.manual-open = false;
+                    return true;
+                }
+                return false;
             }
         }
 

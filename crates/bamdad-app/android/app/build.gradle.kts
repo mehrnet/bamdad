@@ -91,4 +91,5 @@ dependencies {
     implementation("androidx.annotation:annotation:1.7.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("net.lingala.zip4j:zip4j:2.11.5")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

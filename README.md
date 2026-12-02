@@ -63,10 +63,12 @@ loop). The layout also applies `safe-area-insets`, so phones with notches and
 gesture bars are handled correctly, including the full-screen Logs and
 Open-source licenses views.
 
-Settings values use an explicit edit cycle: the pencil next to SOCKS/HTTP port,
-custom DNS, bypass routes, tunnel routes or the manual split-tunneling list
-opens a draft, and only the checkmark (or Enter) commits it. Switches and
-pills apply immediately, so there is no separate Save button.
+Settings values use an explicit edit cycle: the pencil next to a port, custom
+DNS, bypass routes or tunnel routes opens a draft, and only the checkmark (or
+Enter) commits it. Switches and pills apply immediately, so there is no separate
+Save button. Split tunneling uses the native Android app picker and shows the
+selected packages as a read-only summary. The listeners/DNS/bypass fields sit on
+a two-column grid on desktop and stack on phones.
 
 The default screen is **Profiles**. A circular connect control sits in the
 center of the bottom navigation on phones and at the bottom of the sidebar on
@@ -81,7 +83,7 @@ A profile is a distinct object with a stable id:
 
 ```rust
 Profile {
-    id, name,
+    id, name, name_customized,
     core: Xray | SingBox,
     protocol: "vless" | "vmess" | "trojan" | "shadowsocks" | "custom",
     address, port,
@@ -97,6 +99,37 @@ Profile {
 * The UI shows a protocol badge and a core badge per profile.
 * Existing stores are migrated in place: missing ids, `core` and protocol
   metadata are filled, and name-based selection becomes id-based selection.
+
+### Importing and editing profiles
+
+The **+** menu has five entry points:
+
+- **Add from file or zip** — the Android document picker (with password prompts
+  for protected ZIPs) or the desktop file dialog. Every supported config in the
+  archive becomes a profile; a ZIP groups its profiles under the archive name.
+- **Add from QR code** (Android) — the embedded ZXing scanner. A share link or
+  config is imported directly; an `http(s)` subscription URL opens the normal
+  confirmation dialog.
+- **Add from clipboard** — loads the clipboard into the review dialog.
+- **Add from URL** — a share link or config is imported immediately; an
+  `http(s)` URL is treated as a subscription and fetched in the background.
+- **Create manually** — builds a VLESS, VMess, Trojan, Shadowsocks or WireGuard
+  profile from a form, then feeds it through the same import path.
+
+A manual rename is sticky. Subscription refreshes replace node objects, so
+Bamdad matches nodes by their stable share link and keeps a name the user set
+(`name_customized`, with a fallback that recognizes older stores by comparing
+the name with the one encoded in the link).
+
+### Local network and split tunneling
+
+- **Allow LAN** keeps RFC1918, IPv4 link-local and IPv6 ULA/link-local prefixes
+  on the physical network. It is applied to every transport: the proxy
+  VpnService, WireGuard/AmneziaWG `AllowedIPs`, the OpenVPN and strongSwan route
+  builders, and the desktop TUN helper's bypass routes.
+- **Split tunneling** offers off / only selected / exclude selected and feeds
+  the native Android picker. The selected packages are shown as a read-only
+  summary so the list and the saved setting cannot drift apart.
 
 ### How each core is launched
 

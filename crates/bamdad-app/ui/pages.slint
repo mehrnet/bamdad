@@ -75,7 +75,6 @@ export component SettingsPage inherits Rectangle {
     in property <string> singbox-version;
     in property <string> wireguard-version;
     in property <string> openvpn-version;
-    in property <string> data-dir;
     in property <[string]> logs;
     in-out property <string> socks-port;
     in-out property <string> http-port;
@@ -89,7 +88,10 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> accent: "cyan";
     in property <bool> kill-switch: false;
     in property <bool> tunnel-mode: false;
+    in-out property <bool> allow-lan: false;
+    in-out property <length> scroll-y: 0px;
     callback set-kill-switch(bool);
+    callback set-allow-lan(bool);
     callback set-tunnel-mode(bool);
     callback pick-split-apps(string);
     callback open-licenses();
@@ -123,6 +125,7 @@ export component SettingsPage inherits Rectangle {
     }
 
     ScrollView {
+        content-y <=> root.scroll-y;
         VerticalLayout {
             padding: root.phone ? 16px : 28px;
             spacing: 14px;
@@ -142,11 +145,6 @@ export component SettingsPage inherits Rectangle {
                             font-weight: 600;
                             vertical-alignment: center;
                         }
-                    }
-                    Text {
-                        text: "The interface updates immediately.";
-                        color: Theme.muted;
-                        font-size: 12px;
                     }
                     HorizontalLayout {
                         spacing: 6px;
@@ -214,7 +212,7 @@ export component SettingsPage inherits Rectangle {
                         cross-axis-alignment: center;
                         SectionIcon { source: @image-url("icons/sliders.svg"); tint: Theme.accent; }
                         Text {
-                            text: "Local listeners";
+                            text: "Network";
                             color: Theme.text;
                             font-size: 16px;
                             font-weight: 600;
@@ -271,26 +269,56 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    EditField {
-                        label: "CUSTOM DNS (comma separated)";
-                        value: root.custom-dns;
-                        placeholder: "1.1.1.1, 8.8.8.8";
-                        commit(old, new) => {
-                            root.custom-dns = new;
-                            if (root.persist()) { return true; }
-                            root.custom-dns = old;
-                            return false;
+                    if root.phone : VerticalLayout {
+                        spacing: 10px;
+                        EditField {
+                            label: "CUSTOM DNS (comma separated)";
+                            value: root.custom-dns;
+                            placeholder: "1.1.1.1, 8.8.8.8";
+                            commit(old, new) => {
+                                root.custom-dns = new;
+                                if (root.persist()) { return true; }
+                                root.custom-dns = old;
+                                return false;
+                            }
+                        }
+                        EditField {
+                            label: "BYPASS ROUTES (comma separated CIDRs)";
+                            value: root.bypass-cidrs;
+                            placeholder: "192.168.0.0/16, 10.0.0.0/8";
+                            commit(old, new) => {
+                                root.bypass-cidrs = new;
+                                if (root.persist()) { return true; }
+                                root.bypass-cidrs = old;
+                                return false;
+                            }
                         }
                     }
-                    EditField {
-                        label: "BYPASS ROUTES (comma separated CIDRs)";
-                        value: root.bypass-cidrs;
-                        placeholder: "192.168.0.0/16, 10.0.0.0/8";
-                        commit(old, new) => {
-                            root.bypass-cidrs = new;
-                            if (root.persist()) { return true; }
-                            root.bypass-cidrs = old;
-                            return false;
+                    if !root.phone : HorizontalLayout {
+                        spacing: 12px;
+                        EditField {
+                            horizontal-stretch: 1;
+                            label: "CUSTOM DNS (comma separated)";
+                            value: root.custom-dns;
+                            placeholder: "1.1.1.1, 8.8.8.8";
+                            commit(old, new) => {
+                                root.custom-dns = new;
+                                if (root.persist()) { return true; }
+                                root.custom-dns = old;
+                                return false;
+                            }
+                        }
+                        EditField {
+                            horizontal-stretch: 1;
+                            label: "BYPASS ROUTES (comma separated CIDRs)";
+                            value: root.bypass-cidrs;
+                            placeholder: "192.168.0.0/16, 10.0.0.0/8";
+                            commit(old, new) => {
+                                root.bypass-cidrs = new;
+                                if (root.persist()) { return true; }
+                                root.bypass-cidrs = old;
+                                return false;
+                            }
                         }
                     }
                     VerticalLayout {
@@ -316,16 +344,28 @@ export component SettingsPage inherits Rectangle {
                         }
                         HorizontalLayout {
                             spacing: 8px;
-                            cross-axis-alignment: end;
-                            EditField {
+                            cross-axis-alignment: center;
+                            Rectangle {
                                 horizontal-stretch: 1;
-                                label: "";
-                                value: root.split-apps-text;
-                                placeholder: "com.example.app, org.example.app";
-                                commit(old, new) => {
-                                    root.split-apps-text = new;
-                                    root.set-split-apps(new);
-                                    return true;
+                                height: 40px;
+                                border-radius: Theme.radius-sm;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: Theme.bg;
+                                Text {
+                                    x: 11px;
+                                    y: 4px;
+                                    width: parent.width - 22px;
+                                    height: parent.height - 8px;
+                                    text: root.split-apps-text == ""
+                                        ? "No apps selected"
+                                        : root.split-apps-text;
+                                    color: root.split-apps-text == "" ? Theme.muted : Theme.text;
+                                    font-size: Theme.font-ui;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    max-lines: 2;
+                                    overflow: elide;
                                 }
                             }
                             SecondaryButton {
@@ -336,29 +376,27 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    if root.mobile : HorizontalLayout {
+                    HorizontalLayout {
                         spacing: 10px;
                         cross-axis-alignment: center;
                         VerticalLayout {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             Text {
-                                text: "Android VPN";
+                                text: "Allow LAN";
                                 color: Theme.text;
                                 font-size: 15px;
                             }
                             Text {
-                                text: "VpnService routes all app traffic through the selected core.";
+                                text: "Reach printers, routers, and other devices on the local network while connected. Applies on the next connect.";
                                 color: Theme.muted;
                                 font-size: 12px;
                                 wrap: word-wrap;
                             }
-                            Text {
-                                text: "For a hard kill switch, enable Android Always-on VPN and Block connections without VPN in system settings.";
-                                color: Theme.muted;
-                                font-size: 12px;
-                                wrap: word-wrap;
-                            }
+                        }
+                        Switch {
+                            checked: root.allow-lan;
+                            toggled => { root.set-allow-lan(!root.allow-lan); }
                         }
                     }
                     if !root.mobile : HorizontalLayout {
@@ -376,6 +414,7 @@ export component SettingsPage inherits Rectangle {
                                 text: "Point the OS proxy at 127.0.0.1";
                                 color: Theme.muted;
                                 font-size: 12px;
+                                wrap: word-wrap;
                             }
                         }
                         Switch {
@@ -398,7 +437,7 @@ export component SettingsPage inherits Rectangle {
                                 font-size: 15px;
                             }
                             Text {
-                                text: "Route all desktop traffic through the tunnel. Needs the privileged TUN helper; the desktop asks for approval when connecting. With the kill switch on, losing the core leaves traffic blocked instead of restoring the direct route. Applies on the next connect.";
+                                text: "Route all desktop traffic through the tunnel. Needs the privileged TUN helper (approval is requested when connecting) and applies on the next connect.";
                                 color: Theme.muted;
                                 font-size: 12px;
                                 wrap: word-wrap;
@@ -428,6 +467,7 @@ export component SettingsPage inherits Rectangle {
                     padding: 18px;
                     spacing: 8px;
                     HorizontalLayout {
+                        spacing: 7px;
                         cross-axis-alignment: center;
                         SectionIcon { source: @image-url("icons/terminal.svg"); tint: Theme.accent; }
                         Text {
@@ -484,31 +524,6 @@ export component SettingsPage inherits Rectangle {
                             horizontal-stretch: 1;
                             clicked => { root.share-logs(); }
                         }
-                    }
-                }
-            }
-
-            Card {
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 7px;
-                        cross-axis-alignment: center;
-                        SectionIcon { source: @image-url("icons/database.svg"); tint: Theme.accent; }
-                        Text {
-                            text: "Data";
-                            color: Theme.text;
-                            font-size: 16px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
-                    Text {
-                        text: root.data-dir;
-                        color: Theme.text-2;
-                        font-size: 12px;
-                        wrap: word-wrap;
                     }
                 }
             }
