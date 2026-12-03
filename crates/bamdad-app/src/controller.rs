@@ -561,6 +561,117 @@ fn manual_profile_text(draft: &crate::ManualDraft) -> Result<(String, String, bo
     }
 }
 
+/// Text shown in the config editor: native bodies verbatim, JSON pretty,
+/// and a share link as a last-resort fallback.
+fn profile_config_text(profile: &config::Profile) -> String {
+    if let Some(raw) = profile.raw_config.as_ref() {
+        return raw.clone();
+    }
+    if !profile.config.is_null() {
+        return serde_json::to_string_pretty(&profile.config).unwrap_or_default();
+    }
+    profile.source.clone().unwrap_or_default()
+}
+
+/// File name and body for the Export action.
+fn profile_export(profile: &config::Profile) -> (String, String) {
+    let extension = match profile.transport {
+        bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg => "conf",
+        bamdad_core::Transport::OpenVpn => "ovpn",
+        bamdad_core::Transport::IpSec => "sswan",
+        bamdad_core::Transport::Proxy => "json",
+    };
+    let mut name: String = profile
+        .name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                character
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    name = name
+        .trim_matches(|character| character == '-' || character == '.')
+        .to_string();
+    if name.is_empty() {
+        name = "bamdad-config".to_string();
+    }
+    (format!("{name}.{extension}"), profile_config_text(profile))
+}
+
+/// Validate an edited config and apply it to a copy of the existing profile.
+/// Editing detaches the profile from its subscription (if any) and moves it to
+/// the Default group, so a later refresh cannot silently replace the edit.
+fn profile_from_edited_text(
+    existing: &config::Profile,
+    text: &str,
+) -> Result<config::Profile, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("config is empty".into());
+    }
+
+    let mut updated = existing.clone();
+    updated.config_customized = true;
+    updated.subscription_state = None;
+    updated.source = None;
+    updated.group_id = None;
+    updated.group_name = None;
+    updated.group_url = None;
+
+    if trimmed.starts_with('{') {
+        let value: serde_json::Value =
+            serde_json::from_str(trimmed).map_err(|error| format!("invalid JSON: {error}"))?;
+        let has_outbounds = value
+            .get("outbounds")
+            .is_some_and(serde_json::Value::is_array);
+        let has_endpoints = value
+            .get("endpoints")
+            .is_some_and(serde_json::Value::is_array);
+        if !value.is_object() || (!has_outbounds && !has_endpoints) {
+            return Err("JSON config needs an \"outbounds\" or \"endpoints\" array".into());
+        }
+        updated.core = if has_endpoints {
+            CoreKind::SingBox
+        } else {
+            detect_json_core(&value)
+        };
+        updated.transport = bamdad_core::Transport::Proxy;
+        updated.protocol = "custom".to_string();
+        updated.address.clear();
+        updated.port = 0;
+        updated.config = value;
+        updated.raw_config = None;
+        return Ok(updated);
+    }
+
+    if let Some(native) = bamdad_core::native::profile_from_config(Some(&existing.name), trimmed) {
+        updated.core = native.core;
+        updated.transport = native.transport;
+        updated.protocol = native.protocol;
+        updated.address = native.address;
+        updated.port = native.port;
+        updated.config = native.config;
+        updated.raw_config = native.raw_config;
+        return Ok(updated);
+    }
+
+    if let Ok(spec) = link::parse(None, trimmed) {
+        updated.core = CoreKind::Xray;
+        updated.transport = bamdad_core::Transport::Proxy;
+        updated.protocol = spec.protocol.as_str().to_string();
+        updated.address = spec.address.clone();
+        updated.port = spec.port;
+        updated.config = config::config_from_spec(CoreKind::Xray, &spec);
+        updated.raw_config = None;
+        return Ok(updated);
+    }
+
+    Err("config is not a supported share link, native config, or JSON object".into())
+}
+
 /// Prefer a native config's `remarks` name over a generic "Custom · core".
 fn json_profile_name(config: &serde_json::Value, fallback: &str) -> String {
     config
@@ -608,6 +719,7 @@ fn profiles_from_text(name: &str, text: &str) -> Vec<config::Profile> {
                     auth_pass: None,
                     name_customized: false,
                     subscription_state: None,
+                    config_customized: false,
                 }];
             }
         }
@@ -713,6 +825,26 @@ pub fn init(
     }
     if let Ok(apps) = std::env::var("BAMDAD_PREVIEW_SPLIT_APPS") {
         split_apps_selected(apps, String::new());
+    }
+    if let Ok(id) = std::env::var("BAMDAD_PREVIEW_CONFIG_MENU") {
+        let profile = store.lock().unwrap().profile_by_id(id.trim()).cloned();
+        if let Some(profile) = profile {
+            ui.set_config_menu_id(profile.id.clone().into());
+            ui.set_config_menu_name(profile.name.clone().into());
+            ui.set_config_menu_credentials(profile.transport == bamdad_core::Transport::OpenVpn);
+            ui.set_config_menu_x(220.0);
+            ui.set_config_menu_y(180.0);
+            ui.set_config_menu_open(true);
+        }
+    }
+    if let Ok(id) = std::env::var("BAMDAD_PREVIEW_EDIT_CONFIG") {
+        let profile = store.lock().unwrap().profile_by_id(id.trim()).cloned();
+        if let Some(profile) = profile {
+            ui.set_edit_config_id(profile.id.clone().into());
+            ui.set_edit_config_name(profile.name.clone().into());
+            ui.set_edit_config_text(profile_config_text(&profile).into());
+            ui.set_edit_config_open(true);
+        }
     }
     if let Ok(state) = std::env::var("BAMDAD_PREVIEW_SUBSCRIPTION") {
         let id = config::new_id();
@@ -2144,6 +2276,7 @@ fn setup_callbacks(
                             auth_pass: None,
                             name_customized: false,
                             subscription_state: None,
+                            config_customized: false,
                         };
                         {
                             let mut guard = store.lock().unwrap();
@@ -3250,6 +3383,132 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         let store = store.clone();
+        let logs = logs.clone();
+        ui.on_edit_config(move |id| {
+            let Some(ui) = weak.upgrade() else { return };
+            let info = {
+                let guard = store.lock().unwrap();
+                guard
+                    .profile_by_id(id.as_str())
+                    .map(|profile| (profile.name.clone(), profile_config_text(profile)))
+            };
+            let Some((name, text)) = info else { return };
+            if text.trim().is_empty() {
+                push_log(&ui, &logs, "this config has no editable body".to_string());
+                return;
+            }
+            ui.set_config_menu_open(false);
+            ui.set_edit_config_id(id.clone());
+            ui.set_edit_config_name(name.into());
+            ui.set_edit_config_text(text.into());
+            ui.set_edit_config_open(true);
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
+        ui.on_export_config(move |id| {
+            let Some(ui) = weak.upgrade() else { return };
+            let export = {
+                let guard = store.lock().unwrap();
+                guard.profile_by_id(id.as_str()).map(profile_export)
+            };
+            let Some((file_name, text)) = export else {
+                return;
+            };
+            ui.set_config_menu_open(false);
+            if text.trim().is_empty() {
+                push_log(&ui, &logs, "this config has no body to export".to_string());
+                return;
+            }
+            #[cfg(target_os = "android")]
+            {
+                crate::share_config(&file_name, &text);
+                push_log(&ui, &logs, format!("exporting {file_name}"));
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                let Some(path) = rfd::FileDialog::new().set_file_name(&file_name).save_file()
+                else {
+                    return;
+                };
+                match std::fs::write(&path, &text) {
+                    Ok(()) => {
+                        push_log(&ui, &logs, format!("config exported to {}", path.display()))
+                    }
+                    Err(error) => {
+                        push_log(&ui, &logs, format!("export failed: {error}"));
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let pings = pings.clone();
+        let logs = logs.clone();
+        ui.on_save_edit_config(move |id, text| -> bool {
+            let Some(ui) = weak.upgrade() else {
+                return false;
+            };
+            let mut guard = store.lock().unwrap();
+            let Some(position) = guard
+                .profiles
+                .iter()
+                .position(|profile| profile.id == id.as_str())
+            else {
+                return false;
+            };
+            let existing = guard.profiles[position].clone();
+            let moved = existing.group_id.is_some();
+            let reconnect = ui.get_connected() && active_profile_id() == id.as_str();
+            let updated = match profile_from_edited_text(&existing, text.as_str()) {
+                Ok(profile) => profile,
+                Err(error) => {
+                    drop(guard);
+                    push_log(&ui, &logs, format!("config update failed: {error}"));
+                    ui.set_status_text("Invalid config".into());
+                    return false;
+                }
+            };
+            guard.profiles[position] = updated;
+            guard.selected = guard
+                .selected_id
+                .as_ref()
+                .and_then(|selected| guard.profile_by_id(selected))
+                .map(|profile| profile.name.clone());
+            crate::persist::save(&guard);
+            publish_groups(&ui, &guard, &pings);
+            drop(guard);
+            ui.set_edit_config_open(false);
+            push_log(
+                &ui,
+                &logs,
+                if moved {
+                    "config updated (moved to Default)".to_string()
+                } else {
+                    "config updated".to_string()
+                },
+            );
+            if reconnect {
+                push_log(
+                    &ui,
+                    &logs,
+                    "reconnect to apply the edited config".to_string(),
+                );
+            }
+            ui.set_status_text("Config updated".into());
+            true
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
         ui.on_edit_group(move |id| {
             let Some(ui) = weak.upgrade() else { return };
             if id.as_str() == "default" {
@@ -3628,6 +3887,7 @@ fn subscription_placeholder(group_id: &str, group_name: &str, url: &str) -> conf
         auth_user: None,
         auth_pass: None,
         name_customized: false,
+        config_customized: false,
     }
 }
 
@@ -5234,6 +5494,7 @@ mod tests {
                 auth_pass: None,
                 name_customized: false,
                 subscription_state: None,
+                config_customized: false,
             });
         }
         let pings: super::PingState = Arc::new(Mutex::new(
@@ -5430,6 +5691,60 @@ mod tests {
         ));
         assert!(store.profiles[0].subscription_failed());
         assert_eq!(store.profiles[0].name, "Subscription failed");
+    }
+
+    #[test]
+    fn edited_config_is_validated_and_detached() {
+        let mut profile = config::default_profile();
+        profile.id = "keep-id".into();
+        profile.name = "My Config".into();
+        profile.group_id = Some("sub".into());
+        profile.group_name = Some("Subscription".into());
+        profile.group_url = Some("https://example.com/sub".into());
+        profile.source = Some("vless://old@example.com:443#Old".into());
+
+        let json = serde_json::json!({
+            "remarks": "Edited",
+            "outbounds": [{"protocol": "freedom", "tag": "direct"}]
+        });
+        let updated = super::profile_from_edited_text(&profile, &json.to_string()).unwrap();
+        assert_eq!(updated.id, "keep-id");
+        assert_eq!(updated.name, "My Config");
+        assert!(updated.group_id.is_none());
+        assert!(updated.group_name.is_none());
+        assert!(updated.group_url.is_none());
+        assert!(updated.source.is_none());
+        assert!(updated.config_customized);
+        assert_eq!(updated.protocol, "custom");
+        assert!(updated.raw_config.is_none());
+
+        let wg = "[Interface]\nPrivateKey = aGVsbG8=\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = d29ybGQ=\nEndpoint = vpn.example.com:51820\nAllowedIPs = 0.0.0.0/0\n";
+        let updated = super::profile_from_edited_text(&profile, wg).unwrap();
+        assert_eq!(updated.transport, bamdad_core::Transport::WireGuard);
+        assert_eq!(updated.address, "vpn.example.com");
+        assert_eq!(updated.raw_config.as_deref(), Some(wg.trim_end()));
+
+        let link = "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#New";
+        let updated = super::profile_from_edited_text(&profile, link).unwrap();
+        assert_eq!(updated.protocol, "vless");
+        assert_eq!(updated.address, "example.com");
+        assert!(updated.source.is_none());
+    }
+
+    #[test]
+    fn export_names_use_the_profile_and_transport() {
+        let mut profile = config::default_profile();
+        profile.name = "My/Config".into();
+        profile.config = serde_json::json!({"outbounds": []});
+        let (name, body) = super::profile_export(&profile);
+        assert_eq!(name, "My-Config.json");
+        assert!(body.contains("outbounds"));
+
+        profile.transport = bamdad_core::Transport::WireGuard;
+        profile.raw_config = Some("[Interface]\n".into());
+        let (name, body) = super::profile_export(&profile);
+        assert_eq!(name, "My-Config.conf");
+        assert_eq!(body, "[Interface]\n");
     }
 
     #[test]
@@ -5706,6 +6021,7 @@ mod tests {
             auth_pass: pass.map(str::to_string),
             name_customized: false,
             subscription_state: None,
+            config_customized: false,
         }
     }
 

@@ -126,6 +126,14 @@ The **+** menu has five entry points:
   early data, gRPC multi mode, HTTP/2, XHTTP modes, VLESS Vision, VMess alter
   id/cipher, and WireGuard MTU/keepalive/allowed IPs/preshared key.
 
+Each config row's **…** menu can **Edit config** and **Export config**.
+Editing accepts a share link, a native `.conf`/`.ovpn`/`.sswan` body, or a full
+Xray/sing-box JSON object. The edited profile is detached from its subscription
+and moved to the Default group so a later refresh cannot overwrite it; reconnect
+to apply it to a live session. Export shares a real document on Android
+(`<name>.json`/`.conf`/`.ovpn`/`.sswan`) through the FileProvider, and opens a
+save dialog on desktop.
+
 A manual rename is sticky. Subscription refreshes replace node objects, so
 Bamdad matches nodes by a stable identity (protocol, server, port and
 credential) instead of the full link. Provider labels live in the URL fragment,

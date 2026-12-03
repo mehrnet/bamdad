@@ -195,6 +195,7 @@ pub fn profile_from_config(name_hint: Option<&str>, text: &str) -> Option<Profil
         auth_pass: None,
         name_customized: false,
         subscription_state: None,
+        config_customized: false,
     })
 }
 

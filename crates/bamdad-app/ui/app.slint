@@ -963,10 +963,12 @@ component ConfigActionsMenu inherits Rectangle {
     in property <bool> credentials-able: false;
     callback rename();
     callback credentials();
+    callback edit-config();
+    callback export-config();
     callback delete();
 
-    width: 240px;
-    height: 140px;
+    width: 250px;
+    height: root.credentials-able ? 230px : 186px;
     background: transparent;
 
     Card {
@@ -987,6 +989,16 @@ component ConfigActionsMenu inherits Rectangle {
                 clicked => { root.credentials(); }
             }
             MenuItem {
+                icon: @image-url("icons/wrench.svg");
+                text: "Edit config";
+                clicked => { root.edit-config(); }
+            }
+            MenuItem {
+                icon: @image-url("icons/upload.svg");
+                text: "Export config";
+                clicked => { root.export-config(); }
+            }
+            MenuItem {
                 icon: @image-url("icons/pencil.svg");
                 text: "Rename config";
                 clicked => { root.rename(); }
@@ -995,6 +1007,73 @@ component ConfigActionsMenu inherits Rectangle {
                 icon: @image-url("icons/trash.svg");
                 text: "Delete config";
                 clicked => { root.delete(); }
+            }
+        }
+    }
+}
+
+component ConfigEditorDialog inherits Rectangle {
+    in property <bool> phone;
+    in property <string> name;
+    in-out property <string> text;
+    callback close();
+    callback save(string) -> bool;
+
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Card {
+        ModalBlocker {}
+        width: root.phone ? parent.width - 16px : 680px;
+        height: root.phone ? parent.height - 100px : 620px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            alignment: start;
+
+            Text {
+                text: "Edit config · " + root.name;
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+                overflow: elide;
+                vertical-stretch: 0;
+            }
+            Text {
+                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Editing detaches this profile from its subscription/source and moves it to the Default group.";
+                color: Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                vertical-stretch: 0;
+            }
+            TextArea {
+                height: Math.max(160px, parent.height - 190px);
+                text <=> root.text;
+                placeholder: "vless://...\n\n[Interface]\nPrivateKey = ...\n\n{ \"outbounds\": [ ... ] }";
+            }
+            HorizontalLayout {
+                spacing: 7px;
+                cross-axis-alignment: center;
+                Rectangle { horizontal-stretch: 1; }
+                SecondaryButton {
+                    width: 84px;
+                    text: "Cancel";
+                    clicked => { root.close(); }
+                }
+                PrimaryButton {
+                    width: 96px;
+                    text: "Save";
+                    enabled: root.text != "";
+                    clicked => {
+                        root.save(root.text);
+                    }
+                }
             }
         }
     }
@@ -1361,6 +1440,10 @@ export component AppWindow inherits Window {
     in-out property <string> config-menu-id: "";
     in-out property <string> config-menu-name: "";
     in-out property <bool> config-menu-credentials: false;
+    in-out property <bool> edit-config-open: false;
+    in-out property <string> edit-config-id: "";
+    in-out property <string> edit-config-name: "";
+    in-out property <string> edit-config-text: "";
     in-out property <bool> credentials-open: false;
     in-out property <string> credentials-name: "";
     in-out property <string> credentials-user: "";
@@ -1424,6 +1507,9 @@ export component AppWindow inherits Window {
     callback save-credentials(string, string);
     callback open-config-menu(string);
     callback close-config-menu();
+    callback edit-config(string);
+    callback export-config(string);
+    callback save-edit-config(string, string) -> bool;
     callback request-rename(string, string, string);
     callback close-rename();
     callback save-rename(string, string);
@@ -1450,6 +1536,7 @@ export component AppWindow inherits Window {
                 if (root.licenses-open) { root.licenses-open = false; return accept; }
                 if (root.logs-full) { root.logs-full = false; return accept; }
                 if (root.credentials-open) { root.close-credentials(); return accept; }
+                if (root.edit-config-open) { root.edit-config-open = false; return accept; }
                 if (root.rename-open) { root.close-rename(); return accept; }
                 if (root.config-menu-open) { root.config-menu-open = false; return accept; }
                 if (root.group-menu-open) { root.close-group-menu(); return accept; }
@@ -1684,12 +1771,20 @@ export component AppWindow inherits Window {
             clicked => { root.config-menu-open = false; }
         }
         if root.config-menu-open : ConfigActionsMenu {
-            x: Math.max(8px, Math.min(root.config-menu-x + 28px - 240px, root.width - 248px));
-            y: Math.min(root.config-menu-y + 32px, root.height - 108px);
+            x: Math.max(8px, Math.min(root.config-menu-x + 28px - 250px, root.width - 258px));
+            y: Math.min(root.config-menu-y + 32px, root.height - 240px);
             name: root.config-menu-name;
             credentials-able: root.config-menu-credentials;
             credentials => {
                 root.open-credentials(root.config-menu-id);
+                root.config-menu-open = false;
+            }
+            edit-config => {
+                root.edit-config(root.config-menu-id);
+                root.config-menu-open = false;
+            }
+            export-config => {
+                root.export-config(root.config-menu-id);
                 root.config-menu-open = false;
             }
             rename => {
@@ -1703,6 +1798,20 @@ export component AppWindow inherits Window {
             delete => {
                 root.delete-config(root.config-menu-id);
                 root.config-menu-open = false;
+            }
+        }
+
+        if root.edit-config-open : ConfigEditorDialog {
+            phone: root.phone;
+            name: root.edit-config-name;
+            text <=> root.edit-config-text;
+            close => { root.edit-config-open = false; }
+            save(text) => {
+                if (root.save-edit-config(root.edit-config-id, text)) {
+                    root.edit-config-open = false;
+                    return true;
+                }
+                return false;
             }
         }
 

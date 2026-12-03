@@ -529,6 +529,45 @@ class MainActivity : NativeActivity() {
             }
         }
 
+        /** Shares an exported config as a real document via FileProvider. */
+        @JvmStatic
+        fun shareConfig(payload: String) {
+            val activity = instance ?: return
+            val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
+            val rawName = json.optString("name", "bamdad-config.json")
+            val name = rawName.substringAfterLast('/').substringAfterLast('\\')
+            val text = json.optString("text")
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val directory = File(activity.cacheDir, "shared-configs").apply { mkdirs() }
+                    val file = File(directory, name)
+                    file.writeText(text)
+                    val uri = FileProvider.getUriForFile(
+                        activity,
+                        "${activity.packageName}.fileprovider",
+                        file,
+                    )
+                    val mime = when (file.extension.lowercase()) {
+                        "json" -> "application/json"
+                        "ovpn", "conf", "sswan" -> "text/plain"
+                        else -> "application/octet-stream"
+                    }
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = mime
+                        putExtra(Intent.EXTRA_SUBJECT, file.name)
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newRawUri(file.name, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    Log.i(TAG, "share config file: ${file.name}")
+                    activity.startActivity(Intent.createChooser(intent, "Export ${file.name}"))
+                } catch (error: Throwable) {
+                    Log.e(TAG, "shareConfig failed", error)
+                    Toast.makeText(activity, "Could not export config", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
         /** Starts tun2socks against the VpnService descriptor (Rust native). */
         @JvmStatic
         fun startTunnel(fd: Int, socksPort: Int): Boolean =

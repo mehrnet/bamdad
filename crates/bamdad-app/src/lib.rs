@@ -605,6 +605,11 @@ mod android {
         string_activity_call("shareLogs", text);
     }
 
+    pub(super) fn share_config(name: &str, text: &str) {
+        let payload = serde_json::json!({ "name": name, "text": text }).to_string();
+        string_activity_call("shareConfig", &payload);
+    }
+
     pub(super) fn start_vpn(port: u16) {
         android_int_call("startVpn", port as i32);
     }
@@ -754,6 +759,14 @@ pub fn open_import_file() {
 
 #[cfg(not(target_os = "android"))]
 pub fn open_import_file() {}
+
+#[cfg(target_os = "android")]
+pub fn share_config(name: &str, text: &str) {
+    android::share_config(name, text);
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn share_config(_name: &str, _text: &str) {}
 
 #[cfg(target_os = "android")]
 pub fn app_details(csv: &str) -> Option<String> {

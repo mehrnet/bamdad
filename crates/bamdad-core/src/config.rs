@@ -152,6 +152,10 @@ pub struct Profile {
     /// fetched ("loading") or after it failed ("failed:...").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subscription_state: Option<String>,
+    /// The user edited this config by hand. Subscription refreshes keep the
+    /// edited profile instead of replacing it with the provider's node.
+    #[serde(default)]
+    pub config_customized: bool,
     /// OpenVPN username, if the profile needs auth-user-pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_user: Option<String>,
@@ -180,6 +184,7 @@ impl Profile {
             auth_pass: None,
             name_customized: false,
             subscription_state: None,
+            config_customized: false,
         }
     }
 
@@ -574,6 +579,7 @@ pub fn default_profiles() -> Vec<Profile> {
             auth_pass: None,
             name_customized: false,
             subscription_state: None,
+            config_customized: false,
             config: json!({
                 "log": { "loglevel": "warning" },
                 "inbounds": [
@@ -615,6 +621,7 @@ pub fn default_profiles() -> Vec<Profile> {
             auth_pass: None,
             name_customized: false,
             subscription_state: None,
+            config_customized: false,
             config: json!({
                 "log": { "level": "warn", "timestamp": true },
                 "inbounds": [
@@ -1018,6 +1025,7 @@ mod tests {
                 auth_pass: None,
                 name_customized: false,
                 subscription_state: None,
+                config_customized: false,
             })
             .collect();
         store.selected_id = Some(ids[0].0.to_string());
@@ -1043,6 +1051,7 @@ mod tests {
             auth_pass: None,
             name_customized: false,
             subscription_state: None,
+            config_customized: false,
         }
     }
 
@@ -1264,6 +1273,7 @@ mod tests {
                 auth_pass: None,
                 name_customized: false,
                 subscription_state: None,
+                config_customized: false,
             }],
             ..Default::default()
         };
@@ -1295,6 +1305,7 @@ mod tests {
                 auth_pass: None,
                 name_customized: false,
                 subscription_state: None,
+                config_customized: false,
             }],
             ..Default::default()
         };
