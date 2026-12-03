@@ -28,7 +28,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
 
       - name: Download the Android network checker
@@ -38,7 +38,7 @@ jobs:
           name: bamdad-netcheck-android
           path: netcheck
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
 
       - name: Locate APK
@@ -94,7 +94,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
 
       - name: Locate APK
@@ -147,7 +147,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Download the Android network checker
         uses: dawidd6/action-download-artifact@v28
@@ -156,7 +156,7 @@ jobs:
           name: bamdad-netcheck-android
           path: netcheck
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Locate APK
         run: |
@@ -211,7 +211,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Locate APK
         run: |
@@ -268,7 +268,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Locate APK
         run: |
@@ -323,7 +323,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Locate APK
         run: |
@@ -377,7 +377,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Download the Android network checker
         uses: dawidd6/action-download-artifact@v28
@@ -386,7 +386,7 @@ jobs:
           name: bamdad-netcheck-android
           path: netcheck
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Locate APK
         run: |
@@ -443,7 +443,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Download the Android network checker
         uses: dawidd6/action-download-artifact@v28
@@ -452,7 +452,7 @@ jobs:
           name: bamdad-netcheck-android
           path: netcheck
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Locate APK
         run: |
@@ -502,7 +502,7 @@ jobs:
           name: bamdad-android-debug
           path: apk
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Download the Android network checker
         uses: dawidd6/action-download-artifact@v28
@@ -511,7 +511,7 @@ jobs:
           name: bamdad-netcheck-android
           path: netcheck
           search_artifacts: true
-          workflow_conclusion: any
+          workflow_conclusion: success
           branch: main
       - name: Locate APK
         run: |
