@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "bamdad-app"
-version = "1.2.5"
+version = "1.2.6"
 dependencies = [
  "anyhow",
  "bamdad-core",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "bamdad-core"
-version = "1.2.5"
+version = "1.2.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -592,11 +592,11 @@ dependencies = [
 
 [[package]]
 name = "bamdad-netcheck"
-version = "1.2.5"
+version = "1.2.6"
 
 [[package]]
 name = "bamdad-tun-helper"
-version = "1.2.5"
+version = "1.2.6"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
