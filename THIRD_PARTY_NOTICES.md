@@ -33,6 +33,17 @@ SOFTWARE.
 - Derived from RIR allocations and geofeeds; used for offline IP-to-country lookup.
 - Refresh with `scripts/fetch-country-db.sh`.
 
+## Xray geodata
+
+- Projects: https://github.com/v2fly/geoip and
+  https://github.com/v2fly/domain-list-community
+- Files: `geosite.dat`, `geoip.dat`, `geoip-only-cn-private.dat`
+- License: Creative Commons Attribution-ShareAlike 4.0 International
+  (CC-BY-SA 4.0) for the v2fly geo databases.
+- Android APKs bundle the files and copy them to the app's `files/assets`
+  directory on first launch. Desktop installs place them in the core's
+  `assets`/`bin/assets` directory.
+
 ## Twemoji
 
 - Project: https://github.com/jdecked/twemoji

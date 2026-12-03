@@ -34,8 +34,36 @@ class MainActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         instance = this
+        ensureGeoAssets()
         Log.i(TAG, "onCreate")
         super.onCreate(savedInstanceState)
+    }
+
+    /** Xray reads geodata from <data>/assets. The APK ships the files under
+     * assets/geo; copy them once so custom routing rules using geosite/geoip
+     * and ext: geoip files can load. */
+    private fun ensureGeoAssets() {
+        try {
+            val target = File(filesDir, "assets")
+            target.mkdirs()
+            var copied = 0
+            for (name in GEO_FILES) {
+                val out = File(target, name)
+                if (out.isFile && out.length() > 0) continue
+                assets.open("geo/$name").use { input ->
+                    val temp = File(target, "$name.tmp")
+                    temp.outputStream().use { output -> input.copyTo(output) }
+                    if (!temp.renameTo(out)) {
+                        temp.copyTo(out, overwrite = true)
+                        temp.delete()
+                    }
+                }
+                copied++
+            }
+            Log.i(TAG, "geo assets ready ($copied copied, ${GEO_FILES.size} total)")
+        } catch (error: Throwable) {
+            Log.e(TAG, "could not install geo assets", error)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -101,6 +129,12 @@ class MainActivity : NativeActivity() {
 
         @Volatile
         private var pendingNativeTunnel: String? = null
+
+        private val GEO_FILES = listOf(
+            "geosite.dat",
+            "geoip.dat",
+            "geoip-only-cn-private.dat",
+        )
 
         private const val SLOT_TIMEOUT_MS = 3_000L
         private const val SLOT_POLL_MS = 50L

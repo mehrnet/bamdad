@@ -50,6 +50,18 @@ adb shell settings put global anr_show_background 0 || true
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
 adb logcat -c
 capture_splash
+
+echo '--- geo assets ---'
+adb shell run-as com.mehrnet.bamdad ls files/assets > "$OUT/geo-assets.txt" 2>&1 || true
+cat "$OUT/geo-assets.txt"
+for geo in geosite.dat geoip.dat geoip-only-cn-private.dat; do
+    if ! grep -q "$geo" "$OUT/geo-assets.txt"; then
+        echo "geo-assets-missing: $geo"
+        exit 1
+    fi
+done
+echo 'geo-assets-ok'
+
 adb exec-out screencap -p > "$OUT/before.png"
 adb shell dumpsys activity activities 2>/dev/null | grep -E 'bamdad|ResumedActivity' > "$OUT/activities-before.txt" || true
 

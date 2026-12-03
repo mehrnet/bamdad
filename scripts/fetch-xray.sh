@@ -81,6 +81,16 @@ for asset_file in geoip.dat geosite.dat; do
     cp "$tmp/xray/$asset_file" "$core_root/assets/$asset_file"
   fi
 done
+# Some generated routing configs reference this compact CN/private GeoIP file.
+geo_only_url="https://github.com/v2fly/geoip/releases/latest/download/geoip-only-cn-private.dat"
+if command -v curl >/dev/null 2>&1; then
+  curl -fL --retry 3 -o "$tmp/geoip-only-cn-private.dat" "$geo_only_url" || true
+else
+  wget -O "$tmp/geoip-only-cn-private.dat" "$geo_only_url" || true
+fi
+if [[ -s "$tmp/geoip-only-cn-private.dat" ]]; then
+  cp "$tmp/geoip-only-cn-private.dat" "$core_root/assets/geoip-only-cn-private.dat"
+fi
 
 echo "Installed Xray-core into $core_root"
 "$core_root/bin/$binary" version | head -n 1

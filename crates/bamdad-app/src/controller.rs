@@ -561,6 +561,17 @@ fn manual_profile_text(draft: &crate::ManualDraft) -> Result<(String, String, bo
     }
 }
 
+/// Prefer a native config's `remarks` name over a generic "Custom · core".
+fn json_profile_name(config: &serde_json::Value, fallback: &str) -> String {
+    config
+        .get("remarks")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
 fn profiles_from_text(name: &str, text: &str) -> Vec<config::Profile> {
     if let Some(profile) = bamdad_core::native::profile_from_config(Some(name), text) {
         return vec![profile];
@@ -578,9 +589,10 @@ fn profiles_from_text(name: &str, text: &str) -> Vec<config::Profile> {
                 } else {
                     detect_json_core(&value)
                 };
+                let profile_name = json_profile_name(&value, name);
                 return vec![config::Profile {
                     id: config::new_id(),
-                    name: name.to_string(),
+                    name: profile_name,
                     core,
                     transport: bamdad_core::Transport::Proxy,
                     protocol: "custom".to_string(),
@@ -2112,7 +2124,8 @@ fn setup_callbacks(
                                 .is_some_and(|value| value.is_array()) =>
                     {
                         let core = detect_json_core(&config);
-                        let name = format!("Custom · {}", core.label());
+                        let name =
+                            json_profile_name(&config, &format!("Custom · {}", core.label()));
                         let profile = config::Profile {
                             id: config::new_id(),
                             name: name.clone(),
@@ -5417,6 +5430,22 @@ mod tests {
         ));
         assert!(store.profiles[0].subscription_failed());
         assert_eq!(store.profiles[0].name, "Subscription failed");
+    }
+
+    #[test]
+    fn native_json_remarks_name_is_used() {
+        let config = serde_json::json!({
+            "remarks": "Pro SS WS · Germany · Frankfurt",
+            "outbounds": []
+        });
+        assert_eq!(
+            super::json_profile_name(&config, "Custom · Xray"),
+            "Pro SS WS · Germany · Frankfurt"
+        );
+        assert_eq!(
+            super::json_profile_name(&serde_json::json!({"remarks": "  "}), "Custom · Xray"),
+            "Custom · Xray"
+        );
     }
 
     #[test]

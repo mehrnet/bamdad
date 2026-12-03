@@ -443,6 +443,14 @@ launches the QR scanner, and renders the manual profile form.
 
 ## Supported profiles
 
+Custom Xray JSON configs may use `geosite:`, `geoip:` and `ext:*.dat` routing
+rules. Android bundles `geosite.dat`, `geoip.dat` and
+`geoip-only-cn-private.dat` in the APK and copies them to `<data>/assets` on
+first launch; desktop `scripts/fetch-xray.sh` installs the same files next to
+the bundled cores. A config's `remarks` field becomes the profile name when it
+is present.
+
+
 | Input | Status |
 |---|---|
 | VLESS over TCP/Reality, WS, gRPC, HTTP/2, HTTPUpgrade, XHTTP/SpliHTTP | supported |

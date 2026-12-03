@@ -10,7 +10,7 @@
   "profiles": [
     {
       "id": "test-1",
-      "name": "Test \u00b7 Xray",
+      "name": "Test · Xray",
       "core": "xray",
       "protocol": "direct",
       "address": "local",
@@ -47,12 +47,63 @@
             "protocol": "blackhole",
             "tag": "block"
           }
-        ]
+        ],
+        "dns": {
+          "servers": [
+            "1.1.1.1",
+            {
+              "address": "223.5.5.5",
+              "domains": [
+                "geosite:cn"
+              ],
+              "expectIPs": [
+                "geoip:cn"
+              ],
+              "skipFallback": true,
+              "tag": "domestic-dns"
+            }
+          ],
+          "tag": "dns-module"
+        },
+        "routing": {
+          "domainStrategy": "AsIs",
+          "rules": [
+            {
+              "type": "field",
+              "domain": [
+                "geosite:private"
+              ],
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "ip": [
+                "geoip:cn",
+                "ext:geoip-only-cn-private.dat:private"
+              ],
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "domain": [
+                "geosite:google"
+              ],
+              "outboundTag": "direct"
+            },
+            {
+              "type": "field",
+              "inboundTag": [
+                "dns-module"
+              ],
+              "outboundTag": "direct"
+            }
+          ]
+        }
       }
     },
     {
       "id": "test-2",
-      "name": "Test \u00b7 sing-box",
+      "name": "Test · sing-box",
       "core": "sing-box",
       "protocol": "direct",
       "address": "local",

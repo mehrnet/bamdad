@@ -951,15 +951,16 @@ pub fn prepare_config(
                 }),
             );
             object.insert("stats".into(), json!({}));
-            object.insert(
-                "policy".into(),
-                json!({
-                    "system": {
-                        "statsOutboundUplink": true,
-                        "statsOutboundDownlink": true
-                    }
-                }),
-            );
+            // Preserve a custom config's policy levels/timeouts; only ensure
+            // the system telemetry flags are present.
+            let policy = object.entry("policy").or_insert_with(|| json!({}));
+            if let Some(policy) = policy.as_object_mut() {
+                let system = policy.entry("system").or_insert_with(|| json!({}));
+                if let Some(system) = system.as_object_mut() {
+                    system.insert("statsOutboundUplink".into(), json!(true));
+                    system.insert("statsOutboundDownlink".into(), json!(true));
+                }
+            }
         }
         CoreKind::SingBox => {
             let experimental = object.entry("experimental").or_insert_with(|| json!({}));
@@ -1154,6 +1155,23 @@ mod tests {
         })
         .unwrap();
         assert_eq!(stored["bypass_cidrs"], "192.168.0.0/16, 10.0.0.0/8");
+    }
+
+    #[test]
+    fn preserves_custom_xray_policy_levels() {
+        let mut config = default_profile().config;
+        config["policy"] = json!({
+            "levels": { "8": { "connIdle": 300, "handshake": 4 } },
+            "system": {}
+        });
+        let prepared =
+            prepare_config(CoreKind::Xray, &config, &AppSettings::default(), 12345).unwrap();
+        assert_eq!(prepared["policy"]["levels"]["8"]["connIdle"], json!(300));
+        assert_eq!(prepared["policy"]["levels"]["8"]["handshake"], json!(4));
+        assert_eq!(
+            prepared["policy"]["system"]["statsOutboundUplink"],
+            json!(true)
+        );
     }
 
     #[test]
