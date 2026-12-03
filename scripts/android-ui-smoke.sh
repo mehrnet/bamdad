@@ -132,6 +132,7 @@ for y in 250 300 350 400 450 500 550 600 650 700 750 800 850 900; do
 done
 if $opened; then
     echo 'split-apps-picker-open'
+    adb exec-out screencap -p > "$OUT/split-picker.png"
     # Select every app so the Settings strip has to render the "+N" tile.
     SELECT_ALL=$(node_center "$OUT/picker.xml" "Select all")
     if [ -z "$SELECT_ALL" ]; then
