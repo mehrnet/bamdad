@@ -31,6 +31,7 @@ unicode-normalization = "0.1"
 percent-encoding = "2"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 slint = { version = "1.18", default-features = false, features = [
     "std",

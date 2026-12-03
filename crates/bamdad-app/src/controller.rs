@@ -15,7 +15,7 @@ use bamdad_core::httpprobe;
 use bamdad_core::system_proxy::{self, ProxySettings};
 use bamdad_core::{binary, link, paths, probe, CoreKind};
 
-use crate::{AppWindow, GroupRow, NamePart, ProfileRow};
+use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, NamePart, ProfileRow};
 
 pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
@@ -573,32 +573,9 @@ fn profile_config_text(profile: &config::Profile) -> String {
     profile.source.clone().unwrap_or_default()
 }
 
-/// File name and body for the Export action.
-fn profile_export(profile: &config::Profile) -> (String, String) {
-    let extension = match profile.transport {
-        bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg => "conf",
-        bamdad_core::Transport::OpenVpn => "ovpn",
-        bamdad_core::Transport::IpSec => "sswan",
-        bamdad_core::Transport::Proxy => "json",
-    };
-    let mut name: String = profile
-        .name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
-                character
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    name = name
-        .trim_matches(|character| character == '-' || character == '.')
-        .to_string();
-    if name.is_empty() {
-        name = "bamdad-config".to_string();
-    }
-    (format!("{name}.{extension}"), profile_config_text(profile))
+/// Subject and body for the Share action.
+fn profile_share(profile: &config::Profile) -> (String, String) {
+    (profile.name.clone(), profile_config_text(profile))
 }
 
 /// Validate an edited config and apply it to a copy of the existing profile.
@@ -670,6 +647,313 @@ fn profile_from_edited_text(
     }
 
     Err("config is not a supported share link, native config, or JSON object".into())
+}
+
+// Token kinds shared with the Highlight view in components.slint.
+const HL_TEXT: i32 = 0;
+const HL_KEYWORD: i32 = 1;
+const HL_STRING: i32 = 2;
+const HL_NUMBER: i32 = 3;
+const HL_COMMENT: i32 = 4;
+const HL_PUNCT: i32 = 5;
+const HL_KEY: i32 = 6;
+
+fn push_highlight(runs: &mut Vec<HighlightRun>, text: &str, kind: i32, italic: bool) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = runs.last_mut() {
+        if last.kind == kind && last.italic == italic {
+            last.text = format!("{}{}", last.text, text).into();
+            return;
+        }
+    }
+    runs.push(HighlightRun {
+        text: text.into(),
+        kind,
+        italic,
+    });
+}
+
+fn flush_highlight_line(lines: &mut Vec<HighlightLine>, runs: &mut Vec<HighlightRun>) {
+    if runs.is_empty() {
+        runs.push(HighlightRun {
+            text: " ".into(),
+            kind: HL_TEXT,
+            italic: false,
+        });
+    }
+    lines.push(HighlightLine {
+        runs: ModelRc::new(VecModel::from(std::mem::take(runs))),
+    });
+}
+
+fn highlight_json(text: &str) -> Vec<HighlightLine> {
+    let characters: Vec<char> = text.chars().collect();
+    let mut lines = Vec::new();
+    let mut runs = Vec::new();
+    let mut index = 0;
+    while index < characters.len() {
+        let character = characters[index];
+        match character {
+            '\n' => {
+                flush_highlight_line(&mut lines, &mut runs);
+                index += 1;
+            }
+            '\r' => index += 1,
+            '"' => {
+                let start = index;
+                index += 1;
+                while index < characters.len() {
+                    if characters[index] == '\\' {
+                        index = (index + 2).min(characters.len());
+                    } else if characters[index] == '"' {
+                        index += 1;
+                        break;
+                    } else if characters[index] == '\n' {
+                        break;
+                    } else {
+                        index += 1;
+                    }
+                }
+                let token: String = characters[start..index].iter().collect();
+                let mut look = index;
+                while look < characters.len()
+                    && characters[look].is_whitespace()
+                    && characters[look] != '\n'
+                {
+                    look += 1;
+                }
+                let kind = if look < characters.len() && characters[look] == ':' {
+                    HL_KEY
+                } else {
+                    HL_STRING
+                };
+                push_highlight(&mut runs, &token, kind, false);
+            }
+            '-' | '0'..='9' => {
+                let start = index;
+                while index < characters.len()
+                    && (characters[index].is_ascii_digit()
+                        || matches!(characters[index], '-' | '+' | '.' | 'e' | 'E'))
+                {
+                    index += 1;
+                }
+                let token: String = characters[start..index].iter().collect();
+                push_highlight(&mut runs, &token, HL_NUMBER, false);
+            }
+            character if character.is_ascii_alphabetic() || character == '_' => {
+                let start = index;
+                while index < characters.len()
+                    && (characters[index].is_ascii_alphanumeric() || characters[index] == '_')
+                {
+                    index += 1;
+                }
+                let token: String = characters[start..index].iter().collect();
+                let kind = if matches!(token.as_str(), "true" | "false" | "null") {
+                    HL_KEYWORD
+                } else {
+                    HL_TEXT
+                };
+                push_highlight(&mut runs, &token, kind, false);
+            }
+            '/' if index + 1 < characters.len() && characters[index + 1] == '/' => {
+                let start = index;
+                while index < characters.len() && characters[index] != '\n' {
+                    index += 1;
+                }
+                let token: String = characters[start..index].iter().collect();
+                push_highlight(&mut runs, &token, HL_COMMENT, true);
+            }
+            '#' => {
+                let start = index;
+                while index < characters.len() && characters[index] != '\n' {
+                    index += 1;
+                }
+                let token: String = characters[start..index].iter().collect();
+                push_highlight(&mut runs, &token, HL_COMMENT, true);
+            }
+            character if character.is_whitespace() => {
+                let start = index;
+                while index < characters.len()
+                    && characters[index].is_whitespace()
+                    && characters[index] != '\n'
+                {
+                    index += 1;
+                }
+                let token: String = characters[start..index].iter().collect();
+                push_highlight(&mut runs, &token, HL_TEXT, false);
+            }
+            other => {
+                push_highlight(&mut runs, &other.to_string(), HL_PUNCT, false);
+                index += 1;
+            }
+        }
+    }
+    flush_highlight_line(&mut lines, &mut runs);
+    lines
+}
+
+fn highlight_ini_line(line: &str) -> HighlightLine {
+    let mut runs = Vec::new();
+    let trimmed_start = line.trim_start();
+    let leading = &line[..line.len() - trimmed_start.len()];
+    push_highlight(&mut runs, leading, HL_TEXT, false);
+    if trimmed_start.is_empty() {
+        push_highlight(&mut runs, " ", HL_TEXT, false);
+        return HighlightLine {
+            runs: ModelRc::new(VecModel::from(runs)),
+        };
+    }
+    if trimmed_start.starts_with('#') || trimmed_start.starts_with(';') {
+        push_highlight(&mut runs, trimmed_start, HL_COMMENT, true);
+        return HighlightLine {
+            runs: ModelRc::new(VecModel::from(runs)),
+        };
+    }
+    if trimmed_start.starts_with("-----") {
+        push_highlight(&mut runs, trimmed_start, HL_COMMENT, true);
+        return HighlightLine {
+            runs: ModelRc::new(VecModel::from(runs)),
+        };
+    }
+    if trimmed_start.starts_with('[') && trimmed_start.contains(']') {
+        let end = trimmed_start.find(']').unwrap_or(trimmed_start.len() - 1) + 1;
+        push_highlight(&mut runs, &trimmed_start[..end], HL_KEYWORD, false);
+        push_highlight(&mut runs, &trimmed_start[end..], HL_TEXT, false);
+        return HighlightLine {
+            runs: ModelRc::new(VecModel::from(runs)),
+        };
+    }
+    let (body, comment) = if let Some(index) = trimmed_start
+        .find(" #")
+        .or_else(|| trimmed_start.find(" ;"))
+    {
+        (&trimmed_start[..index], Some(&trimmed_start[index..]))
+    } else {
+        (trimmed_start, None)
+    };
+    if let Some(equal) = body.find('=') {
+        let key = body[..equal].trim_end();
+        push_highlight(&mut runs, key, HL_KEY, false);
+        push_highlight(&mut runs, &body[key.len()..equal], HL_TEXT, false);
+        push_highlight(&mut runs, "=", HL_PUNCT, false);
+        let value = &body[equal + 1..];
+        let value_trimmed = value.trim_start();
+        push_highlight(
+            &mut runs,
+            &value[..value.len() - value_trimmed.len()],
+            HL_TEXT,
+            false,
+        );
+        if value_trimmed.starts_with('"') || value_trimmed.starts_with('\'') {
+            push_highlight(&mut runs, value_trimmed, HL_STRING, false);
+        } else if value_trimmed.parse::<f64>().is_ok() {
+            push_highlight(&mut runs, value_trimmed, HL_NUMBER, false);
+        } else if matches!(value_trimmed, "true" | "false" | "yes" | "no") {
+            push_highlight(&mut runs, value_trimmed, HL_KEYWORD, false);
+        } else {
+            push_highlight(&mut runs, value_trimmed, HL_TEXT, false);
+        }
+    } else if body
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || matches!(character, '+' | '/' | '='))
+    {
+        push_highlight(&mut runs, body, HL_STRING, false);
+    } else {
+        let directive = body.split_whitespace().next().unwrap_or(body);
+        push_highlight(&mut runs, directive, HL_KEYWORD, false);
+        push_highlight(&mut runs, &body[directive.len()..], HL_TEXT, false);
+    }
+    if let Some(comment) = comment {
+        push_highlight(&mut runs, comment, HL_COMMENT, true);
+    }
+    HighlightLine {
+        runs: ModelRc::new(VecModel::from(runs)),
+    }
+}
+
+fn highlight_url(text: &str) -> Vec<HighlightLine> {
+    let mut lines = Vec::new();
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let mut runs = Vec::new();
+        if line.trim().is_empty() {
+            push_highlight(&mut runs, " ", HL_TEXT, false);
+            lines.push(HighlightLine {
+                runs: ModelRc::new(VecModel::from(runs)),
+            });
+            continue;
+        }
+        let Some(scheme_end) = line.find("://") else {
+            push_highlight(&mut runs, line, HL_TEXT, false);
+            lines.push(HighlightLine {
+                runs: ModelRc::new(VecModel::from(runs)),
+            });
+            continue;
+        };
+        push_highlight(&mut runs, &line[..scheme_end], HL_KEYWORD, false);
+        push_highlight(&mut runs, "://", HL_PUNCT, false);
+        let rest = &line[scheme_end + 3..];
+        let (body, fragment) = match rest.split_once('#') {
+            Some((body, fragment)) => (body, Some(fragment)),
+            None => (rest, None),
+        };
+        let (path, query) = match body.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (body, None),
+        };
+        push_highlight(&mut runs, path, HL_TEXT, false);
+        if let Some(query) = query {
+            push_highlight(&mut runs, "?", HL_PUNCT, false);
+            for (index, pair) in query.split('&').enumerate() {
+                if index > 0 {
+                    push_highlight(&mut runs, "&", HL_PUNCT, false);
+                }
+                let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+                push_highlight(&mut runs, key, HL_KEY, false);
+                if !value.is_empty() {
+                    push_highlight(&mut runs, "=", HL_PUNCT, false);
+                    push_highlight(&mut runs, value, HL_STRING, false);
+                }
+            }
+        }
+        if let Some(fragment) = fragment {
+            push_highlight(&mut runs, "#", HL_PUNCT, false);
+            push_highlight(&mut runs, fragment, HL_STRING, false);
+        }
+        lines.push(HighlightLine {
+            runs: ModelRc::new(VecModel::from(runs)),
+        });
+    }
+    lines
+}
+
+fn highlight_lines(text: &str) -> Vec<HighlightLine> {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{') {
+        return highlight_json(text);
+    }
+    if text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .and_then(|line| line.split_once("://"))
+        .is_some_and(|(scheme, _)| {
+            !scheme.is_empty()
+                && scheme.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
+                })
+        })
+    {
+        return highlight_url(text);
+    }
+    text.split('\n')
+        .map(|line| highlight_ini_line(line.strip_suffix('\r').unwrap_or(line)))
+        .collect()
+}
+
+fn highlight_model(text: &str) -> ModelRc<HighlightLine> {
+    ModelRc::new(VecModel::from(highlight_lines(text)))
 }
 
 /// Prefer a native config's `remarks` name over a generic "Custom · core".
@@ -840,9 +1124,19 @@ pub fn init(
     if let Ok(id) = std::env::var("BAMDAD_PREVIEW_EDIT_CONFIG") {
         let profile = store.lock().unwrap().profile_by_id(id.trim()).cloned();
         if let Some(profile) = profile {
+            let text = profile_config_text(&profile);
+            ui.set_highlight_lines(highlight_model(&text));
+            ui.set_edit_config_view(
+                if std::env::var("BAMDAD_PREVIEW_EDIT_VIEW").as_deref() == Ok("highlight") {
+                    "highlight"
+                } else {
+                    "edit"
+                }
+                .into(),
+            );
             ui.set_edit_config_id(profile.id.clone().into());
             ui.set_edit_config_name(profile.name.clone().into());
-            ui.set_edit_config_text(profile_config_text(&profile).into());
+            ui.set_edit_config_text(text.into());
             ui.set_edit_config_open(true);
         }
     }
@@ -2083,11 +2377,22 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
     }
 }
 
+/// A custom JSON profile can still be probed when it declares at least one
+/// outbound, even if it has no display endpoint (address/port).
+fn has_probe_outbound(profile: &config::Profile) -> bool {
+    profile.is_proxy()
+        && profile
+            .config
+            .get("outbounds")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|outbounds| !outbounds.is_empty())
+}
+
 fn initial_ping(profile: &config::Profile) -> String {
+    let no_endpoint = profile.address.is_empty() || profile.port == 0;
     if profile.protocol.eq_ignore_ascii_case("direct")
         || profile.address == "local"
-        || profile.address.is_empty()
-        || profile.port == 0
+        || (no_endpoint && !has_probe_outbound(profile))
     {
         "—".to_string()
     } else {
@@ -3398,6 +3703,8 @@ fn setup_callbacks(
                 return;
             }
             ui.set_config_menu_open(false);
+            ui.set_highlight_lines(highlight_model(&text));
+            ui.set_edit_config_view("edit".into());
             ui.set_edit_config_id(id.clone());
             ui.set_edit_config_name(name.into());
             ui.set_edit_config_text(text.into());
@@ -3409,39 +3716,40 @@ fn setup_callbacks(
         let weak = ui.as_weak();
         let store = store.clone();
         let logs = logs.clone();
-        ui.on_export_config(move |id| {
+        ui.on_share_config(move |id| {
             let Some(ui) = weak.upgrade() else { return };
-            let export = {
+            let share = {
                 let guard = store.lock().unwrap();
-                guard.profile_by_id(id.as_str()).map(profile_export)
+                guard.profile_by_id(id.as_str()).map(profile_share)
             };
-            let Some((file_name, text)) = export else {
-                return;
-            };
+            let Some((name, text)) = share else { return };
             ui.set_config_menu_open(false);
             if text.trim().is_empty() {
-                push_log(&ui, &logs, "this config has no body to export".to_string());
+                push_log(&ui, &logs, "this config has no body to share".to_string());
                 return;
             }
             #[cfg(target_os = "android")]
             {
-                crate::share_config(&file_name, &text);
-                push_log(&ui, &logs, format!("exporting {file_name}"));
+                crate::share_config(&name, &text);
+                push_log(&ui, &logs, format!("sharing {name}"));
             }
             #[cfg(not(target_os = "android"))]
             {
-                let Some(path) = rfd::FileDialog::new().set_file_name(&file_name).save_file()
-                else {
-                    return;
-                };
-                match std::fs::write(&path, &text) {
-                    Ok(()) => {
-                        push_log(&ui, &logs, format!("config exported to {}", path.display()))
-                    }
+                match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)) {
+                    Ok(()) => push_log(&ui, &logs, format!("{name} copied to the clipboard")),
                     Err(error) => {
-                        push_log(&ui, &logs, format!("export failed: {error}"));
+                        push_log(&ui, &logs, format!("share failed: {error}"));
                     }
                 }
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_highlight_config(move |text| {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_highlight_lines(highlight_model(text.as_str()));
             }
         });
     }
@@ -4026,7 +4334,7 @@ fn subscription_title(value: &str) -> Option<String> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PingMode {
     Skip,
     /// Endpoint round trip only: an inactive native config has no tunnel to
@@ -4037,6 +4345,45 @@ enum PingMode {
     ActiveProxy,
     /// HTTP through the active native tunnel.
     ActiveNative,
+}
+
+fn ping_mode(
+    profile: &config::Profile,
+    connected: bool,
+    selected_id: Option<&str>,
+    native_active: bool,
+) -> PingMode {
+    let no_endpoint = profile.address.is_empty() || profile.port == 0;
+    let custom_proxy = has_probe_outbound(profile);
+    if profile.protocol.eq_ignore_ascii_case("direct")
+        || profile.address == "local"
+        || (no_endpoint && !custom_proxy)
+    {
+        PingMode::Skip
+    } else if profile.is_proxy() {
+        if connected && selected_id == Some(profile.id.as_str()) && !native_active {
+            PingMode::ActiveProxy
+        } else if native_active {
+            // A probe core started now would be routed through the native
+            // tunnel. Normal proxies can still use their endpoint; a custom
+            // JSON has no endpoint of its own to fall back on.
+            if custom_proxy && no_endpoint {
+                PingMode::Skip
+            } else {
+                PingMode::Endpoint
+            }
+        } else {
+            PingMode::Proxy
+        }
+    } else if connected && selected_id == Some(profile.id.as_str()) && native_active {
+        PingMode::ActiveNative
+    } else if no_endpoint {
+        PingMode::Skip
+    } else {
+        // Native configs cannot be HTTP-probed until their tunnel owns the VPN
+        // slot, and taking it would drop the current connection.
+        PingMode::Endpoint
+    }
 }
 
 fn ping_entry(id: String, result: Result<u64, CoreError>) -> (String, String, i32) {
@@ -4101,30 +4448,7 @@ fn begin_ping_batch(
     let mut dashes = Vec::new();
 
     for profile in profiles {
-        let mode = if profile.protocol.eq_ignore_ascii_case("direct")
-            || profile.address == "local"
-            || profile.address.is_empty()
-            || profile.port == 0
-        {
-            PingMode::Skip
-        } else if profile.is_proxy() {
-            if connected && selected_id.as_deref() == Some(profile.id.as_str()) && !native_active {
-                PingMode::ActiveProxy
-            } else if native_active {
-                // A probe core started now would be routed through the native
-                // tunnel; keep the measurement on the physical path.
-                PingMode::Endpoint
-            } else {
-                PingMode::Proxy
-            }
-        } else if connected && selected_id.as_deref() == Some(profile.id.as_str()) && native_active
-        {
-            PingMode::ActiveNative
-        } else {
-            // Native configs cannot be HTTP-probed until their tunnel owns the
-            // VPN slot, and taking it would drop the current connection.
-            PingMode::Endpoint
-        };
+        let mode = ping_mode(&profile, connected, selected_id.as_deref(), native_active);
 
         match mode {
             PingMode::Skip => dashes.push(profile.id),
@@ -5732,19 +6056,103 @@ mod tests {
     }
 
     #[test]
-    fn export_names_use_the_profile_and_transport() {
+    fn share_uses_the_profile_name_and_config_body() {
         let mut profile = config::default_profile();
         profile.name = "My/Config".into();
         profile.config = serde_json::json!({"outbounds": []});
-        let (name, body) = super::profile_export(&profile);
-        assert_eq!(name, "My-Config.json");
+        let (name, body) = super::profile_share(&profile);
+        assert_eq!(name, "My/Config");
         assert!(body.contains("outbounds"));
 
         profile.transport = bamdad_core::Transport::WireGuard;
         profile.raw_config = Some("[Interface]\n".into());
-        let (name, body) = super::profile_export(&profile);
-        assert_eq!(name, "My-Config.conf");
+        let (name, body) = super::profile_share(&profile);
+        assert_eq!(name, "My/Config");
         assert_eq!(body, "[Interface]\n");
+    }
+
+    #[test]
+    fn custom_proxy_configs_are_probeable_without_an_endpoint() {
+        let mut profile = config::default_profile();
+        profile.protocol = "custom".into();
+        profile.address.clear();
+        profile.port = 0;
+        profile.config = serde_json::json!({
+            "outbounds": [{"protocol": "freedom", "tag": "direct"}]
+        });
+        assert!(super::has_probe_outbound(&profile));
+        assert_eq!(super::initial_ping(&profile), "Ping");
+
+        profile.config = serde_json::json!({});
+        assert!(!super::has_probe_outbound(&profile));
+        assert_eq!(super::initial_ping(&profile), "—");
+    }
+
+    #[test]
+    fn custom_configs_use_the_proxy_probe_path() {
+        let mut custom = config::default_profile();
+        custom.transport = bamdad_core::Transport::Proxy;
+        custom.core = CoreKind::Xray;
+        custom.protocol = "custom".into();
+        custom.address.clear();
+        custom.port = 0;
+        custom.config = serde_json::json!({
+            "outbounds": [{"protocol": "shadowsocks", "tag": "proxy"}]
+        });
+        assert_eq!(
+            super::ping_mode(&custom, false, None, false),
+            super::PingMode::Proxy
+        );
+        // A native tunnel would capture a temporary probe core; do not pretend
+        // a custom config with no endpoint can be measured.
+        assert_eq!(
+            super::ping_mode(&custom, false, None, true),
+            super::PingMode::Skip
+        );
+
+        let spec = bamdad_core::link::parse(
+            None,
+            "vless://00000000-0000-0000-0000-000000000000@vpn.example.com:443#N",
+        )
+        .unwrap();
+        let normal = config::Profile::from_spec(&spec, CoreKind::Xray);
+        assert_eq!(
+            super::ping_mode(&normal, false, None, true),
+            super::PingMode::Endpoint
+        );
+    }
+
+    #[test]
+    fn syntax_highlighting_tokenizes_common_configs() {
+        let json = super::highlight_lines("{\"key\": 42, \"ok\": true}");
+        let runs: Vec<_> = json[0].runs.iter().collect();
+        assert_eq!(runs[0].kind, super::HL_PUNCT);
+        assert_eq!(runs[1].text, "\"key\"");
+        assert_eq!(runs[1].kind, super::HL_KEY, "json key");
+        assert!(runs.iter().any(|run| run.kind == super::HL_NUMBER));
+        assert!(runs.iter().any(|run| run.kind == super::HL_KEYWORD));
+
+        let ini = super::highlight_lines("[Interface]\nPrivateKey = abc");
+        assert_eq!(
+            ini[0].runs.iter().next().unwrap().kind,
+            super::HL_KEYWORD,
+            "ini section"
+        );
+        assert_eq!(
+            ini[1].runs.iter().next().unwrap().kind,
+            super::HL_KEY,
+            "ini key"
+        );
+        assert_eq!(ini[1].runs.iter().next().unwrap().text, "PrivateKey");
+
+        let url = super::highlight_lines("vless://id@host:443?security=tls#Name");
+        let runs: Vec<_> = url[0].runs.iter().collect();
+        assert_eq!(runs[0].kind, super::HL_KEYWORD, "url scheme");
+        assert_eq!(runs.last().unwrap().kind, super::HL_STRING, "url fragment");
+        assert_eq!(runs.last().unwrap().text, "Name");
+
+        let empty = super::highlight_lines("");
+        assert_eq!(empty.len(), 1);
     }
 
     #[test]

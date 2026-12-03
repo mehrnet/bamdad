@@ -126,13 +126,15 @@ The **+** menu has five entry points:
   early data, gRPC multi mode, HTTP/2, XHTTP modes, VLESS Vision, VMess alter
   id/cipher, and WireGuard MTU/keepalive/allowed IPs/preshared key.
 
-Each config row's **…** menu can **Edit config** and **Export config**.
+Each config row's **…** menu can **Edit config** and **Share config**.
 Editing accepts a share link, a native `.conf`/`.ovpn`/`.sswan` body, or a full
-Xray/sing-box JSON object. The edited profile is detached from its subscription
-and moved to the Default group so a later refresh cannot overwrite it; reconnect
-to apply it to a live session. Export shares a real document on Android
-(`<name>.json`/`.conf`/`.ovpn`/`.sswan`) through the FileProvider, and opens a
-save dialog on desktop.
+Xray/sing-box JSON object. The editor scrolls both vertically and horizontally,
+and a **Highlight** tab shows syntax-colored JSON, key/value configs and share
+links with the current theme. The edited profile is detached from its
+subscription and moved to the Default group so a later refresh cannot overwrite
+it; reconnect to apply it to a live session. **Share config** sends the config
+text itself — Android uses the normal share sheet, desktop copies it to the
+clipboard — rather than producing a file.
 
 A manual rename is sticky. Subscription refreshes replace node objects, so
 Bamdad matches nodes by a stable identity (protocol, server, port and
@@ -258,6 +260,11 @@ can block, and only the current attempt may change it.
 - While a native tunnel owns the VPN slot, proxy rows use the endpoint
   measurement too: a probe core started then would be routed through the
   tunnel.
+
+Custom Xray/sing-box JSON profiles are probed through a temporary core using
+their declared outbounds, even when they have no display address/port. While a
+native tunnel owns the VPN slot they are skipped rather than measured through
+the wrong route.
 
 Results are shown per row (green/amber/red) and stream in as each probe
 finishes, so a slow config no longer holds back the rest of the list.

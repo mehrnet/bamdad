@@ -58,6 +58,16 @@ export struct ManualDraft {
     awg-h4: string,
 }
 
+export struct HighlightRun {
+    text: string,
+    kind: int,
+    italic: bool,
+}
+
+export struct HighlightLine {
+    runs: [HighlightRun],
+}
+
 export struct ProfileRow {
     id: string,
     name: string,

@@ -1,6 +1,6 @@
-import { Spinner } from "std-widgets.slint";
+import { ScrollView, Spinner } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, ProfileRow } from "models.slint";
+import { GroupRow, HighlightLine, ProfileRow } from "models.slint";
 
 component Icon inherits Image {
     in property <length> icon-size: 18px;
@@ -350,20 +350,44 @@ export component TextArea inherits Rectangle {
     border-color: Theme.border;
     background: Theme.bg;
 
-    input := TextInput {
-        x: 11px;
-        y: 8px;
-        width: parent.width - 22px;
-        height: parent.height - 16px;
-        text <=> root.text;
-        read-only: root.read-only;
-        single-line: false;
-        wrap: word-wrap;
-        color: Theme.text;
-        font-size: Theme.font-ui;
-        selection-background-color: Theme.accent;
-        selection-foreground-color: Theme.accent-ink;
-        edited => { root.edited(); }
+    scroll := ScrollView {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        vertical-scrollbar-policy: as-needed;
+        horizontal-scrollbar-policy: as-needed;
+        content-width: max(self.visible-width, input.preferred-width + 22px);
+        content-height: max(self.visible-height, input.preferred-height + 14px);
+
+        input := TextInput {
+            x: 10px;
+            y: 6px;
+            width: max(scroll.visible-width - 20px, self.preferred-width);
+            height: max(scroll.visible-height - 12px, self.preferred-height);
+            text <=> root.text;
+            read-only: root.read-only;
+            single-line: false;
+            wrap: no-wrap;
+            color: Theme.text;
+            font-size: Theme.font-ui;
+            selection-background-color: Theme.accent;
+            selection-foreground-color: Theme.accent-ink;
+            page-height: scroll.visible-height;
+            edited => { root.edited(); }
+            cursor-position-changed(cpos) => {
+                if (cpos.x + scroll.content-x < 10px) {
+                    scroll.content-x = min(0px, max(scroll.visible-width - input.width, 10px - cpos.x));
+                } else if (cpos.x + scroll.content-x > scroll.visible-width - 20px) {
+                    scroll.content-x = min(0px, max(scroll.visible-width - input.width, scroll.visible-width - cpos.x - 20px));
+                }
+                if (cpos.y + scroll.content-y < 6px) {
+                    scroll.content-y = min(0px, max(scroll.visible-height - input.height, 6px - cpos.y));
+                } else if (cpos.y + scroll.content-y > scroll.visible-height - 20px) {
+                    scroll.content-y = min(0px, max(scroll.visible-height - input.height, scroll.visible-height - cpos.y - 20px));
+                }
+            }
+        }
     }
     if root.text == "" && !root.read-only : Text {
         x: 11px;
@@ -373,6 +397,54 @@ export component TextArea inherits Rectangle {
         color: Theme.muted;
         font-size: Theme.font-ui;
         wrap: word-wrap;
+    }
+}
+
+export component CodeView inherits Rectangle {
+    in property <[HighlightLine]> lines;
+
+    background: Theme.log-bg;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    ScrollView {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        vertical-scrollbar-policy: as-needed;
+        horizontal-scrollbar-policy: as-needed;
+        content-width: max(self.visible-width, code.preferred-width);
+        content-height: max(self.visible-height, code.preferred-height);
+
+        code := VerticalLayout {
+            spacing: 0;
+            padding-left: 10px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            for line in root.lines : HorizontalLayout {
+                spacing: 0;
+                alignment: start;
+                for run in line.runs : Text {
+                    text: run.text;
+                    horizontal-stretch: 0;
+                    color: run.kind == 1 ? Theme.accent
+                        : run.kind == 2 ? Theme.success
+                        : run.kind == 3 ? Theme.warn
+                        : run.kind == 4 ? Theme.muted
+                        : run.kind == 5 ? Theme.text-2
+                        : Theme.text;
+                    font-family: "monospace";
+                    font-size: 12px;
+                    font-weight: run.kind == 6 ? 600 : 400;
+                    font-italic: run.italic;
+                    wrap: no-wrap;
+                    vertical-alignment: top;
+                }
+            }
+        }
     }
 }
 
