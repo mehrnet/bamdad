@@ -66,18 +66,23 @@ Open-source licenses views.
 Settings values use an explicit edit cycle: the pencil next to a port, custom
 DNS, bypass routes or tunnel routes opens a draft, and only the checkmark (or
 Enter) commits it. Switches and pills apply immediately, so there is no separate
-Save button. Split tunneling uses the native Android app picker and shows the
-selected packages as a read-only icon summary. The listeners/DNS/bypass fields
-use a two-column grid whenever the width allows it (desktop and most phones),
-and stack only on very narrow screens. Kill switch lives in the Network card
-next to Allow LAN and the proxy/tunnel switches.
+Save button. Split tunneling uses a themed native Android app picker and shows
+the selected apps as a read-only icon strip: as many launcher icons as fit, with
+the last slot becoming a "+N" tile. If only one app would overflow, that icon is
+shown instead of a useless "+1". The listeners/DNS/bypass fields use a two-column
+grid whenever the width allows it (desktop and most phones), and stack only on
+very narrow screens. Kill switch lives in the Network card next to Allow LAN and
+the proxy/tunnel switches.
 
 The default screen is **Profiles**. A circular connect control sits in the
 center of the bottom navigation on phones and at the bottom of the sidebar on
 desktop/tablet. Session download/upload totals replace the old
-connected/disconnected badge. Logs are part of Settings. Navigation uses SVG
-icons (including the moon app mark), and profile names/emoji use the system font
-fallback.
+connected/disconnected badge. Logs are part of Settings; **Share logs** writes
+`bamdad-log-<timestamp>.txt` and shares it as a document through Android's
+FileProvider, rather than sending the log body as plain text. The About card
+uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
+Navigation uses SVG icons (including the moon app mark), and profile names/emoji
+use the system font fallback.
 
 ## Multi-core profiles
 
@@ -145,9 +150,9 @@ same retryable failed state.
   VpnService, WireGuard/AmneziaWG `AllowedIPs`, the OpenVPN and strongSwan route
   builders, and the desktop TUN helper's bypass routes.
 - **Split tunneling** offers off / only selected / exclude selected and feeds
-  the native Android picker. The selected packages are shown as a read-only
-  summary with their launcher icons and labels, so the list and the saved
-  setting cannot drift apart.
+  the themed native Android picker. The selected packages are shown as a
+  responsive launcher-icon strip with a "+N" overflow tile, so the list and the
+  saved setting cannot drift apart.
 
 ### How each core is launched
 
