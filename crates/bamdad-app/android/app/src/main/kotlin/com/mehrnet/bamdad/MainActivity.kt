@@ -19,7 +19,13 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import com.google.zxing.integration.android.IntentIntegrator
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : NativeActivity() {
     // Registered by Rust from android_main via RegisterNatives.
@@ -322,10 +328,14 @@ class MainActivity : NativeActivity() {
 
         /** Native picker for split-tunneling apps (search, icons, sorting). */
         @JvmStatic
-        fun pickSplitApps(current: String) {
+        fun pickSplitApps(payload: String) {
             val activity = instance ?: return
+            val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
+            val current = json.optString("current")
+            val accent = json.optString("accent", "cyan")
+            val theme = json.optString("theme", "dark")
             Handler(Looper.getMainLooper()).post {
-                SplitAppsDialog.show(activity, current)
+                SplitAppsDialog.show(activity, current, accent, theme)
             }
         }
 
@@ -455,17 +465,33 @@ class MainActivity : NativeActivity() {
             }
         }
 
-        /** Opens the Android share sheet so logs can be sent or saved. */
+        /** Opens the Android share sheet with a real bamdad-log-*.txt document. */
         @JvmStatic
         fun shareLogs(text: String) {
             val activity = instance ?: return
             Handler(Looper.getMainLooper()).post {
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Bamdad logs")
-                    putExtra(Intent.EXTRA_TEXT, text)
+                try {
+                    val directory = File(activity.cacheDir, "shared-logs").apply { mkdirs() }
+                    val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                    val file = File(directory, "bamdad-log-$stamp.txt")
+                    file.writeText(text)
+                    val uri = FileProvider.getUriForFile(
+                        activity,
+                        "${activity.packageName}.fileprovider",
+                        file,
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Bamdad logs")
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newRawUri("Bamdad logs", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    activity.startActivity(Intent.createChooser(intent, "Share Bamdad logs"))
+                } catch (error: Throwable) {
+                    Log.e(TAG, "shareLogs failed", error)
+                    Toast.makeText(activity, "Could not share logs", Toast.LENGTH_SHORT).show()
                 }
-                activity.startActivity(Intent.createChooser(intent, "Share Bamdad logs"))
             }
         }
 

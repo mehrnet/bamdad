@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -55,6 +55,9 @@ static PING_DIRTY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// the kill switch on this must arm the sinkhole, because this TUN never
 /// existed.
 static PROXY_FAILURE: AtomicBool = AtomicBool::new(false);
+/// Last measured width of the split-apps summary field, used to rebuild the
+/// icon strip without waiting for another resize.
+static SPLIT_ICONS_WIDTH: AtomicU32 = AtomicU32::new(0);
 
 struct ImportContext {
     ui: Weak<AppWindow>,
@@ -1300,6 +1303,8 @@ pub(crate) fn split_apps_selected(csv: String, details: String) {
                 split_apps.len()
             ));
             ui.set_split_apps_text(text.into());
+            let width = f32::from_bits(SPLIT_ICONS_WIDTH.load(Ordering::SeqCst));
+            update_split_strip(&ui, &split_apps, width);
             ui.set_split_apps(ModelRc::new(VecModel::from(split_apps)));
             ui.set_split_apps_summary(summary.into());
             push_log(
@@ -1348,9 +1353,50 @@ fn split_apps_from_details(details: &str) -> Vec<crate::SplitApp> {
                 package: package.into(),
                 label: label.into(),
                 icon,
+                more: 0,
             })
         })
         .collect()
+}
+
+/// Number of 22 px icons that fit in [width] logical pixels (6 px padding on
+/// either side plus 4 px spacing).
+fn split_icon_capacity(width: f32) -> usize {
+    let usable = (width - 12.0).max(0.0);
+    (((usable + 4.0) / 26.0).floor() as usize).max(1)
+}
+
+/// The visible icon strip. The last slot is a synthetic "+N" tile when there
+/// are more apps than fit. If exactly one app would overflow, show that app
+/// instead of a useless "+1".
+fn split_icon_strip(apps: &[crate::SplitApp], capacity: usize) -> Vec<crate::SplitApp> {
+    let total = apps.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    if total <= capacity || total == capacity + 1 {
+        return apps.to_vec();
+    }
+    let shown = capacity.saturating_sub(1).max(1).min(total);
+    let more = total - shown;
+    let mut strip = apps[..shown].to_vec();
+    strip.push(crate::SplitApp {
+        package: "".into(),
+        label: format!("+{more}").into(),
+        icon: Default::default(),
+        more: more as i32,
+    });
+    strip
+}
+
+fn update_split_strip(ui: &AppWindow, apps: &[crate::SplitApp], width: f32) {
+    let width = if width > 0.0 { width } else { 180.0 };
+    let capacity = split_icon_capacity(width);
+    // When exactly one icon would overflow, honour the user's rule (show it
+    // instead of "+1") by tightening the strip slightly.
+    ui.set_split_icons_compact(apps.len() == capacity + 1);
+    let strip = split_icon_strip(apps, capacity);
+    ui.set_split_apps_strip(ModelRc::new(VecModel::from(strip)));
 }
 
 fn split_apps_summary(apps: &[crate::SplitApp]) -> String {
@@ -1478,6 +1524,8 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
                         if let Some(ui) = weak.upgrade() {
                             let apps = split_apps_from_details(&details);
                             let summary = split_apps_summary(&apps);
+                            let width = f32::from_bits(SPLIT_ICONS_WIDTH.load(Ordering::SeqCst));
+                            update_split_strip(&ui, &apps, width);
                             ui.set_split_apps(ModelRc::new(VecModel::from(apps)));
                             ui.set_split_apps_summary(summary.into());
                         }
@@ -2352,9 +2400,15 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         ui.on_pick_split_apps(move |current| {
-            if weak.upgrade().is_some() {
-                crate::pick_split_apps(current.as_str());
-            }
+            let Some(ui) = weak.upgrade() else { return };
+            let theme = if ui.get_palette_black() {
+                "black"
+            } else if ui.get_palette_dark() {
+                "dark"
+            } else {
+                "light"
+            };
+            crate::pick_split_apps(current.as_str(), ui.get_accent_mode().as_str(), theme);
         });
     }
 
@@ -2788,6 +2842,16 @@ fn setup_callbacks(
             push_log(&ui, &logs, format!("imported {label}"));
             ui.set_status_text("Imported".into());
             true
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_split_icons_width(move |width| {
+            let Some(ui) = weak.upgrade() else { return };
+            SPLIT_ICONS_WIDTH.store(width.to_bits(), Ordering::SeqCst);
+            let apps: Vec<crate::SplitApp> = ui.get_split_apps().iter().collect();
+            update_split_strip(&ui, &apps, width);
         });
     }
 
@@ -5356,11 +5420,42 @@ mod tests {
     }
 
     #[test]
+    fn split_icon_strip_uses_a_plus_tile_without_plus_one() {
+        let app = |label: &str| crate::SplitApp {
+            package: "pkg".into(),
+            label: label.into(),
+            icon: Default::default(),
+            more: 0,
+        };
+        let apps: Vec<_> = (0..10).map(|index| app(&format!("A{index}"))).collect();
+
+        assert_eq!(super::split_icon_capacity(0.0), 1);
+        assert_eq!(super::split_icon_capacity(100.0), 3);
+        assert_eq!(super::split_icon_capacity(200.0), 7);
+
+        let strip = super::split_icon_strip(&apps[..3], 3);
+        assert_eq!(strip.len(), 3);
+        assert!(strip.iter().all(|app| app.more == 0));
+
+        // Exactly one app would overflow: show it instead of a "+1".
+        let strip = super::split_icon_strip(&apps[..4], 3);
+        assert_eq!(strip.len(), 4);
+        assert!(strip.iter().all(|app| app.more == 0));
+
+        let strip = super::split_icon_strip(&apps[..6], 3);
+        assert_eq!(strip.len(), 3);
+        assert_eq!(strip[1].more, 0);
+        assert_eq!(strip[2].more, 4);
+        assert_eq!(strip[2].label, "+4");
+    }
+
+    #[test]
     fn split_apps_summary_uses_labels() {
         let app = |label: &str| crate::SplitApp {
             package: "pkg".into(),
             label: label.into(),
             icon: Default::default(),
+            more: 0,
         };
         assert_eq!(super::split_apps_summary(&[]), "");
         assert_eq!(super::split_apps_summary(&[app("Chrome")]), "Chrome");

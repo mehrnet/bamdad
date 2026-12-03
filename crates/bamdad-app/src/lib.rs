@@ -575,8 +575,14 @@ mod android {
         string_activity_call("configureTunnel", json);
     }
 
-    pub(super) fn pick_split_apps(current: &str) {
-        string_activity_call("pickSplitApps", current);
+    pub(super) fn pick_split_apps(current: &str, accent: &str, theme: &str) {
+        let payload = serde_json::json!({
+            "current": current,
+            "accent": accent,
+            "theme": theme,
+        })
+        .to_string();
+        string_activity_call("pickSplitApps", &payload);
     }
 
     pub(super) fn open_import_file() {
@@ -801,12 +807,12 @@ pub fn configure_tunnel(json: &str) {
 pub fn configure_tunnel(_json: &str) {}
 
 #[cfg(target_os = "android")]
-pub fn pick_split_apps(current: &str) {
-    android::pick_split_apps(current);
+pub fn pick_split_apps(current: &str, accent: &str, theme: &str) {
+    android::pick_split_apps(current, accent, theme);
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn pick_split_apps(_current: &str) {}
+pub fn pick_split_apps(_current: &str, _accent: &str, _theme: &str) {}
 
 #[cfg(not(target_os = "android"))]
 pub fn start_kill_switch() {}

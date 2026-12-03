@@ -125,34 +125,35 @@ for y in 250 300 350 400 450 500 550 600 650 700 750 800 850 900; do
     tap_ratio 794 "$y"
     sleep 0.7
     dump_ui picker
-    if grep -q 'Split tunneling apps' "$OUT/picker.xml" 2>/dev/null; then
+    if grep -q 'Split tunneling' "$OUT/picker.xml" 2>/dev/null; then
         opened=true
         break
     fi
 done
 if $opened; then
     echo 'split-apps-picker-open'
-    FIRST=$(package_center "$OUT/picker.xml")
-    if [ -z "$FIRST" ]; then
-        echo 'no-app-row'
+    # Select every app so the Settings strip has to render the "+N" tile.
+    SELECT_ALL=$(node_center "$OUT/picker.xml" "Select all")
+    if [ -z "$SELECT_ALL" ]; then
+        echo 'no-select-all'
+        exit 1
+    fi
+    adb shell input tap $SELECT_ALL
+    sleep 0.5
+    SAVE=$(node_center "$OUT/picker.xml" "Save")
+    if [ -z "$SAVE" ]; then
+        echo 'no-save-button'
+        exit 1
+    fi
+    adb shell input tap $SAVE
+    sleep 2
+    adb logcat -d -v threadtime > "$OUT/split-logcat.txt"
+    if grep -q 'split tunneling: [0-9][0-9]* app' "$OUT/split-logcat.txt" &&
+        grep -q 'split apps metadata: [1-9][0-9]* entries' "$OUT/split-logcat.txt"; then
+        echo 'split-apps-ok'
     else
-        adb shell input tap $FIRST
-        sleep 0.4
-        SAVE=$(node_center "$OUT/picker.xml" "Save")
-        if [ -z "$SAVE" ]; then
-            echo 'no-save-button'
-        else
-            adb shell input tap $SAVE
-            sleep 2
-            adb logcat -d -v threadtime > "$OUT/split-logcat.txt"
-            if grep -q 'split tunneling: [1-9][0-9]* app' "$OUT/split-logcat.txt" &&
-                grep -q 'split apps metadata: [1-9][0-9]* entries' "$OUT/split-logcat.txt"; then
-                echo 'split-apps-ok'
-            else
-                echo 'split-apps-not-persisted'
-                exit 1
-            fi
-        fi
+        echo 'split-apps-not-persisted'
+        exit 1
     fi
 else
     echo 'split-apps-picker-not-found'

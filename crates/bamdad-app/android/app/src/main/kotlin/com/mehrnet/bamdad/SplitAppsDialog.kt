@@ -1,41 +1,42 @@
 package com.mehrnet.bamdad
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.widget.BaseAdapter
-import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.PopupMenu
 import android.widget.TextView
-import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import kotlin.math.min
 
 /**
- * Split-tunneling app picker: search by display name or package, icons, and
- * several sort orders. The previous multi-choice AlertDialog showed only a
- * package label and could not be searched, which is unusable with a phone
- * full of apps.
+ * Split-tunneling app picker. It is a custom Dialog rather than an AlertDialog
+ * so its surface, rows, search field and actions use the same colors and
+ * rounded geometry as the Slint pages.
  */
 object SplitAppsDialog {
     private data class AppEntry(
@@ -54,9 +55,20 @@ object SplitAppsDialog {
         SELECTED_FIRST("Selected first"),
     }
 
-    fun show(activity: MainActivity, current: String) {
+    private data class Palette(
+        val surface: Int,
+        val surface2: Int,
+        val border: Int,
+        val text: Int,
+        val muted: Int,
+        val accent: Int,
+        val accentInk: Int,
+    )
+
+    fun show(activity: MainActivity, current: String, accentName: String, theme: String) {
         val density = activity.resources.displayMetrics.density
         fun dp(value: Int) = (value * density).toInt()
+        val palette = palette(accentName, theme)
 
         val packageManager = activity.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -81,6 +93,8 @@ object SplitAppsDialog {
         var query = ""
         var sort = Sort.NAME_ASC
         val visible = mutableListOf<AppEntry>()
+        var adapter: BaseAdapter? = null
+        var counter: TextView? = null
 
         fun ordered(): List<AppEntry> {
             val needle = query.trim().lowercase(Locale.ROOT)
@@ -106,8 +120,6 @@ object SplitAppsDialog {
             return filtered.sortedWith(comparator)
         }
 
-        var adapter: BaseAdapter? = null
-        var counter: TextView? = null
         fun refresh() {
             visible.clear()
             visible.addAll(ordered())
@@ -115,19 +127,54 @@ object SplitAppsDialog {
             counter?.text = "${selected.size} selected"
         }
 
-        val layout = LinearLayout(activity).apply {
+        val dialog = Dialog(activity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setCanceledOnTouchOutside(true)
+
+        val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), 0)
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+            background = rounded(palette.surface, dp(18), palette.border)
         }
 
-        val searchRow = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Header -----------------------------------------------------------------
+        val title = text(activity, "Split tunneling", 18f, palette.text, bold = true)
+        val subtitle = text(
+            activity,
+            "Choose which apps use the VPN",
+            12f,
+            palette.muted,
+        )
+        val titleColumn = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(title)
+            addView(subtitle)
         }
+        val close = text(activity, "✕", 20f, palette.muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(2), dp(2), dp(2))
+            isClickable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        root.addView(
+            LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(close)
+            },
+        )
+
+        // Search + sort ----------------------------------------------------------
         val search = EditText(activity).apply {
             hint = "Search apps"
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
+            setTextColor(palette.text)
+            setHintTextColor(palette.muted)
+            textSize = 14f
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(palette.surface2, dp(10), palette.border)
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -135,59 +182,107 @@ object SplitAppsDialog {
                 query = s?.toString().orEmpty()
                 refresh()
             }
+
             override fun afterTextChanged(s: Editable?) {}
         })
-        searchRow.addView(search, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val sortButton = Button(activity).apply { text = sort.label }
-        sortButton.setOnClickListener {
-            val popup = PopupMenu(activity, sortButton)
-            Sort.values().forEachIndexed { index, option ->
-                popup.menu.add(0, index, index, option.label)
-            }
-            popup.setOnMenuItemClickListener { item ->
-                sort = Sort.values()[item.itemId]
-                sortButton.text = sort.label
+
+        val sortButton = text(activity, "⇅ ${sort.label}", 12f, palette.accent, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            background = rounded(palette.surface2, dp(10), palette.border)
+            isClickable = true
+            setOnClickListener {
+                sort = Sort.values()[(sort.ordinal + 1) % Sort.values().size]
+                text = "⇅ ${sort.label}"
                 refresh()
-                true
             }
-            popup.show()
         }
-        searchRow.addView(sortButton)
-        layout.addView(searchRow)
+        root.addView(
+            LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, 0)
+                addView(
+                    search,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                addView(
+                    sortButton,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { marginStart = dp(8) },
+                )
+            },
+        )
 
-        val actions = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Selection actions ------------------------------------------------------
+        val selectAll = text(activity, "Select all", 12f, palette.accent, bold = true).apply {
+            setPadding(dp(2), dp(8), dp(10), dp(8))
+            isClickable = true
+            setOnClickListener {
+                visible.forEach { selected.add(it.packageName) }
+                refresh()
+            }
         }
-        val selectAll = Button(activity).apply { text = "Select all" }
-        val clearAll = Button(activity).apply { text = "Clear" }
-        val countView = TextView(activity).apply {
-            text = "${selected.size} selected"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        val clearAll = text(activity, "Clear", 12f, palette.muted, bold = true).apply {
+            setPadding(dp(2), dp(8), dp(10), dp(8))
+            isClickable = true
+            setOnClickListener {
+                visible.forEach { selected.remove(it.packageName) }
+                refresh()
+            }
         }
-        counter = countView
-        actions.addView(selectAll)
-        actions.addView(clearAll)
-        actions.addView(countView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        layout.addView(actions)
+        val counterView = text(activity, "${selected.size} selected", 12f, palette.muted).apply {
+            gravity = Gravity.END
+        }
+        counter = counterView
+        root.addView(
+            LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(selectAll)
+                addView(clearAll)
+                addView(
+                    counterView,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+            },
+        )
 
-        val list = ListView(activity)
-        val listHeight = (activity.resources.displayMetrics.heightPixels * 0.45)
-            .toInt()
-            .coerceIn(dp(200), dp(460))
-        layout.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight))
+        // App list ---------------------------------------------------------------
+        val list = ListView(activity).apply {
+            divider = null
+            dividerHeight = dp(4)
+            setPadding(0, dp(4), 0, dp(4))
+            clipToPadding = false
+            isVerticalScrollBarEnabled = true
+        }
+        val screenHeight = activity.resources.displayMetrics.heightPixels
+        val listHeight = min((screenHeight * 0.45).toInt(), dp(460)).coerceAtLeast(dp(220))
+        root.addView(
+            list,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight),
+        )
 
         adapter = object : BaseAdapter() {
             override fun getCount(): Int = visible.size
             override fun getItem(position: Int): Any = visible[position]
-            override fun getItemId(position: Int): Long = visible[position].packageName.hashCode().toLong()
+            override fun getItemId(position: Int): Long =
+                visible[position].packageName.hashCode().toLong()
 
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val app = visible[position]
+                val isSelected = app.packageName in selected
                 val row = LinearLayout(activity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    background = rounded(
+                        if (isSelected) palette.surface2 else Color.TRANSPARENT,
+                        dp(10),
+                        if (isSelected) palette.border else Color.TRANSPARENT,
+                    )
                     isClickable = true
                     setOnClickListener {
                         if (!selected.add(app.packageName)) {
@@ -196,35 +291,44 @@ object SplitAppsDialog {
                         refresh()
                     }
                 }
-                val icon = ImageView(activity)
-                icon.setImageDrawable(app.icon)
+                val icon = ImageView(activity).apply { setImageDrawable(app.icon) }
                 row.addView(icon, LinearLayout.LayoutParams(dp(38), dp(38)))
 
                 val texts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-                val name = TextView(activity).apply {
-                    text = app.label
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    setTextColor(themeColor(activity, android.R.attr.textColorPrimary, Color.WHITE))
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                }
-                val packageName = TextView(activity).apply {
-                    text = app.packageName
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setTextColor(themeColor(activity, android.R.attr.textColorSecondary, Color.GRAY))
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                }
-                texts.addView(name)
-                texts.addView(packageName)
-                val textParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                texts.addView(
+                    text(activity, app.label, 15f, palette.text).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                )
+                texts.addView(
+                    text(activity, app.packageName, 12f, palette.muted).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    },
+                )
+                val textParams = LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                )
                 textParams.marginStart = dp(12)
                 row.addView(texts, textParams)
 
-                val check = CheckBox(activity).apply {
-                    isChecked = app.packageName in selected
-                    isClickable = false
-                    isFocusable = false
+                val check = text(
+                    activity,
+                    if (isSelected) "✓" else "",
+                    14f,
+                    palette.accentInk,
+                    bold = true,
+                ).apply {
+                    gravity = Gravity.CENTER
+                    width = dp(24)
+                    height = dp(24)
+                    background = circle(
+                        if (isSelected) palette.accent else Color.TRANSPARENT,
+                        if (isSelected) palette.accent else palette.border,
+                    )
                 }
                 row.addView(check)
                 return row
@@ -232,30 +336,60 @@ object SplitAppsDialog {
         }
         list.adapter = adapter
 
-        selectAll.setOnClickListener {
-            visible.forEach { selected.add(it.packageName) }
-            refresh()
+        // Footer -----------------------------------------------------------------
+        val cancel = text(activity, "Cancel", 14f, palette.text, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = rounded(Color.TRANSPARENT, dp(10), palette.border)
+            isClickable = true
+            setOnClickListener { dialog.dismiss() }
         }
-        clearAll.setOnClickListener {
-            visible.forEach { selected.remove(it.packageName) }
-            refresh()
-        }
-
-        refresh()
-
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("Split tunneling apps")
-            .setView(layout)
-            .setPositiveButton("Save") { _, _ ->
+        val save = text(activity, "Save", 14f, palette.accentInk, bold = true).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(22), dp(10), dp(22), dp(10))
+            background = rounded(palette.accent, dp(10), palette.accent)
+            isClickable = true
+            setOnClickListener {
                 MainActivity.nativeLog("split apps picker: ${selected.size} selected, saving")
                 MainActivity.nativeSplitAppsSelected(
                     selected.sorted().joinToString(", "),
                     details(activity, selected),
                 )
+                dialog.dismiss()
             }
-            .setNegativeButton("Cancel", null)
-            .create()
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+        }
+        root.addView(
+            LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, 0)
+                addView(cancel)
+                addView(
+                    save,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { marginStart = dp(8) },
+                )
+            },
+        )
+
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN,
+            )
+        }
+        dialog.setOnShowListener {
+            val width = min(
+                (activity.resources.displayMetrics.widthPixels * 0.94f).toInt(),
+                dp(560),
+            )
+            dialog.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        refresh()
         dialog.show()
     }
 
@@ -307,15 +441,96 @@ object SplitAppsDialog {
         Triple(size, size, Base64.encodeToString(bytes, Base64.NO_WRAP))
     }.getOrNull()
 
-    private fun themeColor(context: Context, attr: Int, fallback: Int): Int {
-        val value = TypedValue()
-        if (!context.theme.resolveAttribute(attr, value, true)) {
-            return fallback
+    private fun text(
+        context: Context,
+        value: String,
+        size: Float,
+        color: Int,
+        bold: Boolean = false,
+    ): TextView = TextView(context).apply {
+        text = value
+        setTextColor(color)
+        textSize = size
+        if (bold) {
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         }
-        return if (value.resourceId != 0) {
-            context.resources.getColor(value.resourceId, context.theme)
-        } else {
-            value.data
+    }
+
+    private fun rounded(fill: Int, radius: Int, stroke: Int = 0): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(fill)
+            cornerRadius = radius.toFloat()
+            if (stroke != 0) {
+                setStroke(1, stroke)
+            }
         }
+
+    private fun circle(fill: Int, stroke: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill)
+            if (stroke != 0) {
+                setStroke(1, stroke)
+            }
+        }
+
+    private fun palette(accentName: String, theme: String): Palette {
+        val light = theme == "light"
+        val black = theme == "black"
+        val surface = when {
+            black -> Color.parseColor("#0a0c10")
+            light -> Color.parseColor("#f7fbfd")
+            else -> Color.parseColor("#1a2b3d")
+        }
+        val surface2 = when {
+            black -> Color.parseColor("#12151b")
+            light -> Color.parseColor("#d8e6f2")
+            else -> Color.parseColor("#22374d")
+        }
+        val border = when {
+            black -> Color.parseColor("#1b2028")
+            light -> Color.parseColor("#c3d7e7")
+            else -> Color.parseColor("#2b465d")
+        }
+        val text = when {
+            black -> Color.parseColor("#f5f8fc")
+            light -> Color.parseColor("#0f172a")
+            else -> Color.parseColor("#eef4fb")
+        }
+        val muted = when {
+            black -> Color.parseColor("#6c7888")
+            light -> Color.parseColor("#6b7a8f")
+            else -> Color.parseColor("#7b8a9f")
+        }
+        val deepAccent = when (accentName) {
+            "blue" -> "#60a5fa"
+            "red" -> "#f87171"
+            "green" -> "#4ade80"
+            "purple" -> "#a78bfa"
+            "orange" -> "#fb923c"
+            "pink" -> "#f472b6"
+            "gray" -> "#94a3b8"
+            else -> "#38bdf8"
+        }
+        val lightAccent = when (accentName) {
+            "blue" -> "#2563eb"
+            "red" -> "#dc2626"
+            "green" -> "#16a34a"
+            "purple" -> "#7c3aed"
+            "orange" -> "#ea580c"
+            "pink" -> "#db2777"
+            "gray" -> "#475569"
+            else -> "#0284c7"
+        }
+        return Palette(
+            surface = surface,
+            surface2 = surface2,
+            border = border,
+            text = text,
+            muted = muted,
+            accent = Color.parseColor(if (light) lightAccent else deepAccent),
+            accentInk = Color.parseColor(if (light) "#ffffff" else "#08111b"),
+        )
     }
 }

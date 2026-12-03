@@ -17,6 +17,39 @@ import {
     TextField,
 } from "components.slint";
 
+component ProgramRow inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> name;
+    in property <string> version;
+
+    spacing: 9px;
+    cross-axis-alignment: center;
+
+    Image {
+        source: root.icon;
+        width: 18px;
+        height: 18px;
+        colorize: Theme.accent;
+    }
+    Text {
+        text: root.name;
+        color: Theme.text-2;
+        font-size: 12px;
+        font-weight: 600;
+        width: 80px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        text: root.version;
+        color: Theme.text-2;
+        font-size: 12px;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 export component ProfilesPage inherits Rectangle {
     in property <bool> phone;
     in property <[GroupRow]> groups;
@@ -83,6 +116,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text;
     in property <[SplitApp]> split-apps;
+    in property <[SplitApp]> split-apps-strip;
+    in property <bool> split-icons-compact: false;
     in property <string> split-apps-summary;
     in-out property <string> bypass-cidrs;
     in-out property <string> tunnel-routes;
@@ -93,6 +128,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> allow-lan: false;
     in-out property <length> scroll-y: 0px;
     private property <bool> two-col: root.width >= 360px;
+    private property <length> split-icon-size: root.split-icons-compact ? 19px : 22px;
     callback set-kill-switch(bool);
     callback set-allow-lan(bool);
     callback set-tunnel-mode(bool);
@@ -102,6 +138,7 @@ export component SettingsPage inherits Rectangle {
     callback set-system-proxy(bool);
     callback set-split-mode(string);
     callback set-split-apps(string);
+    callback split-icons-width(length);
     callback set-theme(string);
     callback set-accent(string);
     callback full-logs();
@@ -359,6 +396,7 @@ export component SettingsPage inherits Rectangle {
                                 border-width: 1px;
                                 border-color: Theme.border;
                                 background: Theme.bg;
+                                changed width => { root.split-icons-width(self.width); }
                                 if root.split-apps.length == 0 : Text {
                                     x: 11px;
                                     y: 4px;
@@ -375,30 +413,37 @@ export component SettingsPage inherits Rectangle {
                                     overflow: elide;
                                 }
                                 if root.split-apps.length > 0 : HorizontalLayout {
-                                    padding-left: 8px;
-                                    padding-right: 8px;
-                                    spacing: 7px;
+                                    alignment: center;
+                                    spacing: 4px;
+                                    padding-left: 6px;
+                                    padding-right: 6px;
                                     cross-axis-alignment: center;
-                                    Rectangle {
-                                        width: Math.min(96px, root.split-apps.length * 26px);
-                                        height: 26px;
-                                        clip: true;
-                                        HorizontalLayout {
-                                            spacing: 4px;
-                                            for app in root.split-apps : Image {
-                                                source: app.icon;
-                                                width: 22px;
-                                                height: 22px;
+                                    for app in root.split-apps-strip : Rectangle {
+                                        width: root.split-icon-size;
+                                        height: root.split-icon-size;
+                                        if app.more > 0 : Rectangle {
+                                            width: root.split-icon-size;
+                                            height: root.split-icon-size;
+                                            border-radius: 6px;
+                                            background: Theme.surface-2;
+                                            border-width: 1px;
+                                            border-color: Theme.border;
+                                            Text {
+                                                text: "+" + app.more;
+                                                color: Theme.text-2;
+                                                font-size: 9px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                width: 100%;
+                                                height: 100%;
                                             }
                                         }
-                                    }
-                                    Text {
-                                        text: root.split-apps-summary;
-                                        color: Theme.text;
-                                        font-size: Theme.font-ui;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                        horizontal-stretch: 1;
+                                        if app.more == 0 : Image {
+                                            source: app.icon;
+                                            width: root.split-icon-size;
+                                            height: root.split-icon-size;
+                                        }
                                     }
                                 }
                             }
@@ -601,65 +646,30 @@ export component SettingsPage inherits Rectangle {
                             vertical-alignment: center;
                         }
                     }
-                    HorizontalLayout {
-                        spacing: 9px;
-                        cross-axis-alignment: center;
-                        Badge { label: "Bamdad"; tint: Theme.accent; badge-width: 78px; }
-                        Text {
-                            text: root.app-version;
-                            color: Theme.text-2;
-                            font-size: 12px;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
+                    ProgramRow {
+                        icon: @image-url("icons/bamdad.svg");
+                        name: "Bamdad";
+                        version: root.app-version;
                     }
-                    HorizontalLayout {
-                        spacing: 9px;
-                        cross-axis-alignment: center;
-                        Badge { label: "Xray"; badge-width: 78px; }
-                        Text {
-                            text: root.xray-version;
-                            color: Theme.text-2;
-                            font-size: 12px;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
+                    ProgramRow {
+                        icon: @image-url("icons/xray.svg");
+                        name: "Xray";
+                        version: root.xray-version;
                     }
-                    HorizontalLayout {
-                        spacing: 9px;
-                        cross-axis-alignment: center;
-                        Badge { label: "sing-box"; badge-width: 78px; }
-                        Text {
-                            text: root.singbox-version;
-                            color: Theme.text-2;
-                            font-size: 12px;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
+                    ProgramRow {
+                        icon: @image-url("icons/singbox.svg");
+                        name: "sing-box";
+                        version: root.singbox-version;
                     }
-                    HorizontalLayout {
-                        spacing: 9px;
-                        cross-axis-alignment: center;
-                        Badge { label: "WireGuard"; badge-width: 78px; }
-                        Text {
-                            text: root.wireguard-version;
-                            color: Theme.text-2;
-                            font-size: 12px;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
+                    ProgramRow {
+                        icon: @image-url("icons/wireguard.svg");
+                        name: "WireGuard";
+                        version: root.wireguard-version;
                     }
-                    HorizontalLayout {
-                        spacing: 9px;
-                        cross-axis-alignment: center;
-                        Badge { label: "OpenVPN"; badge-width: 78px; }
-                        Text {
-                            text: root.openvpn-version;
-                            color: Theme.text-2;
-                            font-size: 12px;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
+                    ProgramRow {
+                        icon: @image-url("icons/openvpn.svg");
+                        name: "OpenVPN";
+                        version: root.openvpn-version;
                     }
                     Text {
                         text: "Xray and sing-box are installed separately (scripts/fetch-xray.sh, scripts/fetch-singbox.sh or BAMDAD_XRAY_BIN / BAMDAD_SINGBOX_BIN). WireGuard and OpenVPN 3 are bundled with the Android app.";

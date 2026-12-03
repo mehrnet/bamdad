@@ -1315,6 +1315,8 @@ export component AppWindow inherits Window {
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text: "";
     in-out property <[SplitApp]> split-apps;
+    in-out property <[SplitApp]> split-apps-strip;
+    in-out property <bool> split-icons-compact: false;
     in-out property <string> split-apps-summary: "";
     in-out property <string> bypass-cidrs: "";
     in-out property <string> tunnel-routes: "";
@@ -1381,6 +1383,7 @@ export component AppWindow inherits Window {
     callback set-system-proxy(bool);
     callback set-split-mode(string);
     callback set-split-apps(string);
+    callback split-icons-width(length);
     callback set-theme-mode(string);
     callback set-accent-mode(string);
     callback set-kill-switch(bool);
@@ -1519,6 +1522,8 @@ export component AppWindow inherits Window {
                     split-mode: root.split-mode;
                     split-apps-text: root.split-apps-text;
                     split-apps: root.split-apps;
+                    split-apps-strip: root.split-apps-strip;
+                    split-icons-compact: root.split-icons-compact;
                     split-apps-summary: root.split-apps-summary;
                     bypass-cidrs: root.bypass-cidrs;
                     tunnel-routes: root.tunnel-routes;
@@ -1539,6 +1544,7 @@ export component AppWindow inherits Window {
                     set-system-proxy(enabled) => { root.set-system-proxy(enabled); }
                     set-split-mode(mode) => { root.set-split-mode(mode); }
                     set-split-apps(apps) => { root.set-split-apps(apps); }
+                    split-icons-width(width) => { root.split-icons-width(width); }
                     set-theme(mode) => { root.set-theme-mode(mode); }
                     set-accent(name) => { root.set-accent-mode(name); }
                     set-kill-switch(enabled) => { root.set-kill-switch(enabled); }
