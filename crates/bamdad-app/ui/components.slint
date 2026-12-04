@@ -1032,14 +1032,15 @@ export component GroupCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
 
-    private property <length> update-sweep: -96px;
+    private property <length> update-bar: Math.max(48px, root.width * 0.30);
+    private property <length> update-sweep: -root.update-bar;
     Timer {
         interval: 16ms;
         running: root.group-data.update-state == 1;
         triggered => {
             root.update-sweep += 8px;
             if root.update-sweep > root.width {
-                root.update-sweep = -96px;
+                root.update-sweep = -root.update-bar;
             }
         }
     }
@@ -1131,13 +1132,13 @@ export component GroupCard inherits Rectangle {
         clip: true;
         background: root.group-data.update-state == 2 ? Theme.success
             : root.group-data.update-state == 3 ? Theme.danger
-            : #facc15;
+            : Theme.surface-3;
         if root.group-data.update-state == 1 : Rectangle {
             x: root.update-sweep;
-            width: 96px;
+            width: root.update-bar;
             height: 3px;
             border-radius: 2px;
-            background: #fef08a;
+            background: #facc15;
         }
     }
 }
