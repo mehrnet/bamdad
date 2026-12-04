@@ -214,10 +214,13 @@ pub(crate) fn vpn_revoked(reason: &str) {
     }
     STARTING.store(false, Ordering::SeqCst);
     SWITCHING.store(false, Ordering::SeqCst);
-    NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
+    let native = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
     *BUSY_SINCE.lock().unwrap() = None;
     crate::stop_kill_switch();
     crate::stop_android_vpn();
+    if native {
+        crate::stop_native_tunnel();
+    }
     let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
         guard
             .as_ref()
@@ -2367,39 +2370,174 @@ fn name_parts(name: &str) -> Vec<NamePart> {
 }
 
 /// Emoji runs are images, so they cannot use Slint's normal text wrap. Split
-/// them into at most two balanced visual lines instead; this keeps the Twemoji
-/// colors while avoiding a name clipped mid-word by the row buttons.
-fn split_name_lines(mut parts: Vec<NamePart>) -> Vec<NameLine> {
-    let width = |part: &NamePart| -> usize {
-        if part.is_emoji {
-            2
-        } else {
-            part.text.chars().count()
-        }
-    };
-    let total: usize = parts.iter().map(width).sum();
-    if total <= 22 || parts.len() < 2 {
-        return vec![NameLine {
-            parts: ModelRc::new(VecModel::from(parts)),
-        }];
+/// them into at most two natural lines instead; this keeps the Twemoji colors.
+fn name_budget(_ui: &AppWindow) -> usize {
+    // Fixed so the model built before the first window-size measurement
+    // matches the model on a phone. The emoji row is the narrowest layout;
+    // wrapping at 22 display units fits it and keeps the second line stable
+    // when the window is resized.
+    22
+}
+
+fn glyph_width(part: &NamePart) -> usize {
+    if part.is_emoji {
+        2
+    } else {
+        1
     }
-    let target = total / 2;
-    let mut accumulated = 0;
-    let mut split = 1;
-    for (index, part) in parts.iter().enumerate() {
-        accumulated += width(part);
-        split = index + 1;
-        if accumulated >= target {
+}
+
+fn is_space_glyph(part: &NamePart) -> bool {
+    !part.is_emoji
+        && part
+            .text
+            .as_str()
+            .chars()
+            .all(|character| character.is_whitespace())
+}
+
+fn push_name_text(parts: &mut Vec<NamePart>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = parts.last_mut() {
+        if !last.is_emoji {
+            last.text = format!("{}{}", last.text, text).into();
+            return;
+        }
+    }
+    parts.push(NamePart {
+        text: text.into(),
+        image: Default::default(),
+        is_emoji: false,
+    });
+}
+
+fn name_line_parts(glyphs: &[NamePart], start: usize, end: usize) -> Vec<NamePart> {
+    let mut parts = Vec::new();
+    for glyph in &glyphs[start..end] {
+        if glyph.is_emoji {
+            parts.push(NamePart {
+                text: Default::default(),
+                image: glyph.image.clone(),
+                is_emoji: true,
+            });
+        } else {
+            push_name_text(&mut parts, glyph.text.as_str());
+        }
+    }
+    while let Some(last) = parts.last_mut() {
+        if last.is_emoji {
+            break;
+        }
+        let trimmed = last.text.as_str().trim_end();
+        if trimmed.len() == last.text.len() {
+            break;
+        }
+        if trimmed.is_empty() {
+            parts.pop();
+        } else {
+            last.text = trimmed.into();
             break;
         }
     }
-    let tail = parts.split_off(split);
+    parts
+}
+
+/// Fill one visual line up to `budget` display units, preferring the last
+/// whitespace break. Returns `(visible_end, next_start)`; the trailing space
+/// is skipped by `name_lint_parts`/`skip_name_spaces`.
+fn take_name_line(glyphs: &[NamePart], start: usize, budget: usize) -> (usize, usize) {
+    let mut used = 0;
+    let mut index = start;
+    let mut last_space = None;
+    while index < glyphs.len() {
+        let width = glyph_width(&glyphs[index]);
+        if used + width > budget {
+            break;
+        }
+        used += width;
+        index += 1;
+        if is_space_glyph(&glyphs[index - 1]) {
+            last_space = Some(index);
+        }
+    }
+    if index < glyphs.len() {
+        if let Some(space_end) = last_space {
+            if space_end > start {
+                return (space_end, space_end);
+            }
+        }
+    }
+    (index, index)
+}
+
+fn skip_name_spaces(glyphs: &[NamePart], mut start: usize) -> usize {
+    while start < glyphs.len() && is_space_glyph(&glyphs[start]) {
+        start += 1;
+    }
+    start
+}
+
+/// GIF icons cannot be rendered inside a Slint `Text`, so emoji names are
+/// split into at most two visual lines in Rust. Fill the first line naturally,
+/// then let the second line use the same budget; if the name still continues,
+/// the end of the second line is elided with three dots.
+fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let budget = budget.max(8);
+    let mut glyphs = Vec::new();
+    for part in parts {
+        if part.is_emoji {
+            glyphs.push(part);
+        } else {
+            for grapheme in part.text.as_str().graphemes(true) {
+                glyphs.push(NamePart {
+                    text: grapheme.into(),
+                    image: Default::default(),
+                    is_emoji: false,
+                });
+            }
+        }
+    }
+    let start = skip_name_spaces(&glyphs, 0);
+    let total: usize = glyphs[start..].iter().map(glyph_width).sum();
+    if total <= budget || glyphs.len() <= start + 1 {
+        return vec![NameLine {
+            parts: ModelRc::new(VecModel::from(name_line_parts(
+                &glyphs,
+                start,
+                glyphs.len(),
+            ))),
+        }];
+    }
+
+    let (first_end, next) = take_name_line(&glyphs, start, budget);
+    let first = name_line_parts(&glyphs, start, first_end);
+    let rest = skip_name_spaces(&glyphs, next.max(first_end));
+    if rest >= glyphs.len() {
+        return vec![NameLine {
+            parts: ModelRc::new(VecModel::from(first)),
+        }];
+    }
+
+    let remaining: usize = glyphs[rest..].iter().map(glyph_width).sum();
+    let (mut second, elided) = if remaining > budget {
+        let (end, _) = take_name_line(&glyphs, rest, budget.saturating_sub(3).max(1));
+        (name_line_parts(&glyphs, rest, end.max(rest + 1)), true)
+    } else {
+        (name_line_parts(&glyphs, rest, glyphs.len()), false)
+    };
+    if elided {
+        push_name_text(&mut second, "...");
+    }
     vec![
         NameLine {
-            parts: ModelRc::new(VecModel::from(parts)),
+            parts: ModelRc::new(VecModel::from(first)),
         },
         NameLine {
-            parts: ModelRc::new(VecModel::from(tail)),
+            parts: ModelRc::new(VecModel::from(second)),
         },
     ]
 }
@@ -2408,6 +2546,7 @@ fn node_row(
     profile: &config::Profile,
     pings: &HashMap<String, (String, i32)>,
     selected_id: Option<&str>,
+    name_budget: usize,
 ) -> ProfileRow {
     let placeholder = profile.subscription_placeholder();
     let loading = profile.subscription_loading();
@@ -2427,19 +2566,25 @@ fn node_row(
         parts.reverse();
     }
     let has_emoji = parts.iter().any(|part| part.is_emoji);
-    let name_lines = split_name_lines(parts);
-    let detail = match profile.subscription_state.as_deref() {
-        Some("loading") => "Waiting for the provider…".to_string(),
-        Some(state) if state.starts_with("failed:") => state
-            .strip_prefix("failed:")
-            .unwrap_or("Subscription failed")
-            .to_string(),
-        Some(_) => "Subscription unavailable".to_string(),
-        None => format!(
-            "{} · {}",
-            protocol_label(&profile.protocol),
-            profile.endpoint()
-        ),
+    let name_lines = split_name_lines(parts, name_budget);
+    let detail = if ping_state == 1 {
+        "Checking proxy…".to_string()
+    } else if ping_state == 4 {
+        format!("Update failed · {ping}")
+    } else {
+        match profile.subscription_state.as_deref() {
+            Some("loading") => "Waiting for the provider…".to_string(),
+            Some(state) if state.starts_with("failed:") => state
+                .strip_prefix("failed:")
+                .unwrap_or("Subscription failed")
+                .to_string(),
+            Some(_) => "Subscription unavailable".to_string(),
+            None => format!(
+                "{} · {}",
+                protocol_label(&profile.protocol),
+                profile.endpoint()
+            ),
+        }
     };
     ProfileRow {
         id: profile.id.as_str().into(),
@@ -2514,12 +2659,12 @@ thread_local! {
 /// Builds the full model, publishes it, and keeps the row index for targeted
 /// ping updates.
 fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
-    let built = group_model(store, pings);
+    let built = group_model(store, pings, name_budget(ui));
     ui.set_groups(built.model.clone());
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
 }
 
-fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
+fn group_model(store: &Store, pings: &PingState, name_budget: usize) -> GroupsModel {
     let pings = pings.lock().unwrap();
     let mut groups: Vec<(String, String, Vec<&config::Profile>)> = vec![(
         "default".to_string(),
@@ -2569,7 +2714,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             .enumerate()
             .map(|(row_index, profile)| {
                 positions.insert(profile.id.clone(), (group_index, row_index));
-                node_row(profile, &pings, store.selected_id.as_deref())
+                node_row(profile, &pings, store.selected_id.as_deref(), name_budget)
             })
             .collect();
         let loading = nodes.iter().any(|profile| profile.subscription_loading());
@@ -4736,19 +4881,51 @@ fn begin_ping_batch(
     let weak = weak.clone();
     let pings = pings.clone();
     let store = store.clone();
+    // A single ping, and every SS/custom config, must run its real config:
+    // the merged batch drops the profile's DNS, routing and mux settings.
+    let full_config_probe = plan
+        .iter()
+        .filter(|(_, mode)| *mode == PingMode::Proxy)
+        .count()
+        == 1;
     runtime.spawn(async move {
         let mut results: Vec<(String, String, i32)> = Vec::new();
         let limit = Arc::new(tokio::sync::Semaphore::new(16));
+        // A full-config probe starts a real core per profile, so keep fewer in
+        // flight than the lightweight merged batch.
+        let full_limit = Arc::new(tokio::sync::Semaphore::new(4));
         let mut handles = Vec::new();
         let mut batch = Vec::new();
 
         for (profile, mode) in plan {
             match mode {
-                PingMode::Proxy => batch.push(httpprobe::BatchJob {
-                    id: profile.id.clone(),
-                    core: profile.core,
-                    config: profile.config.clone(),
-                }),
+                PingMode::Proxy => {
+                    let custom = profile.protocol == "custom";
+                    let shadowsocks = matches!(profile.protocol.as_str(), "ss" | "shadowsocks");
+                    if full_config_probe || custom || shadowsocks {
+                        let permit = full_limit.clone();
+                        let id = profile.id;
+                        let core = profile.core;
+                        let config = profile.config;
+                        handles.push(tokio::spawn(async move {
+                            let _permit = permit.acquire().await.ok();
+                            let result = tokio::task::spawn_blocking(move || {
+                                httpprobe::measure_profile(core, &config, Duration::from_secs(4))
+                            })
+                            .await
+                            .unwrap_or_else(|error| {
+                                Err(CoreError::Spawn(format!("probe task failed: {error}")))
+                            });
+                            ping_entry(id, result)
+                        }));
+                    } else {
+                        batch.push(httpprobe::BatchJob {
+                            id: profile.id.clone(),
+                            core: profile.core,
+                            config: profile.config.clone(),
+                        });
+                    }
+                }
                 PingMode::ActiveProxy => {
                     let permit = limit.clone();
                     let port = settings.socks_port;
@@ -4860,6 +5037,7 @@ fn apply_ping_updates(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingSta
     if dirty.is_empty() {
         return;
     }
+    let name_budget = name_budget(ui);
 
     let cached = GROUP_MODEL.with(|slot| slot.borrow().is_some());
     let Ok(guard) = store.lock() else {
@@ -4891,7 +5069,7 @@ fn apply_ping_updates(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingSta
                 let Some(profile) = guard.profile_by_id(id) else {
                     continue;
                 };
-                let row = node_row(profile, &map, guard.selected_id.as_deref());
+                let row = node_row(profile, &map, guard.selected_id.as_deref(), name_budget);
                 if let Some(model) = cache.rows.get(group_index) {
                     model.set_row_data(*row_index, row);
                 }
@@ -5549,12 +5727,33 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
                 ui.set_country_flag(Default::default());
+                let native_released = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
                 crate::stop_android_vpn();
+                if native_released {
+                    // A native backend that reports DOWN without the user
+                    // disconnecting still owns a foreground service and
+                    // notification. Stop it before handing the slot to the
+                    // sinkhole.
+                    crate::stop_native_tunnel();
+                }
                 #[cfg(not(target_os = "android"))]
                 stop_desktop_tunnel_async();
                 *BUSY_SINCE.lock().unwrap() = None;
                 if KILL_SWITCH.load(Ordering::SeqCst) {
-                    crate::start_kill_switch();
+                    if native_released {
+                        let weak = ui.as_weak();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(350));
+                            let _ = slint::invoke_from_event_loop(move || {
+                                let Some(ui) = weak.upgrade() else { return };
+                                if KILL_SWITCH.load(Ordering::SeqCst) && !ui.get_connected() {
+                                    crate::start_kill_switch();
+                                }
+                            });
+                        });
+                    } else {
+                        crate::start_kill_switch();
+                    }
                 }
                 let _ = system_proxy::disable();
             }
@@ -5742,7 +5941,10 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 let proxy_failure = PROXY_FAILURE.swap(false, Ordering::SeqCst);
                 STARTING.store(false, Ordering::SeqCst);
                 SWITCHING.store(false, Ordering::SeqCst);
-                NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
+                let native_failure = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
+                if native_failure {
+                    crate::stop_native_tunnel();
+                }
                 *BUSY_SINCE.lock().unwrap() = None;
                 clear_last_network();
                 ui.set_connected(false);
@@ -5785,8 +5987,21 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 // usual "the TUN stays up as a blackhole" does not apply, so
                 // hand the slot to the sinkhole explicitly.
                 #[cfg(target_os = "android")]
-                if proxy_failure && KILL_SWITCH.load(Ordering::SeqCst) {
-                    crate::start_kill_switch();
+                if (proxy_failure || native_failure) && KILL_SWITCH.load(Ordering::SeqCst) {
+                    if native_failure {
+                        let weak = ui.as_weak();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(350));
+                            let _ = slint::invoke_from_event_loop(move || {
+                                let Some(ui) = weak.upgrade() else { return };
+                                if KILL_SWITCH.load(Ordering::SeqCst) && !ui.get_connected() {
+                                    crate::start_kill_switch();
+                                }
+                            });
+                        });
+                    } else {
+                        crate::start_kill_switch();
+                    }
                 }
                 // Android: for core failures the existing TUN stays up as a
                 // blackhole so apps cannot fall back to the physical network.
@@ -5988,7 +6203,7 @@ mod tests {
             .group_order
             .insert("default".to_string(), vec!["second".into(), "first".into()]);
         let pings = Arc::new(Mutex::new(HashMap::new()));
-        let groups = group_model(&store, &pings);
+        let groups = group_model(&store, &pings, 22);
         let nodes = groups.model.row_data(0).unwrap().nodes;
         assert_eq!(nodes.row_data(0).unwrap().id.as_str(), "second");
         assert_eq!(nodes.row_data(1).unwrap().id.as_str(), "first");
@@ -6011,7 +6226,7 @@ mod tests {
             ("first".to_string(), ("120 ms".to_string(), 2)),
             ("second".to_string(), ("130 ms".to_string(), 2)),
         ])));
-        let model = group_model(&store, &pings);
+        let model = group_model(&store, &pings, 22);
         let nodes = model.model.row_data(1).unwrap().nodes;
 
         pings
@@ -6019,7 +6234,7 @@ mod tests {
             .unwrap()
             .insert("second".into(), ("42 ms".to_string(), 2));
         let profile = store.profile_by_id("second").unwrap();
-        let row = super::node_row(profile, &pings.lock().unwrap(), None);
+        let row = super::node_row(profile, &pings.lock().unwrap(), None, 22);
         // The cached row model and the published group share one VecModel.
         model.rows[1].set_row_data(0, row);
 
@@ -6091,7 +6306,7 @@ mod tests {
         let rounds = 10u32;
         let start = std::time::Instant::now();
         for _ in 0..rounds {
-            let model = group_model(&store, &pings);
+            let model = group_model(&store, &pings, 22);
             assert_eq!(model.model.row_count(), 2);
         }
         eprintln!("group_model(300): {:?}", start.elapsed() / rounds);
@@ -6424,12 +6639,26 @@ mod tests {
 
     #[test]
     fn long_emoji_names_are_split_into_visual_lines() {
+        fn text_of(line: &crate::NameLine) -> String {
+            (0..line.parts.row_count())
+                .filter_map(|index| line.parts.row_data(index))
+                .filter(|part| !part.is_emoji)
+                .map(|part| part.text.to_string())
+                .collect()
+        }
+
         let parts = super::name_parts("✅ DontDelete 📊 ∞ ⏳ ∞ DAYS");
-        let original = parts.len();
-        let lines = super::split_name_lines(parts);
+        let lines = super::split_name_lines(parts, 22);
         assert_eq!(lines.len(), 2);
-        let count: usize = lines.iter().map(|line| line.parts.row_count()).sum();
-        assert_eq!(count, original);
+        // Natural fill, not a balanced split: the first line uses the budget.
+        assert!(text_of(&lines[0]).contains("DontDelete"));
+        assert!(!text_of(&lines[0]).contains("DAYS"));
+        assert!(text_of(&lines[1]).contains("DAYS"));
+
+        let long = super::name_parts("🚀 one two three four five six seven eight nine ten eleven");
+        let lines = super::split_name_lines(long, 12);
+        assert_eq!(lines.len(), 2);
+        assert!(text_of(&lines[1]).ends_with("..."));
     }
 
     #[test]

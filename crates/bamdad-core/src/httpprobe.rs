@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::config;
+use crate::config::{self, AppSettings};
 use crate::error::{CoreError, Result};
 use crate::{binary, paths, CoreKind};
 
@@ -235,6 +235,173 @@ fn reserve_ports(count: usize) -> Result<Vec<u16>> {
     Ok(ports)
 }
 
+/// Probe one profile by running its real config, not a synthesized one.
+///
+/// The batched prober above keeps one shared core for speed, but it drops the
+/// profile's own DNS, routing and mux settings. Shadowsocks-2022 and custom
+/// Xray configs need those settings (DoH, routing rules, disabled mux), so a
+/// timeout there did not mean the profile was dead. This path starts the
+/// profile's config with a single temporary SOCKS inbound and probes through
+/// it. Used for single-profile pings and for SS/custom profiles in a batch.
+pub fn measure_profile(core: CoreKind, config: &Value, timeout: Duration) -> Result<u64> {
+    let Some(binary_path) = binary::resolve_kind(core) else {
+        return Err(CoreError::Spawn("core binary is not available".to_string()));
+    };
+    let socks_port = config::free_port()?;
+    let http_port = config::free_port()?;
+    let api_port = config::free_port()?;
+    let mut settings = AppSettings::default();
+    settings.socks_port = socks_port;
+    settings.http_port = http_port;
+
+    // prepare_config injects the same DNS/geodata/API handling the real
+    // engine uses. Replace the inbounds afterwards so a custom config's fixed
+    // ports cannot collide with the running session.
+    let mut prepared = config::prepare_config(core, config, &settings, api_port)?;
+    let proxy_tag = primary_outbound_tag(core, &mut prepared)?;
+    install_probe_inbound(core, &mut prepared, socks_port)?;
+    install_probe_route(core, &mut prepared, &proxy_tag)?;
+
+    let work = paths::run_dir().join(format!("probe-{}", config::new_id()));
+    std::fs::create_dir_all(&work).map_err(CoreError::Io)?;
+    let child = match spawn_raw(core, &binary_path, &prepared, &work) {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&work);
+            return Err(error);
+        }
+    };
+    let mut guard = KillOnDrop(child);
+    let startup = timeout
+        .saturating_add(Duration::from_secs(2))
+        .min(Duration::from_secs(8));
+    let ready = wait_for_ports_or_exit(&mut guard.0, &[socks_port], startup);
+    let result = if ready {
+        request(socks_port, timeout)
+    } else {
+        Err(CoreError::Spawn("probe core did not start".to_string()))
+    };
+    let _ = std::fs::remove_dir_all(&work);
+    result
+}
+
+fn is_bypass_outbound(outbound: &Value) -> bool {
+    let tag = outbound
+        .get("tag")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let protocol = outbound
+        .get("protocol")
+        .or_else(|| outbound.get("type"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        protocol.as_str(),
+        "freedom" | "blackhole" | "dns" | "direct" | "block"
+    ) || matches!(tag.as_str(), "direct" | "block" | "dns")
+}
+
+fn primary_outbound_tag(core: CoreKind, config: &mut Value) -> Result<String> {
+    let _ = core;
+    let outbounds = config
+        .get_mut("outbounds")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| CoreError::Spawn("probe config has no outbounds".to_string()))?;
+    let position = outbounds
+        .iter()
+        .position(|outbound| !is_bypass_outbound(outbound))
+        .or_else(|| (!outbounds.is_empty()).then_some(0))
+        .ok_or_else(|| CoreError::Spawn("probe config has no outbound".to_string()))?;
+    let tag = outbounds[position]
+        .get("tag")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .filter(|tag| !tag.is_empty());
+    match tag {
+        Some(tag) => Ok(tag),
+        None => {
+            outbounds[position]["tag"] = json!("probe-proxy");
+            Ok("probe-proxy".to_string())
+        }
+    }
+}
+
+fn install_probe_inbound(core: CoreKind, config: &mut Value, port: u16) -> Result<()> {
+    let object = config
+        .as_object_mut()
+        .ok_or_else(|| CoreError::Spawn("probe config is not an object".to_string()))?;
+    object.insert(
+        "inbounds".into(),
+        match core {
+            CoreKind::Xray => json!([{
+                "tag": "probe-in",
+                "listen": "127.0.0.1",
+                "port": port,
+                "protocol": "socks",
+                "settings": { "auth": "noauth", "udp": false }
+            }]),
+            CoreKind::SingBox => json!([{
+                "type": "socks",
+                "tag": "probe-in",
+                "listen": "127.0.0.1",
+                "listen_port": port
+            }]),
+        },
+    );
+    Ok(())
+}
+
+fn install_probe_route(core: CoreKind, config: &mut Value, proxy_tag: &str) -> Result<()> {
+    let object = config
+        .as_object_mut()
+        .ok_or_else(|| CoreError::Spawn("probe config is not an object".to_string()))?;
+    match core {
+        CoreKind::Xray => {
+            let routing = object
+                .entry("routing")
+                .or_insert_with(|| json!({ "rules": [] }));
+            let routing = routing
+                .as_object_mut()
+                .ok_or_else(|| CoreError::Spawn("probe routing is not an object".to_string()))?;
+            let rules = routing
+                .entry("rules")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or_else(|| {
+                    CoreError::Spawn("probe routing rules are not an array".to_string())
+                })?;
+            rules.insert(
+                0,
+                json!({
+                    "type": "field",
+                    "inboundTag": ["probe-in"],
+                    "outboundTag": proxy_tag
+                }),
+            );
+        }
+        CoreKind::SingBox => {
+            let route = object
+                .entry("route")
+                .or_insert_with(|| json!({ "rules": [] }));
+            let route = route
+                .as_object_mut()
+                .ok_or_else(|| CoreError::Spawn("probe route is not an object".to_string()))?;
+            let rules = route
+                .entry("rules")
+                .or_insert_with(|| json!([]))
+                .as_array_mut()
+                .ok_or_else(|| {
+                    CoreError::Spawn("probe route rules are not an array".to_string())
+                })?;
+            rules.insert(0, json!({ "inbound": ["probe-in"], "outbound": proxy_tag }));
+            route.insert("final".into(), json!(proxy_tag));
+        }
+    }
+    Ok(())
+}
+
 fn primary_outbound(core: CoreKind, config: &Value) -> Option<Value> {
     let outbounds = config.get("outbounds")?.as_array()?;
     let bypass = |outbound: &&Value| {
@@ -293,8 +460,15 @@ fn merged_config(core: CoreKind, jobs: &[BatchJob], ports: &[u16]) -> Result<Val
             protocol,
             "freedom" | "blackhole" | "direct" | "block" | "dns"
         );
+        let mux_disabled = outbound
+            .get("mux")
+            .and_then(|mux| mux.get("enabled"))
+            .and_then(Value::as_bool)
+            == Some(false);
         if core == CoreKind::Xray
             && !bypass
+            && !mux_disabled
+            && !protocol.eq_ignore_ascii_case("shadowsocks")
             && !network.eq_ignore_ascii_case("xhttp")
             && !security.eq_ignore_ascii_case("reality")
         {

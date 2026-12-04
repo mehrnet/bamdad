@@ -18,9 +18,12 @@ class BamdadVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var socksPort: Int = 10808
     private var running = false
+    /** This instance is being deliberately stopped/replaced by Bamdad. */
+    private var stopping = false
 
     override fun onCreate() {
         super.onCreate()
+        stopping = false
         instance = this
         BamdadNotification.ensureChannel(this)
         Log.i(TAG, "service created")
@@ -28,13 +31,27 @@ class BamdadVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stopping = true
+            startRequested = false
             Log.i(TAG, "stop action received")
             stopTunnel()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        socksPort = intent?.getIntExtra(EXTRA_SOCKS_PORT, 10808) ?: 10808
+        val requestedPort = intent?.getIntExtra(EXTRA_SOCKS_PORT, 0) ?: 0
+        val fromApp = startRequested && requestedPort > 0
+        startRequested = false
+        if (!fromApp && !running) {
+            // Android's Always-on VPN can start this service with no profile.
+            // There is no core to forward to yet, so do not establish an
+            // empty blackhole tun that looks connected. The sinkhole service
+            // is the correct always-on owner.
+            Log.w(TAG, "ignored a start without an app request")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        socksPort = if (requestedPort > 0) requestedPort else socksPort
         startForegroundNotification()
         if (!running) {
             startTunnel()
@@ -141,9 +158,12 @@ class BamdadVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        Log.i(TAG, "VPN revoked by system")
+        Log.i(TAG, "VPN revoked by system (stopping=$stopping)")
+        val external = !stopping
         stopTunnel()
-        MainActivity.nativeVpnRevoked("proxy")
+        if (external) {
+            MainActivity.nativeVpnRevoked("proxy")
+        }
         stopSelf()
         super.onRevoke()
     }
@@ -188,6 +208,10 @@ class BamdadVpnService : VpnService() {
 
         @Volatile
         private var instance: BamdadVpnService? = null
+        /** A foreground start was requested by the app (not by Always-on VPN). */
+        @Volatile
+        private var startRequested = false
+
         @Volatile
         private var activeProfile: String = ""
         @Volatile
@@ -212,6 +236,7 @@ class BamdadVpnService : VpnService() {
         fun released(): Boolean = instance == null
 
         fun start(context: Context, socksPort: Int) {
+            startRequested = true
             Log.i(TAG, "start requested (socks $socksPort)")
             val intent = Intent(context, BamdadVpnService::class.java)
                 .putExtra(EXTRA_SOCKS_PORT, socksPort)
@@ -230,6 +255,7 @@ class BamdadVpnService : VpnService() {
         fun stop(context: Context) {
             Log.i(TAG, "stop requested")
             instance?.let { service ->
+                service.stopping = true
                 service.stopTunnel()
                 service.stopSelf()
             }

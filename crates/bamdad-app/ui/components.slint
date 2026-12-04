@@ -642,7 +642,14 @@ export component PingButton inherits Rectangle {
         : Theme.border;
     background: state == 1 ? Theme.surface-2 : Theme.bg;
 
-    Text {
+    if state == 1 : Spinner {
+        width: 14px;
+        height: 14px;
+        x: (root.width - 14px) / 2;
+        y: (root.height - 14px) / 2;
+        indeterminate: true;
+    }
+    if state != 1 : Text {
         text: root.text;
         color: state == 2 ? Theme.success
             : state == 3 ? Theme.warn
@@ -805,7 +812,7 @@ export component ProfileRowView inherits Rectangle {
                 clip: true;
 
                 // Text-only names wrap naturally. Emoji names are split into
-                // balanced lines in Rust so their Twemoji images keep color.
+                // natural lines in Rust so their Twemoji images keep color.
                 if !root.row-data.has-emoji : Text {
                     text: root.row-data.plain-name;
                     x: 0px;
@@ -851,11 +858,24 @@ export component ProfileRowView inherits Rectangle {
                     }
                 }
             }
-            Text {
-                text: root.row-data.detail;
-                color: Theme.muted;
-                font-size: 12px;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 5px;
+                cross-axis-alignment: center;
+                if root.row-data.ping-state == 1 : Spinner {
+                    width: 12px;
+                    height: 12px;
+                    indeterminate: true;
+                }
+                Text {
+                    text: root.row-data.detail;
+                    color: root.row-data.ping-state == 4 ? Theme.danger
+                        : root.row-data.ping-state == 2 ? Theme.success
+                        : root.row-data.ping-state == 3 ? Theme.warn
+                        : Theme.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
             }
         }
 

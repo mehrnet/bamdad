@@ -60,6 +60,7 @@ class CharonVpnService : VpnService() {
         @Volatile
         private var instance: CharonVpnService? = null
 
+
         /**
          * charon is a process-wide singleton. The asynchronous teardown after a
          * disconnect must never overlap the next `initializeCharon`, or the
@@ -112,6 +113,7 @@ class CharonVpnService : VpnService() {
 
         fun stop(context: Context) {
             instance?.let { service ->
+                service.stopping = true
                 service.shutdown()
                 service.publish(TunnelState.DOWN)
                 service.stopSelf()
@@ -128,6 +130,8 @@ class CharonVpnService : VpnService() {
 
     private var profileName = "IPSec"
     private var initialized = false
+    /** This instance is being deliberately stopped/replaced by Bamdad. */
+    private var stopping = false
     private var connecting = false
     private var trusted: Array<ByteArray> = emptyArray()
     private var userCertificate: Array<ByteArray> = emptyArray()
@@ -141,12 +145,14 @@ class CharonVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopping = true
                 shutdown()
                 publish(TunnelState.DOWN)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_CONNECT -> {
+                stopping = false
                 profileName = intent.getStringExtra(EXTRA_NAME).orEmpty().ifBlank { "IPSec" }
                 val config = intent.getStringExtra(EXTRA_CONFIG).orEmpty()
                 val user = intent.getStringExtra(EXTRA_USER).orEmpty()
@@ -163,9 +169,12 @@ class CharonVpnService : VpnService() {
 
     override fun onRevoke() {
         Log.i(TAG, "VPN revoked by the system")
+        val external = !stopping
         shutdown()
         publish(TunnelState.DOWN)
-        com.mehrnet.bamdad.MainActivity.nativeVpnRevoked("ipsec")
+        if (external) {
+            com.mehrnet.bamdad.MainActivity.nativeVpnRevoked("ipsec")
+        }
         stopSelf()
         super.onRevoke()
     }

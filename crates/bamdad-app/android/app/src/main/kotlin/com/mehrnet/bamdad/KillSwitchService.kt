@@ -94,7 +94,10 @@ class KillSwitchService : VpnService() {
     }
 
     override fun onRevoke() {
-        MainActivity.nativeVpnRevoked("killswitch")
+        // The sinkhole is normally replaced by Bamdad's own tunnel when the
+        // user connects. Never stop the engine here: that would kill the
+        // connection that just took the slot. An external VPN taking over
+        // from the sinkhole leaves Bamdad disconnected anyway.
         stopSelf()
         super.onRevoke()
     }
