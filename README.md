@@ -82,7 +82,8 @@ connected/disconnected badge. Logs are part of Settings; **Share logs** writes
 FileProvider, rather than sending the log body as plain text. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
-use the system font fallback.
+use the system font fallback. Long names with emoji wrap onto up to two lines;
+when they still continue, the second line ends with `...`.
 
 ## Multi-core profiles
 
@@ -130,8 +131,10 @@ Each config row's **…** menu can **Edit config** and **Share config**.
 Editing accepts a share link, a native `.conf`/`.ovpn`/`.sswan` body, or a full
 Xray/sing-box JSON object. On Android a native editor highlights JSON,
 key/value configs and share links as you type, with soft wrapping, line numbers
-and native scrolling. On desktop the editor sits next to a live highlighted
-preview with wrapping and line numbers; there is no separate Highlight mode.
+and native scrolling. The check button next to the close X saves; there is no
+separate bottom button row. On desktop the editor sits next to a live
+highlighted preview with wrapping and line numbers; there is no separate
+Highlight mode.
 The edited profile is detached from its subscription and moved to the Default
 group so a later refresh cannot overwrite it; reconnect to apply it to a live
 session. **Share config** sends the config
