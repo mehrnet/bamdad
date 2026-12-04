@@ -1510,6 +1510,8 @@ export component AppWindow inherits Window {
     in-out property <bool> logs-full: false;
     in-out property <bool> licenses-open: false;
     in-out property <[LicenseRow]> licenses;
+    in-out property <string> toast-text: "";
+    in-out property <bool> toast-open: false;
 
     callback toggle-connect();
     callback select-profile(string);
@@ -1908,6 +1910,30 @@ export component AppWindow inherits Window {
             inset-right: root.inset-right;
             licenses: root.licenses;
             close => { root.licenses-open = false; }
+        }
+
+        if root.toast-open : Rectangle {
+            width: Math.min(root.width - 32px, 460px);
+            height: 54px;
+            x: (root.width - self.width) / 2;
+            y: root.height - (root.phone ? 200px : 100px) - root.inset-bottom;
+            background: #111827;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: #ef4444;
+            Text {
+                x: 14px;
+                y: 8px;
+                width: parent.width - 28px;
+                height: parent.height - 16px;
+                text: root.toast-text;
+                color: #ffffff;
+                font-size: 13px;
+                wrap: word-wrap;
+                max-lines: 2;
+                overflow: elide;
+                vertical-alignment: center;
+            }
         }
     }
 }
