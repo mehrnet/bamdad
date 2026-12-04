@@ -238,7 +238,6 @@ component ImportDialog inherits Rectangle {
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
-            alignment: start;
 
             Text {
                 text: "Add profile";
@@ -255,7 +254,7 @@ component ImportDialog inherits Rectangle {
                 vertical-stretch: 0;
             }
             TextArea {
-                height: root.phone ? 300px : 168px;
+                vertical-stretch: 1;
                 text <=> root.link-input;
                 placeholder: "https://example.com/sub\n\nvless://...\n\n[Interface]\nPrivateKey = ...";
             }

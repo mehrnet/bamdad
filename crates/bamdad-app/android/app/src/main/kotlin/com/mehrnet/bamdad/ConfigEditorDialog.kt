@@ -115,7 +115,7 @@ object ConfigEditorDialog {
         )
 
         val cancel = Button(activity).apply {
-            text = "Cancel"
+            setText("Cancel")
             isAllCaps = false
             setTextColor(palette.text)
             textSize = 14f
@@ -131,7 +131,7 @@ object ConfigEditorDialog {
             setOnClickListener { dialog.dismiss() }
         }
         val save = Button(activity).apply {
-            text = "Save"
+            setText("Save")
             isAllCaps = false
             setTextColor(palette.accentInk)
             textSize = 14f
