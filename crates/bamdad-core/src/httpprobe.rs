@@ -30,7 +30,7 @@ use crate::{binary, paths, CoreKind};
 
 /// The same cheap, globally available target Android uses for captive-portal
 /// checks.
-pub const TARGET: &str = "https://www.gstatic.com/generate_204";
+pub const TARGET: &str = "https://1.1.1.1/cdn-cgi/trace";
 
 /// Profiles merged into a single core instance per batch.
 const CHUNK: usize = 128;

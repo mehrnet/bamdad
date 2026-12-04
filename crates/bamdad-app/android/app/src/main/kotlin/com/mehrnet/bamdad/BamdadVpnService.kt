@@ -39,6 +39,7 @@ class BamdadVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
+        stopping = false
         val requestedPort = intent?.getIntExtra(EXTRA_SOCKS_PORT, 0) ?: 0
         val fromApp = startRequested && requestedPort > 0
         startRequested = false
