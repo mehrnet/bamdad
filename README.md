@@ -128,11 +128,13 @@ The **+** menu has five entry points:
 
 Each config row's **…** menu can **Edit config** and **Share config**.
 Editing accepts a share link, a native `.conf`/`.ovpn`/`.sswan` body, or a full
-Xray/sing-box JSON object. The editor scrolls both vertically and horizontally,
-and a **Highlight** tab shows syntax-colored JSON, key/value configs and share
-links with the current theme. The edited profile is detached from its
-subscription and moved to the Default group so a later refresh cannot overwrite
-it; reconnect to apply it to a live session. **Share config** sends the config
+Xray/sing-box JSON object. On Android a native editor highlights JSON,
+key/value configs and share links as you type, with soft wrapping, line numbers
+and native scrolling. On desktop the editor sits next to a live highlighted
+preview with wrapping and line numbers; there is no separate Highlight mode.
+The edited profile is detached from its subscription and moved to the Default
+group so a later refresh cannot overwrite it; reconnect to apply it to a live
+session. **Share config** sends the config
 text itself — Android uses the normal share sheet, desktop copies it to the
 clipboard — rather than producing a file.
 
@@ -370,8 +372,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.2.9
-git push origin v1.2.9
+git tag v1.3.0
+git push origin v1.3.0
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -687,4 +689,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.2.9`.
+`v1.3.0`.

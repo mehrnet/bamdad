@@ -402,6 +402,17 @@ class OpenVpnService : VpnService() {
         MainActivity.nativeLog("BamdadOpenVpn: $line")
     }
 
+    override fun onRevoke() {
+        Log.i(TAG, "VPN revoked by the system")
+        runCatching { OpenVpnNative.nativeStop() }
+        runCatching { OpenVpnNative.nativeShutdown() }
+        releaseTun()
+        update(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
+        MainActivity.nativeVpnRevoked("openvpn")
+        stopSelf()
+        super.onRevoke()
+    }
+
     override fun onDestroy() {
         runCatching { OpenVpnNative.nativeStop() }
         runCatching { OpenVpnNative.nativeDetach() }

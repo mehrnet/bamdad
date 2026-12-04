@@ -228,6 +228,35 @@ mod android {
             controller::split_apps_selected(selected, details);
         }
 
+        extern "system" fn native_vpn_revoked(
+            mut env: jni::JNIEnv,
+            _class: JClass,
+            reason: JString,
+        ) {
+            let reason: String = env
+                .get_string(&reason)
+                .map(|value| value.into())
+                .unwrap_or_default();
+            controller::vpn_revoked(&reason);
+        }
+
+        extern "system" fn native_config_edited(
+            mut env: jni::JNIEnv,
+            _class: JClass,
+            id: JString,
+            text: JString,
+        ) -> jboolean {
+            let id: String = env
+                .get_string(&id)
+                .map(|value| value.into())
+                .unwrap_or_default();
+            let text: String = env
+                .get_string(&text)
+                .map(|value| value.into())
+                .unwrap_or_default();
+            controller::native_config_edited(id, text) as jboolean
+        }
+
         extern "system" fn native_qr_result(mut env: jni::JNIEnv, _class: JClass, text: JString) {
             let text: String = env
                 .get_string(&text)
@@ -392,6 +421,16 @@ mod android {
                 name: "nativeQrResult".into(),
                 sig: "(Ljava/lang/String;)V".into(),
                 fn_ptr: native_qr_result as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeVpnRevoked".into(),
+                sig: "(Ljava/lang/String;)V".into(),
+                fn_ptr: native_vpn_revoked as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeConfigEdited".into(),
+                sig: "(Ljava/lang/String;Ljava/lang/String;)Z".into(),
+                fn_ptr: native_config_edited as *mut c_void,
             },
         ];
         if let Err(error) = env.register_native_methods(class, &methods) {
@@ -573,6 +612,18 @@ mod android {
 
     pub(super) fn configure_tunnel(json: &str) {
         string_activity_call("configureTunnel", json);
+    }
+
+    pub(super) fn edit_config_native(id: &str, name: &str, text: &str, accent: &str, theme: &str) {
+        let payload = serde_json::json!({
+            "id": id,
+            "name": name,
+            "text": text,
+            "accent": accent,
+            "theme": theme,
+        })
+        .to_string();
+        string_activity_call("editConfig", &payload);
     }
 
     pub(super) fn pick_split_apps(current: &str, accent: &str, theme: &str) {
@@ -767,6 +818,14 @@ pub fn share_config(name: &str, text: &str) {
 
 #[cfg(not(target_os = "android"))]
 pub fn share_config(_name: &str, _text: &str) {}
+
+#[cfg(target_os = "android")]
+pub fn edit_config_native(id: &str, name: &str, text: &str, accent: &str, theme: &str) {
+    android::edit_config_native(id, name, text, accent, theme);
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn edit_config_native(_id: &str, _name: &str, _text: &str, _accent: &str, _theme: &str) {}
 
 #[cfg(target_os = "android")]
 pub fn app_details(csv: &str) -> Option<String> {

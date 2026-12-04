@@ -143,6 +143,7 @@ class BamdadVpnService : VpnService() {
     override fun onRevoke() {
         Log.i(TAG, "VPN revoked by system")
         stopTunnel()
+        MainActivity.nativeVpnRevoked("proxy")
         stopSelf()
         super.onRevoke()
     }

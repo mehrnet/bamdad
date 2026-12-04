@@ -193,6 +193,14 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         external fun nativeQrResult(text: String)
 
+        /** Registered by Rust; a system VPN revoke hands the slot to another app. */
+        @JvmStatic
+        external fun nativeVpnRevoked(reason: String)
+
+        /** Registered by Rust; validates and applies the native editor's body. */
+        @JvmStatic
+        external fun nativeConfigEdited(id: String, text: String): Boolean
+
         @JvmStatic
         fun nativeLibraryDir(): String =
             instance?.applicationInfo?.nativeLibraryDir ?: ""
@@ -358,6 +366,21 @@ class MainActivity : NativeActivity() {
                 .filter { it.isNotEmpty() }
                 .toSet()
             return SplitAppsDialog.details(activity, selected)
+        }
+
+        /** Native Android config editor: live highlighting, wrapping, line numbers. */
+        @JvmStatic
+        fun editConfig(payload: String) {
+            val activity = instance ?: return
+            val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
+            val id = json.optString("id")
+            val name = json.optString("name", "config")
+            val text = json.optString("text")
+            val accent = json.optString("accent", "cyan")
+            val theme = json.optString("theme", "dark")
+            Handler(Looper.getMainLooper()).post {
+                ConfigEditorDialog.show(activity, id, name, text, accent, theme)
+            }
         }
 
         /** Native picker for split-tunneling apps (search, icons, sorting). */

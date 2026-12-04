@@ -165,6 +165,7 @@ class CharonVpnService : VpnService() {
         Log.i(TAG, "VPN revoked by the system")
         shutdown()
         publish(TunnelState.DOWN)
+        com.mehrnet.bamdad.MainActivity.nativeVpnRevoked("ipsec")
         stopSelf()
         super.onRevoke()
     }
