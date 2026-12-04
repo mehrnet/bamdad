@@ -82,7 +82,8 @@ connected/disconnected badge. Logs are part of Settings; **Share logs** writes
 FileProvider, rather than sending the log body as plain text. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
-use the system font fallback.
+use the system font fallback. Long names with emoji wrap onto up to two lines;
+when they still continue, the second line ends with `...`.
 
 ## Multi-core profiles
 
@@ -130,8 +131,10 @@ Each config row's **…** menu can **Edit config** and **Share config**.
 Editing accepts a share link, a native `.conf`/`.ovpn`/`.sswan` body, or a full
 Xray/sing-box JSON object. On Android a native editor highlights JSON,
 key/value configs and share links as you type, with soft wrapping, line numbers
-and native scrolling. On desktop the editor sits next to a live highlighted
-preview with wrapping and line numbers; there is no separate Highlight mode.
+and native scrolling. The check button next to the close X saves; there is no
+separate bottom button row. On desktop the editor sits next to a live
+highlighted preview with wrapping and line numbers; there is no separate
+Highlight mode.
 The edited profile is detached from its subscription and moved to the Default
 group so a later refresh cannot overwrite it; reconnect to apply it to a live
 session. **Share config** sends the config
@@ -249,10 +252,15 @@ can block, and only the current attempt may change it.
 - **The active connection** — proxy or native — is measured through its own
   tunnel: the proxy's SOCKS listener, or a direct request through the
   WireGuard/AmneziaWG/OpenVPN/IPSec tun.
-- **Stored proxy profiles** are measured the same way through a temporary core
-  built from that profile's config; batches merge up to 128 configs into one
-  core with a SOCKS inbound per profile, so "Ping all" does not pay one process
-  start per row.
+- **Stored proxy profiles** are measured the same way through a temporary core.
+  A single ping, and every Shadowsocks or custom JSON profile, runs the
+  profile's real config with one temporary SOCKS inbound, so its own DNS,
+  routing and mux settings are preserved. Large batches of VLESS/VMess/Trojan
+  profiles merge up to 128 configs into one core with a SOCKS inbound per
+  profile, so "Ping all" does not pay one process start per row.
+- The row detail line shows **Checking proxy…** with a spinner while a ping is
+  running, then **Update failed · timeout** if it fails; the Ping button shows
+  the measured latency on success.
 - **Inactive native configs** have no tunnel to send HTTP through without
   taking the Android VPN slot (which would drop the current connection), so
   their row shows the **endpoint round trip** instead: best of three ICMP
@@ -263,10 +271,10 @@ can block, and only the current attempt may change it.
   measurement too: a probe core started then would be routed through the
   tunnel.
 
-Custom Xray/sing-box JSON profiles are probed through a temporary core using
-their declared outbounds, even when they have no display address/port. While a
-native tunnel owns the VPN slot they are skipped rather than measured through
-the wrong route.
+Custom Xray/sing-box JSON profiles are probed through their full config in a
+temporary core, even when they have no display address/port, so their DoH
+servers and routing rules still apply. While a native tunnel owns the VPN slot
+they are skipped rather than measured through the wrong route.
 
 Results are shown per row (green/amber/red) and stream in as each probe
 finishes, so a slow config no longer holds back the rest of the list.
@@ -372,8 +380,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.3.1
+git push origin v1.3.1
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -689,4 +697,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.0`.
+`v1.3.1`.

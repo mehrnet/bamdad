@@ -1042,13 +1042,27 @@ component ConfigEditorDialog inherits Rectangle {
             padding: 18px;
             spacing: 10px;
 
-            Text {
-                text: "Edit config · " + root.name;
-                color: Theme.text;
-                font-size: 18px;
-                font-weight: 700;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
                 vertical-stretch: 0;
+                Text {
+                    text: "Edit config · " + root.name;
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                HeaderButton {
+                    icon: @image-url("icons/check.svg");
+                    clicked => { root.save(root.text); }
+                }
+                HeaderButton {
+                    icon: @image-url("icons/close.svg");
+                    clicked => { root.close(); }
+                }
             }
             Text {
                 text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Syntax colors, wrapping and line numbers update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
@@ -1115,25 +1129,6 @@ component ConfigEditorDialog inherits Rectangle {
                 }
             }
 
-            HorizontalLayout {
-                spacing: 7px;
-                cross-axis-alignment: center;
-                vertical-stretch: 0;
-                Rectangle { horizontal-stretch: 1; }
-                SecondaryButton {
-                    width: 84px;
-                    text: "Cancel";
-                    clicked => { root.close(); }
-                }
-                PrimaryButton {
-                    width: 96px;
-                    text: "Save";
-                    enabled: root.text != "";
-                    clicked => {
-                        root.save(root.text);
-                    }
-                }
-            }
         }
     }
 }

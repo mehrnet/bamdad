@@ -628,7 +628,7 @@ export component ConnectOrb inherits Rectangle {
 
 export component PingButton inherits Rectangle {
     in property <string> text: "Ping";
-    /// 0 idle, 1 testing, 2 good, 3 medium, 4 bad
+    /// 0 idle, 1 testing, 2 good, 3 medium, 4 slow, 5 failed
     in property <int> state: 0;
     callback clicked();
 
@@ -638,15 +638,22 @@ export component PingButton inherits Rectangle {
     border-width: 1px;
     border-color: state == 2 ? #1f7a5c
         : state == 3 ? #7a5a1f
-        : state == 4 ? #7a1f1f
+        : (state == 4 || state == 5) ? #7a1f1f
         : Theme.border;
     background: state == 1 ? Theme.surface-2 : Theme.bg;
 
-    Text {
+    if state == 1 : Spinner {
+        width: 14px;
+        height: 14px;
+        x: (root.width - 14px) / 2;
+        y: (root.height - 14px) / 2;
+        indeterminate: true;
+    }
+    if state != 1 : Text {
         text: root.text;
         color: state == 2 ? Theme.success
             : state == 3 ? Theme.warn
-            : state == 4 ? Theme.danger
+            : (state == 4 || state == 5) ? Theme.danger
             : Theme.text-2;
         font-size: 12px;
         font-weight: 700;
@@ -805,7 +812,7 @@ export component ProfileRowView inherits Rectangle {
                 clip: true;
 
                 // Text-only names wrap naturally. Emoji names are split into
-                // balanced lines in Rust so their Twemoji images keep color.
+                // natural lines in Rust so their Twemoji images keep color.
                 if !root.row-data.has-emoji : Text {
                     text: root.row-data.plain-name;
                     x: 0px;
@@ -851,11 +858,24 @@ export component ProfileRowView inherits Rectangle {
                     }
                 }
             }
-            Text {
-                text: root.row-data.detail;
-                color: Theme.muted;
-                font-size: 12px;
-                overflow: elide;
+            HorizontalLayout {
+                spacing: 5px;
+                cross-axis-alignment: center;
+                if root.row-data.ping-state == 1 : Spinner {
+                    width: 12px;
+                    height: 12px;
+                    indeterminate: true;
+                }
+                Text {
+                    text: root.row-data.detail;
+                    color: root.row-data.ping-state == 5 ? Theme.danger
+                        : root.row-data.ping-state == 2 ? Theme.success
+                        : root.row-data.ping-state == 3 ? Theme.warn
+                        : Theme.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
             }
         }
 

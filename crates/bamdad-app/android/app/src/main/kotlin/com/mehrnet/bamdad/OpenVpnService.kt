@@ -46,6 +46,7 @@ class OpenVpnService : VpnService() {
         @Volatile
         private var instance: OpenVpnService? = null
 
+
         fun snapshot(): TunnelStatus = status
 
         /** True once the service is gone and the VPN slot is free. */
@@ -70,6 +71,7 @@ class OpenVpnService : VpnService() {
         }
 
         fun stop(context: Context) {
+            instance?.stopping = true
             runCatching { OpenVpnNative.nativeStop() }
             // The detached tun fd belongs to the core. Wait for it to close
             // before the service goes away, otherwise the Android VPN can stay
@@ -103,6 +105,8 @@ class OpenVpnService : VpnService() {
     private var established = false
     @Volatile
     private var starting = false
+    /** This instance is being deliberately stopped/replaced by Bamdad. */
+    private var stopping = false
 
     override fun onCreate() {
         super.onCreate()
@@ -117,10 +121,12 @@ class OpenVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                stopping = true
                 stopSession()
                 return START_NOT_STICKY
             }
             ACTION_START -> {
+                stopping = false
                 val config = intent.getStringExtra(EXTRA_CONFIG)
                 if (config.isNullOrBlank()) {
                     update(TunnelStatus(TunnelState.ERROR, error = "Empty OpenVPN profile"))
@@ -408,7 +414,9 @@ class OpenVpnService : VpnService() {
         runCatching { OpenVpnNative.nativeShutdown() }
         releaseTun()
         update(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
-        MainActivity.nativeVpnRevoked("openvpn")
+        if (!stopping) {
+            MainActivity.nativeVpnRevoked("openvpn")
+        }
         stopSelf()
         super.onRevoke()
     }

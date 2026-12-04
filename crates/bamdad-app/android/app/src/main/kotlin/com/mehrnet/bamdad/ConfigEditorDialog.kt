@@ -20,7 +20,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -70,6 +69,22 @@ object ConfigEditorDialog {
             background = rounded(palette.surface, dp(18), palette.border)
         }
 
+        val editor = CodeEditText(activity, palette).apply {
+            setText(text)
+            setSelection(0)
+            scrollTo(0, 0)
+        }
+        fun saveConfig() {
+            val ok = runCatching {
+                MainActivity.nativeConfigEdited(id, editor.text.toString())
+            }.getOrDefault(false)
+            if (ok) {
+                dialog.dismiss()
+            } else {
+                Toast.makeText(activity, "Invalid config — check the syntax", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         val title = text(activity, "Edit config · $name", 18f, palette.text, bold = true)
         val hint = text(
             activity,
@@ -77,9 +92,17 @@ object ConfigEditorDialog {
             12f,
             palette.muted,
         )
+        val saveSize = dp(42)
+        val save = text(activity, "✓", 22f, palette.accentInk, bold = true).apply {
+            gravity = Gravity.CENTER
+            contentDescription = "Save config"
+            background = rounded(palette.accent, dp(12), palette.accent)
+            isClickable = true
+            setOnClickListener { saveConfig() }
+        }
         val close = text(activity, "✕", 20f, palette.muted).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(2), dp(2), dp(2))
+            contentDescription = "Discard changes"
             isClickable = true
             setOnClickListener { dialog.dismiss() }
         }
@@ -95,78 +118,20 @@ object ConfigEditorDialog {
                     },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
-                addView(close)
+                addView(
+                    save,
+                    LinearLayout.LayoutParams(saveSize, saveSize).apply { marginEnd = dp(6) },
+                )
+                addView(close, LinearLayout.LayoutParams(saveSize, saveSize))
             },
         )
 
-        val editor = CodeEditText(activity, palette).apply {
-            setText(text)
-            setSelection(0)
-            scrollTo(0, 0)
-        }
         val screenHeight = activity.resources.displayMetrics.heightPixels
-        val editorHeight = min((screenHeight * 0.62).toInt(), dp(650)).coerceAtLeast(dp(260))
+        val editorHeight = min((screenHeight * 0.72).toInt(), dp(760)).coerceAtLeast(dp(280))
         root.addView(
             editor,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, editorHeight).apply {
                 topMargin = dp(10)
-            },
-        )
-
-        val cancel = Button(activity).apply {
-            setText("Cancel")
-            isAllCaps = false
-            setTextColor(palette.text)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(dp(18), 0, dp(18), 0)
-            minHeight = dp(42)
-            minWidth = 0
-            backgroundTintList = null
-            stateListAnimator = null
-            background = rounded(Color.TRANSPARENT, dp(10), palette.border)
-            isClickable = true
-            setOnClickListener { dialog.dismiss() }
-        }
-        val save = Button(activity).apply {
-            setText("Save")
-            isAllCaps = false
-            setTextColor(palette.accentInk)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(dp(22), 0, dp(22), 0)
-            minHeight = dp(42)
-            minWidth = 0
-            backgroundTintList = null
-            stateListAnimator = null
-            background = rounded(palette.accent, dp(10), palette.accent)
-            isClickable = true
-            setOnClickListener {
-                val ok = runCatching {
-                    MainActivity.nativeConfigEdited(id, editor.text.toString())
-                }.getOrDefault(false)
-                if (ok) {
-                    dialog.dismiss()
-                } else {
-                    Toast.makeText(activity, "Invalid config — check the syntax", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        root.addView(
-            LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                setPadding(0, dp(12), 0, 0)
-                addView(cancel)
-                addView(
-                    save,
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).apply { marginStart = dp(8) },
-                )
             },
         )
 
@@ -251,8 +216,23 @@ object ConfigEditorDialog {
             gutterUpdating = false
         }
 
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
+        override fun dispatchDraw(canvas: Canvas) {
+            super.dispatchDraw(canvas)
+            drawGutter(canvas)
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            updateGutter(text)
+            invalidate()
+        }
+
+        override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
+            super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+            invalidate()
+        }
+
+        private fun drawGutter(canvas: Canvas) {
             canvas.drawRect(0f, 0f, gutterWidth.toFloat(), height.toFloat(), gutterPaint)
             canvas.drawLine(
                 gutterWidth.toFloat(),
@@ -261,29 +241,25 @@ object ConfigEditorDialog {
                 height.toFloat(),
                 borderPaint,
             )
-            val layout = layout
-            if (layout != null) {
-                val top = totalPaddingTop - scrollY
-                for (index in 0 until layout.lineCount) {
-                    val start = layout.getLineStart(index)
-                    if (index > 0 && start > 0 && text[start - 1] != '\n') continue
-                    val line = text.substring(0, start).count { it == '\n' } + 1
-                    val baseline = layout.getLineBaseline(index) + top
-                    if (baseline >= 0 && baseline <= height) {
-                        canvas.drawText(
-                            line.toString(),
-                            (gutterWidth - dp(7)).toFloat(),
-                            baseline.toFloat(),
-                            numberPaint,
-                        )
-                    }
+            val layout = layout ?: return
+            val top = totalPaddingTop - scrollY
+            var line = 0
+            for (index in 0 until layout.lineCount) {
+                val start = layout.getLineStart(index)
+                // Wrapped rows are continuations, not new logical lines.
+                val logicalStart = index == 0 || (start > 0 && text[start - 1] == '\n')
+                if (logicalStart) line++
+                if (!logicalStart) continue
+                val baseline = layout.getLineBaseline(index) + top
+                if (baseline >= 0 && baseline <= height) {
+                    canvas.drawText(
+                        line.toString(),
+                        (gutterWidth - dp(7)).toFloat(),
+                        baseline.toFloat(),
+                        numberPaint,
+                    )
                 }
             }
-        }
-
-        override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
-            super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
-            invalidate()
         }
 
         private fun highlight(content: Editable) {

@@ -26,3 +26,6 @@ crates/bamdad-app/android/local.properties
 keystore.*.txt
 *.apk
 *.aab
+
+# Crash dumps
+core.*
