@@ -55,6 +55,9 @@ static PING_DIRTY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// the kill switch on this must arm the sinkhole, because this TUN never
 /// existed.
 static PROXY_FAILURE: AtomicBool = AtomicBool::new(false);
+/// Another VPN app just took the slot. Suppress the one kill-switch re-arm
+/// that would otherwise immediately steal it back.
+static EXTERNAL_TAKEOVER: AtomicBool = AtomicBool::new(false);
 /// UI-side engine handle, so a system VPN revoke (another VPN app taking the
 /// slot) can stop the child core even when the service callback is on a JNI
 /// thread.
@@ -209,6 +212,7 @@ fn read_import_entries(path: &std::path::Path) -> Result<(String, Vec<serde_json
 /// core and reset the bar so Bamdad does not keep a tunnel/notification alive
 /// after the system moved on.
 pub(crate) fn vpn_revoked(reason: &str) {
+    EXTERNAL_TAKEOVER.store(true, Ordering::SeqCst);
     if let Some(engine) = ENGINE_HANDLE.lock().unwrap().clone() {
         engine.stop();
     }
@@ -1119,10 +1123,33 @@ fn apply_edited_config(
     true
 }
 
+/// Validate and persist an edited config without touching the UI. This runs on
+/// the Java main thread so the native Save button never waits on Slint (which
+/// may itself be calling into Java for the live notification).
+fn store_edited_config(id: &str, text: &str, store: &Arc<Mutex<Store>>) -> Result<bool, String> {
+    let mut guard = store
+        .lock()
+        .map_err(|_| "profile store is busy".to_string())?;
+    let Some(position) = guard.profiles.iter().position(|profile| profile.id == id) else {
+        return Err("config no longer exists".to_string());
+    };
+    let existing = guard.profiles[position].clone();
+    let moved = existing.group_id.is_some();
+    let updated = profile_from_edited_text(&existing, text)?;
+    guard.profiles[position] = updated;
+    guard.selected = guard
+        .selected_id
+        .as_ref()
+        .and_then(|selected| guard.profile_by_id(selected))
+        .map(|profile| profile.name.clone());
+    crate::persist::save(&guard);
+    Ok(moved)
+}
+
 /// Called from the native Android editor when the user presses Save. The
 /// dialog runs on the Java main thread, while Slint's event loop has its own
-/// `android_main` thread, so the save must be marshalled there and the result
-/// returned synchronously to the button.
+/// `android_main` thread. Validate/persist synchronously, then refresh the
+/// Slint model asynchronously and return without blocking on the UI thread.
 pub(crate) fn native_config_edited(id: String, text: String) -> bool {
     let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
         guard.as_ref().map(|context| {
@@ -1137,20 +1164,49 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
     let Some((ui, store, pings, logs)) = context else {
         return false;
     };
-    let (tx, rx) = std::sync::mpsc::channel();
-    if slint::invoke_from_event_loop(move || {
-        let Some(ui) = ui.upgrade() else {
-            let _ = tx.send(false);
-            return;
-        };
-        let result = apply_edited_config(&id, &text, &ui, &store, &pings, &logs);
-        let _ = tx.send(result);
-    })
-    .is_err()
-    {
-        return false;
-    }
-    rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
+    let moved = match store_edited_config(&id, &text, &store) {
+        Ok(moved) => moved,
+        Err(error) => {
+            let weak = ui.clone();
+            let logs = logs.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                push_log(&ui, &logs, format!("config update failed: {error}"));
+                ui.set_status_text("Invalid config".into());
+            });
+            return false;
+        }
+    };
+    let weak = ui;
+    let store = store.clone();
+    let pings = pings.clone();
+    let logs = logs.clone();
+    let id = id.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        {
+            let guard = store.lock().unwrap();
+            publish_groups(&ui, &guard, &pings);
+        }
+        push_log(
+            &ui,
+            &logs,
+            if moved {
+                "config updated (moved to Default)".to_string()
+            } else {
+                "config updated".to_string()
+            },
+        );
+        if ui.get_connected() && active_profile_id() == id {
+            push_log(
+                &ui,
+                &logs,
+                "reconnect to apply the edited config".to_string(),
+            );
+        }
+        ui.set_status_text("Config updated".into());
+    });
+    true
 }
 
 /// Prefer a native config's `remarks` name over a generic "Custom · core".
@@ -2569,7 +2625,7 @@ fn node_row(
     let name_lines = split_name_lines(parts, name_budget);
     let detail = if ping_state == 1 {
         "Checking proxy…".to_string()
-    } else if ping_state == 4 {
+    } else if ping_state == 5 {
         format!("Update failed · {ping}")
     } else {
         match profile.subscription_state.as_deref() {
@@ -2619,7 +2675,7 @@ fn group_ping(nodes: &[&config::Profile], pings: &HashMap<String, (String, i32)>
                 if *state == 1 {
                     testing = true;
                 }
-                if *state == 4 {
+                if *state == 5 {
                     timeout = true;
                 }
                 if let Some(ms) = latency_ms(text) {
@@ -2637,7 +2693,7 @@ fn group_ping(nodes: &[&config::Profile], pings: &HashMap<String, (String, i32)>
     } else if let Some((ms, state)) = best {
         (format!("{ms} ms"), state)
     } else if timeout {
-        ("timeout".to_string(), 4)
+        ("timeout".to_string(), 5)
     } else {
         ("Ping".to_string(), 0)
     }
@@ -2820,6 +2876,9 @@ fn setup_callbacks(
         let logs = logs.clone();
         ui.on_toggle_connect(move || {
             let Some(ui) = weak.upgrade() else { return };
+            // A new user action is allowed to re-arm the kill switch even if
+            // the previous session ended because another VPN took over.
+            EXTERNAL_TAKEOVER.store(false, Ordering::SeqCst);
             if ui.get_connected() || ui.get_busy() {
                 // Ignore an accidental second tap right after the first one:
                 // before, a slow acknowledgement meant the second tap silently
@@ -3866,6 +3925,7 @@ fn setup_callbacks(
                     }
                     Some((_, 1)) => (1u8, u64::MAX),
                     Some((_, 4)) => (2u8, u64::MAX),
+                    Some((_, 5)) => (4u8, u64::MAX),
                     _ => (3u8, u64::MAX),
                 };
                 (rank, ms, *index)
@@ -4798,7 +4858,7 @@ fn ping_entry(id: String, result: Result<u64, CoreError>) -> (String, String, i3
             let ms = ms.max(1);
             (id, format!("{ms} ms"), latency_state(ms))
         }
-        Err(_) => (id, "timeout".to_string(), 4),
+        Err(_) => (id, "timeout".to_string(), 5),
     }
 }
 
@@ -4819,7 +4879,7 @@ fn endpoint_ping_entry(
             };
             (id, text, latency_state(ms))
         }
-        Err(_) => (id, "timeout".to_string(), 4),
+        Err(_) => (id, "timeout".to_string(), 5),
     }
 }
 
@@ -4987,7 +5047,7 @@ fn begin_ping_batch(
                 let pings = stream_pings.clone();
                 let entry = match item.latency_ms {
                     Some(ms) => ping_entry(item.id, Ok(ms)),
-                    None => (item.id, "timeout".to_string(), 4),
+                    None => (item.id, "timeout".to_string(), 5),
                 };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
@@ -5728,6 +5788,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 set_network_text(ui, "", "");
                 ui.set_country_flag(Default::default());
                 let native_released = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
+                let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
                 crate::stop_android_vpn();
                 if native_released {
                     // A native backend that reports DOWN without the user
@@ -5739,7 +5800,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 #[cfg(not(target_os = "android"))]
                 stop_desktop_tunnel_async();
                 *BUSY_SINCE.lock().unwrap() = None;
-                if KILL_SWITCH.load(Ordering::SeqCst) {
+                if KILL_SWITCH.load(Ordering::SeqCst) && !external_takeover {
                     if native_released {
                         let weak = ui.as_weak();
                         std::thread::spawn(move || {
@@ -5942,6 +6003,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 STARTING.store(false, Ordering::SeqCst);
                 SWITCHING.store(false, Ordering::SeqCst);
                 let native_failure = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
+                let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
                 if native_failure {
                     crate::stop_native_tunnel();
                 }
@@ -5987,7 +6049,10 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 // usual "the TUN stays up as a blackhole" does not apply, so
                 // hand the slot to the sinkhole explicitly.
                 #[cfg(target_os = "android")]
-                if (proxy_failure || native_failure) && KILL_SWITCH.load(Ordering::SeqCst) {
+                if (proxy_failure || native_failure)
+                    && KILL_SWITCH.load(Ordering::SeqCst)
+                    && !external_takeover
+                {
                     if native_failure {
                         let weak = ui.as_weak();
                         std::thread::spawn(move || {

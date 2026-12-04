@@ -628,7 +628,7 @@ export component ConnectOrb inherits Rectangle {
 
 export component PingButton inherits Rectangle {
     in property <string> text: "Ping";
-    /// 0 idle, 1 testing, 2 good, 3 medium, 4 bad
+    /// 0 idle, 1 testing, 2 good, 3 medium, 4 slow, 5 failed
     in property <int> state: 0;
     callback clicked();
 
@@ -638,7 +638,7 @@ export component PingButton inherits Rectangle {
     border-width: 1px;
     border-color: state == 2 ? #1f7a5c
         : state == 3 ? #7a5a1f
-        : state == 4 ? #7a1f1f
+        : (state == 4 || state == 5) ? #7a1f1f
         : Theme.border;
     background: state == 1 ? Theme.surface-2 : Theme.bg;
 
@@ -653,7 +653,7 @@ export component PingButton inherits Rectangle {
         text: root.text;
         color: state == 2 ? Theme.success
             : state == 3 ? Theme.warn
-            : state == 4 ? Theme.danger
+            : (state == 4 || state == 5) ? Theme.danger
             : Theme.text-2;
         font-size: 12px;
         font-weight: 700;
@@ -868,7 +868,7 @@ export component ProfileRowView inherits Rectangle {
                 }
                 Text {
                     text: root.row-data.detail;
-                    color: root.row-data.ping-state == 4 ? Theme.danger
+                    color: root.row-data.ping-state == 5 ? Theme.danger
                         : root.row-data.ping-state == 2 ? Theme.success
                         : root.row-data.ping-state == 3 ? Theme.warn
                         : Theme.muted;
