@@ -178,9 +178,10 @@ object ConfigEditorDialog {
             strokeWidth = 1f * density
         }
         private val gutterPaint = Paint().apply { color = palette.surface2 }
-        private var gutterWidth = 34
+        // A fixed gutter keeps the code column from shifting as the line
+        // count crosses 9/99/999. Four digits fit comfortably.
+        private val gutterWidth = dp(48)
         private var highlighting = false
-        private var gutterUpdating = false
 
         init {
             setTextColor(palette.text)
@@ -202,39 +203,19 @@ object ConfigEditorDialog {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     if (s == null || highlighting) return
-                    updateGutter(s)
                     highlight(s)
                     invalidate()
                 }
             })
             highlight(text)
-            updateGutter(text)
         }
 
         private fun dp(value: Int) = (value * density).toInt()
 
-        private fun updateGutter(content: CharSequence) {
-            if (gutterUpdating) return
-            gutterUpdating = true
-            val lines = content.count { it == '\n' } + 1
-            val digits = lines.toString().length.coerceAtLeast(2)
-            val width = (digits * numberPaint.measureText("9")).toInt() + dp(18)
-            if (width != gutterWidth) {
-                gutterWidth = width
-                setPadding(gutterWidth + dp(8), dp(10), dp(10), dp(10))
-            }
-            gutterUpdating = false
-        }
-
-        override fun dispatchDraw(canvas: Canvas) {
-            super.dispatchDraw(canvas)
+        override fun onDraw(canvas: Canvas) {
+            // Draw the gutter underneath the text, not as an overlay.
             drawGutter(canvas)
-        }
-
-        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            super.onSizeChanged(w, h, oldw, oldh)
-            updateGutter(text)
-            invalidate()
+            super.onDraw(canvas)
         }
 
         override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
@@ -253,12 +234,17 @@ object ConfigEditorDialog {
             )
             val layout = layout ?: return
             val top = totalPaddingTop - scrollY
-            var line = 0
+            var line = 1
+            var nextNewline = text.indexOf('\n')
             for (index in 0 until layout.lineCount) {
                 val start = layout.getLineStart(index)
+                while (nextNewline >= 0 && nextNewline < start) {
+                    line++
+                    nextNewline = text.indexOf('\n', nextNewline + 1)
+                }
                 // Wrapped rows are continuations, not new logical lines.
-                val logicalStart = index == 0 || (start > 0 && text[start - 1] == '\n')
-                if (logicalStart) line++
+                val logicalStart = index == 0 ||
+                    (start > 0 && start <= text.length && text[start - 1] == '\n')
                 if (!logicalStart) continue
                 val baseline = layout.getLineBaseline(index) + top
                 if (baseline >= 0 && baseline <= height) {

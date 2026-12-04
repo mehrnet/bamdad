@@ -1419,6 +1419,14 @@ pub fn init(
         });
         publish_groups(&ui, &guard, &pings);
     }
+    if let Ok(toast) = std::env::var("BAMDAD_PREVIEW_TOAST") {
+        let (tone, text) = toast.split_once(':').unwrap_or(("success", toast.as_str()));
+        let tone = if tone == "error" { 3 } else { 2 };
+        ui.set_toast_text(text.into());
+        ui.set_toast_tone(tone);
+        ui.set_toast_progress(1.0);
+        ui.set_toast_open(true);
+    }
     if let Ok(open) = std::env::var("BAMDAD_PREVIEW_OPEN") {
         match open.as_str() {
             "menu" => ui.set_menu_open(true),
@@ -2684,6 +2692,15 @@ fn node_row(
     };
     let rtl = is_rtl_name(&profile.name);
     let plain_name = display_name(&profile.name);
+    // Slint derives the paragraph direction from the first strong character,
+    // but a leading bullet/flag run can then be laid out as its own LTR run.
+    // A right-to-left mark after display-name filtering anchors the whole
+    // paragraph so those leading neutrals stay on the right.
+    let plain_name = if rtl {
+        format!("\u{200F}{plain_name}")
+    } else {
+        plain_name
+    };
     let parts = name_parts(&plain_name);
     // Farsi/Arabic names go through Slint's native bidi text layout, which
     // measures the real shaped glyph advances. The image-based splitter is
@@ -2805,6 +2822,7 @@ fn show_toast(ui: &AppWindow, text: String, tone: i32) {
     let generation = TOAST_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     ui.set_toast_text(text.into());
     ui.set_toast_tone(tone);
+    ui.set_toast_progress(1.0);
     ui.set_toast_open(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -5245,7 +5263,7 @@ fn begin_ping_batch(
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let result = tokio::task::spawn_blocking(move || {
-                                httpprobe::measure_profile(core, &config, Duration::from_secs(4))
+                                httpprobe::measure_profile(core, &config, Duration::from_secs(10))
                             })
                             .await
                             .unwrap_or_else(|error| {

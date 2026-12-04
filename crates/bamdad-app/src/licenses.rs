@@ -93,10 +93,16 @@ const ENTRIES: &[Entry] = &[
         note: "Emoji artwork used in profile names.",
     },
     Entry {
-        name: "Noto Emoji",
+        name: "Noto Color Emoji",
         version: "",
         license: "OFL-1.1",
-        note: "Monochrome emoji fallback font.",
+        note: "Color emoji and country-flag fallback font.",
+    },
+    Entry {
+        name: "Vazirmatn",
+        version: "",
+        license: "OFL-1.1",
+        note: "Farsi/Arabic text fallback font.",
     },
 ];
 
