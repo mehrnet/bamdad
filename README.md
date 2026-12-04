@@ -156,7 +156,7 @@ is used.
 
 A subscription is visible immediately, before the network request finishes: a
 placeholder row shows a spinner, and a failed fetch becomes a red,
-retryable "Subscription failed" row (Update profile retries it). The loading
+retryable "Subscription failed" row (Update subscription retries it). The loading
 flag is persisted, so an app restart converts an interrupted fetch into the
 same retryable failed state.
 

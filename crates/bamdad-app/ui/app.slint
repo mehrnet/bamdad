@@ -926,17 +926,17 @@ component GroupActionsMenu inherits Rectangle {
 
             MenuItem {
                 icon: @image-url("icons/pencil.svg");
-                text: "Rename profile";
+                text: root.subscription ? "Rename subscription" : "Rename profile";
                 clicked => { root.rename(); }
             }
             if root.subscription : MenuItem {
                 icon: @image-url("icons/reload.svg");
-                text: "Update profile";
+                text: "Update subscription";
                 clicked => { root.refresh(); }
             }
             if root.subscription : MenuItem {
                 icon: @image-url("icons/trash.svg");
-                text: "Delete profile";
+                text: "Delete subscription";
                 clicked => { root.delete(); }
             }
             if !root.subscription : MenuItem {

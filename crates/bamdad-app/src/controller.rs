@@ -2799,7 +2799,7 @@ fn begin_group_update(ui: &AppWindow, store: &Store, pings: &PingState, id: &str
 }
 
 fn show_toast(ui: &AppWindow, text: String) {
-    let generation = TOAST_SEQ.fetch_add(1, Ordering::SeqCst);
+    let generation = TOAST_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     ui.set_toast_text(text.into());
     ui.set_toast_open(true);
     let weak = ui.as_weak();
