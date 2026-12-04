@@ -30,7 +30,7 @@ use crate::{binary, paths, CoreKind};
 
 /// The same cheap, globally available target Android uses for captive-portal
 /// checks.
-pub const TARGET: &str = "http://www.gstatic.com/generate_204";
+pub const TARGET: &str = "https://www.gstatic.com/generate_204";
 
 /// Profiles merged into a single core instance per batch.
 const CHUNK: usize = 128;
@@ -261,7 +261,6 @@ pub fn measure_profile(core: CoreKind, config: &Value, timeout: Duration) -> Res
     let proxy_tag = primary_outbound_tag(core, &mut prepared)?;
     install_probe_inbound(core, &mut prepared, socks_port)?;
     install_probe_route(core, &mut prepared, &proxy_tag)?;
-
     let work = paths::run_dir().join(format!("probe-{}", config::new_id()));
     std::fs::create_dir_all(&work).map_err(CoreError::Io)?;
     let child = match spawn_raw(core, &binary_path, &prepared, &work) {
@@ -693,6 +692,19 @@ fn sample(agent: &ureq::Agent, timeout: Duration) -> Option<u64> {
 #[cfg(test)]
 mod probe_tests {
     use super::*;
+
+    /// Manual check: run the real config through the full-config probe.
+    #[test]
+    #[ignore]
+    fn full_config_probe_reports_ttfb() {
+        let path = std::env::var("BAMDAD_PROBE_CONFIG").expect("set BAMDAD_PROBE_CONFIG");
+        let text = std::fs::read_to_string(path).expect("read probe config");
+        let config: Value = serde_json::from_str(&text).expect("parse probe config");
+        let ms = measure_profile(CoreKind::Xray, &config, Duration::from_secs(10))
+            .expect("full-config probe");
+        assert!(ms >= 1, "ttfb was {ms}");
+        println!("full-config ttfb {ms} ms");
+    }
 
     /// Manual check: the direct route is the active-native path. Ignored by
     /// default because it needs internet access.
