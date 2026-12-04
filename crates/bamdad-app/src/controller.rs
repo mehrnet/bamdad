@@ -1086,8 +1086,6 @@ fn apply_edited_config(
         Ok(profile) => profile,
         Err(error) => {
             drop(guard);
-            #[cfg(target_os = "android")]
-            crate::logcat(&format!("config update failed: {error}"));
             push_log(ui, logs, format!("config update failed: {error}"));
             ui.set_status_text("Invalid config".into());
             return false;
@@ -1123,11 +1121,6 @@ fn apply_edited_config(
 /// `android_main` thread, so the save must be marshalled there and the result
 /// returned synchronously to the button.
 pub(crate) fn native_config_edited(id: String, text: String) -> bool {
-    #[cfg(target_os = "android")]
-    crate::logcat(&format!(
-        "native config edited id={id} length={}",
-        text.len()
-    ));
     let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
         guard.as_ref().map(|context| {
             (
@@ -1139,8 +1132,6 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
         })
     });
     let Some((ui, store, pings, logs)) = context else {
-        #[cfg(target_os = "android")]
-        crate::logcat("native config edited: no import context");
         return false;
     };
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1156,10 +1147,7 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
     {
         return false;
     }
-    let result = rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false);
-    #[cfg(target_os = "android")]
-    crate::logcat(&format!("native config edited: result={result}"));
-    result
+    rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
 }
 
 /// Prefer a native config's `remarks` name over a generic "Custom · core".

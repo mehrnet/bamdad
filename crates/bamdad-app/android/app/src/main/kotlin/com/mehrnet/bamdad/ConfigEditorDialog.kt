@@ -15,7 +15,6 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
-import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -145,13 +144,10 @@ object ConfigEditorDialog {
             background = rounded(palette.accent, dp(10), palette.accent)
             isClickable = true
             setOnClickListener {
-                val body = editor.text.toString()
-                Log.i("BamdadEditor", "save id=$id length=${body.length}")
-                val result = runCatching {
-                    MainActivity.nativeConfigEdited(id, body)
-                }
-                Log.i("BamdadEditor", "save result=$result")
-                if (result.getOrDefault(false)) {
+                val ok = runCatching {
+                    MainActivity.nativeConfigEdited(id, editor.text.toString())
+                }.getOrDefault(false)
+                if (ok) {
                     dialog.dismiss()
                 } else {
                     Toast.makeText(activity, "Invalid config — check the syntax", Toast.LENGTH_SHORT).show()
