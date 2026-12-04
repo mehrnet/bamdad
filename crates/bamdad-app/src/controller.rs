@@ -1118,8 +1118,10 @@ fn apply_edited_config(
     true
 }
 
-/// Called from the native Android editor when the user presses Save. Runs on
-/// the Android main thread, which is also Slint's UI thread.
+/// Called from the native Android editor when the user presses Save. The
+/// dialog runs on the Java main thread, while Slint's event loop has its own
+/// `android_main` thread, so the save must be marshalled there and the result
+/// returned synchronously to the button.
 pub(crate) fn native_config_edited(id: String, text: String) -> bool {
     #[cfg(target_os = "android")]
     crate::logcat(&format!(
@@ -1141,12 +1143,20 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
         crate::logcat("native config edited: no import context");
         return false;
     };
-    let Some(ui) = ui.upgrade() else {
-        #[cfg(target_os = "android")]
-        crate::logcat("native config edited: ui is gone");
+    let (tx, rx) = std::sync::mpsc::channel();
+    if slint::invoke_from_event_loop(move || {
+        let Some(ui) = ui.upgrade() else {
+            let _ = tx.send(false);
+            return;
+        };
+        let result = apply_edited_config(&id, &text, &ui, &store, &pings, &logs);
+        let _ = tx.send(result);
+    })
+    .is_err()
+    {
         return false;
-    };
-    let result = apply_edited_config(&id, &text, &ui, &store, &pings, &logs);
+    }
+    let result = rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false);
     #[cfg(target_os = "android")]
     crate::logcat(&format!("native config edited: result={result}"));
     result
