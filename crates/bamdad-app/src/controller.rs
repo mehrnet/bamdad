@@ -58,6 +58,23 @@ static PROXY_FAILURE: AtomicBool = AtomicBool::new(false);
 /// Another VPN app just took the slot. Suppress the one kill-switch re-arm
 /// that would otherwise immediately steal it back.
 static EXTERNAL_TAKEOVER: AtomicBool = AtomicBool::new(false);
+/// Per-subscription refresh state shown as a line under the group name.
+/// 0 idle, 1 updating, 2 success, 3 error. The generation makes overlapping
+/// refreshes unable to paint over each other or clear a newer line.
+#[derive(Clone)]
+struct GroupUpdateState {
+    state: i32,
+    message: String,
+    generation: u64,
+}
+static GROUP_UPDATE_SEQ: AtomicU64 = AtomicU64::new(1);
+static TOAST_SEQ: AtomicU64 = AtomicU64::new(1);
+static GROUP_UPDATES: std::sync::OnceLock<Mutex<HashMap<String, GroupUpdateState>>> =
+    std::sync::OnceLock::new();
+
+fn group_updates() -> &'static Mutex<HashMap<String, GroupUpdateState>> {
+    GROUP_UPDATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
 /// UI-side engine handle, so a system VPN revoke (another VPN app taking the
 /// slot) can stop the child core even when the service callback is on a JNI
 /// thread.
@@ -2430,17 +2447,58 @@ fn name_parts(name: &str) -> Vec<NamePart> {
 fn name_budget(_ui: &AppWindow) -> usize {
     // Fixed so the model built before the first window-size measurement
     // matches the model on a phone. The emoji row is the narrowest layout;
-    // wrapping at 22 display units fits it and keeps the second line stable
-    // when the window is resized.
+    // 22 Latin character widths fit it and keep the second line stable when
+    // the window is resized.
     22
 }
 
+/// Display width in tenths of a Latin character. The row uses a proportional
+/// font, so treating Farsi/Arabic graphemes as full Latin characters made
+/// names wrap too early (and RTL lines fill from the wrong end).
 fn glyph_width(part: &NamePart) -> usize {
     if part.is_emoji {
-        2
-    } else {
-        1
+        return 20;
     }
+    let Some(character) = part.text.as_str().chars().next() else {
+        return 0;
+    };
+    if character.is_whitespace() {
+        3
+    } else if character.is_ascii() {
+        10
+    } else if is_arabic(character) {
+        // Farsi/Arabic glyph advances are close to Latin in the UI font;
+        // treating them as narrower clipped long RTL names.
+        10
+    } else if is_wide(character) {
+        20
+    } else {
+        8
+    }
+}
+
+fn is_arabic(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0600}'..='\u{06FF}'
+            | '\u{0750}'..='\u{077F}'
+            | '\u{08A0}'..='\u{08FF}'
+            | '\u{FB50}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFF}'
+    )
+}
+
+fn is_wide(character: char) -> bool {
+    matches!(
+        character,
+        '\u{1100}'..='\u{115F}'
+            | '\u{2E80}'..='\u{A4CF}'
+            | '\u{AC00}'..='\u{D7A3}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FF60}'
+            | '\u{1F300}'..='\u{1FAFF}'
+    )
 }
 
 fn is_space_glyph(part: &NamePart) -> bool {
@@ -2542,7 +2600,7 @@ fn skip_name_spaces(glyphs: &[NamePart], mut start: usize) -> usize {
 fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
     use unicode_segmentation::UnicodeSegmentation;
 
-    let budget = budget.max(8);
+    let budget = budget.max(8) * 10;
     let mut glyphs = Vec::new();
     for part in parts {
         if part.is_emoji {
@@ -2580,7 +2638,7 @@ fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
 
     let remaining: usize = glyphs[rest..].iter().map(glyph_width).sum();
     let (mut second, elided) = if remaining > budget {
-        let (end, _) = take_name_line(&glyphs, rest, budget.saturating_sub(3).max(1));
+        let (end, _) = take_name_line(&glyphs, rest, budget.saturating_sub(30).max(10));
         (name_line_parts(&glyphs, rest, end.max(rest + 1)), true)
     } else {
         (name_line_parts(&glyphs, rest, glyphs.len()), false)
@@ -2596,6 +2654,16 @@ fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
             parts: ModelRc::new(VecModel::from(second)),
         },
     ]
+}
+
+fn reverse_name_lines(lines: &mut [NameLine]) {
+    for line in lines {
+        let mut parts: Vec<NamePart> = (0..line.parts.row_count())
+            .filter_map(|index| line.parts.row_data(index))
+            .collect();
+        parts.reverse();
+        line.parts = ModelRc::new(VecModel::from(parts));
+    }
 }
 
 fn node_row(
@@ -2617,30 +2685,24 @@ fn node_row(
     };
     let rtl = is_rtl_name(&profile.name);
     let plain_name = display_name(&profile.name);
-    let mut parts = name_parts(&plain_name);
-    if rtl {
-        parts.reverse();
-    }
+    let parts = name_parts(&plain_name);
     let has_emoji = parts.iter().any(|part| part.is_emoji);
-    let name_lines = split_name_lines(parts, name_budget);
-    let detail = if ping_state == 1 {
-        "Checking proxy…".to_string()
-    } else if ping_state == 5 {
-        format!("Update failed · {ping}")
-    } else {
-        match profile.subscription_state.as_deref() {
-            Some("loading") => "Waiting for the provider…".to_string(),
-            Some(state) if state.starts_with("failed:") => state
-                .strip_prefix("failed:")
-                .unwrap_or("Subscription failed")
-                .to_string(),
-            Some(_) => "Subscription unavailable".to_string(),
-            None => format!(
-                "{} · {}",
-                protocol_label(&profile.protocol),
-                profile.endpoint()
-            ),
-        }
+    let mut name_lines = split_name_lines(parts, name_budget);
+    if rtl {
+        reverse_name_lines(&mut name_lines);
+    }
+    let detail = match profile.subscription_state.as_deref() {
+        Some("loading") => "Waiting for the provider…".to_string(),
+        Some(state) if state.starts_with("failed:") => state
+            .strip_prefix("failed:")
+            .unwrap_or("Subscription failed")
+            .to_string(),
+        Some(_) => "Subscription unavailable".to_string(),
+        None => format!(
+            "{} · {}",
+            protocol_label(&profile.protocol),
+            profile.endpoint()
+        ),
     };
     ProfileRow {
         id: profile.id.as_str().into(),
@@ -2675,7 +2737,7 @@ fn group_ping(nodes: &[&config::Profile], pings: &HashMap<String, (String, i32)>
                 if *state == 1 {
                     testing = true;
                 }
-                if *state == 5 {
+                if *state == 4 {
                     timeout = true;
                 }
                 if let Some(ms) = latency_ms(text) {
@@ -2693,7 +2755,7 @@ fn group_ping(nodes: &[&config::Profile], pings: &HashMap<String, (String, i32)>
     } else if let Some((ms, state)) = best {
         (format!("{ms} ms"), state)
     } else if timeout {
-        ("timeout".to_string(), 5)
+        ("timeout".to_string(), 4)
     } else {
         ("Ping".to_string(), 0)
     }
@@ -2718,6 +2780,108 @@ fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     let built = group_model(store, pings, name_budget(ui));
     ui.set_groups(built.model.clone());
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
+}
+
+fn begin_group_update(ui: &AppWindow, store: &Store, pings: &PingState, id: &str) -> u64 {
+    let generation = GROUP_UPDATE_SEQ.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut updates) = group_updates().lock() {
+        updates.insert(
+            id.to_string(),
+            GroupUpdateState {
+                state: 1,
+                message: String::new(),
+                generation,
+            },
+        );
+    }
+    publish_groups(ui, store, pings);
+    generation
+}
+
+fn show_toast(ui: &AppWindow, text: String) {
+    let generation = TOAST_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    ui.set_toast_text(text.into());
+    ui.set_toast_open(true);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if TOAST_SEQ.load(Ordering::SeqCst) == generation {
+                ui.set_toast_open(false);
+            }
+        });
+    });
+}
+
+fn finish_group_update(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    pings: &PingState,
+    id: &str,
+    generation: u64,
+    state: i32,
+    label: &str,
+    message: String,
+) {
+    {
+        let Ok(mut updates) = group_updates().lock() else {
+            return;
+        };
+        let Some(current) = updates.get_mut(id) else {
+            return;
+        };
+        if current.generation != generation {
+            return;
+        }
+        current.state = state;
+        current.message = message.clone();
+    }
+    if let Ok(guard) = store.lock() {
+        publish_groups(ui, &guard, pings);
+    }
+    if state == 3 {
+        let detail = if message.is_empty() {
+            label.to_string()
+        } else {
+            format!("{label} · {message}")
+        };
+        show_toast(ui, format!("Subscription update failed: {detail}"));
+    }
+    let weak = ui.as_weak();
+    let store = store.clone();
+    let pings = pings.clone();
+    let id = id.to_string();
+    let delay = if state == 2 {
+        Duration::from_secs(3)
+    } else {
+        Duration::from_secs(10)
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        let cleared = {
+            let Ok(mut updates) = group_updates().lock() else {
+                return;
+            };
+            if updates
+                .get(&id)
+                .is_some_and(|update| update.generation == generation)
+            {
+                updates.remove(&id);
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                if let Ok(guard) = store.lock() {
+                    publish_groups(&ui, &guard, &pings);
+                }
+            });
+        }
+    });
 }
 
 fn group_model(store: &Store, pings: &PingState, name_budget: usize) -> GroupsModel {
@@ -2782,6 +2946,11 @@ fn group_model(store: &Store, pings: &PingState, name_budget: usize) -> GroupsMo
         };
         let rtl = is_rtl_name(&title);
         let display_title = display_name(&title);
+        let update_state = group_updates()
+            .lock()
+            .ok()
+            .and_then(|updates| updates.get(&key).map(|update| update.state))
+            .unwrap_or(0);
         let row_model: ModelRc<ProfileRow> = ModelRc::new(VecModel::from(node_rows));
         row_models.push(row_model.clone());
         rows.push(GroupRow {
@@ -2796,6 +2965,7 @@ fn group_model(store: &Store, pings: &PingState, name_budget: usize) -> GroupsMo
             rtl,
             loading,
             failed,
+            update_state,
         });
     }
 
@@ -3536,10 +3706,11 @@ fn setup_callbacks(
             GROUP_STATE.with(|state| {
                 state.borrow_mut().insert(group_id.clone(), true);
             });
-            {
+            let update_generation = {
                 let guard = store.lock().unwrap();
-                publish_groups(&ui, &guard, &pings);
-            }
+                begin_group_update(&ui, &guard, &pings, &group_id)
+            };
+            let update_label = group_name.clone();
             push_log(&ui, &logs, "fetching subscription…".to_string());
 
             let weak = weak.clone();
@@ -3622,6 +3793,16 @@ fn setup_callbacks(
                                 .count();
                             drop(guard);
                             push_log(&ui, &logs, format!("subscription added: {count} configs"));
+                            finish_group_update(
+                                &ui,
+                                &store,
+                                &pings,
+                                &group_id,
+                                update_generation,
+                                2,
+                                &update_label,
+                                String::new(),
+                            );
                         }
                         Ok(_) => {
                             let mut guard = store.lock().unwrap();
@@ -3638,6 +3819,16 @@ fn setup_callbacks(
                                 &logs,
                                 "subscription contains no supported configs".to_string(),
                             );
+                            finish_group_update(
+                                &ui,
+                                &store,
+                                &pings,
+                                &group_id,
+                                update_generation,
+                                3,
+                                &update_label,
+                                "no supported configs in the response".to_string(),
+                            );
                         }
                         Err(error) => {
                             let message = error.to_string();
@@ -3647,6 +3838,16 @@ fn setup_callbacks(
                             publish_groups(&ui, &guard, &pings);
                             drop(guard);
                             push_log(&ui, &logs, format!("subscription failed: {message}"));
+                            finish_group_update(
+                                &ui,
+                                &store,
+                                &pings,
+                                &group_id,
+                                update_generation,
+                                3,
+                                &update_label,
+                                message,
+                            );
                         }
                     }
                 });
@@ -3925,7 +4126,6 @@ fn setup_callbacks(
                     }
                     Some((_, 1)) => (1u8, u64::MAX),
                     Some((_, 4)) => (2u8, u64::MAX),
-                    Some((_, 5)) => (4u8, u64::MAX),
                     _ => (3u8, u64::MAX),
                 };
                 (rank, ms, *index)
@@ -4336,6 +4536,11 @@ fn setup_callbacks(
                 );
                 return;
             };
+            let update_generation = {
+                let guard = store.lock().unwrap();
+                begin_group_update(&ui, &guard, &pings, &id)
+            };
+            let update_label = old_name.clone();
             push_log(&ui, &logs, "refreshing subscription…".to_string());
 
             let weak = weak.clone();
@@ -4469,6 +4674,16 @@ fn setup_callbacks(
                                 .count();
                             drop(guard);
                             push_log(&ui, &logs, format!("subscription updated: {count} configs"));
+                            finish_group_update(
+                                &ui,
+                                &store,
+                                &pings,
+                                &id,
+                                update_generation,
+                                2,
+                                &update_label,
+                                String::new(),
+                            );
                         }
                         Ok(_) => {
                             let message = "no supported configs in the response";
@@ -4479,6 +4694,16 @@ fn setup_callbacks(
                             }
                             drop(guard);
                             push_log(&ui, &logs, format!("subscription failed: {message}"));
+                            finish_group_update(
+                                &ui,
+                                &store,
+                                &pings,
+                                &id,
+                                update_generation,
+                                3,
+                                &update_label,
+                                message.to_string(),
+                            );
                         }
                         Err(error) => {
                             let message = error.to_string();
@@ -4489,6 +4714,16 @@ fn setup_callbacks(
                             }
                             drop(guard);
                             push_log(&ui, &logs, format!("subscription failed: {message}"));
+                            finish_group_update(
+                                &ui,
+                                &store,
+                                &pings,
+                                &id,
+                                update_generation,
+                                3,
+                                &update_label,
+                                message,
+                            );
                         }
                     }
                 });
@@ -4858,7 +5093,7 @@ fn ping_entry(id: String, result: Result<u64, CoreError>) -> (String, String, i3
             let ms = ms.max(1);
             (id, format!("{ms} ms"), latency_state(ms))
         }
-        Err(_) => (id, "timeout".to_string(), 5),
+        Err(_) => (id, "timeout".to_string(), 4),
     }
 }
 
@@ -4879,7 +5114,7 @@ fn endpoint_ping_entry(
             };
             (id, text, latency_state(ms))
         }
-        Err(_) => (id, "timeout".to_string(), 5),
+        Err(_) => (id, "timeout".to_string(), 4),
     }
 }
 
@@ -5047,7 +5282,7 @@ fn begin_ping_batch(
                 let pings = stream_pings.clone();
                 let entry = match item.latency_ms {
                     Some(ms) => ping_entry(item.id, Ok(ms)),
-                    None => (item.id, "timeout".to_string(), 5),
+                    None => (item.id, "timeout".to_string(), 4),
                 };
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
@@ -6724,6 +6959,35 @@ mod tests {
         let lines = super::split_name_lines(long, 12);
         assert_eq!(lines.len(), 2);
         assert!(text_of(&lines[1]).ends_with("..."));
+    }
+
+    #[test]
+    fn farsi_emoji_names_wrap_in_logical_order() {
+        fn text_of(line: &crate::NameLine) -> String {
+            (0..line.parts.row_count())
+                .filter_map(|index| line.parts.row_data(index))
+                .filter(|part| !part.is_emoji)
+                .map(|part| part.text.to_string())
+                .collect()
+        }
+
+        let parts = super::name_parts("🇮🇷 سلام دنیا این یک نام فارسی طولانی برای آزمایش است");
+        let lines = super::split_name_lines(parts, 22);
+        assert_eq!(lines.len(), 2);
+        eprintln!(
+            "logical: {:?} | {:?}",
+            text_of(&lines[0]),
+            text_of(&lines[1])
+        );
+        assert!(text_of(&lines[0]).contains("سلام"));
+        let mut reversed = lines;
+        super::reverse_name_lines(&mut reversed);
+        eprintln!(
+            "visual: {:?} | {:?}",
+            text_of(&reversed[0]),
+            text_of(&reversed[1])
+        );
+        assert!(text_of(&reversed[0]).contains("سلام"));
     }
 
     #[test]

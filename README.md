@@ -83,7 +83,9 @@ FileProvider, rather than sending the log body as plain text. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
 use the system font fallback. Long names with emoji wrap onto up to two lines;
-when they still continue, the second line ends with `...`.
+when they still continue, the second line ends with `...`. The wrapper accounts
+for the wider proportional glyphs in Farsi/Arabic names and reverses each RTL
+line for display.
 
 ## Multi-core profiles
 
@@ -154,9 +156,14 @@ is used.
 
 A subscription is visible immediately, before the network request finishes: a
 placeholder row shows a spinner, and a failed fetch becomes a red,
-retryable "Subscription failed" row (Update profile retries it). The loading
+retryable "Subscription failed" row (Update subscription retries it). The loading
 flag is persisted, so an app restart converts an interrupted fetch into the
 same retryable failed state.
+
+Every subscription name also has a thin update line: yellow with a moving
+highlight while the subscription is fetching, full green for three seconds
+after success, and full red for ten seconds after failure. Failures also show
+an in-app toast with the subscription name and the fetch error.
 
 ### Local network and split tunneling
 
@@ -258,9 +265,8 @@ can block, and only the current attempt may change it.
   routing and mux settings are preserved. Large batches of VLESS/VMess/Trojan
   profiles merge up to 128 configs into one core with a SOCKS inbound per
   profile, so "Ping all" does not pay one process start per row.
-- The row detail line shows **Checking proxy…** with a spinner while a ping is
-  running, then **Update failed · timeout** if it fails; the Ping button shows
-  the measured latency on success.
+- The Ping button shows `…` while the measurement is running, then the
+  measured latency or `timeout`; the row detail stays focused on the profile.
 - **Inactive native configs** have no tunnel to send HTTP through without
   taking the Android VPN slot (which would drop the current connection), so
   their row shows the **endpoint round trip** instead: best of three ICMP
@@ -380,8 +386,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.1
-git push origin v1.3.1
+git tag v1.3.2
+git push origin v1.3.2
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -697,4 +703,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.1`.
+`v1.3.2`.

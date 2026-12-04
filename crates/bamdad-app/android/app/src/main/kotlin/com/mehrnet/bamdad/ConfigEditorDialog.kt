@@ -2,6 +2,7 @@ package com.mehrnet.bamdad
 
 import android.app.Dialog
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -21,6 +22,8 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -93,16 +96,23 @@ object ConfigEditorDialog {
             palette.muted,
         )
         val saveSize = dp(42)
-        val save = text(activity, "✓", 22f, palette.accentInk, bold = true).apply {
-            gravity = Gravity.CENTER
+        val save = ImageButton(activity).apply {
+            setImageResource(android.R.drawable.ic_menu_save)
+            imageTintList = ColorStateList.valueOf(palette.accentInk)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             contentDescription = "Save config"
             background = rounded(palette.accent, dp(12), palette.accent)
             isClickable = true
             setOnClickListener { saveConfig() }
         }
-        val close = text(activity, "✕", 20f, palette.muted).apply {
-            gravity = Gravity.CENTER
+        val close = ImageButton(activity).apply {
+            setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+            imageTintList = ColorStateList.valueOf(palette.muted)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             contentDescription = "Discard changes"
+            background = null
             isClickable = true
             setOnClickListener { dialog.dismiss() }
         }
