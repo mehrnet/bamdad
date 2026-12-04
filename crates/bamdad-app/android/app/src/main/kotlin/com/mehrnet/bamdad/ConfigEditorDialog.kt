@@ -20,6 +20,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.util.Log
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -100,7 +102,8 @@ object ConfigEditorDialog {
 
         val editor = CodeEditText(activity, palette).apply {
             setText(text)
-            setSelection(text.length)
+            setSelection(0)
+            scrollTo(0, 0)
         }
         val screenHeight = activity.resources.displayMetrics.heightPixels
         val editorHeight = min((screenHeight * 0.62).toInt(), dp(650)).coerceAtLeast(dp(260))
@@ -111,16 +114,34 @@ object ConfigEditorDialog {
             },
         )
 
-        val cancel = text(activity, "Cancel", 14f, palette.text, bold = true).apply {
+        val cancel = Button(activity).apply {
+            text = "Cancel"
+            isAllCaps = false
+            setTextColor(palette.text)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(18), dp(10), dp(18), dp(10))
+            setPadding(dp(18), 0, dp(18), 0)
+            minHeight = dp(42)
+            minWidth = 0
+            backgroundTintList = null
+            stateListAnimator = null
             background = rounded(Color.TRANSPARENT, dp(10), palette.border)
             isClickable = true
             setOnClickListener { dialog.dismiss() }
         }
-        val save = text(activity, "Save", 14f, palette.accentInk, bold = true).apply {
+        val save = Button(activity).apply {
+            text = "Save"
+            isAllCaps = false
+            setTextColor(palette.accentInk)
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(22), dp(10), dp(22), dp(10))
+            setPadding(dp(22), 0, dp(22), 0)
+            minHeight = dp(42)
+            minWidth = 0
+            backgroundTintList = null
+            stateListAnimator = null
             background = rounded(palette.accent, dp(10), palette.accent)
             isClickable = true
             setOnClickListener {
@@ -186,6 +207,7 @@ object ConfigEditorDialog {
         private var gutterWidth = 34
         private var highlighting = false
         private var gutterUpdating = false
+        private var drewOnce = false
 
         init {
             setTextColor(palette.text)
@@ -201,7 +223,7 @@ object ConfigEditorDialog {
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setLineSpacing(0f, 1.08f)
-            setPadding(gutterWidth, dp(10), dp(10), dp(10))
+            setPadding(gutterWidth + dp(8), dp(10), dp(10), dp(10))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -226,12 +248,18 @@ object ConfigEditorDialog {
             val width = (digits * numberPaint.measureText("9")).toInt() + dp(18)
             if (width != gutterWidth) {
                 gutterWidth = width
-                setPadding(gutterWidth, dp(10), dp(10), dp(10))
+                setPadding(gutterWidth + dp(8), dp(10), dp(10), dp(10))
             }
             gutterUpdating = false
+            Log.d("BamdadEditor", "gutter width=$gutterWidth lines=$lines")
         }
 
         override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (!drewOnce) {
+                drewOnce = true
+                Log.d("BamdadEditor", "draw h=$height gutter=$gutterWidth lines=${layout?.lineCount}")
+            }
             canvas.drawRect(0f, 0f, gutterWidth.toFloat(), height.toFloat(), gutterPaint)
             canvas.drawLine(
                 gutterWidth.toFloat(),
@@ -258,7 +286,6 @@ object ConfigEditorDialog {
                     }
                 }
             }
-            super.onDraw(canvas)
         }
 
         override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {

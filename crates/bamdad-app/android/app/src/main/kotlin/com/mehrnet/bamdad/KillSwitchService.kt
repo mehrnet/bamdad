@@ -96,6 +96,7 @@ class KillSwitchService : VpnService() {
     override fun onRevoke() {
         MainActivity.nativeVpnRevoked("killswitch")
         stopSelf()
+        super.onRevoke()
     }
 
     override fun onDestroy() {
