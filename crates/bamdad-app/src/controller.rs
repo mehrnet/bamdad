@@ -1086,6 +1086,8 @@ fn apply_edited_config(
         Ok(profile) => profile,
         Err(error) => {
             drop(guard);
+            #[cfg(target_os = "android")]
+            crate::logcat(&format!("config update failed: {error}"));
             push_log(ui, logs, format!("config update failed: {error}"));
             ui.set_status_text("Invalid config".into());
             return false;
@@ -1119,6 +1121,11 @@ fn apply_edited_config(
 /// Called from the native Android editor when the user presses Save. Runs on
 /// the Android main thread, which is also Slint's UI thread.
 pub(crate) fn native_config_edited(id: String, text: String) -> bool {
+    #[cfg(target_os = "android")]
+    crate::logcat(&format!(
+        "native config edited id={id} length={}",
+        text.len()
+    ));
     let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
         guard.as_ref().map(|context| {
             (
@@ -1130,10 +1137,19 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
         })
     });
     let Some((ui, store, pings, logs)) = context else {
+        #[cfg(target_os = "android")]
+        crate::logcat("native config edited: no import context");
         return false;
     };
-    let Some(ui) = ui.upgrade() else { return false };
-    apply_edited_config(&id, &text, &ui, &store, &pings, &logs)
+    let Some(ui) = ui.upgrade() else {
+        #[cfg(target_os = "android")]
+        crate::logcat("native config edited: ui is gone");
+        return false;
+    };
+    let result = apply_edited_config(&id, &text, &ui, &store, &pings, &logs);
+    #[cfg(target_os = "android")]
+    crate::logcat(&format!("native config edited: result={result}"));
+    result
 }
 
 /// Prefer a native config's `remarks` name over a generic "Custom · core".

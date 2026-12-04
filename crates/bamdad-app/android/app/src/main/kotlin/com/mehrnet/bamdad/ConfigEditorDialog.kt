@@ -15,12 +15,12 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
-import android.util.Log
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -145,10 +145,13 @@ object ConfigEditorDialog {
             background = rounded(palette.accent, dp(10), palette.accent)
             isClickable = true
             setOnClickListener {
-                val ok = runCatching {
-                    MainActivity.nativeConfigEdited(id, editor.text.toString())
-                }.getOrDefault(false)
-                if (ok) {
+                val body = editor.text.toString()
+                Log.i("BamdadEditor", "save id=$id length=${body.length}")
+                val result = runCatching {
+                    MainActivity.nativeConfigEdited(id, body)
+                }
+                Log.i("BamdadEditor", "save result=$result")
+                if (result.getOrDefault(false)) {
                     dialog.dismiss()
                 } else {
                     Toast.makeText(activity, "Invalid config — check the syntax", Toast.LENGTH_SHORT).show()
@@ -207,7 +210,6 @@ object ConfigEditorDialog {
         private var gutterWidth = 34
         private var highlighting = false
         private var gutterUpdating = false
-        private var drewOnce = false
 
         init {
             setTextColor(palette.text)
@@ -251,15 +253,10 @@ object ConfigEditorDialog {
                 setPadding(gutterWidth + dp(8), dp(10), dp(10), dp(10))
             }
             gutterUpdating = false
-            Log.d("BamdadEditor", "gutter width=$gutterWidth lines=$lines")
         }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            if (!drewOnce) {
-                drewOnce = true
-                Log.d("BamdadEditor", "draw h=$height gutter=$gutterWidth lines=${layout?.lineCount}")
-            }
             canvas.drawRect(0f, 0f, gutterWidth.toFloat(), height.toFloat(), gutterPaint)
             canvas.drawLine(
                 gutterWidth.toFloat(),
