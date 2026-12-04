@@ -1511,6 +1511,7 @@ export component AppWindow inherits Window {
     in-out property <bool> licenses-open: false;
     in-out property <[LicenseRow]> licenses;
     in-out property <string> toast-text: "";
+    in-out property <int> toast-tone: 0;
     in-out property <bool> toast-open: false;
 
     callback toggle-connect();
@@ -1920,7 +1921,7 @@ export component AppWindow inherits Window {
             background: #111827;
             border-radius: 12px;
             border-width: 1px;
-            border-color: #ef4444;
+            border-color: root.toast-tone == 2 ? Theme.success : Theme.danger;
             Text {
                 x: 14px;
                 y: 8px;

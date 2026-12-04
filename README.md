@@ -83,9 +83,9 @@ FileProvider, rather than sending the log body as plain text. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
 use the system font fallback. Long names with emoji wrap onto up to two lines;
-when they still continue, the second line ends with `...`. The wrapper accounts
-for the wider proportional glyphs in Farsi/Arabic names and reverses each RTL
-line for display.
+when they still continue, the second line ends with `...`. Farsi/Arabic names
+use Slint's native bidi text layout instead of the image-width estimator, so
+their real shaped widths decide whether the name fits on one line.
 
 ## Multi-core profiles
 
@@ -160,10 +160,12 @@ retryable "Subscription failed" row (Update subscription retries it). The loadin
 flag is persisted, so an app restart converts an interrupted fetch into the
 same retryable failed state.
 
-Every subscription name also has a thin update line: yellow with a moving
-highlight while the subscription is fetching, full green for three seconds
-after success, and full red for ten seconds after failure. Failures also show
-an in-app toast with the subscription name and the fetch error.
+Every subscription name also has a thin update line: a yellow bar slides across
+the track while the subscription is fetching, turns full green for three
+seconds after success (with a success toast), and full red for ten seconds
+after failure (with an error toast). When a proxy tunnel is active, the fetch
+goes through its managed HTTP proxy, so the proxy core resolves the provider
+hostname as well as carrying the request.
 
 ### Local network and split tunneling
 
@@ -386,8 +388,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.2
-git push origin v1.3.2
+git tag v1.3.3
+git push origin v1.3.3
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -703,4 +705,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.2`.
+`v1.3.3`.

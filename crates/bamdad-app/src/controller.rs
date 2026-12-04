@@ -2373,6 +2373,15 @@ fn display_name(name: &str) -> String {
     let mut out = String::new();
     for ch in name.chars() {
         let code = ch as u32;
+        if matches!(
+            code,
+            0x061C | 0x200E | 0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF
+        ) {
+            // Directional controls have no glyph but can still confuse a
+            // renderer's bidi run measurement. Drop them from the display
+            // copy; ZWNJ/ZWJ are kept because Farsi and emoji use them.
+            continue;
+        }
         if (0x1D400..=0x1D7FF).contains(&code)
             || (0x2100..=0x214F).contains(&code)
             || (0xFF00..=0xFFEF).contains(&code)
@@ -2656,16 +2665,6 @@ fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
     ]
 }
 
-fn reverse_name_lines(lines: &mut [NameLine]) {
-    for line in lines {
-        let mut parts: Vec<NamePart> = (0..line.parts.row_count())
-            .filter_map(|index| line.parts.row_data(index))
-            .collect();
-        parts.reverse();
-        line.parts = ModelRc::new(VecModel::from(parts));
-    }
-}
-
 fn node_row(
     profile: &config::Profile,
     pings: &HashMap<String, (String, i32)>,
@@ -2686,11 +2685,15 @@ fn node_row(
     let rtl = is_rtl_name(&profile.name);
     let plain_name = display_name(&profile.name);
     let parts = name_parts(&plain_name);
-    let has_emoji = parts.iter().any(|part| part.is_emoji);
-    let mut name_lines = split_name_lines(parts, name_budget);
-    if rtl {
-        reverse_name_lines(&mut name_lines);
-    }
+    // Farsi/Arabic names go through Slint's native bidi text layout, which
+    // measures the real shaped glyph advances. The image-based splitter is
+    // only needed for LTR names with colored Twemoji runs.
+    let has_emoji = !rtl && parts.iter().any(|part| part.is_emoji);
+    let name_lines = if has_emoji {
+        split_name_lines(parts, name_budget)
+    } else {
+        Vec::new()
+    };
     let detail = match profile.subscription_state.as_deref() {
         Some("loading") => "Waiting for the provider…".to_string(),
         Some(state) if state.starts_with("failed:") => state
@@ -2798,9 +2801,10 @@ fn begin_group_update(ui: &AppWindow, store: &Store, pings: &PingState, id: &str
     generation
 }
 
-fn show_toast(ui: &AppWindow, text: String) {
+fn show_toast(ui: &AppWindow, text: String, tone: i32) {
     let generation = TOAST_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     ui.set_toast_text(text.into());
+    ui.set_toast_tone(tone);
     ui.set_toast_open(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -2840,13 +2844,17 @@ fn finish_group_update(
     if let Ok(guard) = store.lock() {
         publish_groups(ui, &guard, pings);
     }
-    if state == 3 {
-        let detail = if message.is_empty() {
-            label.to_string()
-        } else {
-            format!("{label} · {message}")
-        };
-        show_toast(ui, format!("Subscription update failed: {detail}"));
+    match state {
+        2 => show_toast(ui, format!("Subscription updated: {label}"), 2),
+        3 => {
+            let detail = if message.is_empty() {
+                label.to_string()
+            } else {
+                format!("{label} · {message}")
+            };
+            show_toast(ui, format!("Subscription update failed: {detail}"), 3);
+        }
+        _ => {}
     }
     let weak = ui.as_weak();
     let store = store.clone();
@@ -3711,6 +3719,7 @@ fn setup_callbacks(
                 begin_group_update(&ui, &guard, &pings, &group_id)
             };
             let update_label = group_name.clone();
+            let proxy_port = subscription_proxy_port(&ui, &store);
             push_log(&ui, &logs, "fetching subscription…".to_string());
 
             let weak = weak.clone();
@@ -3718,7 +3727,7 @@ fn setup_callbacks(
             let pings = pings.clone();
             let logs = logs.clone();
             std::thread::spawn(move || {
-                let result = fetch_subscription(&url);
+                let result = fetch_subscription(&url, proxy_port);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     match result {
@@ -4541,6 +4550,7 @@ fn setup_callbacks(
                 begin_group_update(&ui, &guard, &pings, &id)
             };
             let update_label = old_name.clone();
+            let proxy_port = subscription_proxy_port(&ui, &store);
             push_log(&ui, &logs, "refreshing subscription…".to_string());
 
             let weak = weak.clone();
@@ -4548,7 +4558,7 @@ fn setup_callbacks(
             let pings = pings.clone();
             let logs = logs.clone();
             std::thread::spawn(move || {
-                let result = fetch_subscription(&url);
+                let result = fetch_subscription(&url, proxy_port);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     match result {
@@ -4858,7 +4868,23 @@ fn mark_subscription_failed(store: &mut Store, group_id: &str, message: &str) ->
     changed
 }
 
-fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::Profile>)> {
+/// When a proxy tunnel is active, fetch subscriptions through its managed HTTP
+/// inbound. An HTTPS proxy request uses CONNECT, so the proxy core resolves the
+/// provider hostname as well as carrying the bytes. Native tunnels already
+/// carry the app's traffic (and their interface DNS), so they keep the direct
+/// fetch.
+fn subscription_proxy_port(ui: &AppWindow, store: &Arc<Mutex<Store>>) -> Option<u16> {
+    if !ui.get_connected() || NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
+        return None;
+    }
+    let guard = store.lock().ok()?;
+    Some(guard.settings.http_port)
+}
+
+fn fetch_subscription(
+    url: &str,
+    proxy_port: Option<u16>,
+) -> anyhow::Result<(Option<String>, Vec<config::Profile>)> {
     let fragment = subscription_fragment(url);
     let parsed = url::Url::parse(url).ok();
     let request_url = parsed
@@ -4869,7 +4895,21 @@ fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::
             parsed.to_string()
         })
         .unwrap_or_else(|| url.to_string());
-    let response = ureq::get(&request_url)
+    let loopback = parsed
+        .as_ref()
+        .and_then(|parsed| parsed.host_str())
+        .is_some_and(|host| host == "127.0.0.1" || host == "localhost" || host == "::1");
+    let proxy_port = proxy_port.filter(|_| !loopback);
+    let agent = match proxy_port {
+        Some(port) => {
+            let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{port}"))
+                .map_err(|error| anyhow::anyhow!("invalid subscription proxy: {error}"))?;
+            ureq::AgentBuilder::new().proxy(proxy).build()
+        }
+        None => ureq::agent(),
+    };
+    let response = agent
+        .get(&request_url)
         .timeout(Duration::from_secs(25))
         .call()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -6774,7 +6814,7 @@ mod tests {
         });
 
         let url = format!("http://127.0.0.1:{port}/sub#Group");
-        let (title, nodes) = super::fetch_subscription(&url).unwrap();
+        let (title, nodes) = super::fetch_subscription(&url, None).unwrap();
         assert_eq!(title.as_deref(), Some("Group"));
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "JSON node");
@@ -6808,7 +6848,7 @@ mod tests {
         });
 
         let url = format!("http://127.0.0.1:{port}/sub#My%20Sub");
-        let (title, nodes) = super::fetch_subscription(&url).unwrap();
+        let (title, nodes) = super::fetch_subscription(&url, None).unwrap();
         assert_eq!(title.as_deref(), Some("My Sub"));
         assert_eq!(nodes.len(), 1);
         let request = server.join().unwrap();
@@ -6962,32 +7002,16 @@ mod tests {
     }
 
     #[test]
-    fn farsi_emoji_names_wrap_in_logical_order() {
-        fn text_of(line: &crate::NameLine) -> String {
-            (0..line.parts.row_count())
-                .filter_map(|index| line.parts.row_data(index))
-                .filter(|part| !part.is_emoji)
-                .map(|part| part.text.to_string())
-                .collect()
-        }
-
-        let parts = super::name_parts("🇮🇷 سلام دنیا این یک نام فارسی طولانی برای آزمایش است");
-        let lines = super::split_name_lines(parts, 22);
-        assert_eq!(lines.len(), 2);
-        eprintln!(
-            "logical: {:?} | {:?}",
-            text_of(&lines[0]),
-            text_of(&lines[1])
-        );
-        assert!(text_of(&lines[0]).contains("سلام"));
-        let mut reversed = lines;
-        super::reverse_name_lines(&mut reversed);
-        eprintln!(
-            "visual: {:?} | {:?}",
-            text_of(&reversed[0]),
-            text_of(&reversed[1])
-        );
-        assert!(text_of(&reversed[0]).contains("سلام"));
+    fn rtl_names_use_native_text_wrapping() {
+        let mut profile = config::default_profile();
+        profile.name = "🇮🇷 سلام دنیا این یک نام فارسی است".into();
+        let row = super::node_row(&profile, &HashMap::new(), None, 22);
+        assert!(row.rtl);
+        // RTL names use Slint's native bidi layout instead of the image
+        // splitter, so the manual name lines are intentionally empty.
+        assert!(!row.has_emoji);
+        assert_eq!(row.name_lines.row_count(), 0);
+        assert!(row.plain_name.as_str().contains("سلام"));
     }
 
     #[test]
