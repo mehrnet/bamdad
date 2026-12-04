@@ -15,7 +15,7 @@ use bamdad_core::httpprobe;
 use bamdad_core::system_proxy::{self, ProxySettings};
 use bamdad_core::{binary, link, paths, probe, CoreKind};
 
-use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, NamePart, ProfileRow};
+use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, NameLine, NamePart, ProfileRow};
 
 pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
@@ -55,6 +55,10 @@ static PING_DIRTY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// the kill switch on this must arm the sinkhole, because this TUN never
 /// existed.
 static PROXY_FAILURE: AtomicBool = AtomicBool::new(false);
+/// UI-side engine handle, so a system VPN revoke (another VPN app taking the
+/// slot) can stop the child core even when the service callback is on a JNI
+/// thread.
+static ENGINE_HANDLE: Mutex<Option<EngineHandle>> = Mutex::new(None);
 /// Last measured width of the split-apps summary field, used to rebuild the
 /// icon strip without waiting for another resize.
 static SPLIT_ICONS_WIDTH: AtomicU32 = AtomicU32::new(0);
@@ -199,6 +203,41 @@ fn read_import_entries(path: &std::path::Path) -> Result<(String, Vec<serde_json
         files.push(serde_json::json!({ "name": short, "text": text }));
     }
     Ok((group, files))
+}
+
+/// Called when Android takes the VPN slot away for another VPN app. Stop the
+/// core and reset the bar so Bamdad does not keep a tunnel/notification alive
+/// after the system moved on.
+pub(crate) fn vpn_revoked(reason: &str) {
+    if let Some(engine) = ENGINE_HANDLE.lock().unwrap().clone() {
+        engine.stop();
+    }
+    STARTING.store(false, Ordering::SeqCst);
+    SWITCHING.store(false, Ordering::SeqCst);
+    NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
+    *BUSY_SINCE.lock().unwrap() = None;
+    crate::stop_kill_switch();
+    crate::stop_android_vpn();
+    let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
+        guard
+            .as_ref()
+            .map(|context| (context.ui.clone(), context.logs.clone()))
+    });
+    let Some((ui, logs)) = context else { return };
+    let reason = reason.to_string();
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = ui.upgrade() else { return };
+        ui.set_connected(false);
+        ui.set_busy(false);
+        ui.set_status_text("VPN taken over".into());
+        set_network_text(&ui, "", "");
+        ui.set_country_flag(Default::default());
+        push_log(
+            &ui,
+            &logs,
+            format!("VPN released: Android revoked it for another VPN app ({reason})"),
+        );
+    });
 }
 
 /// Import one or more config bodies from the Android file/ZIP picker.
@@ -684,6 +723,7 @@ fn flush_highlight_line(lines: &mut Vec<HighlightLine>, runs: &mut Vec<Highlight
         });
     }
     lines.push(HighlightLine {
+        number: "".into(),
         runs: ModelRc::new(VecModel::from(std::mem::take(runs))),
     });
 }
@@ -802,18 +842,21 @@ fn highlight_ini_line(line: &str) -> HighlightLine {
     if trimmed_start.is_empty() {
         push_highlight(&mut runs, " ", HL_TEXT, false);
         return HighlightLine {
+            number: "".into(),
             runs: ModelRc::new(VecModel::from(runs)),
         };
     }
     if trimmed_start.starts_with('#') || trimmed_start.starts_with(';') {
         push_highlight(&mut runs, trimmed_start, HL_COMMENT, true);
         return HighlightLine {
+            number: "".into(),
             runs: ModelRc::new(VecModel::from(runs)),
         };
     }
     if trimmed_start.starts_with("-----") {
         push_highlight(&mut runs, trimmed_start, HL_COMMENT, true);
         return HighlightLine {
+            number: "".into(),
             runs: ModelRc::new(VecModel::from(runs)),
         };
     }
@@ -822,6 +865,7 @@ fn highlight_ini_line(line: &str) -> HighlightLine {
         push_highlight(&mut runs, &trimmed_start[..end], HL_KEYWORD, false);
         push_highlight(&mut runs, &trimmed_start[end..], HL_TEXT, false);
         return HighlightLine {
+            number: "".into(),
             runs: ModelRc::new(VecModel::from(runs)),
         };
     }
@@ -869,6 +913,7 @@ fn highlight_ini_line(line: &str) -> HighlightLine {
         push_highlight(&mut runs, comment, HL_COMMENT, true);
     }
     HighlightLine {
+        number: "".into(),
         runs: ModelRc::new(VecModel::from(runs)),
     }
 }
@@ -881,6 +926,7 @@ fn highlight_url(text: &str) -> Vec<HighlightLine> {
         if line.trim().is_empty() {
             push_highlight(&mut runs, " ", HL_TEXT, false);
             lines.push(HighlightLine {
+                number: "".into(),
                 runs: ModelRc::new(VecModel::from(runs)),
             });
             continue;
@@ -888,6 +934,7 @@ fn highlight_url(text: &str) -> Vec<HighlightLine> {
         let Some(scheme_end) = line.find("://") else {
             push_highlight(&mut runs, line, HL_TEXT, false);
             lines.push(HighlightLine {
+                number: "".into(),
                 runs: ModelRc::new(VecModel::from(runs)),
             });
             continue;
@@ -923,6 +970,7 @@ fn highlight_url(text: &str) -> Vec<HighlightLine> {
             push_highlight(&mut runs, fragment, HL_STRING, false);
         }
         lines.push(HighlightLine {
+            number: "".into(),
             runs: ModelRc::new(VecModel::from(runs)),
         });
     }
@@ -952,8 +1000,154 @@ fn highlight_lines(text: &str) -> Vec<HighlightLine> {
         .collect()
 }
 
+/// The desktop preview is a fixed-width monospace pane. Soft-wrap the
+/// highlighted runs here so every visual row has a stable line number; Slint
+/// cannot wrap a HorizontalLayout of colored runs by itself.
+const EDITOR_WRAP_COLUMNS: usize = 52;
+
+fn wrap_highlight_lines(lines: Vec<HighlightLine>, columns: usize) -> Vec<HighlightLine> {
+    let columns = columns.max(8);
+    let mut wrapped = Vec::new();
+    for (line_index, line) in lines.into_iter().enumerate() {
+        let mut characters: Vec<(char, i32, bool)> = Vec::new();
+        for run in line.runs.iter() {
+            for character in run.text.chars() {
+                characters.push((character, run.kind, run.italic));
+            }
+        }
+        if characters.is_empty() {
+            characters.push((' ', HL_TEXT, false));
+        }
+        let mut start = 0;
+        let mut first = true;
+        while start < characters.len() {
+            let mut end = (start + columns).min(characters.len());
+            if end < characters.len() {
+                if let Some(position) = characters[start..end]
+                    .iter()
+                    .rposition(|(character, _, _)| character.is_whitespace())
+                {
+                    if position > 0 {
+                        end = start + position + 1;
+                    }
+                }
+            }
+            let mut runs = Vec::new();
+            for (character, kind, italic) in &characters[start..end] {
+                push_highlight(&mut runs, &character.to_string(), *kind, *italic);
+            }
+            if runs.is_empty() {
+                runs.push(HighlightRun {
+                    text: " ".into(),
+                    kind: HL_TEXT,
+                    italic: false,
+                });
+            }
+            wrapped.push(HighlightLine {
+                number: if first {
+                    (line_index + 1).to_string().into()
+                } else {
+                    "".into()
+                },
+                runs: ModelRc::new(VecModel::from(runs)),
+            });
+            first = false;
+            start = end;
+        }
+    }
+    wrapped
+}
+
 fn highlight_model(text: &str) -> ModelRc<HighlightLine> {
-    ModelRc::new(VecModel::from(highlight_lines(text)))
+    ModelRc::new(VecModel::from(wrap_highlight_lines(
+        highlight_lines(text),
+        EDITOR_WRAP_COLUMNS,
+    )))
+}
+
+/// Apply an edited config body to the stored profile. Returns false and logs
+/// when the text is not a supported link/native/JSON config.
+fn apply_edited_config(
+    id: &str,
+    text: &str,
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    pings: &PingState,
+    logs: &LogBuffer,
+) -> bool {
+    let mut guard = store.lock().unwrap();
+    let Some(position) = guard.profiles.iter().position(|profile| profile.id == id) else {
+        return false;
+    };
+    let existing = guard.profiles[position].clone();
+    let moved = existing.group_id.is_some();
+    let reconnect = ui.get_connected() && active_profile_id() == id;
+    let updated = match profile_from_edited_text(&existing, text) {
+        Ok(profile) => profile,
+        Err(error) => {
+            drop(guard);
+            push_log(ui, logs, format!("config update failed: {error}"));
+            ui.set_status_text("Invalid config".into());
+            return false;
+        }
+    };
+    guard.profiles[position] = updated;
+    guard.selected = guard
+        .selected_id
+        .as_ref()
+        .and_then(|selected| guard.profile_by_id(selected))
+        .map(|profile| profile.name.clone());
+    crate::persist::save(&guard);
+    publish_groups(ui, &guard, pings);
+    drop(guard);
+    push_log(
+        ui,
+        logs,
+        if moved {
+            "config updated (moved to Default)".to_string()
+        } else {
+            "config updated".to_string()
+        },
+    );
+    if reconnect {
+        push_log(ui, logs, "reconnect to apply the edited config".to_string());
+    }
+    ui.set_status_text("Config updated".into());
+    true
+}
+
+/// Called from the native Android editor when the user presses Save. The
+/// dialog runs on the Java main thread, while Slint's event loop has its own
+/// `android_main` thread, so the save must be marshalled there and the result
+/// returned synchronously to the button.
+pub(crate) fn native_config_edited(id: String, text: String) -> bool {
+    let context = IMPORT_CONTEXT.lock().ok().and_then(|guard| {
+        guard.as_ref().map(|context| {
+            (
+                context.ui.clone(),
+                context.store.clone(),
+                context.pings.clone(),
+                context.logs.clone(),
+            )
+        })
+    });
+    let Some((ui, store, pings, logs)) = context else {
+        return false;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    if slint::invoke_from_event_loop(move || {
+        let Some(ui) = ui.upgrade() else {
+            let _ = tx.send(false);
+            return;
+        };
+        let result = apply_edited_config(&id, &text, &ui, &store, &pings, &logs);
+        let _ = tx.send(result);
+    })
+    .is_err()
+    {
+        return false;
+    }
+    rx.recv_timeout(Duration::from_secs(10)).unwrap_or(false)
 }
 
 /// Prefer a native config's `remarks` name over a generic "Custom · core".
@@ -1071,6 +1265,7 @@ pub fn init(
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
+    *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
     seed(ui, &store, &pings);
     prefetch_dns(&store, &runtime);
     // A native tunnel outlives the activity. Reset the event dedupe so the
@@ -1126,14 +1321,6 @@ pub fn init(
         if let Some(profile) = profile {
             let text = profile_config_text(&profile);
             ui.set_highlight_lines(highlight_model(&text));
-            ui.set_edit_config_view(
-                if std::env::var("BAMDAD_PREVIEW_EDIT_VIEW").as_deref() == Ok("highlight") {
-                    "highlight"
-                } else {
-                    "edit"
-                }
-                .into(),
-            );
             ui.set_edit_config_id(profile.id.clone().into());
             ui.set_edit_config_name(profile.name.clone().into());
             ui.set_edit_config_text(text.into());
@@ -1255,6 +1442,7 @@ pub(crate) fn init_attached(
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
+    *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
     seed(ui, &store, &pings);
     prefetch_dns(&store, &runtime);
     {
@@ -2178,6 +2366,44 @@ fn name_parts(name: &str) -> Vec<NamePart> {
     parts
 }
 
+/// Emoji runs are images, so they cannot use Slint's normal text wrap. Split
+/// them into at most two balanced visual lines instead; this keeps the Twemoji
+/// colors while avoiding a name clipped mid-word by the row buttons.
+fn split_name_lines(mut parts: Vec<NamePart>) -> Vec<NameLine> {
+    let width = |part: &NamePart| -> usize {
+        if part.is_emoji {
+            2
+        } else {
+            part.text.chars().count()
+        }
+    };
+    let total: usize = parts.iter().map(width).sum();
+    if total <= 22 || parts.len() < 2 {
+        return vec![NameLine {
+            parts: ModelRc::new(VecModel::from(parts)),
+        }];
+    }
+    let target = total / 2;
+    let mut accumulated = 0;
+    let mut split = 1;
+    for (index, part) in parts.iter().enumerate() {
+        accumulated += width(part);
+        split = index + 1;
+        if accumulated >= target {
+            break;
+        }
+    }
+    let tail = parts.split_off(split);
+    vec![
+        NameLine {
+            parts: ModelRc::new(VecModel::from(parts)),
+        },
+        NameLine {
+            parts: ModelRc::new(VecModel::from(tail)),
+        },
+    ]
+}
+
 fn node_row(
     profile: &config::Profile,
     pings: &HashMap<String, (String, i32)>,
@@ -2200,6 +2426,8 @@ fn node_row(
     if rtl {
         parts.reverse();
     }
+    let has_emoji = parts.iter().any(|part| part.is_emoji);
+    let name_lines = split_name_lines(parts);
     let detail = match profile.subscription_state.as_deref() {
         Some("loading") => "Waiting for the provider…".to_string(),
         Some(state) if state.starts_with("failed:") => state
@@ -2217,8 +2445,8 @@ fn node_row(
         id: profile.id.as_str().into(),
         name: profile.name.as_str().into(),
         plain_name: plain_name.as_str().into(),
-        long_name: plain_name.chars().count() > 36,
-        name_parts: ModelRc::new(VecModel::from(parts)),
+        name_lines: ModelRc::new(VecModel::from(name_lines)),
+        has_emoji,
         detail: detail.into(),
         protocol: protocol_label(&profile.protocol).into(),
         core: profile.transport_label().into(),
@@ -3703,12 +3931,31 @@ fn setup_callbacks(
                 return;
             }
             ui.set_config_menu_open(false);
-            ui.set_highlight_lines(highlight_model(&text));
-            ui.set_edit_config_view("edit".into());
-            ui.set_edit_config_id(id.clone());
-            ui.set_edit_config_name(name.into());
-            ui.set_edit_config_text(text.into());
-            ui.set_edit_config_open(true);
+            #[cfg(target_os = "android")]
+            {
+                let theme = if ui.get_palette_black() {
+                    "black"
+                } else if ui.get_palette_dark() {
+                    "dark"
+                } else {
+                    "light"
+                };
+                crate::edit_config_native(
+                    id.as_str(),
+                    name.as_str(),
+                    text.as_str(),
+                    ui.get_accent_mode().as_str(),
+                    theme,
+                );
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                ui.set_highlight_lines(highlight_model(&text));
+                ui.set_edit_config_id(id.clone());
+                ui.set_edit_config_name(name.into());
+                ui.set_edit_config_text(text.into());
+                ui.set_edit_config_open(true);
+            }
         });
     }
 
@@ -3763,54 +4010,12 @@ fn setup_callbacks(
             let Some(ui) = weak.upgrade() else {
                 return false;
             };
-            let mut guard = store.lock().unwrap();
-            let Some(position) = guard
-                .profiles
-                .iter()
-                .position(|profile| profile.id == id.as_str())
-            else {
-                return false;
-            };
-            let existing = guard.profiles[position].clone();
-            let moved = existing.group_id.is_some();
-            let reconnect = ui.get_connected() && active_profile_id() == id.as_str();
-            let updated = match profile_from_edited_text(&existing, text.as_str()) {
-                Ok(profile) => profile,
-                Err(error) => {
-                    drop(guard);
-                    push_log(&ui, &logs, format!("config update failed: {error}"));
-                    ui.set_status_text("Invalid config".into());
-                    return false;
-                }
-            };
-            guard.profiles[position] = updated;
-            guard.selected = guard
-                .selected_id
-                .as_ref()
-                .and_then(|selected| guard.profile_by_id(selected))
-                .map(|profile| profile.name.clone());
-            crate::persist::save(&guard);
-            publish_groups(&ui, &guard, &pings);
-            drop(guard);
-            ui.set_edit_config_open(false);
-            push_log(
-                &ui,
-                &logs,
-                if moved {
-                    "config updated (moved to Default)".to_string()
-                } else {
-                    "config updated".to_string()
-                },
-            );
-            if reconnect {
-                push_log(
-                    &ui,
-                    &logs,
-                    "reconnect to apply the edited config".to_string(),
-                );
+            let updated =
+                apply_edited_config(id.as_str(), text.as_str(), &ui, &store, &pings, &logs);
+            if updated {
+                ui.set_edit_config_open(false);
             }
-            ui.set_status_text("Config updated".into());
-            true
+            updated
         });
     }
 
@@ -4247,6 +4452,7 @@ fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::
         .map(ToOwned::to_owned)
         .collect();
 
+    let mut decoded_body = None;
     if links.is_empty() {
         let cleaned: String = body.chars().filter(|c| !c.is_whitespace()).collect();
         for engine in [
@@ -4257,7 +4463,7 @@ fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::
         ] {
             if let Ok(decoded) = base64::Engine::decode(&engine, cleaned.as_bytes()) {
                 if let Ok(text) = String::from_utf8(decoded) {
-                    links = text
+                    let decoded_links: Vec<String> = text
                         .lines()
                         .map(str::trim)
                         .filter(|line| {
@@ -4268,9 +4474,11 @@ fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::
                         })
                         .map(ToOwned::to_owned)
                         .collect();
-                    if !links.is_empty() {
+                    if !decoded_links.is_empty() {
+                        links = decoded_links;
                         break;
                     }
+                    decoded_body = Some(text);
                 }
             }
         }
@@ -4283,6 +4491,59 @@ fn fetch_subscription(url: &str) -> anyhow::Result<(Option<String>, Vec<config::
         };
         // Links are rendered for Xray; XHTTP/splithttp require it anyway.
         nodes.push(config::Profile::from_spec(&spec, CoreKind::Xray));
+    }
+
+    // Some providers return a single native config instead of a link list
+    // (`format=v2rayng&node=...` is a common case). Treat it as a one-node
+    // subscription; the JSON's remarks become the node name.
+    if nodes.is_empty() {
+        let candidate = decoded_body.as_deref().unwrap_or(&body);
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate.trim()) {
+            let entries: Vec<serde_json::Value> = if let Some(array) = value.as_array() {
+                array.clone()
+            } else if value.is_object() {
+                vec![value]
+            } else {
+                Vec::new()
+            };
+            for (index, config) in entries.into_iter().enumerate() {
+                let has_outbounds = config
+                    .get("outbounds")
+                    .is_some_and(serde_json::Value::is_array);
+                let has_endpoints = config
+                    .get("endpoints")
+                    .is_some_and(serde_json::Value::is_array);
+                if !config.is_object() || (!has_outbounds && !has_endpoints) {
+                    continue;
+                }
+                let core = if has_endpoints {
+                    CoreKind::SingBox
+                } else {
+                    detect_json_core(&config)
+                };
+                let name = json_profile_name(&config, "Subscription node");
+                nodes.push(config::Profile {
+                    id: config::new_id(),
+                    name: name.clone(),
+                    core,
+                    transport: bamdad_core::Transport::Proxy,
+                    protocol: "custom".to_string(),
+                    address: String::new(),
+                    port: 0,
+                    config,
+                    raw_config: None,
+                    source: Some(format!("{url}#{name}#{index}")),
+                    group_id: None,
+                    group_name: None,
+                    group_url: None,
+                    auth_user: None,
+                    auth_pass: None,
+                    name_customized: false,
+                    subscription_state: None,
+                    config_customized: false,
+                });
+            }
+        }
     }
 
     // Providers often ship a `base64:` title that decodes to the generic word
@@ -5970,6 +6231,45 @@ mod tests {
     }
 
     #[test]
+    fn subscription_json_response_becomes_a_custom_profile() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            let body = serde_json::json!({
+                "remarks": "JSON node",
+                "outbounds": [{
+                    "protocol": "shadowsocks",
+                    "settings": {"address": "127.0.0.1", "port": 1, "method": "aes-256-gcm", "password": "x"},
+                    "tag": "proxy"
+                }]
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+
+        let url = format!("http://127.0.0.1:{port}/sub#Group");
+        let (title, nodes) = super::fetch_subscription(&url).unwrap();
+        assert_eq!(title.as_deref(), Some("Group"));
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].name, "JSON node");
+        assert_eq!(nodes[0].protocol, "custom");
+        assert!(nodes[0].config.get("outbounds").is_some());
+        assert!(nodes[0].source.as_deref().unwrap().starts_with(&url));
+        server.join().unwrap();
+    }
+
+    #[test]
     fn subscription_fragment_names_the_group_and_is_not_requested() {
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
@@ -6120,6 +6420,29 @@ mod tests {
             super::ping_mode(&normal, false, None, true),
             super::PingMode::Endpoint
         );
+    }
+
+    #[test]
+    fn long_emoji_names_are_split_into_visual_lines() {
+        let parts = super::name_parts("✅ DontDelete 📊 ∞ ⏳ ∞ DAYS");
+        let original = parts.len();
+        let lines = super::split_name_lines(parts);
+        assert_eq!(lines.len(), 2);
+        let count: usize = lines.iter().map(|line| line.parts.row_count()).sum();
+        assert_eq!(count, original);
+    }
+
+    #[test]
+    fn long_highlight_lines_wrap_with_line_numbers() {
+        let text = format!("{{\"key\": \"{}\"}}", "x".repeat(120));
+        let lines = super::wrap_highlight_lines(super::highlight_lines(&text), 40);
+        assert!(lines.len() > 1);
+        assert_eq!(lines[0].number.as_str(), "1");
+        assert!(lines[1].number.is_empty());
+        for line in &lines {
+            let width: usize = line.runs.iter().map(|run| run.text.chars().count()).sum();
+            assert!(width <= 41, "wrapped row is {width} characters");
+        }
     }
 
     #[test]

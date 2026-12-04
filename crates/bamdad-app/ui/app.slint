@@ -238,7 +238,6 @@ component ImportDialog inherits Rectangle {
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
-            alignment: start;
 
             Text {
                 text: "Add profile";
@@ -255,7 +254,7 @@ component ImportDialog inherits Rectangle {
                 vertical-stretch: 0;
             }
             TextArea {
-                height: root.phone ? 300px : 168px;
+                vertical-stretch: 1;
                 text <=> root.link-input;
                 placeholder: "https://example.com/sub\n\nvless://...\n\n[Interface]\nPrivateKey = ...";
             }
@@ -1018,10 +1017,13 @@ component ConfigEditorDialog inherits Rectangle {
     in property <string> name;
     in-out property <string> text;
     in property <[HighlightLine]> highlight-lines;
-    in-out property <string> view: "edit";
     callback close();
     callback save(string) -> bool;
     callback highlight-text(string);
+
+    // Desktop gets a live editor + highlighted preview side by side. Narrow
+    // windows stack them; Android uses the native editor instead of this dialog.
+    private property <bool> wide: !root.phone && root.width >= 900px;
 
     width: 100%;
     height: 100%;
@@ -1031,15 +1033,14 @@ component ConfigEditorDialog inherits Rectangle {
 
     Card {
         ModalBlocker {}
-        width: root.phone ? parent.width - 16px : 680px;
-        height: root.phone ? parent.height - 100px : 620px;
+        width: root.phone ? parent.width - 16px : Math.min(parent.width - 48px, 920px);
+        height: root.phone ? parent.height - 100px : Math.min(parent.height - 80px, 660px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
         VerticalLayout {
             padding: 18px;
             spacing: 10px;
-            alignment: start;
 
             Text {
                 text: "Edit config · " + root.name;
@@ -1050,43 +1051,74 @@ component ConfigEditorDialog inherits Rectangle {
                 vertical-stretch: 0;
             }
             Text {
-                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Editing detaches this profile from its subscription/source and moves it to the Default group.";
+                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Syntax colors, wrapping and line numbers update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
                 color: Theme.muted;
                 font-size: 12px;
                 wrap: word-wrap;
                 vertical-stretch: 0;
             }
-            HorizontalLayout {
-                spacing: 6px;
-                ChoicePill {
+
+            if root.wide : HorizontalLayout {
+                spacing: 10px;
+                vertical-stretch: 1;
+
+                VerticalLayout {
+                    spacing: 4px;
                     horizontal-stretch: 1;
-                    text: "Edit";
-                    active: root.view == "edit";
-                    clicked => { root.view = "edit"; }
+                    Text {
+                        text: "EDIT";
+                        color: Theme.muted;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1px;
+                        vertical-stretch: 0;
+                    }
+                    TextArea {
+                        wrap: true;
+                        vertical-stretch: 1;
+                        text <=> root.text;
+                        placeholder: "vless://...\n\n[Interface]\nPrivateKey = ...\n\n{ \"outbounds\": [ ... ] }";
+                        edited => { root.highlight-text(root.text); }
+                    }
                 }
-                ChoicePill {
+                VerticalLayout {
+                    spacing: 4px;
                     horizontal-stretch: 1;
-                    text: "Highlight";
-                    active: root.view == "highlight";
-                    clicked => {
-                        root.highlight-text(root.text);
-                        root.view = "highlight";
+                    Text {
+                        text: "HIGHLIGHTED";
+                        color: Theme.muted;
+                        font-size: 10px;
+                        font-weight: 700;
+                        letter-spacing: 1px;
+                        vertical-stretch: 0;
+                    }
+                    CodeView {
+                        vertical-stretch: 1;
+                        lines: root.highlight-lines;
                     }
                 }
             }
-            if root.view == "edit" : TextArea {
-                height: Math.max(160px, parent.height - 280px);
-                text <=> root.text;
-                placeholder: "vless://...\n\n[Interface]\nPrivateKey = ...\n\n{ \"outbounds\": [ ... ] }";
-                edited => { root.highlight-text(root.text); }
+
+            if !root.wide : VerticalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
+                TextArea {
+                    wrap: true;
+                    vertical-stretch: 1;
+                    text <=> root.text;
+                    placeholder: "vless://...\n\n[Interface]\nPrivateKey = ...\n\n{ \"outbounds\": [ ... ] }";
+                    edited => { root.highlight-text(root.text); }
+                }
+                CodeView {
+                    vertical-stretch: 1;
+                    lines: root.highlight-lines;
+                }
             }
-            if root.view == "highlight" : CodeView {
-                height: Math.max(160px, parent.height - 280px);
-                lines: root.highlight-lines;
-            }
+
             HorizontalLayout {
                 spacing: 7px;
                 cross-axis-alignment: center;
+                vertical-stretch: 0;
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
@@ -1471,7 +1503,6 @@ export component AppWindow inherits Window {
     in-out property <string> edit-config-id: "";
     in-out property <string> edit-config-name: "";
     in-out property <string> edit-config-text: "";
-    in-out property <string> edit-config-view: "edit";
     in-out property <[HighlightLine]> highlight-lines;
     in-out property <bool> credentials-open: false;
     in-out property <string> credentials-name: "";
@@ -1835,7 +1866,6 @@ export component AppWindow inherits Window {
             phone: root.phone;
             name: root.edit-config-name;
             text <=> root.edit-config-text;
-            view <=> root.edit-config-view;
             highlight-lines: root.highlight-lines;
             highlight-text(text) => { root.highlight-config(text); }
             close => { root.edit-config-open = false; }
