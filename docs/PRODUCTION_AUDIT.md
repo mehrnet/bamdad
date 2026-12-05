@@ -91,6 +91,9 @@ are deliberately unsigned and tested that way in CI.
   teardown all pass. The old failure was tun2socks parsing `-device`/`-proxy` as
   pflag shorthands (`-d evice`, `-p roxy`) plus `netsh name` syntax; the helper
   now uses `--device`/`--proxy` and `name=<iface>`.
+- Windows packet-flow E2E still needs a real desktop or a VM; Linux remains the
+  only CI path that proves traffic crosses the tunnel. The Windows CI test
+  proves the device, address, route, and teardown contract.
 - The macOS `osascript` administrator prompt and Windows UAC prompt still need a
   real interactive desktop validation pass; CI has no UI authorisation.
 - IPv6 routing is implemented on Linux only. macOS and Windows capture IPv4;
