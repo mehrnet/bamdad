@@ -3030,7 +3030,7 @@ fn has_probe_outbound(profile: &config::Profile) -> bool {
 }
 
 fn initial_ping(profile: &config::Profile) -> String {
-    let no_endpoint = profile.address.is_empty() || profile.port == 0;
+    let no_endpoint = profile.probe_endpoint().is_none();
     if profile.protocol.eq_ignore_ascii_case("direct")
         || profile.address == "local"
         || (no_endpoint && !has_probe_outbound(profile))
@@ -5128,7 +5128,7 @@ fn ping_mode(
     selected_id: Option<&str>,
     native_active: bool,
 ) -> PingMode {
-    let no_endpoint = profile.address.is_empty() || profile.port == 0;
+    let no_endpoint = profile.probe_endpoint().is_none();
     let custom_proxy = has_probe_outbound(profile);
     if profile.protocol.eq_ignore_ascii_case("direct")
         || profile.address == "local"
@@ -5336,12 +5336,19 @@ fn begin_ping_batch(
                     let permit = limit.clone();
                     handles.push(tokio::spawn(async move {
                         let _permit = permit.acquire().await.ok();
-                        let result = probe::best_native_latency(
-                            &profile.address,
-                            profile.port,
-                            Duration::from_millis(2_000),
-                        )
-                        .await;
+                        let result = match profile.probe_endpoint() {
+                            Some((address, port)) => {
+                                probe::best_native_latency(
+                                    &address,
+                                    port,
+                                    Duration::from_millis(2_000),
+                                )
+                                .await
+                            }
+                            None => Err(CoreError::InvalidLink(
+                                "profile has no reachable endpoint".to_string(),
+                            )),
+                        };
                         endpoint_ping_entry(profile.id, result)
                     }));
                 }
@@ -6980,6 +6987,51 @@ mod tests {
         profile.config = serde_json::json!({});
         assert!(!super::has_probe_outbound(&profile));
         assert_eq!(super::initial_ping(&profile), "—");
+    }
+
+    #[test]
+    fn custom_json_servers_use_the_endpoint_probe() {
+        let mut custom = config::default_profile();
+        custom.transport = bamdad_core::Transport::Proxy;
+        custom.core = CoreKind::Xray;
+        custom.protocol = "custom".into();
+        custom.address.clear();
+        custom.port = 0;
+        custom.config = serde_json::json!({
+            "outbounds": [
+                {"protocol": "freedom", "tag": "direct"},
+                {
+                    "protocol": "shadowsocks",
+                    "tag": "proxy",
+                    "settings": {"address": "185.143.233.64", "port": 443}
+                }
+            ]
+        });
+        assert_eq!(
+            custom.probe_endpoint(),
+            Some(("185.143.233.64".to_string(), 443))
+        );
+        assert_eq!(
+            super::ping_mode(&custom, false, None, false),
+            super::PingMode::Endpoint
+        );
+
+        let mut singbox = config::default_profile();
+        singbox.transport = bamdad_core::Transport::Proxy;
+        singbox.core = CoreKind::SingBox;
+        singbox.protocol = "custom".into();
+        singbox.config = serde_json::json!({
+            "outbounds": [{
+                "type": "shadowsocks",
+                "tag": "proxy",
+                "server": "vpn.example.com",
+                "server_port": 8388
+            }]
+        });
+        assert_eq!(
+            singbox.probe_endpoint(),
+            Some(("vpn.example.com".to_string(), 8388))
+        );
     }
 
     #[test]
