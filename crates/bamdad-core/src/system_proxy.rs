@@ -314,3 +314,50 @@ fn command_exists(name: &str) -> bool {
         })
         .unwrap_or(false)
 }
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = disable();
+        }
+    }
+
+    #[test]
+    fn windows_proxy_registry_round_trip() {
+        let _restore = Restore;
+        enable(ProxySettings {
+            socks_port: 18080,
+            http_port: 18081,
+        })
+        .unwrap();
+
+        let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+        let output = Command::new("reg")
+            .args(["query", key, "/v", "ProxyServer"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains("socks=127.0.0.1:18080;http=127.0.0.1:18081"),
+            "{text}"
+        );
+
+        let output = Command::new("reg")
+            .args(["query", key, "/v", "ProxyEnable"])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("0x1"));
+
+        disable().unwrap();
+        let output = Command::new("reg")
+            .args(["query", key, "/v", "ProxyEnable"])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("0x0"));
+    }
+}

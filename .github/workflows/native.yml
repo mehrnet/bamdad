@@ -135,6 +135,9 @@ jobs:
           HELPER="$PWD/target/release/bamdad-tun-helper.exe" \
             BAMDAD_TUN2SOCKS="$PWD/target/release/bamdad-tun2socks.exe" \
             bash scripts/test-windows-tun-helper.sh
+      - name: Core tests (Windows proxy registry)
+        if: runner.os == 'Windows'
+        run: cargo test -p bamdad-core
       - uses: actions/upload-artifact@v7
         with:
           name: bamdad-${{ matrix.artifact }}
