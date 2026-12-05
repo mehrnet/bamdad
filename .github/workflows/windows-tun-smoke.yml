@@ -1,0 +1,42 @@
+name: Windows TUN smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tun:
+    name: Wintun helper and routing
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: windows-tun-smoke
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+
+      - name: Build the helper
+        run: cargo build -p bamdad-tun-helper --release
+
+      - name: Build tun2socks and fetch Wintun
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/fetch-desktop-tun2socks.sh target/release
+          ./scripts/fetch-wintun.sh target/release
+
+      - name: Exercise the Windows TUN helper
+        shell: bash
+        env:
+          HELPER: ${{ github.workspace }}\target\release\bamdad-tun-helper.exe
+          BAMDAD_TUN2SOCKS: ${{ github.workspace }}\target\release\bamdad-tun2socks.exe
+        run: bash scripts/test-windows-tun-helper.sh
