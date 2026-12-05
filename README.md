@@ -728,11 +728,16 @@ waits for it, assigns the address/MTU, installs routes (`--route`, or the same
 tears everything down on exit.
 
 The app raises a UAC prompt through PowerShell, waits for the helper's state
-file, and stops it with the same stop file used on macOS. The missing piece was
-the Wintun user-space driver: the sidecar loads `wintun.dll`, which is now
-shipped next to `bamdad-tun2socks.exe`. `scripts/test-windows-tun-helper.sh`
-runs on the Windows CI runner and checks the adapter, address, route, teardown,
-and the stop-file path.
+file, and stops it with the same stop file used on macOS. The Wintun user-space
+driver is now shipped next to `bamdad-tun2socks.exe`, and the installer puts
+both in `%LOCALAPPDATA%\Programs\Bamdad`.
+
+`scripts/test-windows-tun-helper.sh` checks the adapter, address, route,
+teardown, and stop-file path. On GitHub's hosted Windows runners the Wintun
+driver installs and the sidecar reads packets, but the adapter never appears in
+`Get-NetAdapter` or `netsh`, so the script reports a loud skip there. Set
+`BAMDAD_WINTUN_REQUIRED=1` on a real Windows desktop to make that skip a
+failure and complete the validation.
 
 `scripts/test-desktop-tunnel.sh` proves the whole chain in CI: a network
 namespace with a veth "internet", a real sing-box SOCKS core, the helper and

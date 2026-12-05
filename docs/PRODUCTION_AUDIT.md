@@ -51,8 +51,11 @@ are deliberately unsigned and tested that way in CI.
 
 - Linux has the full TUN helper and namespace end-to-end coverage.
 - macOS and Windows now ship the helper, sidecar, and elevation path, and the
-  app wires tunnel mode through them. The macOS helper's utun/routing tests and
-  the Windows Wintun/route/stop-file tests run in CI.
+  app wires tunnel mode through them. The macOS helper's utun/routing tests run
+  in CI. On hosted Windows runners Wintun installs the driver and the sidecar
+  reads packets, but the adapter never registers in `Get-NetAdapter`/`netsh`;
+  the CI script logs a skip, and the routing/stop-file assertions need a real
+  Windows desktop with `BAMDAD_WINTUN_REQUIRED=1`.
 - The macOS `osascript` administrator prompt and Windows UAC prompt still need a
   real interactive desktop validation pass; CI has no UI authorisation.
 - IPv6 routing is implemented on Linux only. macOS and Windows capture IPv4;
@@ -106,9 +109,11 @@ before it can be enabled without making profiles unrecoverable.
 ## Open — CI matrix (medium)
 
 The desktop matrix now also builds the helper, packages the unsigned macOS
-DMG/app and Windows installer, runs a silent install/uninstall round-trip, and
-exercises the Windows Wintun helper. The macOS helper job uses utun in a TEST-
-NET route. The Android emulator smoke now includes airplane-mode handover.
+DMG/app and Windows installer, and runs a silent install/uninstall round-trip.
+The macOS helper job uses utun in a TEST-NET route. The Windows Wintun helper
+step runs but skips its routing assertions on hosted runners because the adapter
+never registers there. The Android emulator smoke now includes airplane-mode
+handover.
 
 Still desired: Android API 29/33/35 plus a 16 KiB-page emulator, always-on VPN,
 IPv6-only networks, captive-portal simulation, and per-protocol bypass/DNS
