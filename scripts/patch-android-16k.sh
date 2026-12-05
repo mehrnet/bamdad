@@ -36,4 +36,18 @@ if ! grep -q "max-page-size=16384" "$CMAKE"; then
     sed -i '/add_link_options(LINKER:--build-id=none)/a add_link_options(-Wl,-z,max-page-size=16384)' "$CMAKE"
 fi
 
+python3 - "$CMAKE" <<'PY2'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "LDFLAGS=${CMAKE_SHARED_LINKER_FLAGS}"
+new = old + " -Wl,-z,max-page-size=16384"
+if new not in text:
+    if old not in text:
+        raise SystemExit("patch-android-16k: unexpected AmneziaWG CMake layout")
+    path.write_text(text.replace(old, new, 1))
+PY2
+
 echo "patched AmneziaWG for 16 KiB page alignment"
