@@ -32,7 +32,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-go@v7
-        if: runner.os != 'Windows'
         with:
           go-version: "1.26.x"
       - uses: Swatinem/rust-cache@v2.9.3
@@ -57,22 +56,32 @@ jobs:
             -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
             libxkbcommon-dev libfontconfig1-dev libwayland-dev \
             libx11-xcb-dev libxcb1-dev libgl1-mesa-dev
-      - name: Build app
-        run: cargo build -p bamdad-app --release
-      - name: Package app with cores
+      - name: Build app and helper
+        run: |
+          cargo build -p bamdad-app --release
+          cargo build -p bamdad-tun-helper --release
+      - name: Package macOS app and DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/package-macos.sh target/release/bamdad dist "${GITHUB_REF_NAME#v}" "${{ matrix.artifact }}"
+      - name: Package Windows zip and installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/package-windows.sh target/release/bamdad.exe dist "${GITHUB_REF_NAME#v}"
+      - name: Package Linux tarball
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           mkdir -p package/bin dist
-          if [ "$RUNNER_OS" = "Linux" ] || [ "$RUNNER_OS" = "macOS" ]; then
-            cargo build --release -p bamdad-tun-helper
-            cp target/release/bamdad-tun-helper package/
-            ./scripts/fetch-desktop-tun2socks.sh package
-          fi
-          ext=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
-          cp "target/release/bamdad${ext}" "package/bamdad${ext}"
+          cp target/release/bamdad-tun-helper package/
+          ./scripts/fetch-desktop-tun2socks.sh package
+          cp target/release/bamdad package/bamdad
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-xray.sh
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-singbox.sh
           if [ -d package/assets ]; then
@@ -80,14 +89,9 @@ jobs:
             cp -a package/assets/. package/bin/assets/
             rm -rf package/assets
           fi
-          chmod +x package/bamdad 2>/dev/null || true
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            ./package/bamdad.exe --version
-            powershell -NoProfile -Command "Compress-Archive -Force -Path 'package/*' -DestinationPath 'dist/bamdad-${version}-${{ matrix.artifact }}.zip'"
-          else
-            ./package/bamdad --version
-            tar -czf "dist/bamdad-${version}-${{ matrix.artifact }}.tar.gz" -C package .
-          fi
+          chmod +x package/bamdad
+          ./package/bamdad --version
+          tar -czf "dist/bamdad-${version}-${{ matrix.artifact }}.tar.gz" -C package .
           ls -lh dist
       - uses: actions/upload-artifact@v7
         with:
@@ -270,14 +274,18 @@ jobs:
             echo "|---|---|"
             row "$linux_icon" "Linux x86_64" "App" "bamdad-${version}-linux-x86_64.tar.gz"
             row "$linux_icon" "Linux arm64" "App" "bamdad-${version}-linux-aarch64.tar.gz"
-            row "$windows_icon" "Windows x86_64" "App" "bamdad-${version}-windows-x86_64.zip"
-            row "$macos_icon" "macOS arm64" "App" "bamdad-${version}-macos-aarch64.tar.gz"
+            row "$windows_icon" "Windows x86_64" "Installer" "bamdad-${version}-windows-x86_64-setup.exe" "Portable zip" "bamdad-${version}-windows-x86_64.zip"
+            row "$macos_icon" "macOS arm64" "DMG" "bamdad-${version}-macos-aarch64.dmg" "App bundle" "bamdad-${version}-macos-aarch64.tar.gz"
             row "$android_icon" "Android arm64 (phones)" "APK" "bamdad-${version}-android-arm64.apk"
             row "$android_icon" "Android x86_64 (emulators)" "APK" "bamdad-${version}-android-x86_64.apk"
             row "$checksums_icon" "Checksums" "SHA256" "SHA256SUMS"
             echo
             echo "Desktop archives include Xray-core and sing-box next to the app."
             echo "Android APKs include both cores as executable native libraries."
+            echo
+            echo "The macOS and Windows builds are unsigned. On macOS, right-click"
+            echo "**Bamdad.app** and choose **Open** the first time. On Windows,"
+            echo "choose **More info → Run anyway** if SmartScreen blocks the installer."
             echo
             echo "## Changelog"
             echo
