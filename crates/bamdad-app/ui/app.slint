@@ -1636,6 +1636,7 @@ export component AppWindow inherits Window {
     callback set-accent-mode(string);
     callback set-compact-layout(bool);
     callback share-raw-logs();
+    callback diagnostics();
     callback export-backup();
     callback import-backup();
     callback warn-confirm();
@@ -1800,6 +1801,7 @@ export component AppWindow inherits Window {
                     compact-layout <=> root.compact-layout;
                     set-compact-layout(value) => { root.set-compact-layout(value); }
                     share-raw-logs => { root.share-raw-logs(); }
+                    diagnostics => { root.diagnostics(); }
                     export-backup => { root.export-backup(); }
                     import-backup => { root.import-backup(); }
                     save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {

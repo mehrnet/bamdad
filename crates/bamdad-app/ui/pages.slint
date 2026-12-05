@@ -150,6 +150,7 @@ export component SettingsPage inherits Rectangle {
     callback copy-logs();
     callback share-logs();
     callback share-raw-logs();
+    callback diagnostics();
     callback export-backup();
     callback import-backup();
 
@@ -674,6 +675,10 @@ export component SettingsPage inherits Rectangle {
                             horizontal-stretch: 1;
                             clicked => { root.share-raw-logs(); }
                         }
+                    }
+                    SecondaryButton {
+                        text: "Export diagnostics";
+                        clicked => { root.diagnostics(); }
                     }
                 }
             }

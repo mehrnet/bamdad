@@ -79,7 +79,11 @@ center of the bottom navigation on phones and at the bottom of the sidebar on
 desktop/tablet. Session download/upload totals replace the old
 connected/disconnected badge. Logs are part of Settings; **Share logs** writes
 `bamdad-log-<timestamp>.txt` and shares it as a document through Android's
-FileProvider, rather than sending the log body as plain text. The About card
+FileProvider, rather than sending the log body as plain text. **Export
+diagnostics** is the opt-in local support bundle: app and core versions,
+platform, non-secret settings, and the redacted log, saved as a text file
+(shared as a document on Android). It never includes profile addresses,
+credentials, subscription URLs, or raw configs. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
 use bundled fallback fonts: Noto Color Emoji (including country flags), Noto

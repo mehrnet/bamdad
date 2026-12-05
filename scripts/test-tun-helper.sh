@@ -8,6 +8,8 @@ NS=bamdad-tun-test
 HELPER=${HELPER:-$PWD/target/debug/bamdad-tun-helper}
 LOG=/tmp/bamdad-tun-helper.log
 STATE=/run/bamdad-tun-test.state
+STOPFILE=/tmp/bamdad-tun-helper.stop
+RESOLV=/tmp/bamdad-tun-resolv.conf
 PIDFILE=/tmp/bamdad-tun-helper.pid
 
 [ -x "$HELPER" ] || {
@@ -17,7 +19,7 @@ PIDFILE=/tmp/bamdad-tun-helper.pid
 
 cleanup() {
     sudo ip netns del "$NS" 2>/dev/null || true
-    sudo rm -f "$STATE" "$PIDFILE"
+    sudo rm -f "$STATE" "$STOPFILE" "$PIDFILE" "$RESOLV" "${RESOLV}.bamdad-backup"
 }
 trap cleanup EXIT
 
@@ -30,9 +32,12 @@ sudo ip -n "$NS" link set dummy0 up
 sudo ip -n "$NS" route add default via 192.0.2.1 dev dummy0
 
 echo '--- starting the helper ---'
-sudo rm -f "$LOG"
+sudo rm -f "$LOG" "$STOPFILE"
+printf 'nameserver 192.0.2.53\nsearch example.test\n' | sudo tee "$RESOLV" >/dev/null
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
-    --mtu 1400 --bypass 203.0.113.7/32 --state '$STATE' >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
+    --mtu 1400 --bypass 203.0.113.7/32 \
+    --dns 203.0.113.53 --dns-method file --resolv-conf '$RESOLV' \
+    --state '$STATE' --stop-file '$STOPFILE' >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 PID=$(cat "$PIDFILE")
 for _ in $(seq 1 50); do
     grep -q '^ready' "$LOG" 2>/dev/null && break
@@ -62,10 +67,21 @@ grep -q '203.0.113.7' "$STATE" || {
     echo 'state-file-incomplete'
     exit 1
 }
+grep -q '^nameserver 203.0.113.53$' "$RESOLV" || {
+    echo 'dns-not-applied'
+    cat "$RESOLV" || true
+    exit 1
+}
+grep -q '^nameserver 192.0.2.53$' "${RESOLV}.bamdad-backup" || {
+    echo 'dns-backup-missing'
+    cat "${RESOLV}.bamdad-backup" || true
+    exit 1
+}
 echo 'helper-up-ok'
+echo 'helper-dns-ok'
 
-echo '--- stopping the helper ---'
-sudo kill -TERM "$PID"
+echo '--- stopping the helper through the stop file ---'
+echo stop | sudo tee "$STOPFILE" >/dev/null
 for _ in $(seq 1 50); do
     sudo kill -0 "$PID" 2>/dev/null || break
     sleep 0.1
@@ -91,6 +107,24 @@ if sudo ip -n "$NS" link show bamdad0 >/dev/null 2>&1; then
 fi
 [ -f "$STATE" ] && {
     echo 'state-file-not-removed'
+    exit 1
+}
+grep -q '^nameserver 192.0.2.53$' "$RESOLV" || {
+    echo 'dns-not-restored'
+    cat "$RESOLV" || true
+    exit 1
+}
+grep -q '^search example.test$' "$RESOLV" || {
+    echo 'dns-search-not-restored'
+    cat "$RESOLV" || true
+    exit 1
+}
+[ -f "${RESOLV}.bamdad-backup" ] && {
+    echo 'dns-backup-not-removed'
+    exit 1
+}
+[ -f "$STOPFILE" ] && {
+    echo 'stop-file-not-removed'
     exit 1
 }
 echo 'helper-down-ok'
