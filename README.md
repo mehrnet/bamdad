@@ -440,8 +440,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.9
-git push origin v1.3.9
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -781,5 +781,5 @@ There is no standard SemVer name for this; it is a base-10 (odometer) carry
 scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
-`crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.9`.
+`crates/bamdad-app/android/app/build.gradle.kts`. After a release, advance the
+version before starting the next cycle.
