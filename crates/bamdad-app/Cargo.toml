@@ -25,8 +25,6 @@ tokio.workspace = true
 ureq = { version = "2", features = ["socks-proxy"] }
 url.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
-unicode-segmentation = "1"
-emojis = "0.7"
 unicode-normalization = "0.1"
 percent-encoding = "2"
 

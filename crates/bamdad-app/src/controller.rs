@@ -15,7 +15,7 @@ use bamdad_core::httpprobe;
 use bamdad_core::system_proxy::{self, ProxySettings};
 use bamdad_core::{binary, link, paths, probe, CoreKind};
 
-use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, NameLine, NamePart, ProfileRow};
+use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, ProfileRow};
 
 pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
@@ -68,6 +68,15 @@ struct GroupUpdateState {
     generation: u64,
 }
 static GROUP_UPDATE_SEQ: AtomicU64 = AtomicU64::new(1);
+#[derive(Clone)]
+enum PendingWarning {
+    RawLogs,
+    HttpSubscription(String),
+}
+static WARNING_ACTION: Mutex<Option<PendingWarning>> = Mutex::new(None);
+static HTTP_WARNING_BYPASS: Mutex<Option<String>> = Mutex::new(None);
+static SESSION_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
 static TOAST_SEQ: AtomicU64 = AtomicU64::new(1);
 static GROUP_UPDATES: std::sync::OnceLock<Mutex<HashMap<String, GroupUpdateState>>> =
     std::sync::OnceLock::new();
@@ -1352,6 +1361,7 @@ pub fn init(
     runtime: tokio::runtime::Handle,
     events: Receiver<EngineEvent>,
 ) {
+    SESSION_START.get_or_init(Instant::now);
     let store = Arc::new(Mutex::new(load_store()));
     let logs: LogBuffer = Arc::new(Mutex::new(Vec::new()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
@@ -1442,6 +1452,15 @@ pub fn init(
         ui.set_toast_tone(tone);
         ui.set_toast_progress(1.0);
         ui.set_toast_open(true);
+    }
+    if std::env::var("BAMDAD_PREVIEW_WARNING").is_ok() {
+        open_warning(
+            &ui,
+            PendingWarning::RawLogs,
+            "Share raw logs?",
+            "This log contains sensitive information about your connections and subscriptions since about 5 minutes ago. Anyone with the file can read provider URLs, server addresses, and errors. Share the raw log?".to_string(),
+            "Share raw log",
+        );
     }
     if let Ok(open) = std::env::var("BAMDAD_PREVIEW_OPEN") {
         match open.as_str() {
@@ -1655,7 +1674,7 @@ fn clear_last_network() {
     LAST_COUNTRY.lock().unwrap().clear();
 }
 
-fn country_flag(code: &str) -> slint::Image {
+fn country_flag(code: &str) -> slint::SharedString {
     if code.len() != 2 || !code.is_ascii() {
         return Default::default();
     }
@@ -1667,7 +1686,7 @@ fn country_flag(code: &str) -> slint::Image {
         };
         flag.push(ch);
     }
-    emoji_image(&flag).unwrap_or_default()
+    flag.into()
 }
 
 fn seed_last_network(ui: &AppWindow) {
@@ -2317,76 +2336,8 @@ fn core_version_name(kind: CoreKind) -> String {
     }
 }
 
-static EMOJI_ZIP: &[u8] = include_bytes!("../assets/twemoji.zip");
-
 thread_local! {
-    static EMOJI_CACHE: RefCell<HashMap<String, Option<slint::Image>>> =
-        RefCell::new(HashMap::new());
     static GROUP_STATE: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
-}
-
-fn emoji_candidates(grapheme: &str) -> Vec<String> {
-    let codepoints: Vec<u32> = grapheme.chars().map(|c| c as u32).collect();
-    let full = codepoints
-        .iter()
-        .map(|c| format!("{c:x}"))
-        .collect::<Vec<_>>()
-        .join("-");
-    let no_variation = codepoints
-        .iter()
-        .filter(|&&c| c != 0xFE0F)
-        .map(|c| format!("{c:x}"))
-        .collect::<Vec<_>>()
-        .join("-");
-    let first = codepoints
-        .first()
-        .map(|c| format!("{c:x}"))
-        .unwrap_or_default();
-
-    let mut candidates = vec![full];
-    if no_variation != candidates[0] {
-        candidates.push(no_variation);
-    }
-    if first != candidates[0] {
-        candidates.push(first);
-    }
-    candidates
-}
-
-fn emoji_image(grapheme: &str) -> Option<slint::Image> {
-    // Keep the Iran flag recognizable without the emblem: a plain
-    // green/white/red tricolour instead of Twemoji's detailed version.
-    if grapheme == "🇮🇷" {
-        return slint::Image::load_from_svg_data(include_bytes!("../ui/icons/flag-ir.svg")).ok();
-    }
-    EMOJI_CACHE.with(|cache| {
-        if let Some(cached) = cache.borrow().get(grapheme) {
-            return cached.clone();
-        }
-
-        let mut result = None;
-        for candidate in emoji_candidates(grapheme) {
-            let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(EMOJI_ZIP)) else {
-                break;
-            };
-            let Ok(mut file) = archive.by_name(&format!("{candidate}.svg")) else {
-                continue;
-            };
-            let mut data = Vec::new();
-            if std::io::Read::read_to_end(&mut file, &mut data).is_err() {
-                continue;
-            }
-            if let Ok(image) = slint::Image::load_from_svg_data(&data) {
-                result = Some(image);
-                break;
-            }
-        }
-
-        cache
-            .borrow_mut()
-            .insert(grapheme.to_string(), result.clone());
-        result
-    })
 }
 
 /// Fold decorative Unicode (mathematical alphanumerics and fullwidth forms) to
@@ -2435,250 +2386,6 @@ fn is_rtl_name(name: &str) -> bool {
     false
 }
 
-fn name_parts(name: &str) -> Vec<NamePart> {
-    use unicode_segmentation::UnicodeSegmentation;
-
-    let mut parts = Vec::new();
-    let mut text = String::new();
-
-    let push_text = |parts: &mut Vec<NamePart>, text: &mut String| {
-        if text.is_empty() {
-            return;
-        }
-        parts.push(NamePart {
-            text: text.as_str().into(),
-            image: Default::default(),
-            is_emoji: false,
-        });
-        text.clear();
-    };
-
-    for grapheme in name.graphemes(true) {
-        if emojis::get(grapheme).is_some() {
-            push_text(&mut parts, &mut text);
-            if let Some(image) = emoji_image(grapheme) {
-                parts.push(NamePart {
-                    text: Default::default(),
-                    image,
-                    is_emoji: true,
-                });
-            } else {
-                text.push_str(grapheme);
-            }
-        } else {
-            text.push_str(grapheme);
-        }
-    }
-    push_text(&mut parts, &mut text);
-    parts
-}
-
-/// Emoji runs are images, so they cannot use Slint's normal text wrap. Split
-/// them into at most two natural lines instead; this keeps the Twemoji colors.
-/// Display width in tenths of a Latin character. The row uses a proportional
-/// font, so treating Farsi/Arabic graphemes as full Latin characters made
-/// names wrap too early (and RTL lines fill from the wrong end).
-fn glyph_width(part: &NamePart) -> usize {
-    if part.is_emoji {
-        return 20;
-    }
-    let Some(character) = part.text.as_str().chars().next() else {
-        return 0;
-    };
-    if character.is_whitespace() {
-        3
-    } else if character.is_ascii() {
-        10
-    } else if is_arabic(character) {
-        // Farsi/Arabic glyph advances are close to Latin in the UI font;
-        // treating them as narrower clipped long RTL names.
-        10
-    } else if is_wide(character) {
-        20
-    } else {
-        8
-    }
-}
-
-fn is_arabic(character: char) -> bool {
-    matches!(
-        character,
-        '\u{0600}'..='\u{06FF}'
-            | '\u{0750}'..='\u{077F}'
-            | '\u{08A0}'..='\u{08FF}'
-            | '\u{FB50}'..='\u{FDFF}'
-            | '\u{FE70}'..='\u{FEFF}'
-    )
-}
-
-fn is_wide(character: char) -> bool {
-    matches!(
-        character,
-        '\u{1100}'..='\u{115F}'
-            | '\u{2E80}'..='\u{A4CF}'
-            | '\u{AC00}'..='\u{D7A3}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{FE30}'..='\u{FE4F}'
-            | '\u{FF00}'..='\u{FF60}'
-            | '\u{1F300}'..='\u{1FAFF}'
-    )
-}
-
-fn is_space_glyph(part: &NamePart) -> bool {
-    !part.is_emoji
-        && part
-            .text
-            .as_str()
-            .chars()
-            .all(|character| character.is_whitespace())
-}
-
-fn push_name_text(parts: &mut Vec<NamePart>, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if let Some(last) = parts.last_mut() {
-        if !last.is_emoji {
-            last.text = format!("{}{}", last.text, text).into();
-            return;
-        }
-    }
-    parts.push(NamePart {
-        text: text.into(),
-        image: Default::default(),
-        is_emoji: false,
-    });
-}
-
-fn name_line_parts(glyphs: &[NamePart], start: usize, end: usize) -> Vec<NamePart> {
-    let mut parts = Vec::new();
-    for glyph in &glyphs[start..end] {
-        if glyph.is_emoji {
-            parts.push(NamePart {
-                text: Default::default(),
-                image: glyph.image.clone(),
-                is_emoji: true,
-            });
-        } else {
-            push_name_text(&mut parts, glyph.text.as_str());
-        }
-    }
-    while let Some(last) = parts.last_mut() {
-        if last.is_emoji {
-            break;
-        }
-        let trimmed = last.text.as_str().trim_end();
-        if trimmed.len() == last.text.len() {
-            break;
-        }
-        if trimmed.is_empty() {
-            parts.pop();
-        } else {
-            last.text = trimmed.into();
-            break;
-        }
-    }
-    parts
-}
-
-/// Fill one visual line up to `budget` display units, preferring the last
-/// whitespace break. Returns `(visible_end, next_start)`; the trailing space
-/// is skipped by `name_lint_parts`/`skip_name_spaces`.
-fn take_name_line(glyphs: &[NamePart], start: usize, budget: usize) -> (usize, usize) {
-    let mut used = 0;
-    let mut index = start;
-    let mut last_space = None;
-    while index < glyphs.len() {
-        let width = glyph_width(&glyphs[index]);
-        if used + width > budget {
-            break;
-        }
-        used += width;
-        index += 1;
-        if is_space_glyph(&glyphs[index - 1]) {
-            last_space = Some(index);
-        }
-    }
-    if index < glyphs.len() {
-        if let Some(space_end) = last_space {
-            if space_end > start {
-                return (space_end, space_end);
-            }
-        }
-    }
-    (index, index)
-}
-
-fn skip_name_spaces(glyphs: &[NamePart], mut start: usize) -> usize {
-    while start < glyphs.len() && is_space_glyph(&glyphs[start]) {
-        start += 1;
-    }
-    start
-}
-
-/// GIF icons cannot be rendered inside a Slint `Text`, so emoji names are
-/// split into at most two visual lines in Rust. Fill the first line naturally,
-/// then let the second line use the same budget; if the name still continues,
-/// the end of the second line is elided with three dots.
-fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
-    use unicode_segmentation::UnicodeSegmentation;
-
-    let budget = budget.max(8) * 10;
-    let mut glyphs = Vec::new();
-    for part in parts {
-        if part.is_emoji {
-            glyphs.push(part);
-        } else {
-            for grapheme in part.text.as_str().graphemes(true) {
-                glyphs.push(NamePart {
-                    text: grapheme.into(),
-                    image: Default::default(),
-                    is_emoji: false,
-                });
-            }
-        }
-    }
-    let start = skip_name_spaces(&glyphs, 0);
-    let total: usize = glyphs[start..].iter().map(glyph_width).sum();
-    if total <= budget || glyphs.len() <= start + 1 {
-        return vec![NameLine {
-            parts: ModelRc::new(VecModel::from(name_line_parts(
-                &glyphs,
-                start,
-                glyphs.len(),
-            ))),
-        }];
-    }
-
-    let (first_end, next) = take_name_line(&glyphs, start, budget);
-    let first = name_line_parts(&glyphs, start, first_end);
-    let rest = skip_name_spaces(&glyphs, next.max(first_end));
-    if rest >= glyphs.len() {
-        return vec![NameLine {
-            parts: ModelRc::new(VecModel::from(first)),
-        }];
-    }
-
-    let remaining: usize = glyphs[rest..].iter().map(glyph_width).sum();
-    let (mut second, elided) = if remaining > budget {
-        let (end, _) = take_name_line(&glyphs, rest, budget.saturating_sub(30).max(10));
-        (name_line_parts(&glyphs, rest, end.max(rest + 1)), true)
-    } else {
-        (name_line_parts(&glyphs, rest, glyphs.len()), false)
-    };
-    if elided {
-        push_name_text(&mut second, "...");
-    }
-    vec![
-        NameLine {
-            parts: ModelRc::new(VecModel::from(first)),
-        },
-        NameLine {
-            parts: ModelRc::new(VecModel::from(second)),
-        },
-    ]
-}
-
 fn node_row(
     profile: &config::Profile,
     pings: &HashMap<String, (String, i32)>,
@@ -2707,11 +2414,8 @@ fn node_row(
         plain_name
     };
     // Every name uses Slint's native bidi/text layout. The bundled Noto Color
-    // Emoji font renders country flags consistently (the old Twemoji image
-    // splitter made LTR names use a different flag set from RTL names), and
-    // native layout measures the real shaped widths.
-    let has_emoji = false;
-    let name_lines = Vec::new();
+    // Emoji font renders country flags consistently, and native layout
+    // measures the real shaped widths.
     let detail = match profile.subscription_state.as_deref() {
         Some("loading") => "Waiting for the provider…".to_string(),
         Some(state) if state.starts_with("failed:") => state
@@ -2736,8 +2440,6 @@ fn node_row(
         id: profile.id.as_str().into(),
         name: profile.name.as_str().into(),
         plain_name: plain_name.as_str().into(),
-        name_lines: ModelRc::new(VecModel::from(name_lines)),
-        has_emoji,
         detail: detail.into(),
         protocol: protocol_label(&profile.protocol).into(),
         core: profile.transport_label().into(),
@@ -2838,7 +2540,7 @@ fn show_toast(ui: &AppWindow, text: String, tone: i32) {
     ui.set_toast_open(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(Duration::from_secs(2));
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if TOAST_SEQ.load(Ordering::SeqCst) == generation {
@@ -3626,7 +3328,7 @@ fn setup_callbacks(
         let logs = logs.clone();
         ui.on_copy_logs(move || {
             if let Some(ui) = weak.upgrade() {
-                let text = logs.lock().unwrap().join("\n");
+                let text = redacted_log_text(&logs);
                 crate::copy_logs(&text);
                 push_log(&ui, &logs, "logs copied to the clipboard".to_string());
             }
@@ -3638,9 +3340,80 @@ fn setup_callbacks(
         let logs = logs.clone();
         ui.on_share_logs(move || {
             if let Some(ui) = weak.upgrade() {
-                let text = logs.lock().unwrap().join("\n");
+                let text = redacted_log_text(&logs);
                 crate::share_logs(&text);
                 push_log(&ui, &logs, "logs ready to share".to_string());
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
+        ui.on_share_raw_logs(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let dismissed = store
+                .lock()
+                .map(|guard| guard.settings.raw_logs_warning)
+                .unwrap_or(false);
+            if dismissed {
+                share_raw_logs(&ui, &logs);
+                return;
+            }
+            let minutes = session_minutes();
+            open_warning(
+                &ui,
+                PendingWarning::RawLogs,
+                "Share raw logs?",
+                format!(
+                    "This log contains sensitive information about your connections and subscriptions since about {minutes} minutes ago. Anyone with the file can read provider URLs, server addresses, and errors. Share the raw log?"
+                ),
+                "Share raw log",
+            );
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_warn_cancel(move || {
+            if let Some(ui) = weak.upgrade() {
+                WARNING_ACTION.lock().unwrap().take();
+                ui.set_warn_open(false);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
+        ui.on_warn_confirm(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let dont_show = ui.get_warn_dont_show();
+            let action = WARNING_ACTION.lock().unwrap().take();
+            ui.set_warn_open(false);
+            match action {
+                Some(PendingWarning::RawLogs) => {
+                    if dont_show {
+                        if let Ok(mut guard) = store.lock() {
+                            guard.settings.raw_logs_warning = true;
+                            crate::persist::save(&guard);
+                        }
+                    }
+                    share_raw_logs(&ui, &logs);
+                }
+                Some(PendingWarning::HttpSubscription(url)) => {
+                    if dont_show {
+                        if let Ok(mut guard) = store.lock() {
+                            guard.settings.http_warning = true;
+                            crate::persist::save(&guard);
+                        }
+                    }
+                    *HTTP_WARNING_BYPASS.lock().unwrap() = Some(url.clone());
+                    ui.invoke_add_subscription_url(url.into());
+                }
+                None => {}
             }
         });
     }
@@ -3734,6 +3507,33 @@ fn setup_callbacks(
             let Some(ui) = weak.upgrade() else { return };
             let url = url.trim().to_string();
             if url.is_empty() {
+                return;
+            }
+            let loopback = url::Url::parse(&url)
+                .ok()
+                .and_then(|parsed| {
+                    parsed
+                        .host_str()
+                        .map(|host| host == "127.0.0.1" || host == "localhost" || host == "::1")
+                })
+                .unwrap_or(false);
+            let warnings_disabled = store
+                .lock()
+                .map(|guard| guard.settings.http_warning)
+                .unwrap_or(false);
+            let bypass = HTTP_WARNING_BYPASS.lock().unwrap().take();
+            if url.starts_with("http://")
+                && !loopback
+                && !warnings_disabled
+                && bypass.as_deref() != Some(url.as_str())
+            {
+                open_warning(
+                    &ui,
+                    PendingWarning::HttpSubscription(url),
+                    "Unencrypted subscription",
+                    "This subscription uses plain HTTP. The provider URL and any credentials can be read or changed on the network. Continue?".to_string(),
+                    "Continue",
+                );
                 return;
             }
             ui.set_subscription_open(false);
@@ -6492,11 +6292,90 @@ fn start_size_watch(ui: &AppWindow) {
     std::mem::forget(timer);
 }
 
+fn redact_log_line(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    loop {
+        let http = rest.find("http://");
+        let https = rest.find("https://");
+        let (position, _) = match (http, https) {
+            (Some(left), Some(right)) if left < right => (left, "http"),
+            (_, Some(right)) => (right, "https"),
+            (Some(left), None) => (left, "http"),
+            (None, None) => {
+                out.push_str(rest);
+                break;
+            }
+        };
+        out.push_str(&rest[..position]);
+        let candidate = &rest[position..];
+        let end = candidate
+            .find(|character: char| {
+                character.is_whitespace() || matches!(character, ')' | ']' | '}' | '>' | '"' | '\'')
+            })
+            .unwrap_or(candidate.len());
+        let raw = &candidate[..end];
+        if let Ok(url) = url::Url::parse(raw) {
+            if let Some(host) = url.host_str() {
+                out.push_str(url.scheme());
+                out.push_str("://");
+                out.push_str(host);
+                if let Some(port) = url.port() {
+                    out.push(':');
+                    out.push_str(&port.to_string());
+                }
+                out.push_str("/…");
+            } else {
+                out.push_str("<redacted-url>");
+            }
+        } else {
+            out.push_str("<redacted-url>");
+        }
+        rest = &candidate[end..];
+    }
+    out
+}
+
+fn redacted_log_text(logs: &LogBuffer) -> String {
+    logs.lock()
+        .unwrap()
+        .iter()
+        .map(|line| redact_log_line(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn session_minutes() -> u64 {
+    let started = SESSION_START.get_or_init(Instant::now);
+    started.elapsed().as_secs().div_ceil(60).max(1)
+}
+
+fn open_warning(
+    ui: &AppWindow,
+    action: PendingWarning,
+    title: &str,
+    body: String,
+    confirm_label: &str,
+) {
+    *WARNING_ACTION.lock().unwrap() = Some(action);
+    ui.set_warn_title(title.into());
+    ui.set_warn_body(body.into());
+    ui.set_warn_confirm_label(confirm_label.into());
+    ui.set_warn_dont_show(false);
+    ui.set_warn_open(true);
+}
+
+fn share_raw_logs(ui: &AppWindow, logs: &LogBuffer) {
+    let text = logs.lock().unwrap().join("\n");
+    crate::share_logs(&text);
+    push_log(ui, logs, "raw logs ready to share".to_string());
+}
+
 fn publish_logs(ui: &AppWindow, logs: &LogBuffer) {
     let buffer = logs.lock().unwrap();
     let items: Vec<SharedString> = buffer
         .iter()
-        .map(|line| SharedString::from(line.as_str()))
+        .map(|line| SharedString::from(redact_log_line(line)))
         .collect();
     ui.set_logs(ModelRc::new(VecModel::from(items)));
 }
@@ -7036,6 +6915,24 @@ mod tests {
     }
 
     #[test]
+    fn redacts_subscription_urls_in_logs() {
+        assert_eq!(
+            super::redact_log_line(
+                "subscription failed: https://provider.example/sub/token?x=1 failed"
+            ),
+            "subscription failed: https://provider.example/… failed"
+        );
+        assert_eq!(
+            super::redact_log_line("fetch http://user:pass@host:8080/a/b?token=1"),
+            "fetch http://host:8080/…"
+        );
+        assert_eq!(
+            super::redact_log_line("plain diagnostic line"),
+            "plain diagnostic line"
+        );
+    }
+
+    #[test]
     fn subscription_refresh_preserves_first_and_duplicate_order() {
         let order = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         let pairs = |items: &[(&str, &str)]| {
@@ -7191,43 +7088,6 @@ mod tests {
             super::ping_mode(&normal, true, Some(normal.id.as_str()), false),
             super::PingMode::Endpoint
         );
-    }
-
-    #[test]
-    fn long_emoji_names_are_split_into_visual_lines() {
-        fn text_of(line: &crate::NameLine) -> String {
-            (0..line.parts.row_count())
-                .filter_map(|index| line.parts.row_data(index))
-                .filter(|part| !part.is_emoji)
-                .map(|part| part.text.to_string())
-                .collect()
-        }
-
-        let parts = super::name_parts("✅ DontDelete 📊 ∞ ⏳ ∞ DAYS");
-        let lines = super::split_name_lines(parts, 22);
-        assert_eq!(lines.len(), 2);
-        // Natural fill, not a balanced split: the first line uses the budget.
-        assert!(text_of(&lines[0]).contains("DontDelete"));
-        assert!(!text_of(&lines[0]).contains("DAYS"));
-        assert!(text_of(&lines[1]).contains("DAYS"));
-
-        let long = super::name_parts("🚀 one two three four five six seven eight nine ten eleven");
-        let lines = super::split_name_lines(long, 12);
-        assert_eq!(lines.len(), 2);
-        assert!(text_of(&lines[1]).ends_with("..."));
-    }
-
-    #[test]
-    fn rtl_names_use_native_text_wrapping() {
-        let mut profile = config::default_profile();
-        profile.name = "🇮🇷 سلام دنیا این یک نام فارسی است".into();
-        let row = super::node_row(&profile, &HashMap::new(), None);
-        assert!(row.rtl);
-        // RTL names use Slint's native bidi layout instead of the image
-        // splitter, so the manual name lines are intentionally empty.
-        assert!(!row.has_emoji);
-        assert_eq!(row.name_lines.row_count(), 0);
-        assert!(row.plain_name.as_str().contains("سلام"));
     }
 
     #[test]

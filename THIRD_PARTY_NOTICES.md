@@ -44,13 +44,6 @@ SOFTWARE.
   directory on first launch. Desktop installs place them in the core's
   `assets`/`bin/assets` directory.
 
-## Twemoji
-
-- Project: https://github.com/jdecked/twemoji
-- License: CC-BY 4.0
-- Emoji SVGs are embedded in `crates/bamdad-app/assets/twemoji.zip` and rendered
-  as color images in profile names.
-
 ## Noto Color Emoji
 
 - Project: https://github.com/googlefonts/noto-emoji
