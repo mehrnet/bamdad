@@ -123,6 +123,9 @@ fn up(options: Options) -> Result<(), String> {
     // runner may spend close to a minute installing the Wintun driver before
     // the adapter shows up in the network stack.
     if !wait_for_adapter(&options.name, Duration::from_secs(120)) {
+        // Dump while the sidecar is still alive: killing it removes the
+        // Wintun adapter and hides the actual name/visibility problem.
+        dump_adapter_state();
         if let Some(child) = child.as_mut() {
             let status = child.try_wait().ok().flatten();
             let _ = child.kill();
@@ -381,6 +384,18 @@ fn spawn_payload(argv: &[String]) -> Result<Child, String> {
         .stderr(Stdio::inherit())
         .spawn()
         .map_err(|error| format!("spawn {}: {error}", argv[0]))
+}
+
+fn dump_adapter_state() {
+    let script = "\
+        Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | \
+            Format-Table Name,InterfaceDescription,ifIndex,Status -AutoSize; \
+        Get-NetIPInterface -IncludeAllCompartments -ErrorAction SilentlyContinue | \
+            Format-Table ifIndex,InterfaceAlias,CompartmentId,AddressFamily -AutoSize; \
+        netsh interface show interface";
+    let _ = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .status();
 }
 
 fn wait_for_adapter(name: &str, timeout: Duration) -> bool {
