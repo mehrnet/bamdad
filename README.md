@@ -671,10 +671,11 @@ and a UAC prompt through PowerShell on Windows.
   with `networksetup` and restores the previous values on the way down;
   Windows sets the resolver on the Wintun adapter, which disappears with the
   adapter.
-- IPv6 cannot bypass the tunnel on Linux: the helper adds `fd00::1/64` and
-  points the v6 default at the device, so v6 flows go through tun2socks too
-  (and fail closed if the core has no v6 egress). The macOS and Windows helpers
-  currently route IPv4 only.
+- IPv6 cannot bypass a full tunnel on any desktop: every helper adds
+  `fd00::1/64` and captures IPv6 with the `::/1` + `8000::/1` split (leaving the
+  real v6 default untouched), so v6 flows go through tun2socks too and fail
+  closed if the core has no v6 egress. Split tunnels leave IPv6 alone unless an
+  explicit IPv6 route is configured.
 - The app passes its process id (`--parent-pid`); if it dies, the helper tears
   the tunnel down and restores routing, resolver settings, and the state file
   instead of leaving the machine pointing at a dead device.
@@ -751,8 +752,8 @@ original routing must be back after the helper stops.
 1. **Desktop TUN** — Linux, macOS and Windows: tunnel mode, helper, sidecar,
    DNS, and CI coverage. Linux has the end-to-end namespace test, macOS has
    utun/routing tests, and Windows now has a blocking Wintun/route/stop-file
-   test. macOS and Windows still need an interactive UAC/password pass and IPv6
-   routing.
+   test. macOS and Windows still need an interactive UAC/password pass; IPv6 is
+   covered on all three desktops.
 2. ~~**Subscriptions**~~ — imports, refresh, reordering, and latency sorting
    are in place.
 3. ~~**Real-delay probe**~~ — proxied `generate_204` requests now drive the

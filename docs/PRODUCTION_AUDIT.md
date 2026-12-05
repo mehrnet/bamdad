@@ -22,6 +22,15 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.0
+
+- **Desktop IPv6 parity.** Linux, macOS, and Windows full tunnels now add
+  `fd00::1/64` and capture IPv6 with the `::/1` + `8000::/1` split, leaving the
+  real v6 default untouched. Endpoint IPv6 addresses stay on the physical link
+  through gateway host routes. Split tunnels leave IPv6 alone unless an explicit
+  `--route6` is configured. The macOS and Windows helper tests now assert the
+  IPv6 address, route, state entry, and teardown.
+
 ## Fixed in v1.4.1
 
 - **Desktop TUN actually starts the sidecar.** tun2socks uses `spf13/pflag`,
@@ -96,8 +105,10 @@ are deliberately unsigned and tested that way in CI.
   proves the device, address, route, and teardown contract.
 - The macOS `osascript` administrator prompt and Windows UAC prompt still need a
   real interactive desktop validation pass; CI has no UI authorisation.
-- IPv6 routing is implemented on Linux only. macOS and Windows capture IPv4;
-  avoid using them on IPv6-only networks until that is added.
+- IPv6 full-tunnel routing is implemented on all three desktops and exercised
+  by the macOS/Windows helper tests. IPv6-only network environments still need
+  a dedicated CI lab run (the helper tests prove addresses/routes, not upstream
+  IPv6 connectivity).
 
 ## Open — live networking tests (medium-high)
 
