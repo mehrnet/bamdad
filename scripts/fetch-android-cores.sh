@@ -20,6 +20,14 @@ singbox_version="${SINGBOX_VERSION:-latest}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+if [[ -z "$ndk" || ! -d "$ndk" ]]; then
+    echo "fetch-android-cores: set ANDROID_NDK_HOME (needed to build sing-box)" >&2
+    exit 1
+fi
+ndk_toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+ndk_api="${ANDROID_API:-26}"
+
 # Geo data is read by Xray from <data>/assets. The Android app copies these
 # packaged assets there on first launch.
 main_dir="$(cd "$OUT/.." && pwd)"
@@ -55,6 +63,12 @@ if [[ "$singbox_tag" == "latest" ]]; then
 fi
 [[ "$singbox_tag" == v* ]] || singbox_tag="v$singbox_tag"
 singbox_ver="${singbox_tag#v}"
+
+singbox_src="$tmp/sing-box-src"
+download "https://github.com/SagerNet/sing-box/archive/refs/tags/${singbox_tag}.tar.gz" \
+    "$tmp/sing-box-src.tar.gz"
+mkdir -p "$singbox_src"
+tar -xzf "$tmp/sing-box-src.tar.gz" -C "$singbox_src" --strip-components=1
 
 for abi in "${ABIS[@]}"; do
     mkdir -p "$OUT/$abi"
@@ -97,17 +111,32 @@ for abi in "${ABIS[@]}"; do
         echo "skipping Xray for $abi (no upstream Android binary)" >&2
     fi
 
-    sb_asset="sing-box-${singbox_ver}-android-${sb_arch}.tar.gz"
-    sb_tar="$tmp/$abi-singbox.tar.gz"
-    download "https://github.com/SagerNet/sing-box/releases/download/${singbox_tag}/${sb_asset}" "$sb_tar"
-    mkdir -p "$tmp/$abi-singbox"
-    tar -xzf "$sb_tar" -C "$tmp/$abi-singbox"
-    sb_bin="$(find "$tmp/$abi-singbox" -type f -name 'sing-box' | head -1)"
-    if [[ -z "$sb_bin" ]]; then
-        echo "could not find sing-box in $sb_asset" >&2
-        exit 1
-    fi
-    cp "$sb_bin" "$OUT/$abi/libbamdad_singbox.so"
+    case "$abi" in
+        arm64-v8a)
+            goarch="arm64"
+            triple="aarch64-linux-android"
+            ;;
+        x86_64)
+            goarch="amd64"
+            triple="x86_64-linux-android"
+            ;;
+        *)
+            echo "unsupported ABI for sing-box: $abi" >&2
+            exit 1
+            ;;
+    esac
+    cc="$ndk_toolchain/${triple}${ndk_api}-clang"
+    cxx="$ndk_toolchain/${triple}${ndk_api}-clang++"
+    echo "Building sing-box $singbox_tag for $abi"
+    (
+        cd "$singbox_src"
+        CGO_ENABLED=1 GOOS=android GOARCH="$goarch" \
+            CC="$cc" CXX="$cxx" AR="$ndk_toolchain/llvm-ar" \
+            go build -trimpath -buildmode=pie \
+            -tags "with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_usbip,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0" \
+            -ldflags "-X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=$singbox_ver -s -w -extldflags=-Wl,-z,max-page-size=16384" \
+            -o "$OUT/$abi/libbamdad_singbox.so" ./cmd/sing-box
+    )
     chmod 755 "$OUT/$abi/libbamdad_singbox.so"
 done
 

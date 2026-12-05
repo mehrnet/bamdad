@@ -110,6 +110,7 @@ mkdir -p "$OUT"
         APP_PLATFORM=android-21 \
         NDK_OUT="$OUT/obj" \
         NDK_LIBS_OUT="$OUT/libs" \
+        APP_LDFLAGS="-Wl,-z,max-page-size=16384" \
         -j"$(nproc)"
 ) 2>&1 | tee "$OUT/ndk-build.log"
 

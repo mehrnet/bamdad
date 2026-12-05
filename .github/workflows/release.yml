@@ -163,6 +163,8 @@ jobs:
           search_artifacts: true
           workflow_conclusion: success
           branch: main
+      - name: Patch AmneziaWG 16 KiB link flags
+        run: ./scripts/patch-android-16k.sh
       - name: Build signed APKs
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android/bamdad-release.jks
@@ -173,6 +175,7 @@ jobs:
           # setup-go exports GOTOOLCHAIN=local via GITHUB_ENV; the vendored
           # amneziawg Makefile pins Go 1.24.2 while go.mod needs 1.24.4.
           GOTOOLCHAIN: auto
+          CGO_LDFLAGS: "-Wl,-z,max-page-size=16384"
         run: gradle -p crates/bamdad-app/android --no-daemon assembleArm64Release assembleX86_64Release
       - name: Package APKs
         run: |
@@ -185,6 +188,8 @@ jobs:
           cp "$apkdir/x86_64/release/app-x86_64-release.apk" \
             "dist/android/bamdad-${version}-android-x86_64.apk"
           ls -lh dist/android
+      - name: Audit 16 KiB page alignment
+        run: ./scripts/verify-android-16k.sh dist/android/*.apk
       - name: Verify APK signatures
         run: |
           for apk in dist/android/*.apk; do

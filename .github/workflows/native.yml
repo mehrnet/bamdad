@@ -153,11 +153,14 @@ jobs:
         with:
           name: bamdad-strongswan-android
           path: crates/bamdad-app/android/app/src/main/jniLibs
+      - name: Patch AmneziaWG 16 KiB link flags
+        run: ./scripts/patch-android-16k.sh
       - name: Build debug APK
         env:
           # setup-go exports GOTOOLCHAIN=local via GITHUB_ENV; the vendored
           # amneziawg Makefile pins Go 1.24.2 while go.mod needs 1.24.4.
           GOTOOLCHAIN: auto
+          CGO_LDFLAGS: "-Wl,-z,max-page-size=16384"
         run: gradle -p crates/bamdad-app/android --no-daemon -PbamdadAbis=x86_64 assembleX86_64Debug
       - name: Inspect APK
         run: |
@@ -167,6 +170,8 @@ jobs:
             unzip -l crates/bamdad-app/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk \
               | grep -q "lib/x86_64/$lib.so" || { echo "missing $lib.so in the APK"; exit 1; }
           done
+      - name: Audit 16 KiB page alignment
+        run: ./scripts/verify-android-16k.sh crates/bamdad-app/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk
       - uses: actions/upload-artifact@v7
         with:
           name: bamdad-android-debug
