@@ -126,7 +126,8 @@ The **+** menu has five entry points:
 - **Add from URL** — a share link or config is imported immediately; an
   `http(s)` URL is treated as a subscription and fetched in the background.
 - **Create manually** — builds a VLESS, VMess, Trojan, Shadowsocks, WireGuard or
-  AmneziaWG profile. The form exposes TLS/Reality (SNI, fingerprint, ALPN,
+  AmneziaWG profile. Imported file names drop `.ovpn`, `.conf` and `.sswan`, so
+  `test.ovpn` becomes `test`. The form exposes TLS/Reality (SNI, fingerprint, ALPN,
   Reality key/short id, SpiderX, allow-insecure), TCP HTTP headers, WebSocket
   early data, gRPC multi mode, HTTP/2, XHTTP modes, VLESS Vision, VMess alter
   id/cipher, and WireGuard MTU/keepalive/allowed IPs/preshared key.
@@ -265,15 +266,14 @@ can block, and only the current attempt may change it.
 - **The active connection** — proxy or native — is measured through its own
   tunnel: the proxy's SOCKS listener, or a direct request through the
   WireGuard/AmneziaWG/OpenVPN/IPSec tun.
-- **Stored proxy profiles** are measured the same way through a temporary core.
-  A single ping, and every Shadowsocks or custom JSON profile, runs the
-  profile's real config with one temporary SOCKS inbound, so its own DNS,
-  routing and mux settings are preserved. The full-config probe gives the
-  one-time TLS/WS handshake its own budget (10 s), then reports a timed warm
-  sample; it no longer falls back to the cold handshake when the 4 s budget runs
-  out. Large batches of VLESS/VMess/Trojan profiles merge up to 128 configs into
-  one core with a SOCKS inbound per profile, so "Ping all" does not pay one
-  process start per row.
+- **Stored proxy profiles** show the **endpoint round trip**, the same number
+  other clients display: best of three ICMP echoes, then a TCP handshake to the
+  server/transport port. This keeps Xray/sing-box/SS rows at the server RTT
+  instead of the much higher full-tunnel HTTP TTFB.
+- A **custom JSON without a pingable endpoint** still runs its real config
+  through a temporary core. The full-config probe gives the one-time TLS/WS
+  handshake its own budget (10 s), then reports a timed warm sample rather than
+  the cold handshake.
 - The Ping button shows `…` while the measurement is running, then the
   measured latency or `timeout`; the row detail stays focused on the profile.
 - **Inactive native configs** have no tunnel to send HTTP through without
@@ -395,8 +395,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.4
-git push origin v1.3.4
+git tag v1.3.5
+git push origin v1.3.5
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -714,4 +714,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.4`.
+`v1.3.5`.

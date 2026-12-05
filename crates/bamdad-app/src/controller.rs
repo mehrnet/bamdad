@@ -266,6 +266,21 @@ pub(crate) fn vpn_revoked(reason: &str) {
 
 /// Import one or more config bodies from the Android file/ZIP picker.
 /// Returns the number of profiles added.
+/// File imports use the picked name as the profile name; keep the extension
+/// out of the UI while preserving the original text.
+fn import_display_name(name: &str) -> &str {
+    let lower = name.to_ascii_lowercase();
+    for extension in [".ovpn", ".conf", ".sswan"] {
+        if lower.ends_with(extension) {
+            let end = name.len() - extension.len();
+            if name.is_char_boundary(end) {
+                return &name[..end];
+            }
+        }
+    }
+    name
+}
+
 pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
     let Ok(files) = serde_json::from_str::<Vec<serde_json::Value>>(files_json) else {
         return 0;
@@ -283,10 +298,11 @@ pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
 
     let mut added = Vec::new();
     for file in files {
-        let name = file
-            .get("name")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("imported");
+        let name = import_display_name(
+            file.get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("imported"),
+        );
         let text = file
             .get("text")
             .and_then(serde_json::Value::as_str)
@@ -2718,11 +2734,18 @@ fn node_row(
             .unwrap_or("Subscription failed")
             .to_string(),
         Some(_) => "Subscription unavailable".to_string(),
-        None => format!(
-            "{} · {}",
-            protocol_label(&profile.protocol),
-            profile.endpoint()
-        ),
+        None => {
+            let endpoint = profile.endpoint();
+            if profile.protocol.eq_ignore_ascii_case("custom") && endpoint == "custom config" {
+                format!(
+                    "{} · {}",
+                    protocol_label(&profile.protocol),
+                    profile.transport_label().to_ascii_uppercase()
+                )
+            } else {
+                format!("{} · {endpoint}", protocol_label(&profile.protocol))
+            }
+        }
     };
     ProfileRow {
         id: profile.id.as_str().into(),
@@ -2863,15 +2886,8 @@ fn finish_group_update(
         publish_groups(ui, &guard, pings);
     }
     match state {
-        2 => show_toast(ui, format!("Subscription updated: {label}"), 2),
-        3 => {
-            let detail = if message.is_empty() {
-                label.to_string()
-            } else {
-                format!("{label} · {message}")
-            };
-            show_toast(ui, format!("Subscription update failed: {detail}"), 3);
-        }
+        2 => show_toast(ui, format!("Updated {label}"), 2),
+        3 => show_toast(ui, format!("Update failed: {label}"), 3),
         _ => {}
     }
     let weak = ui.as_weak();
@@ -5120,19 +5136,23 @@ fn ping_mode(
     {
         PingMode::Skip
     } else if profile.is_proxy() {
-        if connected && selected_id == Some(profile.id.as_str()) && !native_active {
-            PingMode::ActiveProxy
-        } else if native_active {
-            // A probe core started now would be routed through the native
-            // tunnel. Normal proxies can still use their endpoint; a custom
-            // JSON has no endpoint of its own to fall back on.
-            if custom_proxy && no_endpoint {
+        if no_endpoint {
+            if native_active {
+                // A probe core started now would be routed through the native
+                // tunnel, and this custom JSON has no endpoint to ping.
                 PingMode::Skip
+            } else if connected && selected_id == Some(profile.id.as_str()) {
+                // No endpoint to measure directly; use the live proxy.
+                PingMode::ActiveProxy
             } else {
-                PingMode::Endpoint
+                // A custom JSON without an address still needs its real config.
+                PingMode::Proxy
             }
         } else {
-            PingMode::Proxy
+            // Endpoint RTT is what users compare against other clients. The
+            // full-config HTTP probe measured the whole TLS/WS tunnel and made
+            // Xray/sing-box numbers look much higher than the server RTT.
+            PingMode::Endpoint
         }
     } else if connected && selected_id == Some(profile.id.as_str()) && native_active {
         PingMode::ActiveNative
@@ -5234,8 +5254,9 @@ fn begin_ping_batch(
     let weak = weak.clone();
     let pings = pings.clone();
     let store = store.clone();
-    // A single ping, and every SS/custom config, must run its real config:
-    // the merged batch drops the profile's DNS, routing and mux settings.
+    // A custom JSON without an endpoint must run its real config: the merged
+    // batch drops the profile's DNS, routing and mux settings. Proxies with a
+    // reachable endpoint use the endpoint RTT instead.
     let full_config_probe = plan
         .iter()
         .filter(|(_, mode)| *mode == PingMode::Proxy)
@@ -6962,6 +6983,15 @@ mod tests {
     }
 
     #[test]
+    fn imported_profile_names_drop_native_suffixes() {
+        assert_eq!(super::import_display_name("test.ovpn"), "test");
+        assert_eq!(super::import_display_name("Test.CONF"), "Test");
+        assert_eq!(super::import_display_name("phone.sswan"), "phone");
+        assert_eq!(super::import_display_name("keep.json"), "keep.json");
+        assert_eq!(super::import_display_name("plain"), "plain");
+    }
+
+    #[test]
     fn custom_configs_use_the_proxy_probe_path() {
         let mut custom = config::default_profile();
         custom.transport = bamdad_core::Transport::Proxy;
@@ -6991,6 +7021,16 @@ mod tests {
         let normal = config::Profile::from_spec(&spec, CoreKind::Xray);
         assert_eq!(
             super::ping_mode(&normal, false, None, true),
+            super::PingMode::Endpoint
+        );
+        // Proxies with a pingable endpoint use the server RTT, not the full
+        // tunnel TTFB, whether they are active or not.
+        assert_eq!(
+            super::ping_mode(&normal, false, None, false),
+            super::PingMode::Endpoint
+        );
+        assert_eq!(
+            super::ping_mode(&normal, true, Some(normal.id.as_str()), false),
             super::PingMode::Endpoint
         );
     }
