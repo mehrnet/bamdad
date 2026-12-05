@@ -47,7 +47,8 @@ fn run() -> Result<(), String> {
 
 fn usage() -> String {
     "usage: bamdad-tun-helper up --name IFACE --address ADDR/PREFIX [--mtu N] \\
-        (--route CIDR | --default --bypass IP)... [--dns ADDR]... \\
+        [--address6 ADDR/PREFIX] [--no-ipv6] \\
+        (--route CIDR | --default --bypass IP)... [--route6 CIDR]... [--dns ADDR]... \\
         [--state FILE] [--stop-file FILE] [--parent-pid PID] \\
         [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE"
@@ -58,8 +59,10 @@ fn usage() -> String {
 struct Options {
     name: String,
     address: String,
+    address6: Option<String>,
     mtu: u16,
     routes: Vec<String>,
+    routes6: Vec<String>,
     default: bool,
     bypass: Vec<String>,
     dns: Vec<String>,
@@ -73,6 +76,7 @@ impl Options {
     fn parse(args: Vec<String>) -> Result<Self, String> {
         let mut options = Options {
             mtu: 1400,
+            address6: Some("fd00::1/64".to_string()),
             ..Default::default()
         };
         let mut rest = args.into_iter();
@@ -84,8 +88,11 @@ impl Options {
             match arg.as_str() {
                 "--name" => options.name = value()?,
                 "--address" => options.address = value()?,
+                "--address6" => options.address6 = Some(value()?),
+                "--no-ipv6" => options.address6 = None,
                 "--mtu" => options.mtu = value()?.parse().map_err(|_| "bad --mtu")?,
                 "--route" => options.routes.push(value()?),
+                "--route6" => options.routes6.push(value()?),
                 "--default" => options.default = true,
                 "--bypass" => options.bypass.push(value()?),
                 "--dns" => options.dns.push(value()?),
@@ -174,6 +181,9 @@ fn up(options: Options) -> Result<(), String> {
         }
         if let Some((alias, gateway)) = default_gateway() {
             for bypass in &options.bypass {
+                if is_ipv6(bypass) {
+                    continue;
+                }
                 let host = bypass.split('/').next().unwrap_or(bypass);
                 let target = format!("{host}/32");
                 if netsh(&[
@@ -188,17 +198,74 @@ fn up(options: Options) -> Result<(), String> {
                 ])
                 .is_ok()
                 {
-                    added.push(format!("bypass:{target}:{alias}:{gateway}"));
+                    added.push(format!("bypass:{target}|{alias}|{gateway}"));
                 }
             }
         }
     }
 
+    // Full tunnels capture IPv6 with ::/1 + 8000::/1, leaving the real v6
+    // default untouched. Split tunnels only take the explicit --route6 list.
+    if (options.default || !options.routes6.is_empty()) && options.address6.is_some() {
+        let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
+        let address = address6.split('/').next().unwrap_or(address6);
+        let prefix = address6.split('/').nth(1).unwrap_or("64");
+        if netsh(&[
+            "interface",
+            "ipv6",
+            "add",
+            "address",
+            &format!("name={}", options.name),
+            &format!("{address}/{prefix}"),
+            "store=active",
+        ])
+        .is_ok()
+        {
+            if options.default {
+                for half in ["::/1", "8000::/1"] {
+                    add_route(half, &options.name)?;
+                    added.push(half.to_string());
+                }
+                if let Some((alias, gateway)) = default_gateway6() {
+                    for bypass in &options.bypass {
+                        if !is_ipv6(bypass) {
+                            continue;
+                        }
+                        let host = bypass.split('/').next().unwrap_or(bypass);
+                        let target = format!("{host}/128");
+                        if netsh(&[
+                            "interface",
+                            "ipv6",
+                            "add",
+                            "route",
+                            &target,
+                            &alias,
+                            &gateway,
+                            "store=active",
+                        ])
+                        .is_ok()
+                        {
+                            added.push(format!("bypass:{target}|{alias}|{gateway}"));
+                        }
+                    }
+                }
+            } else {
+                for cidr in &options.routes6 {
+                    add_route(cidr, &options.name)?;
+                    added.push(cidr.clone());
+                }
+            }
+        } else {
+            eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}");
+        }
+    }
+
     for (index, server) in options.dns.iter().enumerate() {
         let index = index + 1;
+        let family = if is_ipv6(server) { "ipv6" } else { "ipv4" };
         let _ = netsh(&[
             "interface",
-            "ipv4",
+            family,
             "set",
             "dnsservers",
             &format!("name={}", options.name),
@@ -209,7 +276,7 @@ fn up(options: Options) -> Result<(), String> {
         if index > 1 {
             let _ = netsh(&[
                 "interface",
-                "ipv4",
+                family,
                 "add",
                 "dnsservers",
                 &format!("name={}", options.name),
@@ -332,10 +399,15 @@ fn taskkill(pid: u32) {
         .output();
 }
 
+fn is_ipv6(value: &str) -> bool {
+    value.contains(':')
+}
+
 fn add_route(cidr: &str, device: &str) -> Result<(), String> {
+    let family = if is_ipv6(cidr) { "ipv6" } else { "ipv4" };
     netsh(&[
         "interface",
-        "ipv4",
+        family,
         "add",
         "route",
         cidr,
@@ -347,13 +419,21 @@ fn add_route(cidr: &str, device: &str) -> Result<(), String> {
 
 fn remove_route(entry: &str, device: &str) -> Result<(), String> {
     if let Some(rest) = entry.strip_prefix("bypass:") {
-        let mut parts = rest.split(':');
-        let target = parts.next().unwrap_or_default();
-        let alias = parts.next().unwrap_or_default();
-        let gateway = parts.next().unwrap_or_default();
+        let (target, alias, gateway) = if let Some((target, rest)) = rest.split_once('|') {
+            let (alias, gateway) = rest.split_once('|').unwrap_or((rest, ""));
+            (target, alias, gateway)
+        } else {
+            let mut parts = rest.splitn(3, ':');
+            (
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default(),
+                parts.next().unwrap_or_default(),
+            )
+        };
+        let family = if is_ipv6(target) { "ipv6" } else { "ipv4" };
         return netsh(&[
             "interface",
-            "ipv4",
+            family,
             "delete",
             "route",
             target,
@@ -363,9 +443,10 @@ fn remove_route(entry: &str, device: &str) -> Result<(), String> {
         ])
         .map(|_| ());
     }
+    let family = if is_ipv6(entry) { "ipv6" } else { "ipv4" };
     netsh(&[
         "interface",
-        "ipv4",
+        family,
         "delete",
         "route",
         entry,
@@ -381,6 +462,21 @@ fn default_gateway() -> Option<(String, String)> {
             "-NoProfile",
             "-Command",
             "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Select-Object -First 1 | ForEach-Object { \"$($_.InterfaceAlias)|$($_.NextHop)\" })",
+        ])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.trim();
+    let (alias, gateway) = line.split_once('|')?;
+    Some((alias.trim().to_string(), gateway.trim().to_string()))
+}
+
+fn default_gateway6() -> Option<(String, String)> {
+    let output = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { \"$($_.InterfaceAlias)|$($_.NextHop)\" })",
         ])
         .output()
         .ok()?;

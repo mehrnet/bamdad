@@ -27,7 +27,8 @@ cleanup() {
 trap cleanup EXIT
 
 echo '--- starting the helper ---'
-sudo bash -c "'$HELPER' up --address 10.255.0.1/24 --route '$TEST_NET' \
+sudo bash -c "'$HELPER' up --address 10.255.0.1/24 \
+    --address6 fd00::1/64 --route '$TEST_NET' --route6 2001:db8::/32 \
     --state '$STATE' >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 for _ in $(seq 1 100); do
     grep -q '^ready' "$LOG" 2>/dev/null && break
@@ -63,7 +64,23 @@ grep -qE '^pid=[0-9]+' "$STATE" || {
     echo 'state-file-has-no-pid'
     exit 1
 }
+ifconfig "$DEVICE" inet6 | grep -q 'fd00::1' || {
+    echo 'tun-ipv6-address-missing'
+    ifconfig "$DEVICE" || true
+    exit 1
+}
+netstat -rn -f inet6 | grep -q '2001:db8' || {
+    echo 'ipv6-route-missing'
+    netstat -rn -f inet6 | head -20
+    exit 1
+}
+grep -q 'route=2001:db8::/32' "$STATE" || {
+    echo 'state-file-has-no-ipv6-route'
+    cat "$STATE" || true
+    exit 1
+}
 echo 'macos-helper-up-ok'
+echo 'macos-helper-ipv6-ok'
 
 echo '--- stopping the helper ---'
 sudo kill -TERM "$(cat "$PIDFILE")"
@@ -74,6 +91,11 @@ done
 if netstat -rn -f inet | grep -q '203.0.113'; then
     echo 'route-not-removed'
     netstat -rn -f inet | head -20
+    exit 1
+fi
+if netstat -rn -f inet6 | grep -q '2001:db8'; then
+    echo 'ipv6-route-not-removed'
+    netstat -rn -f inet6 | head -20
     exit 1
 fi
 if ifconfig "$DEVICE" >/dev/null 2>&1; then

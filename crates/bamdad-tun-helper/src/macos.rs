@@ -52,8 +52,10 @@ fn run() -> Result<(), String> {
 
 fn usage() -> String {
     "usage: bamdad-tun-helper up [--name utunN] --address ADDR [--mtu N] \\
-        (--route CIDR | --default --bypass IP)... [--dns ADDR]... \
-        [--dns-method auto|networksetup|none] [--state FILE] [--stop-file FILE] \\
+        [--address6 ADDR/PREFIX] [--no-ipv6] \\
+        (--route CIDR | --default --bypass IP)... [--route6 CIDR]... \
+        [--dns ADDR]... [--dns-method auto|networksetup|none] \\
+        [--state FILE] [--stop-file FILE] \\
         [--parent-pid PID] [--uid UID] [--gid GID] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE"
         .to_string()
@@ -63,8 +65,10 @@ fn usage() -> String {
 struct Options {
     name: Option<String>,
     address: String,
+    address6: Option<String>,
     mtu: u16,
     routes: Vec<String>,
+    routes6: Vec<String>,
     default: bool,
     bypass: Vec<String>,
     dns: Vec<String>,
@@ -81,6 +85,7 @@ impl Options {
     fn parse(args: Vec<String>) -> Result<Self, String> {
         let mut options = Options {
             mtu: 1400,
+            address6: Some("fd00::1/64".to_string()),
             dns_method: "auto".to_string(),
             ..Default::default()
         };
@@ -93,8 +98,11 @@ impl Options {
             match arg.as_str() {
                 "--name" => options.name = Some(value()?),
                 "--address" => options.address = value()?,
+                "--address6" => options.address6 = Some(value()?),
+                "--no-ipv6" => options.address6 = None,
                 "--mtu" => options.mtu = value()?.parse().map_err(|_| "bad --mtu")?,
                 "--route" => options.routes.push(value()?),
+                "--route6" => options.routes6.push(value()?),
                 "--default" => options.default = true,
                 "--bypass" => options.bypass.push(value()?),
                 "--dns" => options.dns.push(value()?),
@@ -165,11 +173,59 @@ fn up(options: Options) -> Result<(), String> {
         }
         if let Some(gateway) = default_gateway() {
             for bypass in &options.bypass {
+                if is_ipv6(bypass) {
+                    continue;
+                }
                 let host = bypass.split('/').next().unwrap_or(bypass);
                 if exec_command("route", &["-n", "add", "-host", host, &gateway]).is_ok() {
                     added.push(format!("host:{host}"));
                 }
             }
+        }
+    }
+
+    // Full tunnels capture IPv6 with ::/1 + 8000::/1, leaving the real v6
+    // default untouched. Split tunnels only take the explicit --route6 list.
+    if (options.default || !options.routes6.is_empty())
+        && options.address6.is_some()
+    {
+        let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
+        let address = address6.split('/').next().unwrap_or(address6);
+        if exec_command(
+            "ifconfig",
+            &[&device, "inet6", address, "prefixlen", "64", "up"],
+        )
+        .is_ok()
+        {
+            if options.default {
+                for half in ["::/1", "8000::/1"] {
+                    add_route(half, &device)?;
+                    added.push(half.to_string());
+                }
+                if let Some(gateway) = default_gateway6() {
+                    for bypass in &options.bypass {
+                        if !is_ipv6(bypass) {
+                            continue;
+                        }
+                        let host = bypass.split('/').next().unwrap_or(bypass);
+                        if exec_command(
+                            "route",
+                            &["-n", "add", "-inet6", "-host", host, &gateway],
+                        )
+                        .is_ok()
+                        {
+                            added.push(format!("host:{host}"));
+                        }
+                    }
+                }
+            } else {
+                for cidr in &options.routes6 {
+                    add_route(cidr, &device)?;
+                    added.push(cidr.clone());
+                }
+            }
+        } else {
+            eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}");
         }
     }
 
@@ -348,22 +404,46 @@ fn flush_dns() {
         .status();
 }
 
+fn is_ipv6(value: &str) -> bool {
+    value.contains(':')
+}
+
 fn add_route(cidr: &str, device: &str) -> Result<(), String> {
-    exec_command("route", &["-n", "add", "-net", cidr, "-interface", device]).map(|_| ())
+    let mut args = vec!["-n", "add"];
+    if is_ipv6(cidr) {
+        args.push("-inet6");
+    }
+    args.extend(["-net", cidr, "-interface", device]);
+    exec_command("route", &args).map(|_| ())
 }
 
 fn remove_route(entry: &str) -> Result<(), String> {
     if let Some(host) = entry.strip_prefix("host:") {
-        return exec_command("route", &["-n", "delete", "-host", host]).map(|_| ());
+        let mut args = vec!["-n", "delete"];
+        if is_ipv6(host) {
+            args.push("-inet6");
+        }
+        args.extend(["-host", host]);
+        return exec_command("route", &args).map(|_| ());
     }
-    exec_command("route", &["-n", "delete", "-net", entry]).map(|_| ())
+    let mut args = vec!["-n", "delete"];
+    if is_ipv6(entry) {
+        args.push("-inet6");
+    }
+    args.extend(["-net", entry]);
+    exec_command("route", &args).map(|_| ())
 }
 
 fn default_gateway() -> Option<String> {
-    let output = Command::new("route")
-        .args(["-n", "get", "default"])
-        .output()
-        .ok()?;
+    gateway_for(&["-n", "get", "default"])
+}
+
+fn default_gateway6() -> Option<String> {
+    gateway_for(&["-n", "get", "-inet6", "default"])
+}
+
+fn gateway_for(args: &[&str]) -> Option<String> {
+    let output = Command::new("route").args(args).output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.lines()
         .find_map(|line| line.trim().strip_prefix("gateway:"))

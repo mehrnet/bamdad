@@ -52,7 +52,8 @@ trap cleanup EXIT
 
 echo '--- starting the helper with tun2socks ---'
 "$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
-    --route "$TEST_NET" --dns 1.1.1.1 --state "$STATE" \
+    --address6 fd00::1/64 --route "$TEST_NET" --route6 2001:db8::/32 \
+    --dns 1.1.1.1 --state "$STATE" \
     --exec "$TUN2SOCKS" --device "tun://$IFACE" \
     --proxy socks5://127.0.0.1:11080 --loglevel warn \
     >"$LOG" 2>&1 &
@@ -78,6 +79,18 @@ powershell -NoProfile -Command \
     powershell -NoProfile -Command "Get-NetIPAddress -InterfaceAlias '$IFACE' -ErrorAction SilentlyContinue" || true
     exit 1
 }
+powershell -NoProfile -Command \
+    "(Get-NetIPAddress -InterfaceAlias '$IFACE' -AddressFamily IPv6 -ErrorAction Stop).IPAddress -join ','" \
+    | tr -d '\r' | grep -q 'fd00::1' || {
+    echo 'adapter-ipv6-address-missing'
+    powershell -NoProfile -Command "Get-NetIPAddress -InterfaceAlias '$IFACE' -ErrorAction SilentlyContinue" || true
+    exit 1
+}
+netsh interface ipv6 show route | grep -q '2001:db8' || {
+    echo 'ipv6-route-missing'
+    netsh interface ipv6 show route | head -30 || true
+    exit 1
+}
 netsh interface ipv4 show route | grep -q '203.0.113.0/24' || {
     echo 'route-missing'
     netsh interface ipv4 show route | head -30 || true
@@ -88,7 +101,13 @@ grep -q 'route=203.0.113.0/24' "$STATE_POSIX" || {
     cat "$STATE_POSIX" || true
     exit 1
 }
+grep -q 'route=2001:db8::/32' "$STATE_POSIX" || {
+    echo 'state-file-has-no-ipv6-route'
+    cat "$STATE_POSIX" || true
+    exit 1
+}
 echo 'windows-helper-up-ok'
+echo 'windows-helper-ipv6-ok'
 
 echo '--- stopping via down --state ---'
 "$HELPER" down --state "$STATE"
@@ -116,7 +135,8 @@ echo 'windows-helper-down-ok'
 echo '--- stopping through the stop file ---'
 rm -f "$STOP_POSIX"
 "$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
-    --route "$TEST_NET" --dns 1.1.1.1 --state "$STATE" --stop-file "$STOP" \
+    --address6 fd00::1/64 --route "$TEST_NET" --route6 2001:db8::/32 \
+    --dns 1.1.1.1 --state "$STATE" --stop-file "$STOP" \
     --exec "$TUN2SOCKS" --device "tun://$IFACE" \
     --proxy socks5://127.0.0.1:11080 --loglevel warn \
     >>"$LOG" 2>&1 &
