@@ -53,8 +53,8 @@ fn run() -> Result<(), String> {
 fn usage() -> String {
     "usage: bamdad-tun-helper up [--name utunN] --address ADDR [--mtu N] \\
         (--route CIDR | --default --bypass IP)... [--dns ADDR]... \
-        [--dns-method auto|networksetup|none] [--state FILE] [--parent-pid PID] \\
-        [--exec PROGRAM [ARGS...]]
+        [--dns-method auto|networksetup|none] [--state FILE] [--stop-file FILE] \\
+        [--parent-pid PID] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE"
         .to_string()
 }
@@ -70,6 +70,7 @@ struct Options {
     dns: Vec<String>,
     dns_method: String,
     state: Option<PathBuf>,
+    stop_file: Option<PathBuf>,
     parent_pid: Option<i32>,
     exec: Vec<String>,
 }
@@ -97,6 +98,7 @@ impl Options {
                 "--dns" => options.dns.push(value()?),
                 "--dns-method" => options.dns_method = value()?,
                 "--state" => options.state = Some(PathBuf::from(value()?)),
+                "--stop-file" => options.stop_file = Some(PathBuf::from(value()?)),
                 "--parent-pid" => {
                     options.parent_pid = Some(value()?.parse().map_err(|_| "bad --parent-pid")?)
                 }
@@ -167,7 +169,12 @@ fn up(options: Options) -> Result<(), String> {
         }
     }
 
-    let dns_services = apply_dns(&options.dns, &options.dns_method);
+    // Split tunnelling leaves DNS alone, matching the Linux helper.
+    let dns_services = if options.default {
+        apply_dns(&options.dns, &options.dns_method)
+    } else {
+        Vec::new()
+    };
 
     if let Some(path) = &options.state {
         // The pid lets a privileged `kill` stop us after a crash; the app
@@ -176,8 +183,8 @@ fn up(options: Options) -> Result<(), String> {
         for entry in &added {
             text.push_str(&format!("route={entry}\n"));
         }
-        for service in &dns_services {
-            text.push_str(&format!("dns={service}\n"));
+        for (service, previous) in &dns_services {
+            text.push_str(&format!("dns={service}\t{}\n", previous.join(",")));
         }
         fs::write(path, text).map_err(|error| format!("state file: {error}"))?;
     }
@@ -201,6 +208,10 @@ fn up(options: Options) -> Result<(), String> {
     };
 
     while !STOP.load(Ordering::SeqCst) {
+        if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
+            eprintln!("bamdad-tun-helper: stop file appeared, stopping");
+            break;
+        }
         if let Some(child) = child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
                 break;
@@ -222,11 +233,15 @@ fn up(options: Options) -> Result<(), String> {
         let _ = child.wait();
     }
 
-    for service in &dns_services {
-        let _ = exec_command("networksetup", &["-setdnsservers", service, "Empty"]);
+    for (service, previous) in &dns_services {
+        set_dns(service, previous);
     }
+    flush_dns();
     for entry in &added {
         let _ = remove_route(entry);
+    }
+    if let Some(path) = &options.stop_file {
+        let _ = fs::remove_file(path);
     }
     if let Some(path) = &options.state {
         let _ = fs::remove_file(path);
@@ -247,18 +262,27 @@ fn down(options: Options) -> Result<(), String> {
     for line in text.lines() {
         if let Some(route) = line.strip_prefix("route=") {
             let _ = remove_route(route);
-        } else if let Some(service) = line.strip_prefix("dns=") {
-            let _ = exec_command("networksetup", &["-setdnsservers", service, "Empty"]);
+        } else if let Some(entry) = line.strip_prefix("dns=") {
+            let (service, previous) = entry.split_once('\t').unwrap_or((entry, ""));
+            let previous: Vec<String> = previous
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+            set_dns(service, &previous);
         }
     }
+    flush_dns();
     let _ = fs::remove_file(&path);
     println!("stopped");
     Ok(())
 }
 
 /// Points every network service at the tunnel's DNS servers. Returns the
-/// services that were changed so they can be reset on the way down.
-fn apply_dns(servers: &[String], method: &str) -> Vec<String> {
+/// services that were changed together with their previous servers so the
+/// originals can be restored on the way down.
+fn apply_dns(servers: &[String], method: &str) -> Vec<(String, Vec<String>)> {
     if servers.is_empty() || method == "none" {
         return Vec::new();
     }
@@ -272,16 +296,47 @@ fn apply_dns(servers: &[String], method: &str) -> Vec<String> {
         if service.is_empty() || service.starts_with('*') {
             continue;
         }
-        let mut args = vec!["-setdnsservers", service];
-        args.extend(servers.iter().map(String::as_str));
-        if exec_command("networksetup", &args).is_ok() {
-            changed.push(service.to_string());
+        let previous = current_dns(service);
+        if set_dns(service, servers) {
+            changed.push((service.to_string(), previous));
         }
     }
     if changed.is_empty() {
         eprintln!("bamdad-tun-helper: no network service accepted the DNS servers");
     }
+    flush_dns();
     changed
+}
+
+fn current_dns(service: &str) -> Vec<String> {
+    exec_command("networksetup", &["-getdnsservers", service])
+        .map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| {
+                    !line.is_empty() && !line.starts_with("There aren't any DNS Servers set on")
+                })
+                .map(ToOwned::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn set_dns(service: &str, servers: &[String]) -> bool {
+    let mut args = vec!["-setdnsservers", service];
+    if servers.is_empty() {
+        args.push("Empty");
+    } else {
+        args.extend(servers.iter().map(String::as_str));
+    }
+    exec_command("networksetup", &args).is_ok()
+}
+
+fn flush_dns() {
+    let _ = Command::new("dscacheutil").arg("-flushcache").status();
+    let _ = Command::new("killall")
+        .args(["-HUP", "mDNSResponder"])
+        .status();
 }
 
 fn add_route(cidr: &str, device: &str) -> Result<(), String> {

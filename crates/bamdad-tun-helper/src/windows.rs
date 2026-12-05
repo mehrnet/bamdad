@@ -48,7 +48,8 @@ fn run() -> Result<(), String> {
 fn usage() -> String {
     "usage: bamdad-tun-helper up --name IFACE --address ADDR/PREFIX [--mtu N] \\
         (--route CIDR | --default --bypass IP)... [--dns ADDR]... \\
-        [--state FILE] [--parent-pid PID] [--exec PROGRAM [ARGS...]]
+        [--state FILE] [--stop-file FILE] [--parent-pid PID] \\
+        [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE"
         .to_string()
 }
@@ -63,6 +64,7 @@ struct Options {
     bypass: Vec<String>,
     dns: Vec<String>,
     state: Option<PathBuf>,
+    stop_file: Option<PathBuf>,
     parent_pid: Option<u32>,
     exec: Vec<String>,
 }
@@ -88,6 +90,7 @@ impl Options {
                 "--bypass" => options.bypass.push(value()?),
                 "--dns" => options.dns.push(value()?),
                 "--state" => options.state = Some(PathBuf::from(value()?)),
+                "--stop-file" => options.stop_file = Some(PathBuf::from(value()?)),
                 "--parent-pid" => {
                     options.parent_pid = Some(value()?.parse().map_err(|_| "bad --parent-pid")?)
                 }
@@ -228,6 +231,10 @@ fn up(options: Options) -> Result<(), String> {
     install_ctrl_handler();
 
     while !STOP.load(Ordering::SeqCst) {
+        if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
+            eprintln!("bamdad-tun-helper: stop file appeared, stopping");
+            break;
+        }
         if let Some(child) = child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
                 break;
@@ -249,6 +256,9 @@ fn up(options: Options) -> Result<(), String> {
 
     for entry in &added {
         let _ = remove_route(entry, &options.name);
+    }
+    if let Some(path) = &options.stop_file {
+        let _ = fs::remove_file(path);
     }
     if let Some(path) = &options.state {
         let _ = fs::remove_file(path);

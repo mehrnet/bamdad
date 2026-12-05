@@ -57,7 +57,7 @@ ISCC="${ISCC:-/c/Program Files (x86)/Inno Setup 6/ISCC.exe}"
     "/DAppVersion=$VERSION" \
     "/DSourceDir=$(cygpath -w "$PACKAGE")" \
     "/DOutputDir=$(cygpath -w "$DIST")" \
-    "$ROOT/packaging/windows/bamdad.iss"
+    "$(cygpath -w "$ROOT/packaging/windows/bamdad.iss")"
 
 rm -rf "$PACKAGE"
 ls -lh "$DIST"/bamdad-"${VERSION}"-windows-x86_64*

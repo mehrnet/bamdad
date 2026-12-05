@@ -21,6 +21,10 @@ TEST_NET=203.0.113.0/24
     echo "tun2socks not found: $TUN2SOCKS" >&2
     exit 1
 }
+[ -f "$(dirname "$TUN2SOCKS")/wintun.dll" ] || {
+    echo "wintun.dll not found next to $TUN2SOCKS" >&2
+    exit 1
+}
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -90,4 +94,47 @@ fi
     exit 1
 }
 echo 'windows-helper-down-ok'
+
+echo '--- stopping through the stop file ---'
+STOP="$WORK/stop"
+rm -f "$STOP"
+"$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
+    --route "$TEST_NET" --dns 1.1.1.1 --state "$STATE" --stop-file "$STOP" \
+    --exec "$TUN2SOCKS" -device "tun://$IFACE" \
+    -proxy socks5://127.0.0.1:11080 --loglevel warn \
+    >>"$LOG" 2>&1 &
+HELPER_PID=$!
+for _ in $(seq 1 300); do
+    [ -f "$STATE" ] && break
+    kill -0 "$HELPER_PID" 2>/dev/null || break
+    sleep 0.1
+done
+[ -f "$STATE" ] || {
+    echo 'helper-did-not-start-for-stop-file-test'
+    cat "$LOG" || true
+    exit 1
+}
+echo stop >"$STOP"
+for _ in $(seq 1 150); do
+    kill -0 "$HELPER_PID" 2>/dev/null || break
+    sleep 0.1
+done
+if kill -0 "$HELPER_PID" 2>/dev/null; then
+    echo 'helper-ignored-stop-file'
+    exit 1
+fi
+wait "$HELPER_PID" || true
+if netsh interface ipv4 show route | grep -q '203.0.113.0/24'; then
+    echo 'route-not-removed-after-stop-file'
+    exit 1
+fi
+[ -f "$STATE" ] && {
+    echo 'state-file-not-removed-after-stop-file'
+    exit 1
+}
+[ -f "$STOP" ] && {
+    echo 'stop-file-not-removed'
+    exit 1
+}
+echo 'windows-helper-stop-file-ok'
 echo 'windows-tun-helper-ok'

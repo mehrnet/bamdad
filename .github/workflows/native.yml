@@ -125,6 +125,16 @@ jobs:
           )
           if ($uninstall.ExitCode -ne 0) { throw "uninstaller exited with $($uninstall.ExitCode)" }
           if (Test-Path $exe) { throw 'uninstall left bamdad.exe behind' }
+      - name: Exercise the Windows TUN helper
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/fetch-desktop-tun2socks.sh target/release
+          ./scripts/fetch-wintun.sh target/release
+          HELPER="$PWD/target/release/bamdad-tun-helper.exe" \
+            BAMDAD_TUN2SOCKS="$PWD/target/release/bamdad-tun2socks.exe" \
+            bash scripts/test-windows-tun-helper.sh
       - uses: actions/upload-artifact@v7
         with:
           name: bamdad-${{ matrix.artifact }}

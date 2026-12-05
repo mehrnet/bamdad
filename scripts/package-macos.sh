@@ -48,13 +48,11 @@ fi
 echo "--- generating the icon"
 cp "$ROOT/assets/icons/bamdad-1024.png" "$APP/Contents/Resources/bamdad-1024.png"
 mkdir -p "$ICONSET"
-for size in 16 32 128 256 512 1024; do
+for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$ROOT/assets/icons/bamdad-1024.png" \
         --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-done
-for size in 16 32 128 256 512; do
-    base=$((size * 2))
-    mv "$ICONSET/icon_${base}x${base}.png" "$ICONSET/icon_${size}x${size}@2x.png"
+    sips -z "$((size * 2))" "$((size * 2))" "$ROOT/assets/icons/bamdad-1024.png" \
+        --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Bamdad.icns"
 rm -rf "$ICONSET"
