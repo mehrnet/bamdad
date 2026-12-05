@@ -266,6 +266,55 @@ impl Profile {
         }
     }
 
+    /// Server address/port for a raw custom config. Link-based profiles already
+    /// carry these fields; a full Xray/sing-box JSON keeps them inside its
+    /// primary outbound.
+    pub fn probe_endpoint(&self) -> Option<(String, u16)> {
+        if !self.address.is_empty() && self.port != 0 {
+            return Some((self.address.clone(), self.port));
+        }
+        let outbounds = self.config.get("outbounds")?.as_array()?;
+        for outbound in outbounds {
+            let protocol = outbound
+                .get("protocol")
+                .or_else(|| outbound.get("type"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if matches!(
+                protocol.as_str(),
+                "freedom" | "blackhole" | "dns" | "direct" | "block"
+            ) {
+                continue;
+            }
+            let settings = outbound.get("settings");
+            let mut address = settings
+                .and_then(|settings| settings.get("address"))
+                .and_then(Value::as_str)
+                .or_else(|| outbound.get("server").and_then(Value::as_str));
+            let mut port = settings
+                .and_then(|settings| settings.get("port"))
+                .and_then(Value::as_u64)
+                .or_else(|| outbound.get("server_port").and_then(Value::as_u64));
+            if address.is_none() || port.is_none() {
+                let server = settings
+                    .and_then(|settings| settings.get("vnext").or_else(|| settings.get("servers")))
+                    .and_then(Value::as_array)
+                    .and_then(|servers| servers.first());
+                if let Some(server) = server {
+                    address = server.get("address").and_then(Value::as_str);
+                    port = server.get("port").and_then(Value::as_u64);
+                }
+            }
+            if let (Some(address), Some(port)) = (address, port) {
+                if !address.is_empty() && port > 0 && port <= u16::MAX as u64 {
+                    return Some((address.to_string(), port as u16));
+                }
+            }
+        }
+        None
+    }
+
     fn ensure_fields(&mut self) {
         if self.id.is_empty() {
             self.id = new_id();

@@ -138,12 +138,60 @@ object ConfigEditorDialog {
 
         val screenHeight = activity.resources.displayMetrics.heightPixels
         val editorHeight = min((screenHeight * 0.72).toInt(), dp(760)).coerceAtLeast(dp(280))
+        val gutter = TextView(activity).apply {
+            setTextColor(palette.muted)
+            textSize = 13f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.END
+            setLineSpacing(0f, 1.08f)
+            setPadding(0, dp(10), dp(7), dp(10))
+            setBackgroundColor(palette.surface2)
+            isSingleLine = false
+            setHorizontallyScrolling(false)
+            isFocusable = false
+            isClickable = false
+            setTextIsSelectable(false)
+        }
+        val divider = View(activity).apply { setBackgroundColor(palette.border) }
+        val editorRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(gutter, LinearLayout.LayoutParams(dp(48), editorHeight))
+            addView(divider, LinearLayout.LayoutParams(1, editorHeight))
+            addView(editor, LinearLayout.LayoutParams(0, editorHeight, 1f))
+        }
         root.addView(
-            editor,
+            editorRow,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, editorHeight).apply {
                 topMargin = dp(10)
             },
         )
+
+        // The gutter is a real text view beside the editor, so it scrolls with
+        // the code instead of being painted only over the visible viewport.
+        fun updateGutter() {
+            val layout = editor.layout ?: return
+            val content = editor.text
+            val numbers = StringBuilder()
+            var line = 1
+            var nextNewline = content.indexOf('\n')
+            for (index in 0 until layout.lineCount) {
+                val start = layout.getLineStart(index)
+                while (nextNewline >= 0 && nextNewline < start) {
+                    line++
+                    nextNewline = content.indexOf('\n', nextNewline + 1)
+                }
+                if (index > 0) numbers.append('\n')
+                val logicalStart = index == 0 ||
+                    (start > 0 && start <= content.length && content[start - 1] == '\n')
+                if (logicalStart) numbers.append(line)
+            }
+            val value = numbers.toString()
+            if (gutter.text.toString() != value) gutter.text = value
+            gutter.post { gutter.scrollTo(0, editor.scrollY) }
+        }
+        editor.onContentChanged = { editor.post { updateGutter() } }
+        editor.onEditorScrolled = { offset -> gutter.scrollTo(0, offset) }
+        editor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGutter() }
 
         dialog.setContentView(root)
         dialog.window?.apply {
@@ -162,26 +210,15 @@ object ConfigEditorDialog {
             editor.requestFocus()
         }
         dialog.show()
+        editor.post { updateGutter() }
     }
 
     private class CodeEditText(context: Context, private val palette: Palette) :
         EditText(context) {
         private val density = resources.displayMetrics.density
-        private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.muted
-            textSize = 11f * resources.displayMetrics.scaledDensity
-            typeface = Typeface.MONOSPACE
-            textAlign = Paint.Align.RIGHT
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = palette.border
-            strokeWidth = 1f * density
-        }
-        private val gutterPaint = Paint().apply { color = palette.surface2 }
-        // A fixed gutter keeps the code column from shifting as the line
-        // count crosses 9/99/999. Four digits fit comfortably.
-        private val gutterWidth = dp(48)
         private var highlighting = false
+        var onContentChanged: (() -> Unit)? = null
+        var onEditorScrolled: ((Int) -> Unit)? = null
 
         init {
             setTextColor(palette.text)
@@ -197,13 +234,14 @@ object ConfigEditorDialog {
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setLineSpacing(0f, 1.08f)
-            setPadding(gutterWidth + dp(8), dp(10), dp(10), dp(10))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
                     if (s == null || highlighting) return
                     highlight(s)
+                    onContentChanged?.invoke()
                     invalidate()
                 }
             })
@@ -212,50 +250,15 @@ object ConfigEditorDialog {
 
         private fun dp(value: Int) = (value * density).toInt()
 
-        override fun onDraw(canvas: Canvas) {
-            // Draw the gutter underneath the text, not as an overlay.
-            drawGutter(canvas)
-            super.onDraw(canvas)
-        }
-
         override fun onScrollChanged(horiz: Int, vert: Int, oldHoriz: Int, oldVert: Int) {
             super.onScrollChanged(horiz, vert, oldHoriz, oldVert)
+            onEditorScrolled?.invoke(vert)
             invalidate()
         }
 
-        private fun drawGutter(canvas: Canvas) {
-            canvas.drawRect(0f, 0f, gutterWidth.toFloat(), height.toFloat(), gutterPaint)
-            canvas.drawLine(
-                gutterWidth.toFloat(),
-                0f,
-                gutterWidth.toFloat(),
-                height.toFloat(),
-                borderPaint,
-            )
-            val layout = layout ?: return
-            val top = totalPaddingTop - scrollY
-            var line = 1
-            var nextNewline = text.indexOf('\n')
-            for (index in 0 until layout.lineCount) {
-                val start = layout.getLineStart(index)
-                while (nextNewline >= 0 && nextNewline < start) {
-                    line++
-                    nextNewline = text.indexOf('\n', nextNewline + 1)
-                }
-                // Wrapped rows are continuations, not new logical lines.
-                val logicalStart = index == 0 ||
-                    (start > 0 && start <= text.length && text[start - 1] == '\n')
-                if (!logicalStart) continue
-                val baseline = layout.getLineBaseline(index) + top
-                if (baseline >= 0 && baseline <= height) {
-                    canvas.drawText(
-                        line.toString(),
-                        (gutterWidth - dp(7)).toFloat(),
-                        baseline.toFloat(),
-                        numberPaint,
-                    )
-                }
-            }
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            post { onContentChanged?.invoke() }
         }
 
         private fun highlight(content: Editable) {
