@@ -50,6 +50,14 @@ pub fn resolve_kind(kind: CoreKind) -> Option<PathBuf> {
                     return Some(candidate);
                 }
             }
+            // A macOS app bundle keeps resources in Contents/Resources.
+            #[cfg(target_os = "macos")]
+            if let Some(resources) = dir.parent().map(|contents| contents.join("Resources")) {
+                let candidate = resources.join("bin").join(kind.binary_name());
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
         }
     }
 
@@ -127,6 +135,14 @@ pub fn asset_dir() -> PathBuf {
             let bundled = dir.join("bin").join("assets");
             if bundled.is_dir() {
                 return bundled;
+            }
+            // A macOS app bundle keeps resources in Contents/Resources.
+            #[cfg(target_os = "macos")]
+            if let Some(resources) = dir.parent().map(|contents| contents.join("Resources")) {
+                let bundled = resources.join("bin").join("assets");
+                if bundled.is_dir() {
+                    return bundled;
+                }
             }
         }
     }

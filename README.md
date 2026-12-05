@@ -79,7 +79,11 @@ center of the bottom navigation on phones and at the bottom of the sidebar on
 desktop/tablet. Session download/upload totals replace the old
 connected/disconnected badge. Logs are part of Settings; **Share logs** writes
 `bamdad-log-<timestamp>.txt` and shares it as a document through Android's
-FileProvider, rather than sending the log body as plain text. The About card
+FileProvider, rather than sending the log body as plain text. **Export
+diagnostics** is the opt-in local support bundle: app and core versions,
+platform, non-secret settings, and the redacted log, saved as a text file
+(shared as a document on Android). It never includes profile addresses,
+credentials, subscription URLs, or raw configs. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
 use bundled fallback fonts: Noto Color Emoji (including country flags), Noto
@@ -411,13 +415,21 @@ Desktop matrix:
 
 | Runner | Artifact | Bundled cores |
 | --- | --- | --- |
-| `ubuntu-latest` | `linux-x86_64` | Xray + sing-box |
-| `ubuntu-24.04-arm` | `linux-aarch64` | Xray + sing-box |
-| `windows-latest` | `windows-x86_64` | Xray + sing-box |
-| `macos-latest` | `macos-aarch64` | Xray + sing-box |
+| `ubuntu-latest` | `linux-x86_64` tarball | Xray + sing-box |
+| `ubuntu-24.04-arm` | `linux-aarch64` tarball | Xray + sing-box |
+| `windows-latest` | `windows-x86_64` installer + portable zip | Xray + sing-box + Wintun |
+| `macos-latest` | `macos-aarch64` DMG + app tarball | Xray + sing-box |
 
 Release archives contain the app plus `bin/xray` and `bin/sing-box`; the app
-resolves cores next to the executable, so a download is self-contained.
+resolves cores next to the executable, so a download is self-contained. The
+macOS bundle contains `Bamdad.app` with the helper and sidecar, and the Windows
+installer places the same payload under `%LOCALAPPDATA%\Programs\Bamdad`.
+
+The macOS and Windows builds are **unsigned** because no signing certificates
+are used. macOS bundles are ad-hoc signed, which Apple silicon requires, but
+Gatekeeper still asks for a right-click → **Open** on first launch. Windows
+SmartScreen may ask for **More info → Run anyway**. The installer is per-user,
+so it does not require an administrator account.
 
 Android is built as an APK with the Slint `cdylib` (`bamdad_app`) and a
 `NativeActivity`. Xray and sing-box are packaged as
@@ -428,8 +440,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.9
-git push origin v1.3.9
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -629,25 +641,36 @@ Desktop traffic can leave through a real TUN device instead of the system
 proxy (Settings → Local listeners → **Tunnel mode**). The chain is:
 
 ```
-bamdad (user) -> pkexec -> bamdad-tun-helper (root) -> tun2socks (user) -> core SOCKS
+bamdad (user) -> elevation -> bamdad-tun-helper (root) -> tun2socks -> core SOCKS
 ```
 
-- `bamdad-tun-helper` opens `/dev/net/tun`, assigns `10.255.0.1/24`, points the
+Elevation is `pkexec` on Linux, an `osascript` administrator prompt on macOS,
+and a UAC prompt through PowerShell on Windows.
+
+- `bamdad-tun-helper` opens the TUN device, assigns `10.255.0.1/24`, points the
   default route at it, keeps the profile endpoint on the physical link with
-  host routes, and holds the descriptor open. It drops privileges for the
-  sidecar, and on SIGINT/SIGTERM restores the previous default route and
-  removes its routes. A state file lets `down --state FILE` recover after an
-  interrupted run.
+  host routes, and holds the descriptor open. On Linux it opens
+  `/dev/net/tun`; macOS uses a `utun` device; Windows lets the sidecar create a
+  Wintun adapter and then configures it. On SIGINT/SIGTERM or when the app's
+  stop file appears it restores the previous routing and removes its routes. A
+  state file lets `down --state FILE` recover after an interrupted run.
 - `bamdad-tun2socks` is xjasonlyu/tun2socks built for the host by
   `scripts/fetch-desktop-tun2socks.sh`; the helper hands it the tun descriptor
-  as fd 3 and it forwards into the core's SOCKS listener.
-- DNS follows the tunnel: the helper points systemd-resolved at the tunnel
-  device with a `~.` routing domain when that is available, otherwise it swaps
-  `/etc/resolv.conf` for the configured servers and keeps the original next to
-  it. Both are reverted when the tunnel stops.
-- IPv6 cannot bypass the tunnel either: the helper adds `fd00::1/64` and points
-  the v6 default at the device, so v6 flows go through tun2socks too (and fail
-  closed if the core has no v6 egress).
+  as fd 3 and it forwards into the core's SOCKS listener. On Linux and macOS
+  the helper keeps root only for the device and routing, then drops the
+  sidecar to the app's uid/gid (including supplementary groups) before exec.
+  On Windows the sidecar stays in the elevated process.
+- DNS follows the tunnel. On Linux the helper points systemd-resolved at the
+  tunnel device with a `~.` routing domain when that is available, otherwise it
+  swaps `/etc/resolv.conf` for the configured servers and keeps the original
+  next to it. macOS rewrites the DNS servers of every active network service
+  with `networksetup` and restores the previous values on the way down;
+  Windows sets the resolver on the Wintun adapter, which disappears with the
+  adapter.
+- IPv6 cannot bypass the tunnel on Linux: the helper adds `fd00::1/64` and
+  points the v6 default at the device, so v6 flows go through tun2socks too
+  (and fail closed if the core has no v6 egress). The macOS and Windows helpers
+  currently route IPv4 only.
 - The app passes its process id (`--parent-pid`); if it dies, the helper tears
   the tunnel down and restores routing, resolver settings, and the state file
   instead of leaving the machine pointing at a dead device.
@@ -661,7 +684,8 @@ bamdad (user) -> pkexec -> bamdad-tun-helper (root) -> tun2socks (user) -> core 
   on disconnect or error, which restores routing.
 
 The DNS servers come from Settings → Custom DNS (falling back to 1.1.1.1 and
-8.8.8.8). The binaries ship inside the Linux release tarballs.
+8.8.8.8). The helper and sidecar ship inside every desktop package; the Windows
+package also includes `wintun.dll`.
 
 **Tunnel routes** (Settings → Local listeners, desktop) turns the tunnel into a
 split tunnel: when the field holds one or more CIDRs, only those prefixes are
@@ -685,12 +709,15 @@ re-added on the way back. The helper also writes its pid into the state file so
 a privileged `kill` can stop it after a crash.
 
 DNS is applied with `networksetup -setdnsservers` for every active network
-service and reset to `Empty` on the way down.
+service, remembering the previous servers so custom DNS settings are restored
+on the way down.
 
-Not wired yet: the app still uses the proxy path on macOS, because the
-`osascript ... with administrator privileges` prompt needs validation on a real
-desktop session (CI runners have no GUI authorisation). The helper and sidecar
-now ship inside the macOS tarball, and the frame adapter has unit tests.
+The app asks for an administrator password once per connection with
+`osascript ... with administrator privileges`. Disconnecting writes a stop file
+instead of prompting again; the helper restores routing and DNS and exits. The
+helper, sidecar and cores ship inside `Bamdad.app`. The helper's routing and
+utun frame adapter are exercised on the macOS CI runner; the password prompt
+itself needs a real desktop session.
 
 ### Windows
 
@@ -700,11 +727,17 @@ waits for it, assigns the address/MTU, installs routes (`--route`, or the same
 `/1` split for `--default` with endpoint host routes) and per-interface DNS, and
 tears everything down on exit.
 
-It is **not** shipped or wired yet: on GitHub's Windows runners the Wintun
-adapter created by the sidecar never shows up in `netsh interface` or
-`Get-NetAdapter`, so the routing step cannot be validated there (`scripts/test-windows-tun-helper.sh`
-reproduces it). That needs a real Windows desktop before users get a Windows
-tunnel.
+The app raises a UAC prompt through PowerShell, waits for the helper's state
+file, and stops it with the same stop file used on macOS. The Wintun user-space
+driver is now shipped next to `bamdad-tun2socks.exe`, and the installer puts
+both in `%LOCALAPPDATA%\Programs\Bamdad`.
+
+`scripts/test-windows-tun-helper.sh` checks the adapter, address, route,
+teardown, and stop-file path. On GitHub's hosted Windows runners the Wintun
+driver installs and the sidecar reads packets, but the adapter never appears in
+`Get-NetAdapter` or `netsh`, so the script reports a loud skip there. Set
+`BAMDAD_WINTUN_REQUIRED=1` on a real Windows desktop to make that skip a
+failure and complete the validation.
 
 `scripts/test-desktop-tunnel.sh` proves the whole chain in CI: a network
 namespace with a veth "internet", a real sing-box SOCKS core, the helper and
@@ -713,8 +746,9 @@ original routing must be back after the helper stops.
 
 ## Current limits / roadmap
 
-1. **Desktop TUN** — Linux only: tunnel mode, helper, sidecar, DNS, and an
-   end-to-end CI test. macOS/Windows helpers are next.
+1. **Desktop TUN** — Linux, macOS and Windows: tunnel mode, helper, sidecar,
+   DNS, and CI coverage. macOS/Windows still need a real-desktop validation
+   pass and IPv6 routing; Linux has the end-to-end namespace test.
 2. ~~**Subscriptions**~~ — imports, refresh, reordering, and latency sorting
    are in place.
 3. ~~**Real-delay probe**~~ — proxied `generate_204` requests now drive the
@@ -747,5 +781,5 @@ There is no standard SemVer name for this; it is a base-10 (odometer) carry
 scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
-`crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.9`.
+`crates/bamdad-app/android/app/build.gradle.kts`. After a release, advance the
+version before starting the next cycle.

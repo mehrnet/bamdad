@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -48,7 +48,8 @@ fn run() -> Result<(), String> {
 fn usage() -> String {
     "usage: bamdad-tun-helper up --name IFACE --address ADDR/PREFIX [--mtu N] \\
         (--route CIDR | --default --bypass IP)... [--dns ADDR]... \\
-        [--state FILE] [--parent-pid PID] [--exec PROGRAM [ARGS...]]
+        [--state FILE] [--stop-file FILE] [--parent-pid PID] \\
+        [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE"
         .to_string()
 }
@@ -63,6 +64,7 @@ struct Options {
     bypass: Vec<String>,
     dns: Vec<String>,
     state: Option<PathBuf>,
+    stop_file: Option<PathBuf>,
     parent_pid: Option<u32>,
     exec: Vec<String>,
 }
@@ -88,6 +90,7 @@ impl Options {
                 "--bypass" => options.bypass.push(value()?),
                 "--dns" => options.dns.push(value()?),
                 "--state" => options.state = Some(PathBuf::from(value()?)),
+                "--stop-file" => options.stop_file = Some(PathBuf::from(value()?)),
                 "--parent-pid" => {
                     options.parent_pid = Some(value()?.parse().map_err(|_| "bad --parent-pid")?)
                 }
@@ -116,8 +119,10 @@ fn up(options: Options) -> Result<(), String> {
         Some(spawn_payload(&options.exec)?)
     };
 
-    // The sidecar creates the adapter; wait for it before configuring.
-    if !wait_for_adapter(&options.name, Duration::from_secs(15)) {
+    // The sidecar creates the adapter; wait for it before configuring. A fresh
+    // runner may spend close to a minute installing the Wintun driver before
+    // the adapter shows up in the network stack.
+    if !wait_for_adapter(&options.name, Duration::from_secs(120)) {
         if let Some(child) = child.as_mut() {
             let status = child.try_wait().ok().flatten();
             let _ = child.kill();
@@ -228,6 +233,10 @@ fn up(options: Options) -> Result<(), String> {
     install_ctrl_handler();
 
     while !STOP.load(Ordering::SeqCst) {
+        if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
+            eprintln!("bamdad-tun-helper: stop file appeared, stopping");
+            break;
+        }
         if let Some(child) = child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
                 break;
@@ -249,6 +258,9 @@ fn up(options: Options) -> Result<(), String> {
 
     for entry in &added {
         let _ = remove_route(entry, &options.name);
+    }
+    if let Some(path) = &options.stop_file {
+        let _ = fs::remove_file(path);
     }
     if let Some(path) = &options.state {
         let _ = fs::remove_file(path);
@@ -372,21 +384,16 @@ fn spawn_payload(argv: &[String]) -> Result<Child, String> {
 }
 
 fn wait_for_adapter(name: &str, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if adapter_exists(name) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    false
-}
-
-fn adapter_exists(name: &str) -> bool {
-    // Get-NetAdapter sees the adapter as soon as Wintun creates it, whereas the
-    // netsh IPv4 listings only show it once an address is assigned.
+    // Wintun creates a hidden adapter. `Get-NetAdapter` omits hidden adapters
+    // unless `-IncludeHidden` is set. Poll inside one PowerShell process so the
+    // wait is not dominated by repeated process startup.
+    let seconds = timeout.as_secs().max(1);
     let script = format!(
-        "if (Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}"
+        "$deadline=(Get-Date).AddSeconds({seconds}); \
+         while((Get-Date) -lt $deadline) {{ \
+             if (Get-NetAdapter -IncludeHidden -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 0 }}; \
+             Start-Sleep -Milliseconds 500 \
+         }}; exit 1"
     );
     Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])

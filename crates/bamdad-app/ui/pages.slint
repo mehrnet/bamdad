@@ -50,6 +50,7 @@ component ProgramRow inherits HorizontalLayout {
 }
 
 export component ProfilesPage inherits Rectangle {
+    accessible-role: main;
     in property <bool> phone;
     in property <[GroupRow]> groups;
     in property <string> selected-id;
@@ -100,6 +101,7 @@ export component ProfilesPage inherits Rectangle {
 }
 
 export component SettingsPage inherits Rectangle {
+    accessible-role: main;
     in property <bool> phone;
     in property <bool> mobile;
     in property <string> app-version;
@@ -148,6 +150,7 @@ export component SettingsPage inherits Rectangle {
     callback copy-logs();
     callback share-logs();
     callback share-raw-logs();
+    callback diagnostics();
     callback export-backup();
     callback import-backup();
 
@@ -238,14 +241,14 @@ export component SettingsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: 7px;
                         alignment: center;
-                        AccentSwatch { swatch: #38bdf8; active: root.accent == "cyan"; clicked => { root.set-accent("cyan"); } }
-                        AccentSwatch { swatch: #3b82f6; active: root.accent == "blue"; clicked => { root.set-accent("blue"); } }
-                        AccentSwatch { swatch: #ef4444; active: root.accent == "red"; clicked => { root.set-accent("red"); } }
-                        AccentSwatch { swatch: #22c55e; active: root.accent == "green"; clicked => { root.set-accent("green"); } }
-                        AccentSwatch { swatch: #8b5cf6; active: root.accent == "purple"; clicked => { root.set-accent("purple"); } }
-                        AccentSwatch { swatch: #f97316; active: root.accent == "orange"; clicked => { root.set-accent("orange"); } }
-                        AccentSwatch { swatch: #ec4899; active: root.accent == "pink"; clicked => { root.set-accent("pink"); } }
-                        AccentSwatch { swatch: #64748b; active: root.accent == "gray"; clicked => { root.set-accent("gray"); } }
+                        AccentSwatch { swatch: #38bdf8; active: root.accent == "cyan"; label: "Cyan accent"; clicked => { root.set-accent("cyan"); } }
+                        AccentSwatch { swatch: #3b82f6; active: root.accent == "blue"; label: "Blue accent"; clicked => { root.set-accent("blue"); } }
+                        AccentSwatch { swatch: #ef4444; active: root.accent == "red"; label: "Red accent"; clicked => { root.set-accent("red"); } }
+                        AccentSwatch { swatch: #22c55e; active: root.accent == "green"; label: "Green accent"; clicked => { root.set-accent("green"); } }
+                        AccentSwatch { swatch: #8b5cf6; active: root.accent == "purple"; label: "Purple accent"; clicked => { root.set-accent("purple"); } }
+                        AccentSwatch { swatch: #f97316; active: root.accent == "orange"; label: "Orange accent"; clicked => { root.set-accent("orange"); } }
+                        AccentSwatch { swatch: #ec4899; active: root.accent == "pink"; label: "Pink accent"; clicked => { root.set-accent("pink"); } }
+                        AccentSwatch { swatch: #64748b; active: root.accent == "gray"; label: "Gray accent"; clicked => { root.set-accent("gray"); } }
                     }
                     Rectangle { height: 2px; background: transparent; }
                     Text {
@@ -473,6 +476,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         Switch {
+                            label: "Allow LAN";
                             checked: root.allow-lan;
                             toggled => { root.set-allow-lan(!root.allow-lan); }
                         }
@@ -496,6 +500,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         Switch {
+                            label: "Kill switch";
                             checked: root.kill-switch;
                             toggled => { root.set-kill-switch(!root.kill-switch); }
                         }
@@ -519,6 +524,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         Switch {
+                            label: "System proxy";
                             checked: root.system-proxy;
                             toggled => {
                                 root.system-proxy = !root.system-proxy;
@@ -545,6 +551,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         Switch {
+                            label: "Tunnel mode";
                             checked: root.tunnel-mode;
                             toggled => { root.set-tunnel-mode(!root.tunnel-mode); }
                         }
@@ -668,6 +675,10 @@ export component SettingsPage inherits Rectangle {
                             horizontal-stretch: 1;
                             clicked => { root.share-raw-logs(); }
                         }
+                    }
+                    SecondaryButton {
+                        text: "Export diagnostics";
+                        clicked => { root.diagnostics(); }
                     }
                 }
             }

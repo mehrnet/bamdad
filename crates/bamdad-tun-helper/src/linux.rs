@@ -60,11 +60,13 @@ fn usage() -> String {
         [--dns ADDR]... \
         [--dns-method auto|resolved|file] \
         [--resolv-conf FILE] \
-        [--state FILE] [--parent-pid PID] [--exec PROGRAM [ARGS...]]
+        [--state FILE] [--stop-file FILE] [--parent-pid PID] \
+        [--uid UID] [--gid GID] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE
 
 'up' configures a TUN device, routes the default through it, keeps the
-descriptor open until SIGINT/SIGTERM, then restores the original routing."
+descriptor open until SIGINT/SIGTERM or a stop file appears, then restores the
+original routing."
         .to_string()
 }
 
@@ -80,7 +82,10 @@ struct Options {
     dns_method: String,
     resolv: PathBuf,
     state: Option<PathBuf>,
+    stop_file: Option<PathBuf>,
     parent_pid: Option<i32>,
+    uid: Option<u32>,
+    gid: Option<u32>,
     exec: Vec<String>,
 }
 
@@ -114,10 +119,13 @@ impl Options {
                 "--dns-method" => options.dns_method = value(&mut rest)?,
                 "--resolv-conf" => options.resolv = PathBuf::from(value(&mut rest)?),
                 "--state" => options.state = Some(PathBuf::from(value(&mut rest)?)),
+                "--stop-file" => options.stop_file = Some(PathBuf::from(value(&mut rest)?)),
                 "--parent-pid" => {
                     options.parent_pid =
                         Some(value(&mut rest)?.parse().map_err(|_| "bad --parent-pid")?)
                 }
+                "--uid" => options.uid = Some(value(&mut rest)?.parse().map_err(|_| "bad --uid")?),
+                "--gid" => options.gid = Some(value(&mut rest)?.parse().map_err(|_| "bad --gid")?),
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -241,10 +249,14 @@ fn up(options: Options) -> Result<(), String> {
     let mut child = if options.exec.is_empty() {
         None
     } else {
-        Some(spawn_payload(&options.exec, fd)?)
+        Some(spawn_payload(&options.exec, fd, options.uid, options.gid)?)
     };
 
     while !STOP.load(Ordering::SeqCst) {
+        if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
+            eprintln!("bamdad-tun-helper: stop file appeared, stopping");
+            break;
+        }
         if let Some(child) = child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
                 break;
@@ -274,6 +286,9 @@ fn up(options: Options) -> Result<(), String> {
         snapshot_default6.as_deref(),
         &added,
     );
+    if let Some(path) = &options.stop_file {
+        let _ = fs::remove_file(path);
+    }
     if let Some(path) = &options.state {
         let _ = fs::remove_file(path);
     }
@@ -526,7 +541,12 @@ fn open_tun(name: &str) -> Result<i32, String> {
     Ok(fd)
 }
 
-fn spawn_payload(argv: &[String], tun_fd: i32) -> Result<std::process::Child, String> {
+fn spawn_payload(
+    argv: &[String],
+    tun_fd: i32,
+    uid: Option<u32>,
+    gid: Option<u32>,
+) -> Result<std::process::Child, String> {
     let mut command = Command::new(&argv[0]);
     unsafe {
         command
@@ -539,6 +559,19 @@ fn spawn_payload(argv: &[String], tun_fd: i32) -> Result<std::process::Child, St
             .pre_exec(move || {
                 if libc::dup2(tun_fd, 3) < 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                if let Some(gid) = gid {
+                    if libc::setgroups(0, std::ptr::null()) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::setgid(gid) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                if let Some(uid) = uid {
+                    if libc::setuid(uid) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });

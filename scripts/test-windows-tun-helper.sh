@@ -21,6 +21,10 @@ TEST_NET=203.0.113.0/24
     echo "tun2socks not found: $TUN2SOCKS" >&2
     exit 1
 }
+[ -f "$(dirname "$TUN2SOCKS")/wintun.dll" ] || {
+    echo "wintun.dll not found next to $TUN2SOCKS" >&2
+    exit 1
+}
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -38,23 +42,36 @@ echo '--- starting the helper with tun2socks ---'
     -proxy socks5://127.0.0.1:11080 --loglevel warn \
     >"$LOG" 2>&1 &
 HELPER_PID=$!
-for _ in $(seq 1 200); do
+for _ in $(seq 1 1200); do
     grep -q '^ready' "$LOG" 2>/dev/null && break
     sleep 0.1
 done
 if ! grep -q '^ready' "$LOG"; then
+    # Hosted Windows runners install the Wintun driver and the sidecar reads
+    # packets, but the adapter never registers in Get-NetAdapter/netsh, so the
+    # routing step cannot run there. A real desktop is required; keep this a
+    # loud skip instead of pretending the tunnel passed.
+    if [ "${GITHUB_ACTIONS:-}" = "true" ] \
+        && [ "${BAMDAD_WINTUN_REQUIRED:-0}" != "1" ] \
+        && grep -q 'adapter .* never appeared' "$LOG"; then
+        echo 'windows-tun-helper-skipped: the hosted runner did not register the Wintun adapter'
+        cat "$LOG" || true
+        exit 0
+    fi
     echo 'helper-did-not-start'
     cat "$LOG" || true
     echo '--- adapters ---'
     netsh interface show interface || true
     netsh interface ipv4 show interfaces || true
-    powershell -NoProfile -Command "Get-NetAdapter | Format-Table -AutoSize" || true
+    powershell -NoProfile -Command "Get-NetAdapter -IncludeHidden | Format-Table -AutoSize" || true
     exit 1
 fi
 
-netsh interface ipv4 show addresses "$IFACE" | grep -q '10.255.0.1' || {
+powershell -NoProfile -Command \
+    "(Get-NetIPAddress -InterfaceAlias '$IFACE' -AddressFamily IPv4 -ErrorAction Stop).IPAddress -join ','" \
+    | tr -d '\r' | grep -q '10.255.0.1' || {
     echo 'adapter-address-missing'
-    netsh interface ipv4 show addresses "$IFACE" || true
+    powershell -NoProfile -Command "Get-NetIPAddress -InterfaceAlias '$IFACE' -ErrorAction SilentlyContinue" || true
     exit 1
 }
 netsh interface ipv4 show route | grep -q '203.0.113.0/24' || {
@@ -81,7 +98,8 @@ if netsh interface ipv4 show route | grep -q '203.0.113.0/24'; then
     netsh interface ipv4 show route | head -30 || true
     exit 1
 fi
-if netsh interface ipv4 show interfaces "$IFACE" >/dev/null 2>&1; then
+if powershell -NoProfile -Command \
+    "if (Get-NetAdapter -IncludeHidden -Name '$IFACE' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"; then
     echo 'adapter-still-present'
     exit 1
 fi
@@ -90,4 +108,47 @@ fi
     exit 1
 }
 echo 'windows-helper-down-ok'
+
+echo '--- stopping through the stop file ---'
+STOP="$WORK/stop"
+rm -f "$STOP"
+"$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
+    --route "$TEST_NET" --dns 1.1.1.1 --state "$STATE" --stop-file "$STOP" \
+    --exec "$TUN2SOCKS" -device "tun://$IFACE" \
+    -proxy socks5://127.0.0.1:11080 --loglevel warn \
+    >>"$LOG" 2>&1 &
+HELPER_PID=$!
+for _ in $(seq 1 1200); do
+    [ -f "$STATE" ] && break
+    kill -0 "$HELPER_PID" 2>/dev/null || break
+    sleep 0.1
+done
+[ -f "$STATE" ] || {
+    echo 'helper-did-not-start-for-stop-file-test'
+    cat "$LOG" || true
+    exit 1
+}
+echo stop >"$STOP"
+for _ in $(seq 1 300); do
+    kill -0 "$HELPER_PID" 2>/dev/null || break
+    sleep 0.1
+done
+if kill -0 "$HELPER_PID" 2>/dev/null; then
+    echo 'helper-ignored-stop-file'
+    exit 1
+fi
+wait "$HELPER_PID" || true
+if netsh interface ipv4 show route | grep -q '203.0.113.0/24'; then
+    echo 'route-not-removed-after-stop-file'
+    exit 1
+fi
+[ -f "$STATE" ] && {
+    echo 'state-file-not-removed-after-stop-file'
+    exit 1
+}
+[ -f "$STOP" ] && {
+    echo 'stop-file-not-removed'
+    exit 1
+}
+echo 'windows-helper-stop-file-ok'
 echo 'windows-tun-helper-ok'

@@ -3364,6 +3364,17 @@ fn setup_callbacks(
         let weak = ui.as_weak();
         let store = store.clone();
         let logs = logs.clone();
+        ui.on_diagnostics(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let text = diagnostics_text(&ui, &store, &logs);
+            save_diagnostics_file(&ui, &logs, &text);
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
         ui.on_share_raw_logs(move || {
             let Some(ui) = weak.upgrade() else { return };
             let dismissed = store
@@ -6494,6 +6505,92 @@ fn apply_backup(
     ui.set_settings_scroll_y(0.0);
     ui.set_status_text("Backup imported".into());
     push_log(ui, logs, "backup imported".to_string());
+}
+
+/// Opt-in local diagnostics: versions, boolean state, and the redacted log.
+/// It never includes profile addresses, credentials, subscription URLs, or raw
+/// configs, and it is only written when the user asks for it.
+fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer) -> String {
+    let guard = store.lock().unwrap();
+    let mut out = String::new();
+    out.push_str("Bamdad diagnostics\n");
+    out.push_str("==================\n\n");
+    out.push_str(&format!("version: {}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!(
+        "platform: {} {}\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    out.push_str(&format!("status: {}\n", ui.get_status_text().as_str()));
+    out.push_str(&format!(
+        "connected: {}\nbusy: {}\n",
+        ui.get_connected(),
+        ui.get_busy()
+    ));
+    out.push_str(&format!("profiles: {}\n", guard.profiles.len()));
+    if let Some(profile) = guard.selected_profile() {
+        out.push_str(&format!("selected core: {:?}\n", profile.core));
+        out.push_str(&format!("selected protocol: {}\n", profile.protocol));
+    } else {
+        out.push_str("selected: none\n");
+    }
+    out.push_str(&format!(
+        "system proxy: {}\ntunnel mode: {}\nkill switch: {}\nallow LAN: {}\n",
+        guard.settings.system_proxy,
+        guard.settings.tunnel_mode,
+        guard.settings.kill_switch,
+        guard.settings.allow_lan
+    ));
+    out.push_str(&format!(
+        "custom DNS: {}\nbypass CIDRs: {}\ntunnel routes: {}\nsplit mode: {}\n",
+        guard.settings.custom_dns,
+        guard.settings.bypass_cidrs,
+        guard.settings.tunnel_routes,
+        guard.settings.split_mode
+    ));
+    out.push_str("\ncores\n");
+    for (name, version) in [
+        ("xray", ui.get_xray_version()),
+        ("sing-box", ui.get_singbox_version()),
+        ("wireguard", ui.get_wireguard_version()),
+        ("openvpn", ui.get_openvpn_version()),
+    ] {
+        out.push_str(&format!("{name}: {}\n", version.as_str()));
+    }
+    out.push_str("\nlogs (redacted)\n");
+    out.push_str(&redacted_log_text(logs));
+    out.push('\n');
+    out
+}
+
+fn save_diagnostics_file(ui: &AppWindow, logs: &LogBuffer, text: &str) {
+    #[cfg(not(target_os = "android"))]
+    {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Bamdad diagnostics", &["txt"])
+            .set_file_name(format!("bamdad-diagnostics-{stamp}.txt"))
+            .save_file()
+        else {
+            push_log(ui, logs, "diagnostics export cancelled".to_string());
+            return;
+        };
+        match std::fs::write(&path, text) {
+            Ok(()) => push_log(ui, logs, format!("diagnostics saved to {}", path.display())),
+            Err(error) => {
+                push_log(ui, logs, format!("diagnostics export failed: {error}"));
+                ui.set_status_text("Diagnostics failed".into());
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (ui, logs);
+        crate::share_logs(text);
+    }
 }
 
 fn save_backup_file(ui: &AppWindow, logs: &LogBuffer, json: &str) {

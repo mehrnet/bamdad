@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Build the portable Windows zip and the unsigned per-user installer.
+#
+#   scripts/package-windows.sh <bamdad.exe> <dist-dir> <version>
+#
+# Runs in Git Bash on a Windows runner. The installer is built with the Inno
+# Setup that ships on the GitHub Windows image, so no signing key is needed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_BIN="${1:?usage: package-windows.sh <bamdad.exe> <dist-dir> <version>}"
+DIST="${2:?usage: package-windows.sh <bamdad.exe> <dist-dir> <version>}"
+VERSION="${3:?usage: package-windows.sh <bamdad.exe> <dist-dir> <version>}"
+VERSION="${VERSION#v}"
+
+[[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]] || {
+    echo "package-windows: this script must run in Git Bash on Windows" >&2
+    exit 1
+}
+[[ -f "$APP_BIN" ]] || {
+    echo "package-windows: app binary not found: $APP_BIN" >&2
+    exit 1
+}
+
+mkdir -p "$DIST"
+DIST="$(cd "$DIST" && pwd)"
+PACKAGE="$DIST/bamdad-package"
+rm -rf "$PACKAGE"
+mkdir -p "$PACKAGE/bin/assets"
+
+echo "--- staging the portable package"
+cp "$APP_BIN" "$PACKAGE/bamdad.exe"
+cp "$ROOT/target/release/bamdad-tun-helper.exe" "$PACKAGE/bamdad-tun-helper.exe"
+"$ROOT/scripts/fetch-desktop-tun2socks.sh" "$PACKAGE"
+"$ROOT/scripts/fetch-wintun.sh" "$PACKAGE"
+BAMDAD_CORE_DIR="$PACKAGE" "$ROOT/scripts/fetch-xray.sh"
+BAMDAD_CORE_DIR="$PACKAGE" "$ROOT/scripts/fetch-singbox.sh"
+if [[ -d "$PACKAGE/assets" ]]; then
+    cp -a "$PACKAGE/assets/." "$PACKAGE/bin/assets/"
+    rm -rf "$PACKAGE/assets"
+fi
+cp "$ROOT/assets/icons/bamdad.ico" "$PACKAGE/bamdad.ico"
+
+"$PACKAGE/bamdad.exe" --version
+
+echo "--- building the portable zip"
+powershell -NoProfile -Command \
+    "Compress-Archive -Force -Path '$(cygpath -w "$PACKAGE")\*' -DestinationPath '$(cygpath -w "$DIST/bamdad-${VERSION}-windows-x86_64.zip")'"
+
+echo "--- building the Inno Setup installer"
+ISCC="${ISCC:-/c/Program Files (x86)/Inno Setup 6/ISCC.exe}"
+[[ -f "$ISCC" ]] || {
+    echo "package-windows: ISCC not found at $ISCC" >&2
+    exit 1
+}
+SCRIPT="$(cygpath -w "$ROOT/packaging/windows/bamdad.iss")"
+SOURCE_WIN="$(cygpath -w "$PACKAGE")"
+DIST_WIN="$(cygpath -w "$DIST")"
+echo "ISCC $SCRIPT (version $VERSION)"
+# Git Bash rewrites arguments that start with '/' into paths; keep the /D
+# defines verbatim for Inno Setup.
+MSYS2_ARG_CONV_EXCL='*' "$ISCC" \
+    "/DAppVersion=$VERSION" \
+    "/DSourceDir=$SOURCE_WIN" \
+    "/DOutputDir=$DIST_WIN" \
+    "$SCRIPT"
+
+rm -rf "$PACKAGE"
+ls -lh "$DIST"/bamdad-"${VERSION}"-windows-x86_64*

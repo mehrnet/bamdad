@@ -62,17 +62,37 @@ jobs:
           sudo apt-get install -y \
             libxkbcommon-dev libfontconfig1-dev libwayland-dev \
             libx11-xcb-dev libxcb1-dev libgl1-mesa-dev
-      - name: Build app
-        run: cargo build -p bamdad-app --release
-      - name: Package app with cores
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+      - name: Build app and helper
+        run: |
+          cargo build -p bamdad-app --release
+          cargo build -p bamdad-tun-helper --release
+      - name: Package macOS app and DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          ./scripts/package-macos.sh target/release/bamdad dist "$version" "${{ matrix.artifact }}"
+      - name: Package Windows zip and installer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          ./scripts/package-windows.sh target/release/bamdad.exe dist "$version"
+      - name: Package Linux tarball
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p package/bin dist
-          ext=""
-          if [[ "$RUNNER_OS" == "Windows" ]]; then ext=".exe"; fi
-          cp "target/release/bamdad${ext}" "package/bamdad${ext}"
+          cp target/release/bamdad-tun-helper package/
+          ./scripts/fetch-desktop-tun2socks.sh package
+          cp target/release/bamdad package/bamdad
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-xray.sh
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-singbox.sh
           # The app looks for geo assets next to the bundled cores.
@@ -81,15 +101,40 @@ jobs:
             cp -a package/assets/. package/bin/assets/
             rm -rf package/assets
           fi
-          chmod +x package/bamdad 2>/dev/null || true
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            ./package/bamdad.exe --version
-            powershell -NoProfile -Command "Compress-Archive -Force -Path 'package/*' -DestinationPath 'dist/bamdad-${version}-${{ matrix.artifact }}.zip'"
-          else
-            ./package/bamdad --version
-            tar -czf "dist/bamdad-${version}-${{ matrix.artifact }}.tar.gz" -C package .
-          fi
+          chmod +x package/bamdad
+          ./package/bamdad --version
+          tar -czf "dist/bamdad-${version}-${{ matrix.artifact }}.tar.gz" -C package .
           ls -lh dist
+      - name: Silent install and uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem dist -Filter '*-setup.exe' | Select-Object -First 1).FullName
+          if (-not $installer) { throw 'installer was not built' }
+          $dir = Join-Path $env:RUNNER_TEMP 'BamdadInstall'
+          $install = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$dir"
+          )
+          if ($install.ExitCode -ne 0) { throw "installer exited with $($install.ExitCode)" }
+          $exe = Join-Path $dir 'bamdad.exe'
+          if (-not (Test-Path $exe)) { throw 'bamdad.exe is missing after install' }
+          & $exe --version
+          $uninstaller = Join-Path $dir 'unins000.exe'
+          $uninstall = Start-Process -FilePath $uninstaller -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          )
+          if ($uninstall.ExitCode -ne 0) { throw "uninstaller exited with $($uninstall.ExitCode)" }
+          if (Test-Path $exe) { throw 'uninstall left bamdad.exe behind' }
+      - name: Exercise the Windows TUN helper
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/fetch-desktop-tun2socks.sh target/release
+          ./scripts/fetch-wintun.sh target/release
+          HELPER="$PWD/target/release/bamdad-tun-helper.exe" \
+            BAMDAD_TUN2SOCKS="$PWD/target/release/bamdad-tun2socks.exe" \
+            bash scripts/test-windows-tun-helper.sh
       - uses: actions/upload-artifact@v7
         with:
           name: bamdad-${{ matrix.artifact }}

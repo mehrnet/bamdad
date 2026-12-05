@@ -22,6 +22,7 @@ import {
 import { ProfilesPage, SettingsPage } from "pages.slint";
 
 component TopBar inherits Rectangle {
+    accessible-role: banner;
     in property <bool> settings;
     callback add(length, length);
     callback open-settings();
@@ -50,14 +51,17 @@ component TopBar inherits Rectangle {
         }
         if !root.settings : HeaderButton {
             icon: @image-url("icons/plus.svg");
+            label: "Add profile";
             clicked => { root.add(self.absolute-position.x, self.absolute-position.y); }
         }
         if root.settings : HeaderButton {
             icon: @image-url("icons/close.svg");
+            label: "Close settings";
             clicked => { root.close-settings(); }
         }
         if !root.settings : HeaderButton {
             icon: @image-url("icons/settings.svg");
+            label: "Settings";
             clicked => { root.open-settings(); }
         }
     }
@@ -616,6 +620,7 @@ component CreateManualDialog inherits Rectangle {
                                         vertical-alignment: center;
                                     }
                                     Switch {
+                                        label: "Allow insecure TLS";
                                         checked: root.allow-insecure;
                                         toggled => { root.allow-insecure = !root.allow-insecure; }
                                     }
@@ -653,6 +658,7 @@ component CreateManualDialog inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                                 Switch {
+                                    label: "gRPC multi mode";
                                     checked: root.grpc-multi;
                                     toggled => { root.grpc-multi = !root.grpc-multi; }
                                 }
@@ -1058,10 +1064,12 @@ component ConfigEditorDialog inherits Rectangle {
                 }
                 HeaderButton {
                     icon: @image-url("icons/check.svg");
+                    label: "Save";
                     clicked => { root.save(root.text); }
                 }
                 HeaderButton {
                     icon: @image-url("icons/close.svg");
+                    label: "Close";
                     clicked => { root.close(); }
                 }
             }
@@ -1370,6 +1378,7 @@ component LogFullscreen inherits Rectangle {
             }
             HeaderButton {
                 icon: @image-url("icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -1431,6 +1440,7 @@ component LicensesFullscreen inherits Rectangle {
             }
             HeaderButton {
                 icon: @image-url("icons/close.svg");
+                label: "Close";
                 clicked => { root.close(); }
             }
         }
@@ -1626,6 +1636,7 @@ export component AppWindow inherits Window {
     callback set-accent-mode(string);
     callback set-compact-layout(bool);
     callback share-raw-logs();
+    callback diagnostics();
     callback export-backup();
     callback import-backup();
     callback warn-confirm();
@@ -1790,6 +1801,7 @@ export component AppWindow inherits Window {
                     compact-layout <=> root.compact-layout;
                     set-compact-layout(value) => { root.set-compact-layout(value); }
                     share-raw-logs => { root.share-raw-logs(); }
+                    diagnostics => { root.diagnostics(); }
                     export-backup => { root.export-backup(); }
                     import-backup => { root.import-backup(); }
                     save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {

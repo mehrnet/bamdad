@@ -17,6 +17,9 @@ export component MenuItem inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
     height: 42px;
     border-radius: 8px;
     background: touch.pressed ? Theme.surface-2 : transparent;
@@ -83,6 +86,8 @@ export component NavItem inherits Rectangle {
     in property <bool> compact: false;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: root.label;
     height: 46px;
     border-radius: Theme.radius-sm;
     background: active ? Theme.surface-2 : transparent;
@@ -149,6 +154,9 @@ export component BottomTab inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-checked: root.active;
     height: 100%;
     background: transparent;
 
@@ -187,6 +195,9 @@ export component PrimaryButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
     height: 40px;
     border-radius: Theme.radius-sm;
     background: !root.enabled ? Theme.surface-2
@@ -214,6 +225,9 @@ export component SecondaryButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
     height: 40px;
     border-radius: Theme.radius-sm;
     border-width: 1px;
@@ -244,6 +258,9 @@ export component ChoicePill inherits Rectangle {
     in property <bool> show-icon: false;
     callback clicked();
 
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checked: root.active;
     height: 32px;
     border-radius: 16px;
     border-width: 1px;
@@ -280,8 +297,12 @@ export component ChoicePill inherits Rectangle {
 export component AccentSwatch inherits Rectangle {
     in property <color> swatch;
     in property <bool> active: false;
+    in property <string> label: "Accent";
     callback clicked();
 
+    accessible-role: radio-button;
+    accessible-label: root.label;
+    accessible-checked: root.active;
     width: 30px;
     height: 30px;
     border-radius: 15px;
@@ -466,8 +487,12 @@ export component CodeView inherits Rectangle {
 
 export component Switch inherits Rectangle {
     in-out property <bool> checked: false;
+    in property <string> label: "Toggle";
     callback toggled();
 
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
     width: 46px;
     height: 26px;
     border-radius: 13px;
@@ -604,6 +629,9 @@ export component ConnectOrb inherits Rectangle {
     in property <length> orb-size: 56px;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: root.busy ? "Connecting" : (root.connected ? "Disconnect" : "Connect");
+    accessible-enabled: !root.busy;
     width: orb-size;
     height: orb-size;
     border-radius: orb-size / 2;
@@ -632,6 +660,8 @@ export component PingButton inherits Rectangle {
     in property <int> state: 0;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: "Test latency: " + root.text;
     width: 70px;
     height: 30px;
     border-radius: 8px;
@@ -694,9 +724,12 @@ export component FormField inherits VerticalLayout {
 
 export component HeaderButton inherits Rectangle {
     in property <image> icon;
+    in property <string> label: "Button";
     in property <length> button-size: 38px;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: root.label;
     width: button-size;
     height: button-size;
     border-radius: 10px;
@@ -720,6 +753,8 @@ export component HeaderButton inherits Rectangle {
 component MenuDots inherits Rectangle {
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: "Profile actions";
     width: 28px;
     height: 28px;
     background: transparent;
@@ -745,6 +780,10 @@ export component ProfileRowView inherits Rectangle {
     callback ping(string);
     callback open-menu(string, length, length);
     callback reorder(string, int);
+
+    accessible-role: list-item;
+    accessible-label: root.row-data.plain-name;
+    accessible-description: root.row-data.detail;
     height: Theme.row-height;
     border-radius: Theme.radius-sm;
     background: row-data.selected ? Theme.surface-2 : transparent;
@@ -863,6 +902,9 @@ export component ConnectSquare inherits Rectangle {
     in property <length> button-size: 60px;
     callback clicked();
 
+    accessible-role: button;
+    accessible-label: root.busy ? "Connecting" : (root.connected ? "Disconnect" : "Connect");
+    accessible-enabled: !root.busy;
     width: button-size;
     height: button-size;
     border-radius: button-size * 0.24;
@@ -891,6 +933,8 @@ export component LocationChip inherits Rectangle {
     in property <bool> revealed: false;
     callback toggle();
 
+    accessible-role: button;
+    accessible-label: "Location and IP address; activate to reveal";
     height: 30px;
     border-radius: 8px;
     background: Theme.surface-2;
@@ -979,6 +1023,8 @@ export component InfoRow inherits Rectangle {
     }
 
     if root.revealable : TouchArea {
+        accessible-role: button;
+        accessible-label: "Reveal " + root.label;
         mouse-cursor: pointer;
         clicked => { root.toggle(); }
     }
@@ -996,6 +1042,10 @@ export component GroupCard inherits Rectangle {
     callback ping(string);
     callback reorder(string, int);
 
+    accessible-role: groupbox;
+    accessible-label: root.group-data.name;
+    accessible-expandable: true;
+    accessible-expanded: root.group-data.expanded;
     height: 58px + (root.group-data.expanded ? root.group-data.nodes.length * (Theme.row-height + Theme.row-gap) : 0px);
     border-radius: Theme.radius-sm;
     background: Theme.bg-raised;
@@ -1297,6 +1347,7 @@ export component EditField inherits VerticalLayout {
         }
         HeaderButton {
             icon: @image-url("icons/pencil.svg");
+            label: "Edit " + root.label;
             button-size: 34px;
             clicked => {
                 root.draft = root.value;
@@ -1316,6 +1367,7 @@ export component EditField inherits VerticalLayout {
         }
         HeaderButton {
             icon: @image-url("icons/check.svg");
+            label: "Save " + root.label;
             button-size: 34px;
             clicked => {
                 if (root.commit(root.value, root.draft)) { root.editing = false; }

@@ -1,44 +1,110 @@
 //! Desktop tunnel: the privileged helper plus the tun2socks sidecar.
 //!
-//! Implemented for Linux. Other desktop platforms keep the system-proxy path;
-//! `start()` returns a clear error there so the UI can explain it.
+//! Linux uses polkit (`pkexec`), macOS asks for an administrator password with
+//! `osascript`, and Windows raises a UAC prompt through PowerShell. In every
+//! case the helper owns the TUN device and routing, while the sidecar forwards
+//! packets into the core's SOCKS listener.
 //!
-//! The helper is started through `pkexec` so the desktop session asks for
-//! approval once per connection; set `BAMDAD_TUN_NO_POLKIT=1` (or run as root)
-//! to start it directly, which the integration test does.
+//! Lifecycle: the app starts the helper with `--parent-pid`, so a crashed app
+//! cannot leave routes pointing at a dead device. A stop file in the run
+//! directory asks a live helper to restore routing and exit; this works even
+//! when the helper is root and the app is not.
 
 #![cfg(not(target_os = "android"))]
 
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
-#[cfg(target_os = "linux")]
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-#[cfg(target_os = "linux")]
 use std::sync::Mutex;
-#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
-#[cfg(target_os = "linux")]
 use bamdad_core::paths;
+
+static ACTIVE: Mutex<Option<Child>> = Mutex::new(None);
+/// Serializes start and stop. Without it a stop that wins the race while
+/// `start` is still waiting for the helper would see no child, return, and
+/// leave the tunnel running after the user disconnected.
+static LIFECYCLE: Mutex<()> = Mutex::new(());
+
+/// How long the user has to approve the elevation prompt and the helper has to
+/// configure the device.
+const READY_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long the helper gets to restore routing before the app gives up.
+const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Whether this build can tunnel desktop traffic at all.
 pub fn supported() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    ))
+}
+
+fn exe_name(stem: &str) -> String {
+    if cfg!(target_os = "windows") {
+        format!("{stem}.exe")
+    } else {
+        stem.to_string()
+    }
+}
+
+fn binary(env_var: &str, name: &str) -> Option<PathBuf> {
+    if let Ok(path) = std::env::var(env_var) {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+    })
+}
+
+fn helper_path() -> Result<PathBuf, String> {
+    binary("BAMDAD_TUN_HELPER", &exe_name("bamdad-tun-helper"))
+        .ok_or_else(|| "bamdad-tun-helper is not next to the app".to_string())
+}
+
+fn tun2socks_path() -> Result<PathBuf, String> {
+    binary("BAMDAD_TUN2SOCKS", &exe_name("bamdad-tun2socks"))
+        .ok_or_else(|| "bamdad-tun2socks is not next to the app".to_string())
+}
+
+fn state_path() -> PathBuf {
+    paths::run_dir().join("tun.state")
+}
+
+fn stop_path() -> PathBuf {
+    paths::run_dir().join("tun.stop")
+}
+
+fn log_path() -> PathBuf {
+    paths::run_dir().join("tun.log")
 }
 
 /// Checks that the binaries the tunnel needs are in place, so the UI can warn
 /// before a connection silently runs without a tunnel.
 pub fn probe() -> Result<(), String> {
     if !supported() {
-        return Err("tunnel mode is only implemented on Linux so far".to_string());
+        return Err("tunnel mode is not implemented on this platform".to_string());
     }
-    #[cfg(target_os = "linux")]
-    {
-        if imp::binary("BAMDAD_TUN_HELPER", "bamdad-tun-helper").is_none() {
-            return Err("bamdad-tun-helper is not next to the app".to_string());
-        }
-        if imp::binary("BAMDAD_TUN2SOCKS", "bamdad-tun2socks").is_none() {
-            return Err("bamdad-tun2socks is not next to the app".to_string());
+    let _ = helper_path()?;
+    let _tun2socks = tun2socks_path()?;
+    #[cfg(target_os = "windows")]
+    if let Some(dir) = _tun2socks.parent() {
+        if !dir.join("wintun.dll").is_file() {
+            return Err("wintun.dll is not next to bamdad-tun2socks".to_string());
         }
     }
     Ok(())
@@ -63,137 +129,158 @@ pub fn bypass_for(host: &str, port: u16) -> Vec<String> {
     out
 }
 
-#[cfg(target_os = "linux")]
-mod imp {
-    use super::*;
+/// Starts the tunnel and returns a human readable description for the log.
+pub fn start(
+    socks_port: u16,
+    bypass: &[String],
+    dns: &[String],
+    routes: &[String],
+) -> Result<String, String> {
+    let _lifecycle = LIFECYCLE.lock().unwrap();
+    stop_locked();
 
-    static ACTIVE: Mutex<Option<Child>> = Mutex::new(None);
-    /// Serializes start and stop. Without it a stop that wins the race while
-    /// `start` is still waiting for the helper would see no child, return, and
-    /// leave the tunnel running after the user disconnected.
-    static LIFECYCLE: Mutex<()> = Mutex::new(());
+    if !supported() {
+        return Err("tunnel mode is not implemented on this platform".to_string());
+    }
+    let helper = helper_path()?;
+    let tun2socks = tun2socks_path()?;
+    if let Err(error) = fs::create_dir_all(paths::run_dir()) {
+        return Err(format!("create {}: {error}", paths::run_dir().display()));
+    }
 
-    pub(super) fn binary(env_var: &str, name: &str) -> Option<PathBuf> {
-        if let Ok(path) = std::env::var(env_var) {
-            let path = PathBuf::from(path);
-            if path.is_file() {
-                return Some(path);
-            }
+    let state = state_path();
+    let stop = stop_path();
+    let _ = fs::remove_file(&state);
+    let _ = fs::remove_file(&stop);
+
+    let mut args: Vec<String> = vec!["up".into()];
+    // macOS lets the kernel pick the utun unit; Windows needs the adapter
+    // name so the sidecar can create and the helper can configure it.
+    #[cfg(not(target_os = "macos"))]
+    {
+        args.push("--name".into());
+        args.push("bamdad0".into());
+    }
+    args.extend([
+        "--address".into(),
+        "10.255.0.1/24".into(),
+        "--mtu".into(),
+        "1400".into(),
+        "--state".into(),
+        state.display().to_string(),
+        "--stop-file".into(),
+        stop.display().to_string(),
+        "--parent-pid".into(),
+        std::process::id().to_string(),
+    ]);
+    // Keep the privileged helper for the device/routes, but run the sidecar
+    // with the invoking user's credentials on Unix.
+    #[cfg(unix)]
+    {
+        args.push("--uid".into());
+        args.push(unsafe { libc::geteuid() }.to_string());
+        args.push("--gid".into());
+        args.push(unsafe { libc::getegid() }.to_string());
+    }
+    for cidr in routes {
+        args.push("--route".into());
+        args.push(cidr.clone());
+    }
+    if routes.is_empty() {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        args.push("--default".into());
+        for cidr in bypass {
+            args.push("--bypass".into());
+            args.push(cidr.clone());
         }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
+    }
+    for server in dns {
+        args.push("--dns".into());
+        args.push(server.clone());
+    }
+    args.push("--exec".into());
+    args.push(tun2socks.display().to_string());
+    #[cfg(target_os = "windows")]
+    args.extend(["-device".into(), "tun://bamdad0".into()]);
+    #[cfg(not(target_os = "windows"))]
+    args.extend(["-device".into(), "fd://3".into()]);
+    args.extend([
+        "-proxy".into(),
+        format!("socks5://127.0.0.1:{socks_port}"),
+        "--loglevel".into(),
+        "warn".into(),
+    ]);
+
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(log_path())
+        .map_err(|error| format!("open {}: {error}", log_path().display()))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|error| format!("clone tunnel log: {error}"))?;
+
+    let mut child = launch(&helper, &args, log, log_err)?;
+    let deadline = Instant::now() + READY_TIMEOUT;
+    loop {
+        if state.is_file() {
+            // Let the helper spawn the sidecar before declaring success. On
+            // Windows the launcher has already exited at this point; that is
+            // expected because UAC started an independent process.
+            std::thread::sleep(Duration::from_millis(300));
+            if let Ok(Some(status)) = child.try_wait() {
+                if !status.success() && !cfg!(target_os = "windows") {
+                    return Err(format!("tunnel helper exited with {status}{}", log_tail()));
                 }
             }
+            *ACTIVE.lock().unwrap() = Some(child);
+            return Ok(format!(
+                "desktop tunnel up: 10.255.0.1/24 via tun2socks on socks 127.0.0.1:{socks_port}"
+            ));
         }
-        std::env::var_os("PATH").and_then(|paths| {
-            std::env::split_paths(&paths)
-                .map(|dir| dir.join(name))
-                .find(|candidate| candidate.is_file())
-        })
-    }
 
-    /// Starts the tunnel and returns a human readable description for the log.
-    pub fn start(
-        socks_port: u16,
-        bypass: &[String],
-        dns: &[String],
-        routes: &[String],
-    ) -> Result<String, String> {
-        let _lifecycle = LIFECYCLE.lock().unwrap();
-        stop_locked();
-
-        let helper = binary("BAMDAD_TUN_HELPER", "bamdad-tun-helper")
-            .ok_or_else(|| "bamdad-tun-helper not found (set BAMDAD_TUN_HELPER)".to_string())?;
-        let tun2socks = binary("BAMDAD_TUN2SOCKS", "bamdad-tun2socks")
-            .ok_or_else(|| "bamdad-tun2socks not found (set BAMDAD_TUN2SOCKS)".to_string())?;
-
-        let state = paths::run_dir().join("tun.state");
-        let direct =
-            std::env::var("BAMDAD_TUN_NO_POLKIT").is_ok() || unsafe { libc::geteuid() } == 0;
-        let mut command = if direct {
-            Command::new(&helper)
-        } else {
-            let mut command = Command::new("pkexec");
-            command.arg(&helper);
-            command
-        };
-        command.args([
-            "up",
-            "--name",
-            "bamdad0",
-            "--address",
-            "10.255.0.1/24",
-            "--mtu",
-            "1400",
-            "--state",
-        ]);
-        command.arg(&state);
-        command
-            .arg("--parent-pid")
-            .arg(std::process::id().to_string());
-        for cidr in routes {
-            command.arg("--route").arg(cidr);
-        }
-        if routes.is_empty() {
-            for cidr in bypass {
-                command.arg("--bypass").arg(cidr);
-            }
-        }
-        for server in dns {
-            command.arg("--dns").arg(server);
-        }
-        command.arg("--exec").arg(&tun2socks);
-        command.args([
-            "-device",
-            "fd://3",
-            "-proxy",
-            &format!("socks5://127.0.0.1:{socks_port}"),
-            "--loglevel",
-            "warn",
-        ]);
-        command.stdout(Stdio::null()).stderr(Stdio::null());
-
-        let mut child = command
-            .spawn()
-            .map_err(|error| format!("start {}: {error}", helper.display()))?;
-
-        // The helper configures routing before it reports ready; fail loudly if
-        // it exits immediately (no polkit agent, not root, ...).
-        let deadline = Instant::now() + Duration::from_millis(2500);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    return Err(format!(
-                        "tunnel helper exited with {status}; is a polkit agent available?"
-                    ))
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                // On Windows a successful PowerShell exit only means the
+                // elevated helper was started.
+                if !cfg!(target_os = "windows") || !status.success() {
+                    return Err(format!("tunnel helper exited with {status}{}", log_tail()));
                 }
-                Ok(None) if Instant::now() >= deadline => break,
-                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-                Err(error) => return Err(format!("tunnel helper: {error}")),
             }
+            Ok(None) => {}
+            Err(error) => return Err(format!("tunnel helper: {error}")),
         }
 
-        *ACTIVE.lock().unwrap() = Some(child);
-        Ok(format!(
-            "desktop tunnel up: 10.255.0.1/24 via tun2socks on socks 127.0.0.1:{socks_port}"
-        ))
+        if Instant::now() >= deadline {
+            let _ = fs::write(&stop, b"stop");
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("tunnel helper did not become ready{}", log_tail()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
+}
 
-    /// Stops the helper (which restores routing) and the sidecar.
-    pub fn stop() {
-        let _lifecycle = LIFECYCLE.lock().unwrap();
-        stop_locked();
+/// Stops the helper (which restores routing) and the sidecar.
+pub fn stop() {
+    let _lifecycle = LIFECYCLE.lock().unwrap();
+    stop_locked();
+}
+
+fn stop_locked() {
+    let stop = stop_path();
+    let state = state_path();
+    if fs::create_dir_all(paths::run_dir()).is_err() {
+        return;
     }
+    // The stop file works across the privilege boundary and for a helper
+    // started by an earlier app process.
+    let _ = fs::write(&stop, b"stop");
 
-    fn stop_locked() {
-        let child = ACTIVE.lock().unwrap().take();
-        let Some(mut child) = child else { return };
-        let pid = child.id() as libc::pid_t;
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-        let deadline = Instant::now() + Duration::from_secs(3);
+    let child = ACTIVE.lock().unwrap().take();
+    if let Some(mut child) = child {
+        let deadline = Instant::now() + STOP_TIMEOUT;
         loop {
             match child.try_wait() {
                 Ok(Some(_)) | Err(_) => break,
@@ -206,25 +293,170 @@ mod imp {
             }
         }
     }
+
+    // The state file is removed only after routes and DNS are restored.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.is_file() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = fs::remove_file(&stop);
+    // A stale state file would make the next start think the tunnel is ready.
+    let _ = fs::remove_file(&state);
+}
+
+fn log_tail() -> String {
+    let text = fs::read_to_string(log_path()).unwrap_or_default();
+    let text = text.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let tail: String = text.chars().rev().take(300).collect::<String>();
+    let tail: String = tail.chars().rev().collect();
+    format!(" (last output: {})", tail.replace('\n', " · "))
 }
 
 #[cfg(target_os = "linux")]
-pub use imp::{start, stop};
-
-#[cfg(not(target_os = "linux"))]
-pub fn start(
-    _socks_port: u16,
-    _bypass: &[String],
-    _dns: &[String],
-    _routes: &[String],
-) -> Result<String, String> {
-    Err("tunnel mode is only implemented on Linux so far".to_string())
+fn launch(
+    helper: &Path,
+    args: &[String],
+    stdout: fs::File,
+    stderr: fs::File,
+) -> Result<Child, String> {
+    let direct = std::env::var("BAMDAD_TUN_NO_POLKIT").is_ok() || unsafe { libc::geteuid() } == 0;
+    let mut command = if direct {
+        Command::new(helper)
+    } else {
+        let mut command = Command::new("pkexec");
+        command.arg(helper);
+        command
+    };
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .map_err(|error| format!("start {}: {error}", helper.display()))
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn stop() {}
+#[cfg(target_os = "macos")]
+fn launch(
+    helper: &Path,
+    args: &[String],
+    stdout: fs::File,
+    stderr: fs::File,
+) -> Result<Child, String> {
+    let command_line = shell_join(helper, args);
+    // The helper stays alive for the whole session, so the default AppleScript
+    // timeout (two minutes) must not tear it down mid-connection.
+    let script = format!(
+        "with timeout of 86400 seconds\n\
+         do shell script {} with administrator privileges\n\
+         end timeout",
+        applescript_literal(&command_line)
+    );
+    Command::new("osascript")
+        .args(["-e", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .map_err(|error| format!("start osascript: {error}"))
+}
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn launch(
+    helper: &Path,
+    args: &[String],
+    stdout: fs::File,
+    stderr: fs::File,
+) -> Result<Child, String> {
+    let arguments = args
+        .iter()
+        .map(|arg| quote_windows_arg(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let script = format!(
+        "$ErrorActionPreference='Stop'; Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -WindowStyle Hidden",
+        powershell_literal(&helper.display().to_string()),
+        powershell_literal(&arguments)
+    );
+    Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .map_err(|error| format!("start powershell: {error}"))
+}
+
+/// Single-quotes an argument for `/bin/sh`.
+#[cfg(target_os = "macos")]
+fn shell_join(program: &Path, args: &[String]) -> String {
+    fn quote(value: &str) -> String {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+    let mut out = quote(&program.display().to_string());
+    for arg in args {
+        out.push(' ');
+        out.push_str(&quote(arg));
+    }
+    out
+}
+
+/// Escapes a shell command line for an AppleScript string literal.
+#[cfg(target_os = "macos")]
+fn applescript_literal(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn powershell_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Quotes one argument using the CommandLineToArgvW rules so paths with
+/// spaces survive `Start-Process -ArgumentList`.
+#[cfg(target_os = "windows")]
+fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|ch| ch == ' ' || ch == '\t' || ch == '"') {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for ch in arg.chars() {
+        match ch {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            other => {
+                out.extend(std::iter::repeat_n('\\', backslashes));
+                out.push(other);
+                backslashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', backslashes * 2));
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -235,5 +467,24 @@ mod tests {
 
         let ipv6 = bypass_for("2001:db8::7", 51820);
         assert_eq!(ipv6, vec!["2001:db8::7/128".to_string()]);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_argument_quoting() {
+        assert_eq!(quote_windows_arg("plain"), "plain");
+        assert_eq!(quote_windows_arg("two words"), "\"two words\"");
+        assert_eq!(quote_windows_arg("a\"b"), "\"a\\\"b\"");
+        assert_eq!(
+            quote_windows_arg(r"C:\path with space\"),
+            "\"C:\\path with space\\\\\""
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn apple_script_literal_escapes_quotes() {
+        assert_eq!(applescript_literal("a\"b"), "\"a\\\"b\"");
+        assert_eq!(applescript_literal("a\\b"), "\"a\\\\b\"");
     }
 }

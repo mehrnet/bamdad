@@ -278,6 +278,44 @@ adb shell /data/local/tmp/bamdad-netcheck example.com 80 | tee "$OUT/netcheck-af
 grep -q 'HTTP/1' "$OUT/netcheck-after-reopen.txt"
 echo 'vpn-survived-window-close'
 
+echo '--- network handover ---'
+adb shell cmd connectivity airplane-mode enable
+sleep 5
+if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
+    echo 'vpn-dropped-on-network-loss'
+    adb logcat -d -v threadtime > "$OUT/full-logcat.txt" || true
+    exit 1
+fi
+test -n "$(adb shell pidof com.mehrnet.bamdad | tr -d '\r')"
+echo 'vpn-survived-network-loss'
+
+adb shell cmd connectivity airplane-mode disable
+HANDOVER_OK=0
+for _ in $(seq 1 15); do
+    sleep 2
+    if adb shell /data/local/tmp/bamdad-netcheck example.com 80 \
+        > "$OUT/netcheck-after-handover.txt" 2>&1 \
+        && grep -q 'HTTP/1' "$OUT/netcheck-after-handover.txt"; then
+        HANDOVER_OK=1
+        break
+    fi
+    if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
+        break
+    fi
+done
+if [ "$HANDOVER_OK" != "1" ]; then
+    echo 'vpn-traffic-failed-after-handover'
+    cat "$OUT/netcheck-after-handover.txt" || true
+    adb logcat -d -v threadtime > "$OUT/full-logcat.txt" || true
+    exit 1
+fi
+if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
+    echo 'vpn-dropped-after-handover'
+    adb logcat -d -v threadtime > "$OUT/full-logcat.txt" || true
+    exit 1
+fi
+echo 'handover-ok'
+
 echo '--- disconnect ---'
 adb shell input tap $((W * 86 / 100)) $((H - 180))
 sleep 4
