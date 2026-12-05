@@ -5,6 +5,10 @@
 # the default route.
 set -euo pipefail
 
+# Git Bash rewrites path-like arguments before they reach native programs. The
+# device URL contains // and must arrive at the sidecar unchanged.
+export MSYS2_ARG_CONV_EXCL='*'
+
 HELPER=${HELPER:-$PWD/target/debug/bamdad-tun-helper.exe}
 TUN2SOCKS=${BAMDAD_TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks.exe}
 WORK=${TEMP:-/tmp}/bamdad-tun-win

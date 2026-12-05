@@ -375,6 +375,7 @@ fn netmask(prefix: u8) -> String {
 }
 
 fn spawn_payload(argv: &[String]) -> Result<Child, String> {
+    eprintln!("bamdad-tun-helper: exec {argv:?}");
     Command::new(&argv[0])
         .args(&argv[1..])
         .stdin(Stdio::null())
