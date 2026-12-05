@@ -210,17 +210,16 @@ fn up(options: Options) -> Result<(), String> {
         let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
         let address = address6.split('/').next().unwrap_or(address6);
         let prefix = address6.split('/').nth(1).unwrap_or("64");
-        if netsh(&[
-            "interface",
-            "ipv6",
-            "add",
-            "address",
-            &format!("name={}", options.name),
-            &format!("{address}/{prefix}"),
-            "store=active",
-        ])
-        .is_ok()
-        {
+        let script = format!(
+            "New-NetIPAddress -InterfaceAlias '{}' -IPAddress '{}' \
+             -PrefixLength {} -AddressFamily IPv6 -ErrorAction Stop | Out-Null",
+            options.name, address, prefix
+        );
+        let assigned = powershell(&script);
+        if let Err(error) = &assigned {
+            eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}: {error}");
+        }
+        if assigned.is_ok() {
             if options.default {
                 for half in ["::/1", "8000::/1"] {
                     add_route(half, &options.name)?;
@@ -542,6 +541,19 @@ fn wait_for_adapter(name: &str, timeout: Duration) -> bool {
         .status()
         .map(|status| status.success())
         .unwrap_or(false)
+}
+
+fn powershell(script: &str) -> Result<String, String> {
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .map_err(|error| format!("powershell: {error}"))?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() {
+        return Err(format!("{}{}", stderr.trim(), stdout.trim()));
+    }
+    Ok(stdout.to_string())
 }
 
 fn netsh(args: &[&str]) -> Result<String, String> {
