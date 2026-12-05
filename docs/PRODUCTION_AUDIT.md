@@ -87,10 +87,10 @@ are deliberately unsigned and tested that way in CI.
   through a temporary resolv.conf, checks the backup, verifies the endpoint
   bypass route, and restores both on stop. Per-protocol live tests for
   WireGuard, OpenVPN, and strongSwan are still missing.
-- **Desktop proxy commands:** `gsettings`/KDE/macOS `networksetup`/Windows
-  `netsh` vary by desktop environment; test the command paths and startup
-  cleanup on each runner. Only Windows registry commands are safe to exercise
-  unattended so far.
+- **Desktop proxy commands:** the Windows registry enable/disable round-trip is
+  now a unit test in the desktop CI job. `gsettings`/KDE on Linux and
+  `networksetup` on macOS still need command-path and startup-cleanup coverage;
+  they require a desktop session or elevated network service changes.
 
 ## Open — secrets at rest (medium)
 
@@ -119,8 +119,9 @@ before it can be enabled without making profiles unrecoverable.
 - UI strings are English-only; profile names already support RTL, but the shell
   does not.
 - **Export diagnostics** is an opt-in local bundle with app/core versions,
-  platform, non-secret settings, and the redacted log. There is no crash/ANR
-  reporting and no remote telemetry; both should stay opt-in if added.
+  platform, non-secret settings, the redacted log, and a redacted tail of
+  `crash.log`. Rust panics are recorded locally; there is no ANR capture and no
+  remote telemetry. Any remote reporting should stay opt-in.
 
 ## Open — CI matrix (medium)
 

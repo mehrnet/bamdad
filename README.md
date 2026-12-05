@@ -83,7 +83,9 @@ FileProvider, rather than sending the log body as plain text. **Export
 diagnostics** is the opt-in local support bundle: app and core versions,
 platform, non-secret settings, and the redacted log, saved as a text file
 (shared as a document on Android). It never includes profile addresses,
-credentials, subscription URLs, or raw configs. The About card
+credentials, subscription URLs, or raw configs. Rust panics are appended to
+`crash.log` in the data directory, and the diagnostics text includes a redacted
+tail of that file; nothing is uploaded automatically. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
 use bundled fallback fonts: Noto Color Emoji (including country flags), Noto

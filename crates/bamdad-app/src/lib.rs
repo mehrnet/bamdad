@@ -131,12 +131,47 @@ fn run_ui(ui: AppWindow, runtime: tokio::runtime::Runtime) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Writes panics to `<data>/crash.log` so a user can attach them to the
+/// opt-in diagnostics export after a crash. The default hook still prints to
+/// the console/logcat.
+fn install_crash_log() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let path = bamdad_core::paths::data_dir().join("crash.log");
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            let mut text = format!("[{stamp}] {info}\n");
+            text.push_str(&format!(
+                "{}\n\n",
+                std::backtrace::Backtrace::force_capture()
+            ));
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                use std::io::Write;
+                let _ = file.write_all(text.as_bytes());
+            }
+            default(info);
+        }));
+    });
+}
+
 pub fn run() -> anyhow::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("bamdad {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 
+    install_crash_log();
     bamdad_core::paths::ensure_layout()?;
     // A previous run may have crashed after enabling the OS proxy. Clear any
     // stale setting before the new session starts; a clean connection will
@@ -798,6 +833,7 @@ mod android {
             .internal_data_path()
             .unwrap_or_else(|| PathBuf::from("."));
         bamdad_core::paths::set_data_dir(data_dir);
+        install_crash_log();
 
         if let Some(dir) = android_string_call("nativeLibraryDir") {
             if !dir.is_empty() {

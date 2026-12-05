@@ -6560,6 +6560,15 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
     out.push_str("\nlogs (redacted)\n");
     out.push_str(&redacted_log_text(logs));
     out.push('\n');
+    if let Ok(crash) = std::fs::read_to_string(bamdad_core::paths::data_dir().join("crash.log")) {
+        if !crash.trim().is_empty() {
+            out.push_str("\nrecent crashes (redacted)\n");
+            let lines: Vec<String> = crash.lines().map(redact_log_line).collect();
+            let start = lines.len().saturating_sub(80);
+            out.push_str(&lines[start..].join("\n"));
+            out.push('\n');
+        }
+    }
     out
 }
 
