@@ -1,0 +1,23 @@
+name: Windows Wintun probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Wintun adapter registration
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch Wintun
+        shell: bash
+        run: ./scripts/fetch-wintun.sh target/wintun-probe
+
+      - name: Probe adapter registration
+        shell: pwsh
+        run: ./scripts/windows-wintun-probe.ps1
