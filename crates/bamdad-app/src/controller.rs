@@ -2745,6 +2745,10 @@ fn node_row(
         ping_state,
         selected: selected_id == Some(profile.id.as_str()),
         rtl,
+        math_name: plain_name.chars().any(|character| {
+            let code = character as u32;
+            (0x1D400..=0x1D7FF).contains(&code) || (0x2100..=0x214F).contains(&code)
+        }),
         loading,
         failed,
         placeholder,

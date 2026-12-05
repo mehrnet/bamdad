@@ -815,6 +815,7 @@ export component ProfileRowView inherits Rectangle {
                     color: root.row-data.selected ? Theme.text : Theme.text-2;
                     font-size: 15px;
                     font-weight: 600;
+                    font-family: root.row-data.math-name ? "Noto Sans Math" : "sans-serif";
                     vertical-alignment: center;
                     horizontal-alignment: root.row-data.rtl ? right : left;
                     wrap: word-wrap;
