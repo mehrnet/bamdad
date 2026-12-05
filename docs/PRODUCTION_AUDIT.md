@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.4.0
+
+- **Unsigned desktop packaging.** macOS now ships an ad-hoc-signed
+  `Bamdad.app` inside a DMG (plus a tarball); Windows ships a per-user Inno
+  Setup installer plus the portable zip. Both include the helper, tun2socks,
+  Xray, sing-box, and (on Windows) Wintun. CI runs the installer through a
+  silent install/uninstall and verifies the bundled app starts.
+- **Desktop TUN wiring.** macOS uses an `osascript` administrator prompt and
+  Windows a UAC prompt; both use the same stop-file lifecycle. Unix sidecars
+  drop to the app's uid/gid before exec. Linux gained a live DNS/stop-file test.
+- **Accessibility and diagnostics.** Slint roles/labels for the main controls,
+  banner/main landmarks, and an opt-in local diagnostics export with redacted
+  logs and no profile secrets.
+- **Android handover smoke.** The emulator job toggles airplane mode and checks
+  that the VPN survives the loss and carries traffic again.
+
 ## Fixed in v1.3.9 — native Android 16 KiB pages
 
 All native libraries in the arm64 and x86_64 release APKs now have 16 KiB
