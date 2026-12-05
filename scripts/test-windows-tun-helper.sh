@@ -52,13 +52,15 @@ if ! grep -q '^ready' "$LOG"; then
     echo '--- adapters ---'
     netsh interface show interface || true
     netsh interface ipv4 show interfaces || true
-    powershell -NoProfile -Command "Get-NetAdapter | Format-Table -AutoSize" || true
+    powershell -NoProfile -Command "Get-NetAdapter -IncludeHidden | Format-Table -AutoSize" || true
     exit 1
 fi
 
-netsh interface ipv4 show addresses "$IFACE" | grep -q '10.255.0.1' || {
+powershell -NoProfile -Command \
+    "(Get-NetIPAddress -InterfaceAlias '$IFACE' -AddressFamily IPv4 -ErrorAction Stop).IPAddress -join ','" \
+    | tr -d '\r' | grep -q '10.255.0.1' || {
     echo 'adapter-address-missing'
-    netsh interface ipv4 show addresses "$IFACE" || true
+    powershell -NoProfile -Command "Get-NetIPAddress -InterfaceAlias '$IFACE' -ErrorAction SilentlyContinue" || true
     exit 1
 }
 netsh interface ipv4 show route | grep -q '203.0.113.0/24' || {
@@ -85,7 +87,8 @@ if netsh interface ipv4 show route | grep -q '203.0.113.0/24'; then
     netsh interface ipv4 show route | head -30 || true
     exit 1
 fi
-if netsh interface ipv4 show interfaces "$IFACE" >/dev/null 2>&1; then
+if powershell -NoProfile -Command \
+    "if (Get-NetAdapter -IncludeHidden -Name '$IFACE' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"; then
     echo 'adapter-still-present'
     exit 1
 fi

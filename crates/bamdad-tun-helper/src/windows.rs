@@ -393,10 +393,11 @@ fn wait_for_adapter(name: &str, timeout: Duration) -> bool {
 }
 
 fn adapter_exists(name: &str) -> bool {
-    // Get-NetAdapter sees the adapter as soon as Wintun creates it, whereas the
-    // netsh IPv4 listings only show it once an address is assigned.
+    // Wintun creates a hidden adapter. `Get-NetAdapter` omits hidden adapters
+    // unless `-IncludeHidden` is set, which is why the adapter looked missing
+    // even after Wintun logged "Creating adapter".
     let script = format!(
-        "if (Get-NetAdapter -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}"
+        "if (Get-NetAdapter -IncludeHidden -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}"
     );
     Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
