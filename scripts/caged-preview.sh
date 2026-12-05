@@ -42,20 +42,55 @@ if [[ -z "${BAMDAD_SINGBOX_BIN:-}" && ! -x "$sidecar_dir/sing-box" && ! -x "$sid
     fi
 fi
 
+stop_stale_cages() {
+    # Only cage wrappers whose niri config lives under this checkout or the
+    # script's default /tmp/bamdad-cage. The host niri is `niri --session` and
+    # never matches this exact command line.
+    local prefixes=("$ROOT/target/cage" "/tmp/bamdad-cage")
+    local pgids=()
+    for prefix in "${prefixes[@]}"; do
+        while read -r pgid comm args; do
+            [[ "$pgid" =~ ^[0-9]+$ ]] || continue
+            (( pgid > 1 )) || continue
+            case "$comm" in
+                cage|niri) ;;
+                *) continue ;;
+            esac
+            case "$args" in
+                "cage -- niri --config $prefix"*|"niri --config $prefix"*)
+                    pgids+=("$pgid")
+                    ;;
+            esac
+        done < <(ps -eo pgid=,comm=,args= 2>/dev/null || true)
+    done
+    for pgid in $(printf '%s\n' "${pgids[@]}" | sort -u); do
+        kill -TERM -- -"$pgid" 2>/dev/null || true
+    done
+    # Give niri/cage a moment to restore the session before start continues.
+    sleep 0.3
+}
+
 stop_session() {
+    stop_stale_cages
     if [[ -f "$APP_PID_FILE" ]]; then
         local app
         app="$(cat "$APP_PID_FILE")"
-        # Stop core children first; a hard-killed app cannot clean them up.
-        while read -r child; do
-            [[ -n "$child" ]] && kill "$child" 2>/dev/null || true
-        done < <(pgrep -P "$app" 2>/dev/null || true)
-        kill "$app" 2>/dev/null || true
+        # A stored PID can be recycled by an unrelated process after a crash.
+        # Only signal it when it is still this checkout's Bamdad binary.
+        if ps -p "$app" -o args= 2>/dev/null | grep -F "$BIN" >/dev/null; then
+            # Stop core children first; a hard-killed app cannot clean them up.
+            while read -r child; do
+                [[ -n "$child" ]] && kill "$child" 2>/dev/null || true
+            done < <(pgrep -P "$app" 2>/dev/null || true)
+            kill "$app" 2>/dev/null || true
+        fi
     fi
     if [[ -f "$CAGE_PID_FILE" ]]; then
         local cage
         cage="$(cat "$CAGE_PID_FILE")"
-        kill -- -"$cage" 2>/dev/null || true
+        if [[ "$(ps -p "$cage" -o comm= 2>/dev/null | tr -d '[:space:]')" == "cage" ]]; then
+            kill -- -"$cage" 2>/dev/null || true
+        fi
     fi
     rm -f "$APP_PID_FILE" "$CAGE_PID_FILE" "$SOCKET_FILE" "$DISPLAY_FILE"
 }
