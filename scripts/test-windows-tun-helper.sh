@@ -9,11 +9,6 @@ set -euo pipefail
 # device URL contains // and must arrive at the sidecar unchanged.
 export MSYS2_ARG_CONV_EXCL='*'
 
-HELPER=${HELPER:-$PWD/target/debug/bamdad-tun-helper.exe}
-TUN2SOCKS=${BAMDAD_TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks.exe}
-WORK=${TEMP:-/tmp}/bamdad-tun-win
-STATE_POSIX="$WORK/state.txt"
-STOP_POSIX="$WORK/stop"
 winpath() {
     if command -v cygpath >/dev/null 2>&1; then
         cygpath -w "$1"
@@ -21,6 +16,12 @@ winpath() {
         printf '%s' "$1"
     fi
 }
+
+HELPER="$(winpath "${HELPER:-$PWD/target/debug/bamdad-tun-helper.exe}")"
+TUN2SOCKS="$(winpath "${BAMDAD_TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks.exe}")"
+WORK=${TEMP:-/tmp}/bamdad-tun-win
+STATE_POSIX="$WORK/state.txt"
+STOP_POSIX="$WORK/stop"
 STATE="$(winpath "$STATE_POSIX")"
 STOP="$(winpath "$STOP_POSIX")"
 LOG="$WORK/helper.log"
