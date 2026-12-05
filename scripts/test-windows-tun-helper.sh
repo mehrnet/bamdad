@@ -12,7 +12,17 @@ export MSYS2_ARG_CONV_EXCL='*'
 HELPER=${HELPER:-$PWD/target/debug/bamdad-tun-helper.exe}
 TUN2SOCKS=${BAMDAD_TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks.exe}
 WORK=${TEMP:-/tmp}/bamdad-tun-win
-STATE="$WORK/state.txt"
+STATE_POSIX="$WORK/state.txt"
+STOP_POSIX="$WORK/stop"
+winpath() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+STATE="$(winpath "$STATE_POSIX")"
+STOP="$(winpath "$STOP_POSIX")"
 LOG="$WORK/helper.log"
 IFACE=bamdad0
 TEST_NET=203.0.113.0/24
@@ -34,7 +44,7 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 
 cleanup() {
-    [ -f "$STATE" ] && "$HELPER" down --state "$STATE" >/dev/null 2>&1 || true
+    [ -f "$STATE_POSIX" ] && "$HELPER" down --state "$STATE" >/dev/null 2>&1 || true
     netsh interface ipv4 delete route "$TEST_NET" "$IFACE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -83,9 +93,9 @@ netsh interface ipv4 show route | grep -q '203.0.113.0/24' || {
     netsh interface ipv4 show route | head -30 || true
     exit 1
 }
-grep -q 'route=203.0.113.0/24' "$STATE" || {
+grep -q 'route=203.0.113.0/24' "$STATE_POSIX" || {
     echo 'state-file-incomplete'
-    cat "$STATE" || true
+    cat "$STATE_POSIX" || true
     exit 1
 }
 echo 'windows-helper-up-ok'
@@ -107,15 +117,14 @@ if powershell -NoProfile -Command \
     echo 'adapter-still-present'
     exit 1
 fi
-[ -f "$STATE" ] && {
+[ -f "$STATE_POSIX" ] && {
     echo 'state-file-not-removed'
     exit 1
 }
 echo 'windows-helper-down-ok'
 
 echo '--- stopping through the stop file ---'
-STOP="$WORK/stop"
-rm -f "$STOP"
+rm -f "$STOP_POSIX"
 "$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
     --route "$TEST_NET" --dns 1.1.1.1 --state "$STATE" --stop-file "$STOP" \
     --exec "$TUN2SOCKS" --device "tun://$IFACE" \
@@ -123,16 +132,16 @@ rm -f "$STOP"
     >>"$LOG" 2>&1 &
 HELPER_PID=$!
 for _ in $(seq 1 1200); do
-    [ -f "$STATE" ] && break
+    [ -f "$STATE_POSIX" ] && break
     kill -0 "$HELPER_PID" 2>/dev/null || break
     sleep 0.1
 done
-[ -f "$STATE" ] || {
+[ -f "$STATE_POSIX" ] || {
     echo 'helper-did-not-start-for-stop-file-test'
     cat "$LOG" || true
     exit 1
 }
-echo stop >"$STOP"
+echo stop >"$STOP_POSIX"
 for _ in $(seq 1 300); do
     kill -0 "$HELPER_PID" 2>/dev/null || break
     sleep 0.1
@@ -146,11 +155,11 @@ if netsh interface ipv4 show route | grep -q '203.0.113.0/24'; then
     echo 'route-not-removed-after-stop-file'
     exit 1
 fi
-[ -f "$STATE" ] && {
+[ -f "$STATE_POSIX" ] && {
     echo 'state-file-not-removed-after-stop-file'
     exit 1
 }
-[ -f "$STOP" ] && {
+[ -f "$STOP_POSIX" ] && {
     echo 'stop-file-not-removed'
     exit 1
 }
