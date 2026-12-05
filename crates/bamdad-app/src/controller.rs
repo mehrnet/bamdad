@@ -72,6 +72,8 @@ static GROUP_UPDATE_SEQ: AtomicU64 = AtomicU64::new(1);
 enum PendingWarning {
     RawLogs,
     HttpSubscription(String),
+    BackupExport,
+    BackupImport(config::Store),
 }
 static WARNING_ACTION: Mutex<Option<PendingWarning>> = Mutex::new(None);
 static HTTP_WARNING_BYPASS: Mutex<Option<String>> = Mutex::new(None);
@@ -1453,14 +1455,25 @@ pub fn init(
         ui.set_toast_progress(1.0);
         ui.set_toast_open(true);
     }
-    if std::env::var("BAMDAD_PREVIEW_WARNING").is_ok() {
-        open_warning(
-            &ui,
-            PendingWarning::RawLogs,
-            "Share raw logs?",
-            "This log contains sensitive information about your connections and subscriptions since about 5 minutes ago. Anyone with the file can read provider URLs, server addresses, and errors. Share the raw log?".to_string(),
-            "Share raw log",
-        );
+    if let Ok(kind) = std::env::var("BAMDAD_PREVIEW_WARNING") {
+        if kind == "backup" {
+            open_warning_with(
+                &ui,
+                PendingWarning::BackupExport,
+                "Export backup?",
+                "The backup includes subscription URLs, server credentials and all preferences in plain text. Store it somewhere safe.".to_string(),
+                "Export backup",
+                false,
+            );
+        } else {
+            open_warning(
+                &ui,
+                PendingWarning::RawLogs,
+                "Share raw logs?",
+                "This log contains sensitive information about your connections and subscriptions since about 5 minutes ago. Anyone with the file can read provider URLs, server addresses, and errors. Share the raw log?".to_string(),
+                "Share raw log",
+            );
+        }
     }
     if let Ok(open) = std::env::var("BAMDAD_PREVIEW_OPEN") {
         match open.as_str() {
@@ -3376,6 +3389,31 @@ fn setup_callbacks(
 
     {
         let weak = ui.as_weak();
+        let logs = logs.clone();
+        ui.on_export_backup(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let _ = &logs;
+            open_warning_with(
+                &ui,
+                PendingWarning::BackupExport,
+                "Export backup?",
+                "The backup includes subscription URLs, server credentials and all preferences in plain text. Store it somewhere safe.".to_string(),
+                "Export backup",
+                false,
+            );
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_import_backup(move || {
+            let _ = &weak;
+            pick_backup_file();
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
         ui.on_warn_cancel(move || {
             if let Some(ui) = weak.upgrade() {
                 WARNING_ACTION.lock().unwrap().take();
@@ -3387,6 +3425,7 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         let store = store.clone();
+        let pings = pings.clone();
         let logs = logs.clone();
         ui.on_warn_confirm(move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -3412,6 +3451,22 @@ fn setup_callbacks(
                     }
                     *HTTP_WARNING_BYPASS.lock().unwrap() = Some(url.clone());
                     ui.invoke_add_subscription_url(url.into());
+                }
+                Some(PendingWarning::BackupExport) => {
+                    let result = store
+                        .lock()
+                        .map_err(|_| "store is busy".to_string())
+                        .and_then(|guard| crate::backup::serialize(&guard));
+                    match result {
+                        Ok(json) => save_backup_file(&ui, &logs, &json),
+                        Err(error) => {
+                            push_log(&ui, &logs, format!("backup export: {error}"));
+                            ui.set_status_text("Backup failed".into());
+                        }
+                    }
+                }
+                Some(PendingWarning::BackupImport(imported)) => {
+                    apply_backup(&ui, &store, &pings, &logs, imported);
                 }
                 None => {}
             }
@@ -6357,12 +6412,167 @@ fn open_warning(
     body: String,
     confirm_label: &str,
 ) {
+    open_warning_with(ui, action, title, body, confirm_label, true);
+}
+
+fn open_warning_with(
+    ui: &AppWindow,
+    action: PendingWarning,
+    title: &str,
+    body: String,
+    confirm_label: &str,
+    allow_dont_show: bool,
+) {
     *WARNING_ACTION.lock().unwrap() = Some(action);
     ui.set_warn_title(title.into());
     ui.set_warn_body(body.into());
     ui.set_warn_confirm_label(confirm_label.into());
     ui.set_warn_dont_show(false);
+    ui.set_warn_allow_dont_show(allow_dont_show);
     ui.set_warn_open(true);
+}
+
+fn request_backup_import(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    pings: &PingState,
+    logs: &LogBuffer,
+    text: String,
+) {
+    let imported = match crate::backup::parse(&text) {
+        Ok(store) => store,
+        Err(error) => {
+            push_log(ui, logs, format!("backup import: {error}"));
+            ui.set_status_text("Invalid backup".into());
+            return;
+        }
+    };
+    if ui.get_connected() {
+        push_log(ui, logs, "disconnect before importing a backup".to_string());
+        ui.set_status_text("Disconnect first".into());
+        return;
+    }
+    let _ = (store, pings);
+    open_warning_with(
+        ui,
+        PendingWarning::BackupImport(imported),
+        "Import backup?",
+        "This replaces all profiles, subscriptions and preferences in Bamdad. Export the current state first if you need it.".to_string(),
+        "Import backup",
+        false,
+    );
+}
+
+fn apply_backup(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    pings: &PingState,
+    logs: &LogBuffer,
+    imported: Store,
+) {
+    if ui.get_connected() {
+        push_log(ui, logs, "disconnect before importing a backup".to_string());
+        ui.set_status_text("Disconnect first".into());
+        return;
+    }
+    let (theme, accent, compact) = {
+        let mut guard = store.lock().unwrap();
+        *guard = imported;
+        crate::persist::save(&guard);
+        let settings = &guard.settings;
+        (
+            settings.theme.clone(),
+            settings.accent.clone(),
+            settings.compact_layout,
+        )
+    };
+    seed(ui, store, pings);
+    apply_theme(ui, &theme, &accent);
+    ui.set_theme_mode(theme.into());
+    ui.set_accent_mode(accent.into());
+    ui.set_compact_layout(compact);
+    ui.set_settings_scroll_y(0.0);
+    ui.set_status_text("Backup imported".into());
+    push_log(ui, logs, "backup imported".to_string());
+}
+
+fn save_backup_file(ui: &AppWindow, logs: &LogBuffer, json: &str) {
+    #[cfg(not(target_os = "android"))]
+    {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Bamdad backup", &["json"])
+            .set_file_name(format!("bamdad-backup-{stamp}.json"))
+            .save_file()
+        else {
+            push_log(ui, logs, "backup export cancelled".to_string());
+            return;
+        };
+        match std::fs::write(&path, json) {
+            Ok(()) => push_log(ui, logs, format!("backup saved to {}", path.display())),
+            Err(error) => {
+                push_log(ui, logs, format!("backup export failed: {error}"));
+                ui.set_status_text("Backup failed".into());
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (ui, logs);
+        crate::export_backup(json);
+    }
+}
+
+fn pick_backup_file() {
+    #[cfg(not(target_os = "android"))]
+    {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Bamdad backup", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => import_backup_text(text),
+            Err(error) => {
+                if let Some(ui) = IMPORT_CONTEXT
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().and_then(|context| context.ui.upgrade()))
+                {
+                    let logs = IMPORT_CONTEXT
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.as_ref().map(|context| context.logs.clone()));
+                    if let Some(logs) = logs {
+                        push_log(&ui, &logs, format!("backup read failed: {error}"));
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    crate::open_backup_file();
+}
+
+pub(crate) fn import_backup_text(text: String) {
+    let Some(context) = IMPORT_CONTEXT.lock().ok().and_then(|slot| {
+        slot.as_ref().map(|context| ImportContext {
+            ui: context.ui.clone(),
+            store: context.store.clone(),
+            pings: context.pings.clone(),
+            logs: context.logs.clone(),
+        })
+    }) else {
+        return;
+    };
+    let Some(ui) = context.ui.upgrade() else {
+        return;
+    };
+    request_backup_import(&ui, &context.store, &context.pings, &context.logs, text);
 }
 
 fn share_raw_logs(ui: &AppWindow, logs: &LogBuffer) {

@@ -67,6 +67,38 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == BACKUP_CREATE_REQUEST) {
+            val json = pendingBackup
+            pendingBackup = null
+            if (resultCode == RESULT_OK && json != null) {
+                data?.data?.let { uri ->
+                    runCatching {
+                        contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) }
+                    }.onSuccess {
+                        Toast.makeText(this, "Backup exported", Toast.LENGTH_SHORT).show()
+                    }.onFailure { error ->
+                        Log.e(TAG, "backup export failed", error)
+                        Toast.makeText(this, "Backup export failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            return
+        }
+        if (requestCode == BACKUP_OPEN_REQUEST) {
+            if (resultCode == RESULT_OK) {
+                data?.data?.let { uri ->
+                    runCatching {
+                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.onSuccess { text ->
+                        if (text != null) nativeImportBackup(text)
+                    }.onFailure { error ->
+                        Log.e(TAG, "backup import failed", error)
+                        Toast.makeText(this, "Backup import failed", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            return
+        }
         val qr = runCatching { IntentIntegrator.parseActivityResult(requestCode, resultCode, data) }
             .getOrNull()
         if (qr != null) {
@@ -119,6 +151,8 @@ class MainActivity : NativeActivity() {
         private const val NOTIFICATION_REQUEST = 1002
         private const val VPN_REQUEST_NATIVE = 1003
         private const val VPN_REQUEST_KILL = 1005
+        private const val BACKUP_CREATE_REQUEST = 1006
+        private const val BACKUP_OPEN_REQUEST = 1007
         const val IMPORT_FILE_REQUEST = 1004
 
         @Volatile
@@ -129,6 +163,9 @@ class MainActivity : NativeActivity() {
 
         @Volatile
         private var pendingNativeTunnel: String? = null
+
+        @Volatile
+        private var pendingBackup: String? = null
 
         private val GEO_FILES = listOf(
             "geosite.dat",
@@ -196,6 +233,10 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; a system VPN revoke hands the slot to another app. */
         @JvmStatic
         external fun nativeVpnRevoked(reason: String)
+
+        /** Registered by Rust; applies a full-store backup. */
+        @JvmStatic
+        external fun nativeImportBackup(text: String)
 
         /** Registered by Rust; validates and applies the native editor's body. */
         @JvmStatic
@@ -331,6 +372,32 @@ class MainActivity : NativeActivity() {
                         startNativeTunnelService(activity, json)
                     }
                 }
+            }
+        }
+
+        @JvmStatic
+        fun exportBackup(json: String) {
+            val activity = instance ?: return
+            pendingBackup = json
+            Handler(Looper.getMainLooper()).post {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "bamdad-backup.json")
+                }
+                activity.startActivityForResult(intent, BACKUP_CREATE_REQUEST)
+            }
+        }
+
+        @JvmStatic
+        fun openBackupFile() {
+            val activity = instance ?: return
+            Handler(Looper.getMainLooper()).post {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                }
+                activity.startActivityForResult(intent, BACKUP_OPEN_REQUEST)
             }
         }
 

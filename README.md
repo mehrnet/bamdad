@@ -88,6 +88,15 @@ Every name uses Slint's native bidi/text layout, so the same color emoji font
 is used for LTR and RTL names. Farsi/Arabic names get a leading RTL mark so
 leading flags stay on the right; long names wrap to two lines with `...`.
 
+## Backup and restore
+
+Settings → **Backup** exports a versioned JSON file containing every profile,
+subscription URL, custom name, group order and preference. Importing it
+replaces the current store after a confirmation dialog. The file contains
+credentials and subscription tokens in plain text, so it should be treated like
+a password vault. The Android picker uses the system document UI; desktop uses
+the native save/open dialog.
+
 ## Multi-core profiles
 
 A profile is a distinct object with a stable id:
@@ -419,8 +428,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.7
-git push origin v1.3.7
+git tag v1.3.8
+git push origin v1.3.8
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -482,7 +491,7 @@ Useful options:
 - `BAMDAD_PREVIEW_OPEN=menu|manual|import|subscription` — open an overlay.
 - `BAMDAD_PREVIEW_TOAST="success:message"` or `"error:message"` — show a toast
   on startup (used to check the fade-in, close button, and progress bar).
-- `BAMDAD_PREVIEW_WARNING=1` — open the sensitive-log warning dialog.
+- `BAMDAD_PREVIEW_WARNING=1|backup` — open the sensitive-log or backup warning dialog.
 - `BAMDAD_PREVIEW_SPLIT_APPS="pkg.one, pkg.two"` — feed a split-apps selection.
 
 The preview hooks are development-only environment variables.
@@ -739,4 +748,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.7`.
+`v1.3.8`.

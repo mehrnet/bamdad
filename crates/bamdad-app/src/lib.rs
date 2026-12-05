@@ -8,6 +8,7 @@ use slint::ComponentHandle;
 
 #[cfg(target_os = "android")]
 mod android_session;
+mod backup;
 pub mod controller;
 pub(crate) mod country;
 pub(crate) mod country_names;
@@ -309,6 +310,18 @@ mod android {
             controller::native_config_edited(id, text) as jboolean
         }
 
+        extern "system" fn native_import_backup(
+            mut env: jni::JNIEnv,
+            _class: JClass,
+            text: JString,
+        ) {
+            let text: String = env
+                .get_string(&text)
+                .map(|value| value.into())
+                .unwrap_or_default();
+            controller::import_backup_text(text);
+        }
+
         extern "system" fn native_qr_result(mut env: jni::JNIEnv, _class: JClass, text: JString) {
             let text: String = env
                 .get_string(&text)
@@ -478,6 +491,11 @@ mod android {
                 name: "nativeVpnRevoked".into(),
                 sig: "(Ljava/lang/String;)V".into(),
                 fn_ptr: native_vpn_revoked as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeImportBackup".into(),
+                sig: "(Ljava/lang/String;)V".into(),
+                fn_ptr: native_import_backup as *mut c_void,
             },
             NativeMethod {
                 name: "nativeConfigEdited".into(),
@@ -692,6 +710,14 @@ mod android {
         android_ping_call("openImportFile");
     }
 
+    pub(super) fn export_backup(json: &str) {
+        string_activity_call("exportBackup", json);
+    }
+
+    pub(super) fn open_backup_file() {
+        android_ping_call("openBackupFile");
+    }
+
     pub(super) fn scan_qr() {
         android_ping_call("scanQr");
     }
@@ -862,6 +888,22 @@ pub fn open_import_file() {
 
 #[cfg(not(target_os = "android"))]
 pub fn open_import_file() {}
+
+#[cfg(target_os = "android")]
+pub fn export_backup(json: &str) {
+    android::export_backup(json);
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn export_backup(_json: &str) {}
+
+#[cfg(target_os = "android")]
+pub fn open_backup_file() {
+    android::open_backup_file();
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn open_backup_file() {}
 
 #[cfg(target_os = "android")]
 pub fn share_config(name: &str, text: &str) {
