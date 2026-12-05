@@ -82,10 +82,12 @@ connected/disconnected badge. Logs are part of Settings; **Share logs** writes
 FileProvider, rather than sending the log body as plain text. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
-use the system font fallback. Long names with emoji wrap onto up to two lines;
+use bundled fallback fonts: Noto Color Emoji (including country flags) and
+Vazirmatn for Farsi/Arabic. Long LTR names with emoji wrap onto up to two lines;
 when they still continue, the second line ends with `...`. Farsi/Arabic names
-use Slint's native bidi text layout instead of the image-width estimator, so
-their real shaped widths decide whether the name fits on one line.
+use Slint's native bidi text layout with a leading RTL mark, so their real
+shaped widths decide whether the name fits on one line and leading flags stay
+on the right.
 
 ## Multi-core profiles
 
@@ -132,9 +134,9 @@ The **+** menu has five entry points:
 Each config row's **…** menu can **Edit config** and **Share config**.
 Editing accepts a share link, a native `.conf`/`.ovpn`/`.sswan` body, or a full
 Xray/sing-box JSON object. On Android a native editor highlights JSON,
-key/value configs and share links as you type, with soft wrapping, line numbers
-and native scrolling. The check button next to the close X saves; there is no
-separate bottom button row. On desktop the editor sits next to a live
+key/value configs and share links as you type, with soft wrapping, a fixed
+line-number gutter, and native scrolling. The save icon next to the close X
+saves; there is no separate bottom button row. On desktop the editor sits next to a live
 highlighted preview with wrapping and line numbers; there is no separate
 Highlight mode.
 The edited profile is detached from its subscription and moved to the Default
@@ -163,9 +165,11 @@ same retryable failed state.
 Every subscription name also has a thin update line: a yellow bar slides across
 the track while the subscription is fetching, turns full green for three
 seconds after success (with a success toast), and full red for ten seconds
-after failure (with an error toast). When a proxy tunnel is active, the fetch
-goes through its managed HTTP proxy, so the proxy core resolves the provider
-hostname as well as carrying the request.
+after failure (with an error toast). Toasts slide in below the header, fade in,
+carry a close button and a shrinking timeout bar, and auto-hide after four
+seconds. When a proxy tunnel is active, the fetch goes through its managed HTTP
+proxy, so the proxy core resolves the provider hostname as well as carrying the
+request.
 
 ### Local network and split tunneling
 
@@ -264,9 +268,12 @@ can block, and only the current attempt may change it.
 - **Stored proxy profiles** are measured the same way through a temporary core.
   A single ping, and every Shadowsocks or custom JSON profile, runs the
   profile's real config with one temporary SOCKS inbound, so its own DNS,
-  routing and mux settings are preserved. Large batches of VLESS/VMess/Trojan
-  profiles merge up to 128 configs into one core with a SOCKS inbound per
-  profile, so "Ping all" does not pay one process start per row.
+  routing and mux settings are preserved. The full-config probe gives the
+  one-time TLS/WS handshake its own budget (10 s), then reports a timed warm
+  sample; it no longer falls back to the cold handshake when the 4 s budget runs
+  out. Large batches of VLESS/VMess/Trojan profiles merge up to 128 configs into
+  one core with a SOCKS inbound per profile, so "Ping all" does not pay one
+  process start per row.
 - The Ping button shows `…` while the measurement is running, then the
   measured latency or `timeout`; the row detail stays focused on the profile.
 - **Inactive native configs** have no tunnel to send HTTP through without
@@ -388,8 +395,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.3
-git push origin v1.3.3
+git tag v1.3.4
+git push origin v1.3.4
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -449,6 +456,8 @@ Useful options:
 - `BAMDAD_PREVIEW_SETTINGS_SCROLL=-430` — scroll Settings by that many pixels
   (negative scrolls down).
 - `BAMDAD_PREVIEW_OPEN=menu|manual|import|subscription` — open an overlay.
+- `BAMDAD_PREVIEW_TOAST="success:message"` or `"error:message"` — show a toast
+  on startup (used to check the fade-in, close button, and progress bar).
 - `BAMDAD_PREVIEW_SPLIT_APPS="pkg.one, pkg.two"` — feed a split-apps selection.
 
 The preview hooks are development-only environment variables.
@@ -705,4 +714,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.3`.
+`v1.3.4`.

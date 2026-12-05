@@ -20,7 +20,7 @@ mod tunnel;
 
 slint::include_modules!();
 
-pub(crate) fn register_emoji_font() {
+pub(crate) fn register_bundled_fonts() {
     use slint::fontique_011::fontique;
     use std::sync::OnceLock;
 
@@ -29,30 +29,59 @@ pub(crate) fn register_emoji_font() {
         return;
     }
 
-    let bytes = include_bytes!("../assets/NotoEmoji.ttf").to_vec();
-    let blob = fontique::Blob::new(std::sync::Arc::new(bytes));
-    let mut collection = slint::fontique_011::shared_collection();
-    let families: Vec<fontique::FamilyId> = collection
-        .register_fonts(blob, None)
-        .into_iter()
-        .map(|family| family.0)
-        .collect();
-    if families.is_empty() {
-        return;
+    fn add(collection: &mut fontique::Collection, bytes: &[u8]) -> Vec<fontique::FamilyId> {
+        let blob = fontique::Blob::new(std::sync::Arc::new(bytes.to_vec()));
+        collection
+            .register_fonts(blob, None)
+            .into_iter()
+            .map(|family| family.0)
+            .collect()
     }
 
-    // Make the emoji font the first choice for emoji so multi-codepoint
-    // sequences (notably country flags) are shaped by the same font instead
-    // of being split across system fallbacks.
-    collection.set_generic_families(fontique::GenericFamily::Emoji, families.iter().copied());
-    collection.set_fallbacks(
-        fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zsye"), None),
-        families.iter().copied(),
+    let mut collection = slint::fontique_011::shared_collection();
+
+    // A color emoji font is required on Android, where Slint cannot reach the
+    // system emoji font. Noto Color Emoji also shapes regional-indicator pairs
+    // into real flags instead of the boxed "IR"/"CH" letters from the old
+    // monochrome fallback.
+    let emoji = add(
+        &mut collection,
+        include_bytes!("../assets/NotoColorEmoji.ttf"),
     );
-    collection.append_fallbacks(
-        fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zyyy"), None),
-        families.iter().copied(),
+    if !emoji.is_empty() {
+        collection.set_generic_families(fontique::GenericFamily::Emoji, emoji.iter().copied());
+        collection.set_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zsye"), None),
+            emoji.iter().copied(),
+        );
+        collection.append_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zyyy"), None),
+            emoji.iter().copied(),
+        );
+    }
+
+    // Farsi/Arabic names must not depend on the Android system font lookup,
+    // which is unavailable to Slint; without this every Farsi glyph is tofu.
+    let mut arabic = add(
+        &mut collection,
+        include_bytes!("../assets/Vazirmatn-Regular.ttf"),
     );
+    arabic.extend(add(
+        &mut collection,
+        include_bytes!("../assets/Vazirmatn-SemiBold.ttf"),
+    ));
+    arabic.sort_unstable();
+    arabic.dedup();
+    if !arabic.is_empty() {
+        collection.set_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Arab"), None),
+            arabic.iter().copied(),
+        );
+        collection.append_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zinh"), None),
+            arabic.iter().copied(),
+        );
+    }
 }
 
 pub(crate) fn build_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
@@ -91,7 +120,7 @@ pub fn run() -> anyhow::Result<()> {
 
     bamdad_core::paths::ensure_layout()?;
     let ui = AppWindow::new()?;
-    register_emoji_font();
+    register_bundled_fonts();
     #[cfg(target_os = "android")]
     {
         android_session::run(ui)
@@ -735,7 +764,7 @@ mod android {
         let result = (|| -> anyhow::Result<()> {
             bamdad_core::paths::ensure_layout()?;
             let ui = AppWindow::new()?;
-            register_emoji_font();
+            register_bundled_fonts();
             android_session::run(ui)
         })();
         android_ping_call("contentReady");

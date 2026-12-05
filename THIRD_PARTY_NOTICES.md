@@ -51,11 +51,19 @@ SOFTWARE.
 - Emoji SVGs are embedded in `crates/bamdad-app/assets/twemoji.zip` and rendered
   as color images in profile names.
 
-## Noto Emoji
+## Noto Color Emoji
 
 - Project: https://github.com/googlefonts/noto-emoji
 - License: SIL Open Font License 1.1
-- Embedded at `crates/bamdad-app/assets/NotoEmoji.ttf` for emoji fallback.
+- Embedded at `crates/bamdad-app/assets/NotoColorEmoji.ttf` for color emoji and
+  country-flag fallback.
+
+## Vazirmatn
+
+- Project: https://github.com/rastikerdar/vazirmatn
+- License: SIL Open Font License 1.1
+- Embedded at `crates/bamdad-app/assets/Vazirmatn-Regular.ttf` and
+  `crates/bamdad-app/assets/Vazirmatn-SemiBold.ttf` for Farsi/Arabic text.
 
 ## Proxy cores
 

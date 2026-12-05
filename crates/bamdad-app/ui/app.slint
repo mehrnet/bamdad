@@ -1512,7 +1512,9 @@ export component AppWindow inherits Window {
     in-out property <[LicenseRow]> licenses;
     in-out property <string> toast-text: "";
     in-out property <int> toast-tone: 0;
+    in-out property <float> toast-progress: 1.0;
     in-out property <bool> toast-open: false;
+    private property <color> toast-accent: root.toast-tone == 2 ? Theme.success : Theme.danger;
 
     callback toggle-connect();
     callback select-profile(string);
@@ -1913,20 +1915,36 @@ export component AppWindow inherits Window {
             close => { root.licenses-open = false; }
         }
 
-        if root.toast-open : Rectangle {
-            width: Math.min(root.width - 32px, 460px);
-            height: 54px;
+        Timer {
+            interval: 16ms;
+            running: root.toast-open;
+            triggered => {
+                root.toast-progress = Math.max(0.0, root.toast-progress - 0.004);
+            }
+        }
+
+        toast := Rectangle {
+            visible: root.toast-open;
+            width: Math.min(root.width - 24px, 460px);
+            height: 64px;
             x: (root.width - self.width) / 2;
-            y: root.height - (root.phone ? 200px : 100px) - root.inset-bottom;
+            y: root.toast-open ? root.inset-top + 64px : root.inset-top - 24px;
+            opacity: root.toast-open ? 1.0 : 0.0;
+            animate opacity, y { duration: 180ms; easing: ease-out; }
             background: #111827;
             border-radius: 12px;
             border-width: 1px;
-            border-color: root.toast-tone == 2 ? Theme.success : Theme.danger;
+            border-color: root.toast-accent;
+            drop-shadow-blur: 18px;
+            drop-shadow-offset-y: 6px;
+            drop-shadow-color: #00000066;
+            clip: true;
+
             Text {
                 x: 14px;
-                y: 8px;
-                width: parent.width - 28px;
-                height: parent.height - 16px;
+                y: 6px;
+                width: parent.width - 62px;
+                height: parent.height - 18px;
                 text: root.toast-text;
                 color: #ffffff;
                 font-size: 13px;
@@ -1934,6 +1952,40 @@ export component AppWindow inherits Window {
                 max-lines: 2;
                 overflow: elide;
                 vertical-alignment: center;
+            }
+
+            toast-close := TouchArea {
+                x: parent.width - 44px;
+                y: 8px;
+                width: 34px;
+                height: 34px;
+                mouse-cursor: pointer;
+                clicked => { root.toast-open = false; }
+                Image {
+                    source: @image-url("icons/close.svg");
+                    width: 14px;
+                    height: 14px;
+                    colorize: Theme.text-2;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+
+            Rectangle {
+                x: 10px;
+                y: parent.height - 9px;
+                width: parent.width - 20px;
+                height: 4px;
+                border-radius: 2px;
+                background: #ffffff22;
+                clip: true;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * root.toast-progress;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: root.toast-accent;
+                }
             }
         }
     }
