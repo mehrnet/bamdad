@@ -439,11 +439,13 @@ Android is built as an APK with the Slint `cdylib` (`bamdad_app`) and a
 those to `nativeLibraryDir` with the executable bit set, and the resolver starts
 them as child processes. `jniLibs` and signing files are gitignored.
 
-Create a release by pushing a tag:
+Create a release by advancing the version, merging to `main`, waiting for the
+native workflow to rebuild the strongSwan artifact, then pushing a tag:
 
 ```bash
-git tag v1.4.0
-git push origin v1.4.0
+./scripts/bump-version.sh
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
