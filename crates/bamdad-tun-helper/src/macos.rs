@@ -54,7 +54,7 @@ fn usage() -> String {
     "usage: bamdad-tun-helper up [--name utunN] --address ADDR [--mtu N] \\
         (--route CIDR | --default --bypass IP)... [--dns ADDR]... \
         [--dns-method auto|networksetup|none] [--state FILE] [--stop-file FILE] \\
-        [--parent-pid PID] [--exec PROGRAM [ARGS...]]
+        [--parent-pid PID] [--uid UID] [--gid GID] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE"
         .to_string()
 }
@@ -72,6 +72,8 @@ struct Options {
     state: Option<PathBuf>,
     stop_file: Option<PathBuf>,
     parent_pid: Option<i32>,
+    uid: Option<u32>,
+    gid: Option<u32>,
     exec: Vec<String>,
 }
 
@@ -102,6 +104,8 @@ impl Options {
                 "--parent-pid" => {
                     options.parent_pid = Some(value()?.parse().map_err(|_| "bad --parent-pid")?)
                 }
+                "--uid" => options.uid = Some(value()?.parse().map_err(|_| "bad --uid")?),
+                "--gid" => options.gid = Some(value()?.parse().map_err(|_| "bad --gid")?),
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -203,7 +207,12 @@ fn up(options: Options) -> Result<(), String> {
     };
 
     let mut child = match payload_fd {
-        Some(payload_fd) => Some(spawn_payload(&options.exec, payload_fd)?),
+        Some(payload_fd) => Some(spawn_payload(
+            &options.exec,
+            payload_fd,
+            options.uid,
+            options.gid,
+        )?),
         None => None,
     };
 
@@ -361,7 +370,12 @@ fn default_gateway() -> Option<String> {
         .map(|value| value.trim().to_string())
 }
 
-fn spawn_payload(argv: &[String], tun_fd: i32) -> Result<std::process::Child, String> {
+fn spawn_payload(
+    argv: &[String],
+    tun_fd: i32,
+    uid: Option<u32>,
+    gid: Option<u32>,
+) -> Result<std::process::Child, String> {
     let mut command = Command::new(&argv[0]);
     unsafe {
         command
@@ -373,6 +387,19 @@ fn spawn_payload(argv: &[String], tun_fd: i32) -> Result<std::process::Child, St
             .pre_exec(move || {
                 if libc::dup2(tun_fd, 3) < 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                if let Some(gid) = gid {
+                    if libc::setgroups(0, std::ptr::null()) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::setgid(gid) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                if let Some(uid) = uid {
+                    if libc::setuid(uid) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });

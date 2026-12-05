@@ -656,7 +656,10 @@ and a UAC prompt through PowerShell on Windows.
   state file lets `down --state FILE` recover after an interrupted run.
 - `bamdad-tun2socks` is xjasonlyu/tun2socks built for the host by
   `scripts/fetch-desktop-tun2socks.sh`; the helper hands it the tun descriptor
-  as fd 3 and it forwards into the core's SOCKS listener.
+  as fd 3 and it forwards into the core's SOCKS listener. On Linux and macOS
+  the helper keeps root only for the device and routing, then drops the
+  sidecar to the app's uid/gid (including supplementary groups) before exec.
+  On Windows the sidecar stays in the elevated process.
 - DNS follows the tunnel. On Linux the helper points systemd-resolved at the
   tunnel device with a `~.` routing domain when that is available, otherwise it
   swaps `/etc/resolv.conf` for the configured servers and keeps the original

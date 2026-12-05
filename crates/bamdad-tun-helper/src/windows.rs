@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -119,8 +119,10 @@ fn up(options: Options) -> Result<(), String> {
         Some(spawn_payload(&options.exec)?)
     };
 
-    // The sidecar creates the adapter; wait for it before configuring.
-    if !wait_for_adapter(&options.name, Duration::from_secs(15)) {
+    // The sidecar creates the adapter; wait for it before configuring. A fresh
+    // runner may spend close to a minute installing the Wintun driver before
+    // the adapter shows up in the network stack.
+    if !wait_for_adapter(&options.name, Duration::from_secs(120)) {
         if let Some(child) = child.as_mut() {
             let status = child.try_wait().ok().flatten();
             let _ = child.kill();
@@ -382,22 +384,16 @@ fn spawn_payload(argv: &[String]) -> Result<Child, String> {
 }
 
 fn wait_for_adapter(name: &str, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if adapter_exists(name) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    false
-}
-
-fn adapter_exists(name: &str) -> bool {
     // Wintun creates a hidden adapter. `Get-NetAdapter` omits hidden adapters
-    // unless `-IncludeHidden` is set, which is why the adapter looked missing
-    // even after Wintun logged "Creating adapter".
+    // unless `-IncludeHidden` is set. Poll inside one PowerShell process so the
+    // wait is not dominated by repeated process startup.
+    let seconds = timeout.as_secs().max(1);
     let script = format!(
-        "if (Get-NetAdapter -IncludeHidden -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}"
+        "$deadline=(Get-Date).AddSeconds({seconds}); \
+         while((Get-Date) -lt $deadline) {{ \
+             if (Get-NetAdapter -IncludeHidden -Name '{name}' -ErrorAction SilentlyContinue) {{ exit 0 }}; \
+             Start-Sleep -Milliseconds 500 \
+         }}; exit 1"
     );
     Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])

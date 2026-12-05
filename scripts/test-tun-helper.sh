@@ -37,7 +37,9 @@ printf 'nameserver 192.0.2.53\nsearch example.test\n' | sudo tee "$RESOLV" >/dev
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
     --mtu 1400 --bypass 203.0.113.7/32 \
     --dns 203.0.113.53 --dns-method file --resolv-conf '$RESOLV' \
-    --state '$STATE' --stop-file '$STOPFILE' >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
+    --uid $(id -u) --gid $(id -g) \
+    --state '$STATE' --stop-file '$STOPFILE' --exec /bin/sleep 60 \
+    >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 PID=$(cat "$PIDFILE")
 for _ in $(seq 1 50); do
     grep -q '^ready' "$LOG" 2>/dev/null && break

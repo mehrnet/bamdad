@@ -60,7 +60,8 @@ fn usage() -> String {
         [--dns ADDR]... \
         [--dns-method auto|resolved|file] \
         [--resolv-conf FILE] \
-        [--state FILE] [--stop-file FILE] [--parent-pid PID] [--exec PROGRAM [ARGS...]]
+        [--state FILE] [--stop-file FILE] [--parent-pid PID] \
+        [--uid UID] [--gid GID] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE
 
 'up' configures a TUN device, routes the default through it, keeps the
@@ -83,6 +84,8 @@ struct Options {
     state: Option<PathBuf>,
     stop_file: Option<PathBuf>,
     parent_pid: Option<i32>,
+    uid: Option<u32>,
+    gid: Option<u32>,
     exec: Vec<String>,
 }
 
@@ -121,6 +124,8 @@ impl Options {
                     options.parent_pid =
                         Some(value(&mut rest)?.parse().map_err(|_| "bad --parent-pid")?)
                 }
+                "--uid" => options.uid = Some(value(&mut rest)?.parse().map_err(|_| "bad --uid")?),
+                "--gid" => options.gid = Some(value(&mut rest)?.parse().map_err(|_| "bad --gid")?),
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -244,7 +249,7 @@ fn up(options: Options) -> Result<(), String> {
     let mut child = if options.exec.is_empty() {
         None
     } else {
-        Some(spawn_payload(&options.exec, fd)?)
+        Some(spawn_payload(&options.exec, fd, options.uid, options.gid)?)
     };
 
     while !STOP.load(Ordering::SeqCst) {
@@ -536,7 +541,12 @@ fn open_tun(name: &str) -> Result<i32, String> {
     Ok(fd)
 }
 
-fn spawn_payload(argv: &[String], tun_fd: i32) -> Result<std::process::Child, String> {
+fn spawn_payload(
+    argv: &[String],
+    tun_fd: i32,
+    uid: Option<u32>,
+    gid: Option<u32>,
+) -> Result<std::process::Child, String> {
     let mut command = Command::new(&argv[0]);
     unsafe {
         command
@@ -549,6 +559,19 @@ fn spawn_payload(argv: &[String], tun_fd: i32) -> Result<std::process::Child, St
             .pre_exec(move || {
                 if libc::dup2(tun_fd, 3) < 0 {
                     return Err(std::io::Error::last_os_error());
+                }
+                if let Some(gid) = gid {
+                    if libc::setgroups(0, std::ptr::null()) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::setgid(gid) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                if let Some(uid) = uid {
+                    if libc::setuid(uid) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });

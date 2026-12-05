@@ -173,6 +173,15 @@ pub fn start(
         "--parent-pid".into(),
         std::process::id().to_string(),
     ]);
+    // Keep the privileged helper for the device/routes, but run the sidecar
+    // with the invoking user's credentials on Unix.
+    #[cfg(unix)]
+    {
+        args.push("--uid".into());
+        args.push(unsafe { libc::geteuid() }.to_string());
+        args.push("--gid".into());
+        args.push(unsafe { libc::getegid() }.to_string());
+    }
     for cidr in routes {
         args.push("--route".into());
         args.push(cidr.clone());

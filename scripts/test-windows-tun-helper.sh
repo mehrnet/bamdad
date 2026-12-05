@@ -42,7 +42,7 @@ echo '--- starting the helper with tun2socks ---'
     -proxy socks5://127.0.0.1:11080 --loglevel warn \
     >"$LOG" 2>&1 &
 HELPER_PID=$!
-for _ in $(seq 1 200); do
+for _ in $(seq 1 1200); do
     grep -q '^ready' "$LOG" 2>/dev/null && break
     sleep 0.1
 done
@@ -107,7 +107,7 @@ rm -f "$STOP"
     -proxy socks5://127.0.0.1:11080 --loglevel warn \
     >>"$LOG" 2>&1 &
 HELPER_PID=$!
-for _ in $(seq 1 300); do
+for _ in $(seq 1 1200); do
     [ -f "$STATE" ] && break
     kill -0 "$HELPER_PID" 2>/dev/null || break
     sleep 0.1
@@ -118,7 +118,7 @@ done
     exit 1
 }
 echo stop >"$STOP"
-for _ in $(seq 1 150); do
+for _ in $(seq 1 300); do
     kill -0 "$HELPER_PID" 2>/dev/null || break
     sleep 0.1
 done
