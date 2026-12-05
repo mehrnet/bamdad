@@ -100,9 +100,9 @@ pub fn probe() -> Result<(), String> {
         return Err("tunnel mode is not implemented on this platform".to_string());
     }
     let _ = helper_path()?;
-    let tun2socks = tun2socks_path()?;
+    let _tun2socks = tun2socks_path()?;
     #[cfg(target_os = "windows")]
-    if let Some(dir) = tun2socks.parent() {
+    if let Some(dir) = _tun2socks.parent() {
         if !dir.join("wintun.dll").is_file() {
             return Err("wintun.dll is not next to bamdad-tun2socks".to_string());
         }

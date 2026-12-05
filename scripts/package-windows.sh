@@ -53,11 +53,17 @@ ISCC="${ISCC:-/c/Program Files (x86)/Inno Setup 6/ISCC.exe}"
     echo "package-windows: ISCC not found at $ISCC" >&2
     exit 1
 }
-"$ISCC" \
+SCRIPT="$(cygpath -w "$ROOT/packaging/windows/bamdad.iss")"
+SOURCE_WIN="$(cygpath -w "$PACKAGE")"
+DIST_WIN="$(cygpath -w "$DIST")"
+echo "ISCC $SCRIPT (version $VERSION)"
+# Git Bash rewrites arguments that start with '/' into paths; keep the /D
+# defines verbatim for Inno Setup.
+MSYS2_ARG_CONV_EXCL='*' "$ISCC" \
     "/DAppVersion=$VERSION" \
-    "/DSourceDir=$(cygpath -w "$PACKAGE")" \
-    "/DOutputDir=$(cygpath -w "$DIST")" \
-    "$(cygpath -w "$ROOT/packaging/windows/bamdad.iss")"
+    "/DSourceDir=$SOURCE_WIN" \
+    "/DOutputDir=$DIST_WIN" \
+    "$SCRIPT"
 
 rm -rf "$PACKAGE"
 ls -lh "$DIST"/bamdad-"${VERSION}"-windows-x86_64*
