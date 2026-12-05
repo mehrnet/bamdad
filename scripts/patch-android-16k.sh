@@ -50,4 +50,19 @@ if new not in text:
     path.write_text(text.replace(old, new, 1))
 PY2
 
+MAKEFILE="$ROOT/crates/bamdad-app/android/vendor/amneziawg-android/tunnel/tools/libwg-go/Makefile"
+python3 - "$MAKEFILE" <<'PY3'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = '-ldflags="-X github.com/amnezia-vpn/amneziawg-go/ipc.socketDirectory=/data/data/$(ANDROID_PACKAGE_NAME)/cache/amneziawg -buildid="'
+new = '-ldflags="-X github.com/amnezia-vpn/amneziawg-go/ipc.socketDirectory=/data/data/$(ANDROID_PACKAGE_NAME)/cache/amneziawg -buildid= -extldflags=-Wl,-z,max-page-size=16384"'
+if new not in text:
+    if old not in text:
+        raise SystemExit("patch-android-16k: unexpected AmneziaWG Makefile layout")
+    path.write_text(text.replace(old, new, 1))
+PY3
+
 echo "patched AmneziaWG for 16 KiB page alignment"
