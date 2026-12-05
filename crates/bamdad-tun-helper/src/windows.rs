@@ -146,8 +146,7 @@ fn up(options: Options) -> Result<(), String> {
         "ipv4",
         "set",
         "address",
-        "name",
-        &options.name,
+        &format!("name={}", options.name),
         "static",
         address,
         &netmask(prefix.parse().map_err(|_| "bad prefix")?),
@@ -202,8 +201,7 @@ fn up(options: Options) -> Result<(), String> {
             "ipv4",
             "set",
             "dnsservers",
-            "name",
-            &options.name,
+            &format!("name={}", options.name),
             "static",
             server,
             "primary",
@@ -214,8 +212,7 @@ fn up(options: Options) -> Result<(), String> {
                 "ipv4",
                 "add",
                 "dnsservers",
-                "name",
-                &options.name,
+                &format!("name={}", options.name),
                 server,
                 &format!("index={index}"),
             ]);
@@ -425,15 +422,16 @@ fn netsh(args: &[&str]) -> Result<String, String> {
         .map_err(|error| format!("netsh {}: {error}", args.join(" ")))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let detail = [stderr.trim(), stdout.trim()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     if !output.status.success() {
-        return Err(format!(
-            "netsh {} failed: {}",
-            args.join(" "),
-            stderr.trim()
-        ));
+        return Err(format!("netsh {} failed: {detail}", args.join(" ")));
     }
     if stdout.contains("The filename, directory name, or volume label syntax is incorrect") {
-        return Err(format!("netsh {} failed", args.join(" ")));
+        return Err(format!("netsh {} failed: {detail}", args.join(" ")));
     }
     Ok(stdout.to_string())
 }
