@@ -53,6 +53,7 @@ async fn starts_singbox_and_reads_clash_api() {
         tunnel_mode: false,
         tunnel_routes: String::new(),
         allow_lan: false,
+        compact_layout: false,
     };
     let api_port = config::free_port().unwrap();
     let profile = config::default_profiles().remove(1);
