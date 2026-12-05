@@ -22,6 +22,23 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.4.1
+
+- **Desktop TUN actually starts the sidecar.** tun2socks uses `spf13/pflag`,
+  where `-device`/`-proxy` are shorthand clusters (`-d evice`, `-p roxy`).
+  v1.4.0 passed those flags, so the sidecar created an `evice` adapter instead
+  of using the helper's TUN. The app and tests now use `--device`/`--proxy`,
+  with a unit test guarding the argument list.
+- **Windows helper routing works.** `netsh` address/DNS calls now use
+  `name=<iface>`, Wintun adapters are looked up with `-IncludeHidden`, and
+  `down --state` asks the helper to stop gracefully before force-killing it,
+  so the sidecar and adapter are removed.
+- **Windows TUN is a required CI check.** The hosted Windows runner now creates
+  a real Wintun adapter, assigns address/MTU, installs a TEST-NET route, and
+  verifies `down --state` and stop-file teardown.
+- **Regression coverage** for the desktop sidecar's long flags and the Windows
+  system-proxy registry round-trip.
+
 ## Fixed in v1.4.0
 
 - **Unsigned desktop packaging.** macOS now ships an ad-hoc-signed
