@@ -50,7 +50,8 @@ for abi in "${ABIS[@]}"; do
             CC="$TOOLCHAIN/${triple}${API}-clang" \
             CXX="$TOOLCHAIN/${triple}${API}-clang++" \
             AR="$TOOLCHAIN/llvm-ar" \
-            go build -trimpath -buildmode=pie -ldflags="-s -w" \
+            go build -trimpath -buildmode=pie \
+            -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" \
             -o "$OUT/$abi/libbamdad_tun2socks.so" .
     )
 done
