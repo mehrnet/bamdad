@@ -726,7 +726,7 @@ itself needs a real desktop session.
 ### Windows
 
 `bamdad-tun-helper` compiles for Windows and drives the chain in the same way:
-the sidecar creates a Wintun adapter (`-device tun://bamdad0`), and the helper
+the sidecar creates a Wintun adapter (`--device tun://bamdad0`), and the helper
 waits for it, assigns the address/MTU, installs routes (`--route`, or the same
 `/1` split for `--default` with endpoint host routes) and per-interface DNS, and
 tears everything down on exit.

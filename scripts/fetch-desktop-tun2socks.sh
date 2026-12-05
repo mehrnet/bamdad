@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build xjasonlyu/tun2socks for the host platform so the desktop app can feed it
-# a tun descriptor from the privileged helper (`-device fd://3`).
+# a tun descriptor from the privileged helper (`--device fd://3`).
 #
 #   scripts/fetch-desktop-tun2socks.sh <output-dir>
 #

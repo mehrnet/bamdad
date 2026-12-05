@@ -1,7 +1,7 @@
 //! Windows half of the privileged desktop helper.
 //!
 //! On Windows the sidecar creates the device itself: xjasonlyu/tun2socks uses
-//! Wintun (`golang.zx2c4.com/wireguard/tun`) and, given `-device tun://<name>`,
+//! Wintun (`golang.zx2c4.com/wireguard/tun`) and, given `--device tun://<name>`,
 //! creates an adapter with that name. This helper therefore starts the payload,
 //! waits for the adapter to appear, then configures the address, MTU, routes
 //! and DNS with `netsh`, and undoes all of that on the way down. Windows keeps

@@ -91,7 +91,7 @@ sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0
     --mtu 1400 --state '$WORK/tun.state' --dns 1.1.1.1 --dns-method file \
     --resolv-conf '$WORK/resolv.conf' --default --bypass '$SERVICE_IP/32' \
     --exec '$TUN2SOCKS' \
-    -device fd://3 -proxy socks5://127.0.0.1:$SOCKS_PORT --loglevel warn \
+    --device fd://3 --proxy socks5://127.0.0.1:$SOCKS_PORT --loglevel warn \
     >'$WORK/helper.log' 2>&1 & echo \$! > '$WORK/helper.pid'"
 for _ in $(seq 1 100); do
     grep -q '^ready' "$WORK/helper.log" 2>/dev/null && break

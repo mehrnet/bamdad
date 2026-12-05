@@ -200,12 +200,14 @@ pub fn start(
     }
     args.push("--exec".into());
     args.push(tun2socks.display().to_string());
+    // tun2socks uses spf13/pflag, where a single dash means shorthand flags:
+    // "-device" would be parsed as "-d evice". Always use the long form.
     #[cfg(target_os = "windows")]
-    args.extend(["-device".into(), "tun://bamdad0".into()]);
+    args.extend(["--device".into(), "tun://bamdad0".into()]);
     #[cfg(not(target_os = "windows"))]
-    args.extend(["-device".into(), "fd://3".into()]);
+    args.extend(["--device".into(), "fd://3".into()]);
     args.extend([
-        "-proxy".into(),
+        "--proxy".into(),
         format!("socks5://127.0.0.1:{socks_port}"),
         "--loglevel".into(),
         "warn".into(),
