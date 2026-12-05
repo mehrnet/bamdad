@@ -15,6 +15,8 @@ DIST="${2:?usage: package-macos.sh <bamdad-binary> <dist-dir> <version> [arch]}"
 VERSION="${3:?usage: package-macos.sh <bamdad-binary> <dist-dir> <version> [arch]}"
 VERSION="${VERSION#v}"
 ARCH="${4:-$(uname -m)}"
+# Accept either "aarch64" or a matrix name such as "macos-aarch64".
+ARCH="${ARCH#macos-}"
 
 [[ "$(uname -s)" == "Darwin" ]] || {
     echo "package-macos: this script must run on macOS" >&2
