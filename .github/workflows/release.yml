@@ -163,6 +163,8 @@ jobs:
           search_artifacts: true
           workflow_conclusion: success
           branch: main
+      - name: Patch AmneziaWG 16 KiB link flags
+        run: ./scripts/patch-android-16k.sh
       - name: Build signed APKs
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android/bamdad-release.jks
