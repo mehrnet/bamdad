@@ -47,6 +47,9 @@ pub struct AppSettings {
     /// Keep RFC1918/link-local/ULA destinations on the physical network.
     #[serde(default)]
     pub allow_lan: bool,
+    /// Put short paired fields side by side instead of stacking every field.
+    #[serde(default)]
+    pub compact_layout: bool,
 }
 
 impl Default for AppSettings {
@@ -66,6 +69,7 @@ impl Default for AppSettings {
             tunnel_mode: false,
             tunnel_routes: String::new(),
             allow_lan: false,
+            compact_layout: false,
         }
     }
 }
@@ -826,10 +830,42 @@ fn managed_http_inbound(core: CoreKind, port: u16) -> Value {
     }
 }
 
-fn ensure_dns_route(core: CoreKind, object: &mut serde_json::Map<String, Value>) {
+fn custom_dns_servers(settings: &AppSettings) -> Vec<String> {
+    settings
+        .custom_dns
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter_map(|entry| entry.trim().parse::<std::net::IpAddr>().ok())
+        .map(|address| address.to_string())
+        .collect()
+}
+
+fn ensure_dns_route(
+    core: CoreKind,
+    object: &mut serde_json::Map<String, Value>,
+    settings: &AppSettings,
+) {
     match core {
         CoreKind::Xray => {
-            if !object.contains_key("dns") {
+            let custom = custom_dns_servers(settings);
+            if !custom.is_empty() {
+                let servers: Vec<String> = custom
+                    .iter()
+                    .map(|address| {
+                        if address.contains(':') {
+                            format!("tcp://[{address}]")
+                        } else {
+                            format!("tcp://{address}")
+                        }
+                    })
+                    .collect();
+                let dns = object.entry("dns".to_string()).or_insert_with(|| json!({}));
+                if !dns.is_object() {
+                    *dns = json!({});
+                }
+                if let Some(dns) = dns.as_object_mut() {
+                    dns.insert("servers".into(), json!(servers));
+                }
+            } else if !object.contains_key("dns") {
                 object.insert(
                     "dns".into(),
                     json!({
@@ -876,7 +912,27 @@ fn ensure_dns_route(core: CoreKind, object: &mut serde_json::Map<String, Value>)
             }
         }
         CoreKind::SingBox => {
-            if !object.contains_key("dns") {
+            let custom = custom_dns_servers(settings);
+            if !custom.is_empty() {
+                let servers: Vec<Value> = custom
+                    .iter()
+                    .enumerate()
+                    .map(|(index, address)| {
+                        json!({
+                            "type": "tcp",
+                            "tag": format!("dns-{}", index + 1),
+                            "server": address
+                        })
+                    })
+                    .collect();
+                let dns = object.entry("dns".to_string()).or_insert_with(|| json!({}));
+                if !dns.is_object() {
+                    *dns = json!({});
+                }
+                if let Some(dns) = dns.as_object_mut() {
+                    dns.insert("servers".into(), json!(servers));
+                }
+            } else if !object.contains_key("dns") {
                 object.insert(
                     "dns".into(),
                     json!({
@@ -1034,7 +1090,7 @@ pub fn prepare_config(
         }
     }
 
-    ensure_dns_route(core, object);
+    ensure_dns_route(core, object, settings);
 
     // Android bans the netlink socket that sing-box's CLI network monitor
     // uses for automatic interface detection. The VPN already binds traffic
@@ -1249,6 +1305,29 @@ mod tests {
             .unwrap()
             .iter()
             .any(|outbound| outbound["protocol"] == "dns"));
+    }
+
+    #[test]
+    fn custom_dns_replaces_proxy_defaults() {
+        let mut settings = AppSettings::default();
+        settings.custom_dns = "9.9.9.9, 149.112.112.112\n2620:fe::fe".to_string();
+
+        let xray =
+            prepare_config(CoreKind::Xray, &default_profile().config, &settings, 12345).unwrap();
+        assert_eq!(
+            xray["dns"]["servers"],
+            json!([
+                "tcp://9.9.9.9",
+                "tcp://149.112.112.112",
+                "tcp://[2620:fe::fe]"
+            ])
+        );
+
+        let profile = default_profiles().remove(1);
+        let singbox = prepare_config(CoreKind::SingBox, &profile.config, &settings, 23456).unwrap();
+        assert_eq!(singbox["dns"]["servers"][0]["type"], "tcp");
+        assert_eq!(singbox["dns"]["servers"][0]["server"], "9.9.9.9");
+        assert_eq!(singbox["dns"]["servers"][2]["server"], "2620:fe::fe");
     }
 
     #[test]

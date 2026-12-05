@@ -82,6 +82,24 @@ pub(crate) fn register_bundled_fonts() {
             arabic.iter().copied(),
         );
     }
+
+    // Stylised provider names use mathematical alphanumerics (for example
+    // "𝔾𝔼ℝ𝕄𝔸ℕ𝕐"). The UI font lacks those Code points, so keep a math
+    // fallback instead of degrading the name to plain ASCII.
+    let math = add(
+        &mut collection,
+        include_bytes!("../assets/NotoSansMath-Regular.ttf"),
+    );
+    if !math.is_empty() {
+        collection.append_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zyyy"), None),
+            math.iter().copied(),
+        );
+        collection.append_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zmth"), None),
+            math.iter().copied(),
+        );
+    }
 }
 
 pub(crate) fn build_runtime() -> anyhow::Result<tokio::runtime::Runtime> {

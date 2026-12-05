@@ -104,6 +104,12 @@ const ENTRIES: &[Entry] = &[
         license: "OFL-1.1",
         note: "Farsi/Arabic text fallback font.",
     },
+    Entry {
+        name: "Noto Sans Math",
+        version: "",
+        license: "OFL-1.1",
+        note: "Mathematical alphanumeric glyphs used in stylised provider names.",
+    },
 ];
 
 /// Builds the rows shown in the licenses screen.
