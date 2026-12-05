@@ -726,7 +726,7 @@ itself needs a real desktop session.
 ### Windows
 
 `bamdad-tun-helper` compiles for Windows and drives the chain in the same way:
-the sidecar creates a Wintun adapter (`-device tun://bamdad0`), and the helper
+the sidecar creates a Wintun adapter (`--device tun://bamdad0`), and the helper
 waits for it, assigns the address/MTU, installs routes (`--route`, or the same
 `/1` split for `--default` with endpoint host routes) and per-interface DNS, and
 tears everything down on exit.
@@ -736,12 +736,10 @@ file, and stops it with the same stop file used on macOS. The Wintun user-space
 driver is now shipped next to `bamdad-tun2socks.exe`, and the installer puts
 both in `%LOCALAPPDATA%\Programs\Bamdad`.
 
-`scripts/test-windows-tun-helper.sh` checks the adapter, address, route,
-teardown, and stop-file path. On GitHub's hosted Windows runners the Wintun
-driver installs and the sidecar reads packets, but the adapter never appears in
-`Get-NetAdapter` or `netsh`, so the script reports a loud skip there. Set
-`BAMDAD_WINTUN_REQUIRED=1` on a real Windows desktop to make that skip a
-failure and complete the validation.
+`scripts/test-windows-tun-helper.sh` runs on the hosted Windows runner and
+checks the Wintun adapter, address, MTU, route, graceful `down --state`, and
+stop-file teardown. The only Windows-specific step that still needs a real
+desktop is the interactive UAC prompt.
 
 `scripts/test-desktop-tunnel.sh` proves the whole chain in CI: a network
 namespace with a veth "internet", a real sing-box SOCKS core, the helper and
@@ -751,8 +749,10 @@ original routing must be back after the helper stops.
 ## Current limits / roadmap
 
 1. **Desktop TUN** — Linux, macOS and Windows: tunnel mode, helper, sidecar,
-   DNS, and CI coverage. macOS/Windows still need a real-desktop validation
-   pass and IPv6 routing; Linux has the end-to-end namespace test.
+   DNS, and CI coverage. Linux has the end-to-end namespace test, macOS has
+   utun/routing tests, and Windows now has a blocking Wintun/route/stop-file
+   test. macOS and Windows still need an interactive UAC/password pass and IPv6
+   routing.
 2. ~~**Subscriptions**~~ — imports, refresh, reordering, and latency sorting
    are in place.
 3. ~~**Real-delay probe**~~ — proxied `generate_204` requests now drive the

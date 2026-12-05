@@ -31,6 +31,8 @@ jobs:
             libx11-xcb-dev libxcb1-dev libgl1-mesa-dev
       - name: Test core
         run: cargo test -p bamdad-core
+      - name: Test desktop tunnel arguments
+        run: cargo test -p bamdad-app --lib desktop_tun
       - name: Check workspace
         run: cargo check --workspace
 

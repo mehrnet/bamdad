@@ -133,17 +133,17 @@ impl Options {
                 other => return Err(format!("unknown option '{other}'")),
             }
         }
-        if options.name.is_empty() || options.address.is_empty() {
-            return Err("--name and --address are required".to_string());
-        }
-        if !options.address.contains('/') {
-            return Err("--address needs a prefix, e.g. 10.255.0.1/24".to_string());
-        }
         Ok(options)
     }
 }
 
 fn up(options: Options) -> Result<(), String> {
+    if options.name.is_empty() || options.address.is_empty() {
+        return Err("--name and --address are required".to_string());
+    }
+    if !options.address.contains('/') {
+        return Err("--address needs a prefix, e.g. 10.255.0.1/24".to_string());
+    }
     if unsafe { libc::geteuid() } != 0 {
         return Err("must run as root".to_string());
     }

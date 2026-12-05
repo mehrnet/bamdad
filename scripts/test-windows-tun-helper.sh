@@ -5,10 +5,25 @@
 # the default route.
 set -euo pipefail
 
-HELPER=${HELPER:-$PWD/target/debug/bamdad-tun-helper.exe}
-TUN2SOCKS=${BAMDAD_TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks.exe}
+# Git Bash rewrites path-like arguments before they reach native programs. The
+# device URL contains // and must arrive at the sidecar unchanged.
+export MSYS2_ARG_CONV_EXCL='*'
+
+winpath() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+HELPER="$(winpath "${HELPER:-$PWD/target/debug/bamdad-tun-helper.exe}")"
+TUN2SOCKS="$(winpath "${BAMDAD_TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks.exe}")"
 WORK=${TEMP:-/tmp}/bamdad-tun-win
-STATE="$WORK/state.txt"
+STATE_POSIX="$WORK/state.txt"
+STOP_POSIX="$WORK/stop"
+STATE="$(winpath "$STATE_POSIX")"
+STOP="$(winpath "$STOP_POSIX")"
 LOG="$WORK/helper.log"
 IFACE=bamdad0
 TEST_NET=203.0.113.0/24
@@ -30,7 +45,7 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 
 cleanup() {
-    [ -f "$STATE" ] && "$HELPER" down --state "$STATE" >/dev/null 2>&1 || true
+    [ -f "$STATE_POSIX" ] && "$HELPER" down --state "$STATE" >/dev/null 2>&1 || true
     netsh interface ipv4 delete route "$TEST_NET" "$IFACE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -38,8 +53,8 @@ trap cleanup EXIT
 echo '--- starting the helper with tun2socks ---'
 "$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
     --route "$TEST_NET" --dns 1.1.1.1 --state "$STATE" \
-    --exec "$TUN2SOCKS" -device "tun://$IFACE" \
-    -proxy socks5://127.0.0.1:11080 --loglevel warn \
+    --exec "$TUN2SOCKS" --device "tun://$IFACE" \
+    --proxy socks5://127.0.0.1:11080 --loglevel warn \
     >"$LOG" 2>&1 &
 HELPER_PID=$!
 for _ in $(seq 1 1200); do
@@ -47,17 +62,6 @@ for _ in $(seq 1 1200); do
     sleep 0.1
 done
 if ! grep -q '^ready' "$LOG"; then
-    # Hosted Windows runners install the Wintun driver and the sidecar reads
-    # packets, but the adapter never registers in Get-NetAdapter/netsh, so the
-    # routing step cannot run there. A real desktop is required; keep this a
-    # loud skip instead of pretending the tunnel passed.
-    if [ "${GITHUB_ACTIONS:-}" = "true" ] \
-        && [ "${BAMDAD_WINTUN_REQUIRED:-0}" != "1" ] \
-        && grep -q 'adapter .* never appeared' "$LOG"; then
-        echo 'windows-tun-helper-skipped: the hosted runner did not register the Wintun adapter'
-        cat "$LOG" || true
-        exit 0
-    fi
     echo 'helper-did-not-start'
     cat "$LOG" || true
     echo '--- adapters ---'
@@ -79,9 +83,9 @@ netsh interface ipv4 show route | grep -q '203.0.113.0/24' || {
     netsh interface ipv4 show route | head -30 || true
     exit 1
 }
-grep -q 'route=203.0.113.0/24' "$STATE" || {
+grep -q 'route=203.0.113.0/24' "$STATE_POSIX" || {
     echo 'state-file-incomplete'
-    cat "$STATE" || true
+    cat "$STATE_POSIX" || true
     exit 1
 }
 echo 'windows-helper-up-ok'
@@ -103,32 +107,31 @@ if powershell -NoProfile -Command \
     echo 'adapter-still-present'
     exit 1
 fi
-[ -f "$STATE" ] && {
+[ -f "$STATE_POSIX" ] && {
     echo 'state-file-not-removed'
     exit 1
 }
 echo 'windows-helper-down-ok'
 
 echo '--- stopping through the stop file ---'
-STOP="$WORK/stop"
-rm -f "$STOP"
+rm -f "$STOP_POSIX"
 "$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
     --route "$TEST_NET" --dns 1.1.1.1 --state "$STATE" --stop-file "$STOP" \
-    --exec "$TUN2SOCKS" -device "tun://$IFACE" \
-    -proxy socks5://127.0.0.1:11080 --loglevel warn \
+    --exec "$TUN2SOCKS" --device "tun://$IFACE" \
+    --proxy socks5://127.0.0.1:11080 --loglevel warn \
     >>"$LOG" 2>&1 &
 HELPER_PID=$!
 for _ in $(seq 1 1200); do
-    [ -f "$STATE" ] && break
+    [ -f "$STATE_POSIX" ] && break
     kill -0 "$HELPER_PID" 2>/dev/null || break
     sleep 0.1
 done
-[ -f "$STATE" ] || {
+[ -f "$STATE_POSIX" ] || {
     echo 'helper-did-not-start-for-stop-file-test'
     cat "$LOG" || true
     exit 1
 }
-echo stop >"$STOP"
+echo stop >"$STOP_POSIX"
 for _ in $(seq 1 300); do
     kill -0 "$HELPER_PID" 2>/dev/null || break
     sleep 0.1
@@ -142,11 +145,11 @@ if netsh interface ipv4 show route | grep -q '203.0.113.0/24'; then
     echo 'route-not-removed-after-stop-file'
     exit 1
 fi
-[ -f "$STATE" ] && {
+[ -f "$STATE_POSIX" ] && {
     echo 'state-file-not-removed-after-stop-file'
     exit 1
 }
-[ -f "$STOP" ] && {
+[ -f "$STOP_POSIX" ] && {
     echo 'stop-file-not-removed'
     exit 1
 }
