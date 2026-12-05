@@ -129,6 +129,24 @@ pub fn bypass_for(host: &str, port: u16) -> Vec<String> {
     out
 }
 
+/// tun2socks uses spf13/pflag, where a single dash means shorthand flags:
+/// `-device` is parsed as `-d evice`. Always use the long form.
+fn sidecar_args(socks_port: u16) -> Vec<String> {
+    let device = if cfg!(target_os = "windows") {
+        "tun://bamdad0"
+    } else {
+        "fd://3"
+    };
+    vec![
+        "--device".into(),
+        device.into(),
+        "--proxy".into(),
+        format!("socks5://127.0.0.1:{socks_port}"),
+        "--loglevel".into(),
+        "warn".into(),
+    ]
+}
+
 /// Starts the tunnel and returns a human readable description for the log.
 pub fn start(
     socks_port: u16,
@@ -200,18 +218,7 @@ pub fn start(
     }
     args.push("--exec".into());
     args.push(tun2socks.display().to_string());
-    // tun2socks uses spf13/pflag, where a single dash means shorthand flags:
-    // "-device" would be parsed as "-d evice". Always use the long form.
-    #[cfg(target_os = "windows")]
-    args.extend(["--device".into(), "tun://bamdad0".into()]);
-    #[cfg(not(target_os = "windows"))]
-    args.extend(["--device".into(), "fd://3".into()]);
-    args.extend([
-        "--proxy".into(),
-        format!("socks5://127.0.0.1:{socks_port}"),
-        "--loglevel".into(),
-        "warn".into(),
-    ]);
+    args.extend(sidecar_args(socks_port));
 
     let log = fs::OpenOptions::new()
         .create(true)
@@ -461,6 +468,14 @@ fn quote_windows_arg(arg: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidecar_uses_long_pflag_names() {
+        let args = sidecar_args(1080);
+        assert!(args.iter().any(|arg| arg == "--device"));
+        assert!(args.iter().any(|arg| arg == "--proxy"));
+        assert!(!args.iter().any(|arg| arg == "-device" || arg == "-proxy"));
+    }
 
     #[test]
     fn bypass_lists_endpoint_addresses() {
