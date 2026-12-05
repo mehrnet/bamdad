@@ -69,9 +69,9 @@ Enter) commits it. Switches and pills apply immediately, so there is no separate
 Save button. Split tunneling uses a themed native Android app picker and shows
 the selected apps as a read-only icon strip: as many launcher icons as fit, with
 the last slot becoming a "+N" tile. If only one app would overflow, that icon is
-shown instead of a useless "+1". The listeners/DNS/bypass fields use a two-column
-grid whenever the width allows it (desktop and most phones), and stack only on
-very narrow screens. Kill switch lives in the Network card next to Allow LAN and
+shown instead of a useless "+1". Short listener fields follow the Appearance →
+Layout choice (Comfortable or Compact); custom DNS and bypass routes always
+remain full-width. Kill switch lives in the Network card next to Allow LAN and
 the proxy/tunnel switches.
 
 The default screen is **Profiles**. A circular connect control sits in the
@@ -82,12 +82,11 @@ connected/disconnected badge. Logs are part of Settings; **Share logs** writes
 FileProvider, rather than sending the log body as plain text. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
-use bundled fallback fonts: Noto Color Emoji (including country flags) and
-Vazirmatn for Farsi/Arabic. Long LTR names with emoji wrap onto up to two lines;
-when they still continue, the second line ends with `...`. Farsi/Arabic names
-use Slint's native bidi text layout with a leading RTL mark, so their real
-shaped widths decide whether the name fits on one line and leading flags stay
-on the right.
+use bundled fallback fonts: Noto Color Emoji (including country flags), Noto
+Sans Math for stylised mathematical letters, and Vazirmatn for Farsi/Arabic.
+Every name uses Slint's native bidi/text layout, so the same color emoji font
+is used for LTR and RTL names. Farsi/Arabic names get a leading RTL mark so
+leading flags stay on the right; long names wrap to two lines with `...`.
 
 ## Multi-core profiles
 
@@ -167,10 +166,25 @@ Every subscription name also has a thin update line: a yellow bar slides across
 the track while the subscription is fetching, turns full green for three
 seconds after success (with a success toast), and full red for ten seconds
 after failure (with an error toast). Toasts slide in below the header, fade in,
-carry a close button and a shrinking timeout bar, and auto-hide after four
+carry a close button and a shrinking timeout bar, and auto-hide after three
 seconds. When a proxy tunnel is active, the fetch goes through its managed HTTP
 proxy, so the proxy core resolves the provider hostname as well as carrying the
 request.
+
+### Custom DNS and bypass routes
+
+Custom DNS accepts IPv4/IPv6 addresses separated by commas or whitespace. It is
+applied to every transport: the proxy VpnService, OpenVPN, strongSwan, and
+WireGuard, and it is also injected into Xray/sing-box as `tcp://<resolver>` (or
+a sing-box TCP DNS server) so the proxy core itself resolves through the chosen
+resolver. Invalid entries are ignored; an empty setting keeps the provider's
+DNS or the built-in DoH/DoT defaults.
+
+Bypass routes accept IPv4/IPv6 CIDRs separated by commas or whitespace. The
+proxy VpnService subtracts them from `0.0.0.0/0` and `::/0`, WireGuard edits
+`AllowedIPs`, OpenVPN/strongSwan add the complement routes, and the desktop TUN
+helper applies the same subtraction. Allow LAN adds RFC1918, link-local and ULA
+ranges to the same list.
 
 ### Local network and split tunneling
 
@@ -254,6 +268,13 @@ can block, and only the current attempt may change it.
   away; the pick is no longer deferred until a tunnel that may never arrive.
 - A failed connection never switches to another profile. The selected config
   stays exactly where you put it; retry it, or pick another row.
+
+## Appearance and layout
+
+Appearance offers **Comfortable** (one field per row) and **Compact** (short
+paired fields such as the SOCKS/HTTP ports and WireGuard MTU/keepalive side by
+side). Custom DNS and bypass routes always stay full-width because their values
+are long. The choice is saved with the other settings.
 
 ## Unified latency
 
@@ -398,8 +419,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.5
-git push origin v1.3.5
+git tag v1.3.6
+git push origin v1.3.6
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -717,4 +738,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.5`.
+`v1.3.6`.

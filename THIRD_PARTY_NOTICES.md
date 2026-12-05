@@ -65,6 +65,13 @@ SOFTWARE.
 - Embedded at `crates/bamdad-app/assets/Vazirmatn-Regular.ttf` and
   `crates/bamdad-app/assets/Vazirmatn-SemiBold.ttf` for Farsi/Arabic text.
 
+## Noto Sans Math
+
+- Project: https://github.com/notofonts/math
+- License: SIL Open Font License 1.1
+- Embedded at `crates/bamdad-app/assets/NotoSansMath-Regular.ttf` for
+  mathematical alphanumerics in stylised provider names.
+
 ## Proxy cores
 
 Xray-core is MPL-2.0 and sing-box is GPL-3.0. They are shipped as separate

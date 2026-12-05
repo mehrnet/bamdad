@@ -2165,7 +2165,7 @@ pub(crate) fn qr_result(text: String) {
 fn effective_bypass(settings: &config::AppSettings) -> Vec<String> {
     let mut bypass: Vec<String> = settings
         .bypass_cidrs
-        .split(',')
+        .split(|character: char| character == ',' || character.is_whitespace())
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
@@ -2183,7 +2183,7 @@ fn effective_bypass(settings: &config::AppSettings) -> Vec<String> {
 fn apply_tunnel_options(settings: &config::AppSettings) {
     let dns: Vec<&str> = settings
         .custom_dns
-        .split(',')
+        .split(|character: char| character == ',' || character.is_whitespace())
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .collect();
@@ -2235,6 +2235,7 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_system_proxy(store.settings.system_proxy);
     ui.set_kill_switch(store.settings.kill_switch);
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
+    ui.set_compact_layout(store.settings.compact_layout);
     ui.set_bypass_cidrs(store.settings.bypass_cidrs.clone().into());
     ui.set_allow_lan(store.settings.allow_lan);
     ui.set_split_mode(store.settings.split_mode.clone().into());
@@ -2406,10 +2407,7 @@ fn display_name(name: &str) -> String {
             // copy; ZWNJ/ZWJ are kept because Farsi and emoji use them.
             continue;
         }
-        if (0x1D400..=0x1D7FF).contains(&code)
-            || (0x2100..=0x214F).contains(&code)
-            || (0xFF00..=0xFFEF).contains(&code)
-        {
+        if (0xFF00..=0xFFEF).contains(&code) {
             // NFKD maps math/fullwidth letters to ASCII.
             out.extend(ch.to_string().nfkd());
         } else {
@@ -2477,14 +2475,6 @@ fn name_parts(name: &str) -> Vec<NamePart> {
 
 /// Emoji runs are images, so they cannot use Slint's normal text wrap. Split
 /// them into at most two natural lines instead; this keeps the Twemoji colors.
-fn name_budget(_ui: &AppWindow) -> usize {
-    // Fixed so the model built before the first window-size measurement
-    // matches the model on a phone. The emoji row is the narrowest layout;
-    // 22 Latin character widths fit it and keep the second line stable when
-    // the window is resized.
-    22
-}
-
 /// Display width in tenths of a Latin character. The row uses a proportional
 /// font, so treating Farsi/Arabic graphemes as full Latin characters made
 /// names wrap too early (and RTL lines fill from the wrong end).
@@ -2693,7 +2683,6 @@ fn node_row(
     profile: &config::Profile,
     pings: &HashMap<String, (String, i32)>,
     selected_id: Option<&str>,
-    name_budget: usize,
 ) -> ProfileRow {
     let placeholder = profile.subscription_placeholder();
     let loading = profile.subscription_loading();
@@ -2717,16 +2706,12 @@ fn node_row(
     } else {
         plain_name
     };
-    let parts = name_parts(&plain_name);
-    // Farsi/Arabic names go through Slint's native bidi text layout, which
-    // measures the real shaped glyph advances. The image-based splitter is
-    // only needed for LTR names with colored Twemoji runs.
-    let has_emoji = !rtl && parts.iter().any(|part| part.is_emoji);
-    let name_lines = if has_emoji {
-        split_name_lines(parts, name_budget)
-    } else {
-        Vec::new()
-    };
+    // Every name uses Slint's native bidi/text layout. The bundled Noto Color
+    // Emoji font renders country flags consistently (the old Twemoji image
+    // splitter made LTR names use a different flag set from RTL names), and
+    // native layout measures the real shaped widths.
+    let has_emoji = false;
+    let name_lines = Vec::new();
     let detail = match profile.subscription_state.as_deref() {
         Some("loading") => "Waiting for the provider…".to_string(),
         Some(state) if state.starts_with("failed:") => state
@@ -2820,7 +2805,7 @@ thread_local! {
 /// Builds the full model, publishes it, and keeps the row index for targeted
 /// ping updates.
 fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
-    let built = group_model(store, pings, name_budget(ui));
+    let built = group_model(store, pings);
     ui.set_groups(built.model.clone());
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
 }
@@ -2849,7 +2834,7 @@ fn show_toast(ui: &AppWindow, text: String, tone: i32) {
     ui.set_toast_open(true);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(4));
+        std::thread::sleep(Duration::from_secs(3));
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if TOAST_SEQ.load(Ordering::SeqCst) == generation {
@@ -2926,7 +2911,7 @@ fn finish_group_update(
     });
 }
 
-fn group_model(store: &Store, pings: &PingState, name_budget: usize) -> GroupsModel {
+fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
     let pings = pings.lock().unwrap();
     let mut groups: Vec<(String, String, Vec<&config::Profile>)> = vec![(
         "default".to_string(),
@@ -2976,7 +2961,7 @@ fn group_model(store: &Store, pings: &PingState, name_budget: usize) -> GroupsMo
             .enumerate()
             .map(|(row_index, profile)| {
                 positions.insert(profile.id.clone(), (group_index, row_index));
-                node_row(profile, &pings, store.selected_id.as_deref(), name_budget)
+                node_row(profile, &pings, store.selected_id.as_deref())
             })
             .collect();
         let loading = nodes.iter().any(|profile| profile.subscription_loading());
@@ -3469,6 +3454,23 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         let store = store.clone();
+        ui.on_set_compact_layout(move |compact| {
+            let Some(ui) = weak.upgrade() else { return };
+            {
+                let mut guard = store.lock().unwrap();
+                if guard.settings.compact_layout == compact {
+                    return;
+                }
+                guard.settings.compact_layout = compact;
+                crate::persist::save(&guard);
+            }
+            ui.set_compact_layout(compact);
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
         ui.on_set_accent_mode(move |accent| {
             let Some(ui) = weak.upgrade() else { return };
             let accent = normalize_accent(accent.as_str());
@@ -3803,8 +3805,13 @@ fn setup_callbacks(
                                 if first_id.is_none() {
                                     first_id = Some(node.id.clone());
                                 }
-                                if selected_key.as_ref()
-                                    == node.source.as_deref().map(subscription_node_key).as_ref()
+                                if keep_id.is_none()
+                                    && selected_key.as_ref()
+                                        == node
+                                            .source
+                                            .as_deref()
+                                            .map(subscription_node_key)
+                                            .as_ref()
                                 {
                                     keep_id = Some(node.id.clone());
                                 }
@@ -4668,35 +4675,23 @@ fn setup_callbacks(
                             guard.replace_group(&id, replacement);
                             // Keep the user's custom order across subscription
                             // refreshes by matching stable node identities.
-                            let new_by_key: HashMap<String, String> = guard
+                            let new_profiles: Vec<(String, String)> = guard
                                 .profiles
                                 .iter()
                                 .filter(|profile| profile.group_key() == id)
-                                .filter_map(|profile| {
-                                    profile
-                                        .source
-                                        .as_deref()
-                                        .map(subscription_node_key)
-                                        .map(|key| (key, profile.id.clone()))
+                                .map(|profile| {
+                                    (
+                                        profile.id.clone(),
+                                        profile
+                                            .source
+                                            .as_deref()
+                                            .map(subscription_node_key)
+                                            .unwrap_or_default(),
+                                    )
                                 })
                                 .collect();
-                            let mut order: Vec<String> = old_order
-                                .iter()
-                                .filter_map(|old_id| {
-                                    old_keys
-                                        .get(old_id)
-                                        .and_then(|key| new_by_key.get(key).cloned())
-                                })
-                                .collect();
-                            for profile in guard
-                                .profiles
-                                .iter()
-                                .filter(|profile| profile.group_key() == id)
-                            {
-                                if !order.contains(&profile.id) {
-                                    order.push(profile.id.clone());
-                                }
-                            }
+                            let order =
+                                merge_subscription_order(&old_order, &old_keys, &new_profiles);
                             guard.group_order.insert(id.clone(), order);
                             if selected_in_group {
                                 if let Some(selected) = keep_id.or(first_id) {
@@ -4813,6 +4808,51 @@ fn subscription_node_key(source: &str) -> String {
         spec.secret,
         spec.method,
     )
+}
+
+/// Merge a refreshed subscription into the user's saved order.
+///
+/// Stable keys are intentionally coarse, so several nodes can share one key
+/// (same server/credentials but different transport details). Use a queue per
+/// key so duplicates keep their one-to-one positions instead of collapsing to
+/// the last match. A genuinely new first node stays first rather than being
+/// appended to the end.
+fn merge_subscription_order(
+    old_order: &[String],
+    old_keys: &std::collections::HashMap<String, String>,
+    new_profiles: &[(String, String)],
+) -> Vec<String> {
+    let mut by_key: std::collections::HashMap<&str, std::collections::VecDeque<&str>> =
+        std::collections::HashMap::new();
+    for (id, key) in new_profiles {
+        by_key
+            .entry(key.as_str())
+            .or_default()
+            .push_back(id.as_str());
+    }
+    let mut order: Vec<String> = old_order
+        .iter()
+        .filter_map(|old_id| {
+            let key = old_keys.get(old_id)?;
+            by_key
+                .get_mut(key.as_str())?
+                .pop_front()
+                .map(str::to_string)
+        })
+        .collect();
+    for (index, (id, _)) in new_profiles.iter().enumerate() {
+        if order.iter().any(|existing| existing == id) {
+            continue;
+        }
+        let insert_at = new_profiles[..index]
+            .iter()
+            .filter_map(|(previous, _)| order.iter().position(|existing| existing == previous))
+            .max()
+            .map(|position| position + 1)
+            .unwrap_or(0);
+        order.insert(insert_at, id.clone());
+    }
+    order
 }
 
 /// Names the user set on subscription nodes, keyed by their stable node
@@ -5418,7 +5458,6 @@ fn apply_ping_updates(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingSta
     if dirty.is_empty() {
         return;
     }
-    let name_budget = name_budget(ui);
 
     let cached = GROUP_MODEL.with(|slot| slot.borrow().is_some());
     let Ok(guard) = store.lock() else {
@@ -5450,7 +5489,7 @@ fn apply_ping_updates(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingSta
                 let Some(profile) = guard.profile_by_id(id) else {
                     continue;
                 };
-                let row = node_row(profile, &map, guard.selected_id.as_deref(), name_budget);
+                let row = node_row(profile, &map, guard.selected_id.as_deref());
                 if let Some(model) = cache.rows.get(group_index) {
                     model.set_row_data(*row_index, row);
                 }
@@ -6568,9 +6607,12 @@ mod tests {
     use slint::Model;
 
     #[test]
-    fn folds_decorative_unicode_but_keeps_superscripts() {
-        assert_eq!(display_name("🇫🇮 | 𝔽𝕀ℕ𝕃𝔸ℕ𝔻²"), "🇫🇮 | FINLAND²");
-        assert_eq!(display_name("🇹🇷 | TR > 𝗧𝘂𝗻 [1]"), "🇹🇷 | TR > Tun [1]");
+    fn keeps_math_alphanumerics_and_superscripts() {
+        assert_eq!(display_name("🇫🇮 | 𝔽𝕀ℕ𝕃𝔸ℕ𝔻²"), "🇫🇮 | 𝔽𝕀ℕ𝕃𝔸ℕ𝔻²");
+        assert_eq!(display_name("🇹🇷 | TR > 𝗧𝘂𝗻 [1]"), "🇹🇷 | TR > 𝗧𝘂𝗻 [1]");
+        // Letterlike symbols and fullwidth forms still normalize for fonts
+        // that lack those presentation forms.
+        assert_eq!(display_name("ℂ Ａ"), "ℂ A");
     }
 
     #[test]
@@ -6589,7 +6631,7 @@ mod tests {
             .group_order
             .insert("default".to_string(), vec!["second".into(), "first".into()]);
         let pings = Arc::new(Mutex::new(HashMap::new()));
-        let groups = group_model(&store, &pings, 22);
+        let groups = group_model(&store, &pings);
         let nodes = groups.model.row_data(0).unwrap().nodes;
         assert_eq!(nodes.row_data(0).unwrap().id.as_str(), "second");
         assert_eq!(nodes.row_data(1).unwrap().id.as_str(), "first");
@@ -6612,7 +6654,7 @@ mod tests {
             ("first".to_string(), ("120 ms".to_string(), 2)),
             ("second".to_string(), ("130 ms".to_string(), 2)),
         ])));
-        let model = group_model(&store, &pings, 22);
+        let model = group_model(&store, &pings);
         let nodes = model.model.row_data(1).unwrap().nodes;
 
         pings
@@ -6620,7 +6662,7 @@ mod tests {
             .unwrap()
             .insert("second".into(), ("42 ms".to_string(), 2));
         let profile = store.profile_by_id("second").unwrap();
-        let row = super::node_row(profile, &pings.lock().unwrap(), None, 22);
+        let row = super::node_row(profile, &pings.lock().unwrap(), None);
         // The cached row model and the published group share one VecModel.
         model.rows[1].set_row_data(0, row);
 
@@ -6692,7 +6734,7 @@ mod tests {
         let rounds = 10u32;
         let start = std::time::Instant::now();
         for _ in 0..rounds {
-            let model = group_model(&store, &pings, 22);
+            let model = group_model(&store, &pings);
             assert_eq!(model.model.row_count(), 2);
         }
         eprintln!("group_model(300): {:?}", start.elapsed() / rounds);
@@ -6990,6 +7032,66 @@ mod tests {
     }
 
     #[test]
+    fn subscription_refresh_preserves_first_and_duplicate_order() {
+        let order = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let pairs = |items: &[(&str, &str)]| {
+            items
+                .iter()
+                .map(|(id, key)| (id.to_string(), key.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let keys = |items: &[(&str, &str)]| {
+            items
+                .iter()
+                .map(|(id, key)| (id.to_string(), key.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
+
+        let old_order = order(&["a", "b", "c"]);
+        let old_keys = keys(&[("a", "k1"), ("b", "k2"), ("c", "k3")]);
+        assert_eq!(
+            super::merge_subscription_order(
+                &old_order,
+                &old_keys,
+                &pairs(&[("a2", "k1"), ("b2", "k2"), ("c2", "k3")]),
+            ),
+            order(&["a2", "b2", "c2"])
+        );
+
+        // Duplicate stable keys must map one-to-one, not collapse to the last.
+        let duplicate_keys = keys(&[("a", "k"), ("b", "k"), ("c", "k2")]);
+        assert_eq!(
+            super::merge_subscription_order(
+                &old_order,
+                &duplicate_keys,
+                &pairs(&[("a2", "k"), ("b2", "k"), ("c2", "k2")]),
+            ),
+            order(&["a2", "b2", "c2"])
+        );
+
+        // A genuinely new first node stays first.
+        let old_order = order(&["a", "b"]);
+        let old_keys = keys(&[("a", "k1"), ("b", "k2")]);
+        assert_eq!(
+            super::merge_subscription_order(
+                &old_order,
+                &old_keys,
+                &pairs(&[("x", "kx"), ("a2", "k1"), ("b2", "k2")]),
+            ),
+            order(&["x", "a2", "b2"])
+        );
+        // A new node in the middle lands after its matched predecessor.
+        assert_eq!(
+            super::merge_subscription_order(
+                &old_order,
+                &old_keys,
+                &pairs(&[("a2", "k1"), ("x", "kx"), ("b2", "k2")]),
+            ),
+            order(&["a2", "x", "b2"])
+        );
+    }
+
+    #[test]
     fn custom_json_servers_use_the_endpoint_probe() {
         let mut custom = config::default_profile();
         custom.transport = bamdad_core::Transport::Proxy;
@@ -7115,7 +7217,7 @@ mod tests {
     fn rtl_names_use_native_text_wrapping() {
         let mut profile = config::default_profile();
         profile.name = "🇮🇷 سلام دنیا این یک نام فارسی است".into();
-        let row = super::node_row(&profile, &HashMap::new(), None, 22);
+        let row = super::node_row(&profile, &HashMap::new(), None);
         assert!(row.rtl);
         // RTL names use Slint's native bidi layout instead of the image
         // splitter, so the manual name lines are intentionally empty.
@@ -7368,12 +7470,14 @@ mod tests {
     #[test]
     fn allow_lan_adds_private_network_bypasses() {
         let settings = config::AppSettings {
-            bypass_cidrs: "203.0.113.0/24".to_string(),
+            bypass_cidrs: "203.0.113.0/24, 198.51.100.0/24\n192.0.2.0/24".to_string(),
             allow_lan: true,
             ..config::AppSettings::default()
         };
         let bypass = super::effective_bypass(&settings);
         assert!(bypass.contains(&"203.0.113.0/24".to_string()));
+        assert!(bypass.contains(&"198.51.100.0/24".to_string()));
+        assert!(bypass.contains(&"192.0.2.0/24".to_string()));
         for cidr in config::LAN_CIDRS {
             assert!(bypass.contains(&(*cidr).to_string()), "missing {cidr}");
         }

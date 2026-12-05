@@ -111,6 +111,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> socks-port;
     in-out property <string> http-port;
     in-out property <bool> system-proxy;
+    in-out property <bool> compact-layout: false;
     in-out property <string> custom-dns;
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text;
@@ -126,11 +127,12 @@ export component SettingsPage inherits Rectangle {
     in property <bool> tunnel-mode: false;
     in-out property <bool> allow-lan: false;
     in-out property <length> scroll-y: 0px;
-    private property <bool> two-col: root.width >= 360px;
+    private property <bool> two-col: root.compact-layout;
     private property <length> split-icon-size: root.split-icons-compact ? 19px : 22px;
     callback set-kill-switch(bool);
     callback set-allow-lan(bool);
     callback set-tunnel-mode(bool);
+    callback set-compact-layout(bool);
     callback pick-split-apps(string);
     callback open-licenses();
     callback save-settings(string, string, bool, string, string, string, string, string) -> bool;
@@ -242,6 +244,28 @@ export component SettingsPage inherits Rectangle {
                         AccentSwatch { swatch: #ec4899; active: root.accent == "pink"; clicked => { root.set-accent("pink"); } }
                         AccentSwatch { swatch: #64748b; active: root.accent == "gray"; clicked => { root.set-accent("gray"); } }
                     }
+                    Rectangle { height: 2px; background: transparent; }
+                    Text {
+                        text: "LAYOUT";
+                        color: Theme.muted;
+                        font-size: 10px;
+                        font-weight: 700;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ChoicePill {
+                            text: "Comfortable";
+                            horizontal-stretch: 1;
+                            active: !root.compact-layout;
+                            clicked => { root.set-compact-layout(false); }
+                        }
+                        ChoicePill {
+                            text: "Compact";
+                            horizontal-stretch: 1;
+                            active: root.compact-layout;
+                            clicked => { root.set-compact-layout(true); }
+                        }
+                    }
                 }
             }
 
@@ -311,7 +335,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    if !root.two-col : VerticalLayout {
+                    VerticalLayout {
                         spacing: 10px;
                         EditField {
                             label: "CUSTOM DNS";
@@ -325,33 +349,6 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         EditField {
-                            label: "BYPASS ROUTES";
-                            value: root.bypass-cidrs;
-                            placeholder: "192.168.0.0/16, 10.0.0.0/8";
-                            commit(old, new) => {
-                                root.bypass-cidrs = new;
-                                if (root.persist()) { return true; }
-                                root.bypass-cidrs = old;
-                                return false;
-                            }
-                        }
-                    }
-                    if root.two-col : HorizontalLayout {
-                        spacing: 12px;
-                        EditField {
-                            horizontal-stretch: 1;
-                            label: "CUSTOM DNS";
-                            value: root.custom-dns;
-                            placeholder: "1.1.1.1, 8.8.8.8";
-                            commit(old, new) => {
-                                root.custom-dns = new;
-                                if (root.persist()) { return true; }
-                                root.custom-dns = old;
-                                return false;
-                            }
-                        }
-                        EditField {
-                            horizontal-stretch: 1;
                             label: "BYPASS ROUTES";
                             value: root.bypass-cidrs;
                             placeholder: "192.168.0.0/16, 10.0.0.0/8";

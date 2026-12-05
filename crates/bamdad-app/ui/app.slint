@@ -326,7 +326,8 @@ component CreateManualDialog inherits Rectangle {
     in-out property <string> awg-h2;
     in-out property <string> awg-h3;
     in-out property <string> awg-h4;
-    private property <bool> two-col: root.width >= 360px;
+    in property <bool> compact-layout: false;
+    private property <bool> two-col: root.compact-layout;
     callback close();
     callback create(ManualDraft) -> bool;
 
@@ -1460,6 +1461,7 @@ export component AppWindow inherits Window {
     in-out property <bool> palette-dark: true;
     in-out property <bool> palette-black: false;
     in-out property <string> accent-mode: "cyan";
+    in-out property <bool> compact-layout: false;
     in-out property <bool> mobile: false;
     in-out property <string> app-version: "";
     in-out property <string> xray-version: "not installed";
@@ -1529,6 +1531,7 @@ export component AppWindow inherits Window {
     callback split-icons-width(length);
     callback set-theme-mode(string);
     callback set-accent-mode(string);
+    callback set-compact-layout(bool);
     callback set-kill-switch(bool);
     callback set-tunnel-mode(bool);
     callback set-allow-lan(bool);
@@ -1686,6 +1689,8 @@ export component AppWindow inherits Window {
                     system-proxy <=> root.system-proxy;
                     theme <=> root.theme-mode;
                     accent <=> root.accent-mode;
+                    compact-layout <=> root.compact-layout;
+                    set-compact-layout(value) => { root.set-compact-layout(value); }
                     save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {
                         return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes);
                     }
@@ -1760,6 +1765,7 @@ export component AppWindow inherits Window {
 
         if root.manual-open : CreateManualDialog {
             phone: root.phone;
+            compact-layout: root.compact-layout;
             close => { root.manual-open = false; }
             create(draft) => {
                 if (root.create-manual(draft)) {
@@ -1919,7 +1925,7 @@ export component AppWindow inherits Window {
             interval: 16ms;
             running: root.toast-open;
             triggered => {
-                root.toast-progress = Math.max(0.0, root.toast-progress - 0.004);
+                root.toast-progress = Math.max(0.0, root.toast-progress - 0.00534);
             }
         }
 
