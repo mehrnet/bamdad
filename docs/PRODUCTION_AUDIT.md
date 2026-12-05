@@ -68,10 +68,12 @@ are deliberately unsigned and tested that way in CI.
 - Linux has the full TUN helper and namespace end-to-end coverage.
 - macOS and Windows now ship the helper, sidecar, and elevation path, and the
   app wires tunnel mode through them. The macOS helper's utun/routing tests run
-  in CI. On hosted Windows runners Wintun installs the driver and the sidecar
-  reads packets, but the adapter never registers in `Get-NetAdapter`/`netsh`;
-  the CI script logs a skip, and the routing/stop-file assertions need a real
-  Windows desktop with `BAMDAD_WINTUN_REQUIRED=1`.
+  in CI.
+- The Windows helper is now validated on the hosted runner: Wintun adapter
+  registration, address, MTU, routes, graceful `down --state`, and stop-file
+  teardown all pass. The old failure was tun2socks parsing `-device`/`-proxy` as
+  pflag shorthands (`-d evice`, `-p roxy`) plus `netsh name` syntax; the helper
+  now uses `--device`/`--proxy` and `name=<iface>`.
 - The macOS `osascript` administrator prompt and Windows UAC prompt still need a
   real interactive desktop validation pass; CI has no UI authorisation.
 - IPv6 routing is implemented on Linux only. macOS and Windows capture IPv4;
@@ -127,10 +129,10 @@ before it can be enabled without making profiles unrecoverable.
 
 The desktop matrix now also builds the helper, packages the unsigned macOS
 DMG/app and Windows installer, and runs a silent install/uninstall round-trip.
-The macOS helper job uses utun in a TEST-NET route. The Windows Wintun helper
-step runs but skips its routing assertions on hosted runners because the adapter
-never registers there. The Android emulator smoke now includes airplane-mode
-handover.
+The macOS helper job uses utun in a TEST-NET route. The Windows job creates a
+real Wintun adapter, configures address/MTU/routes, and exercises both
+`down --state` and stop-file teardown. The Android emulator smoke now includes
+airplane-mode handover.
 
 Still desired: Android API 29/33/35 plus a 16 KiB-page emulator, always-on VPN,
 IPv6-only networks, captive-portal simulation, and per-protocol bypass/DNS

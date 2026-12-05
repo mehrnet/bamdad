@@ -61,17 +61,6 @@ for _ in $(seq 1 1200); do
     sleep 0.1
 done
 if ! grep -q '^ready' "$LOG"; then
-    # Hosted Windows runners install the Wintun driver and the sidecar reads
-    # packets, but the adapter never registers in Get-NetAdapter/netsh, so the
-    # routing step cannot run there. A real desktop is required; keep this a
-    # loud skip instead of pretending the tunnel passed.
-    if [ "${GITHUB_ACTIONS:-}" = "true" ] \
-        && [ "${BAMDAD_WINTUN_REQUIRED:-0}" != "1" ] \
-        && grep -q 'adapter .* never appeared' "$LOG"; then
-        echo 'windows-tun-helper-skipped: the hosted runner did not register the Wintun adapter'
-        cat "$LOG" || true
-        exit 0
-    fi
     echo 'helper-did-not-start'
     cat "$LOG" || true
     echo '--- adapters ---'

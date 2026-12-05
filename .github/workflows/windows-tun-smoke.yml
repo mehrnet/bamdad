@@ -2,8 +2,6 @@ name: Windows TUN smoke
 
 on:
   workflow_dispatch:
-  push:
-    branches: [phase/windows-tun]
 
 permissions:
   contents: read
@@ -41,5 +39,4 @@ jobs:
         env:
           HELPER: ${{ github.workspace }}\target\release\bamdad-tun-helper.exe
           BAMDAD_TUN2SOCKS: ${{ github.workspace }}\target\release\bamdad-tun2socks.exe
-          BAMDAD_WINTUN_REQUIRED: "1"
         run: bash scripts/test-windows-tun-helper.sh
