@@ -1255,6 +1255,7 @@ component WarningDialog inherits Rectangle {
     in property <string> title;
     in property <string> body;
     in property <string> confirm-label: "Continue";
+    in property <bool> allow-dont-show: true;
     in-out property <bool> dont-show-again: false;
     callback close();
     callback confirm();
@@ -1288,7 +1289,7 @@ component WarningDialog inherits Rectangle {
                 wrap: word-wrap;
                 vertical-stretch: 1;
             }
-            check := TouchArea {
+            if root.allow-dont-show : check := TouchArea {
                 height: 26px;
                 clicked => { root.dont-show-again = !root.dont-show-again; }
                 Rectangle {
@@ -1607,6 +1608,7 @@ export component AppWindow inherits Window {
     in-out property <string> warn-body: "";
     in-out property <string> warn-confirm-label: "Continue";
     in-out property <bool> warn-dont-show: false;
+    in-out property <bool> warn-allow-dont-show: true;
     private property <color> toast-accent: root.toast-tone == 2 ? Theme.success : Theme.danger;
 
     callback toggle-connect();
@@ -1624,6 +1626,8 @@ export component AppWindow inherits Window {
     callback set-accent-mode(string);
     callback set-compact-layout(bool);
     callback share-raw-logs();
+    callback export-backup();
+    callback import-backup();
     callback warn-confirm();
     callback warn-cancel();
     callback set-kill-switch(bool);
@@ -1786,6 +1790,8 @@ export component AppWindow inherits Window {
                     compact-layout <=> root.compact-layout;
                     set-compact-layout(value) => { root.set-compact-layout(value); }
                     share-raw-logs => { root.share-raw-logs(); }
+                    export-backup => { root.export-backup(); }
+                    import-backup => { root.import-backup(); }
                     save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {
                         return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes);
                     }
@@ -2021,6 +2027,7 @@ export component AppWindow inherits Window {
             title: root.warn-title;
             body: root.warn-body;
             confirm-label: root.warn-confirm-label;
+            allow-dont-show: root.warn-allow-dont-show;
             dont-show-again <=> root.warn-dont-show;
             close => { root.warn-open = false; root.warn-cancel(); }
             confirm => { root.warn-open = false; root.warn-confirm(); }

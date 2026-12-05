@@ -148,6 +148,8 @@ export component SettingsPage inherits Rectangle {
     callback copy-logs();
     callback share-logs();
     callback share-raw-logs();
+    callback export-backup();
+    callback import-backup();
 
     width: 100%;
     height: 100%;
@@ -556,6 +558,44 @@ export component SettingsPage inherits Rectangle {
                             if (root.persist()) { return true; }
                             root.tunnel-routes = old;
                             return false;
+                        }
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 7px;
+                        cross-axis-alignment: center;
+                        SectionIcon { source: @image-url("icons/folder.svg"); tint: Theme.accent; }
+                        Text {
+                            text: "Backup";
+                            color: Theme.text;
+                            font-size: 16px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "Full backup of profiles, subscriptions, order and preferences. The file contains credentials, so store it securely.";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SecondaryButton {
+                            text: "Export backup";
+                            horizontal-stretch: 1;
+                            clicked => { root.export-backup(); }
+                        }
+                        SecondaryButton {
+                            text: "Import backup";
+                            horizontal-stretch: 1;
+                            clicked => { root.import-backup(); }
                         }
                     }
                 }
