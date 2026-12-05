@@ -114,4 +114,5 @@ hdiutil create -quiet -volname "Bamdad $VERSION" -srcfolder "$STAGE" \
     -ov -format UDZO "$DIST/bamdad-${VERSION}-macos-${ARCH}.dmg"
 rm -rf "$STAGE"
 tar -czf "$DIST/bamdad-${VERSION}-macos-${ARCH}.tar.gz" -C "$DIST" Bamdad.app
-ls -lh "$DIST"/bamdad-*"${VERSION}"-macos-"${ARCH}"* "$DIST"/Bamdad.app/Contents/MacOS
+rm -rf "$APP"
+ls -lh "$DIST"/bamdad-*"${VERSION}"-macos-"${ARCH}"*
