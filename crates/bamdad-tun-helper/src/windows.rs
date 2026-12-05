@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -221,6 +221,12 @@ fn up(options: Options) -> Result<(), String> {
 
     if let Some(path) = &options.state {
         let mut text = format!("device={}\npid={}\n", options.name, std::process::id());
+        if let Some(stop) = &options.stop_file {
+            text.push_str(&format!("stop={}\n", stop.display()));
+        }
+        if let Some(child) = &child {
+            text.push_str(&format!("child={}\n", child.id()));
+        }
         for entry in &added {
             text.push_str(&format!("route={entry}\n"));
         }
@@ -275,27 +281,55 @@ fn down(options: Options) -> Result<(), String> {
         .ok_or_else(|| "down needs --state FILE".to_string())?;
     let text = fs::read_to_string(&path).map_err(|error| format!("{error}"))?;
     let mut device = String::new();
+    let mut helper_pid = None;
+    let mut child_pid = None;
+    let mut stop = None;
+    let mut routes = Vec::new();
     for line in text.lines() {
         if let Some(value) = line.strip_prefix("device=") {
             device = value.to_string();
+        } else if let Some(value) = line.strip_prefix("pid=") {
+            helper_pid = value.parse::<u32>().ok();
+        } else if let Some(value) = line.strip_prefix("child=") {
+            child_pid = value.parse::<u32>().ok();
+        } else if let Some(value) = line.strip_prefix("stop=") {
+            stop = Some(PathBuf::from(value));
+        } else if let Some(value) = line.strip_prefix("route=") {
+            routes.push(value.to_string());
         }
     }
-    for line in text.lines() {
-        if let Some(entry) = line.strip_prefix("route=") {
-            let _ = remove_route(entry, &device);
-        } else if let Some(pid) = line.strip_prefix("pid=") {
-            if let Ok(pid) = pid.parse::<u32>() {
-                if pid != std::process::id() {
-                    let _ = Command::new("taskkill")
-                        .args(["/F", "/PID", &pid.to_string()])
-                        .output();
-                }
-            }
+
+    // Ask a live helper to tear the child down itself; force-killing it first
+    // would orphan the sidecar and leave the Wintun adapter behind.
+    if let Some(stop) = &stop {
+        let _ = fs::write(stop, b"stop");
+    }
+    if let Some(pid) = helper_pid {
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while process_alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
         }
+        if process_alive(pid) && pid != std::process::id() {
+            taskkill(pid);
+        }
+    }
+    if let Some(pid) = child_pid {
+        if process_alive(pid) {
+            taskkill(pid);
+        }
+    }
+    for entry in &routes {
+        let _ = remove_route(entry, &device);
     }
     let _ = fs::remove_file(&path);
     println!("stopped");
     Ok(())
+}
+
+fn taskkill(pid: u32) {
+    let _ = Command::new("taskkill")
+        .args(["/F", "/PID", &pid.to_string()])
+        .output();
 }
 
 fn add_route(cidr: &str, device: &str) -> Result<(), String> {
