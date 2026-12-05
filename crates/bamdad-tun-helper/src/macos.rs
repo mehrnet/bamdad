@@ -113,17 +113,17 @@ impl Options {
                 other => return Err(format!("unknown option '{other}'")),
             }
         }
-        if options.address.is_empty() {
-            return Err("--address is required".to_string());
-        }
-        if !options.default && options.routes.is_empty() {
-            return Err("give at least one --route or --default".to_string());
-        }
         Ok(options)
     }
 }
 
 fn up(options: Options) -> Result<(), String> {
+    if options.address.is_empty() {
+        return Err("--address is required".to_string());
+    }
+    if !options.default && options.routes.is_empty() {
+        return Err("give at least one --route or --default".to_string());
+    }
     if unsafe { libc::geteuid() } != 0 {
         return Err("must run as root".to_string());
     }

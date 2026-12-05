@@ -101,14 +101,14 @@ impl Options {
                 other => return Err(format!("unknown option '{other}'")),
             }
         }
-        if options.name.is_empty() || options.address.is_empty() {
-            return Err("--name and --address are required".to_string());
-        }
         Ok(options)
     }
 }
 
 fn up(options: Options) -> Result<(), String> {
+    if options.name.is_empty() || options.address.is_empty() {
+        return Err("--name and --address are required".to_string());
+    }
     if !elevated() {
         return Err("must run as administrator".to_string());
     }
