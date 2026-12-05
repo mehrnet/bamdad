@@ -137,6 +137,11 @@ pub fn run() -> anyhow::Result<()> {
     }
 
     bamdad_core::paths::ensure_layout()?;
+    // A previous run may have crashed after enabling the OS proxy. Clear any
+    // stale setting before the new session starts; a clean connection will
+    // enable it again if the user asked for it.
+    #[cfg(not(target_os = "android"))]
+    let _ = bamdad_core::system_proxy::disable();
     let ui = AppWindow::new()?;
     register_bundled_fonts();
     #[cfg(target_os = "android")]

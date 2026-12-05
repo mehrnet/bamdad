@@ -87,12 +87,6 @@ const ENTRIES: &[Entry] = &[
         note: "Password-protected ZIP import on Android.",
     },
     Entry {
-        name: "Twemoji",
-        version: "",
-        license: "CC-BY 4.0",
-        note: "Emoji artwork used in profile names.",
-    },
-    Entry {
         name: "Noto Color Emoji",
         version: "",
         license: "OFL-1.1",

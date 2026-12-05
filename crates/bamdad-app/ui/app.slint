@@ -80,7 +80,7 @@ component ConnectionBar inherits Rectangle {
     in property <string> ipv6;
     in property <string> ipv4-mask;
     in property <string> ipv6-mask;
-    in property <image> country;
+    in property <string> country;
     in property <bool> revealed;
     in property <string> status;
     callback toggle-connect();
@@ -1250,6 +1250,92 @@ component RenameDialog inherits Rectangle {
     }
 }
 
+component WarningDialog inherits Rectangle {
+    in property <bool> phone;
+    in property <string> title;
+    in property <string> body;
+    in property <string> confirm-label: "Continue";
+    in-out property <bool> dont-show-again: false;
+    callback close();
+    callback confirm();
+
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Card {
+        ModalBlocker {}
+        width: root.phone ? parent.width - 32px : 440px;
+        height: 310px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 9px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            Text {
+                text: root.body;
+                color: Theme.text-2;
+                font-size: 13px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            check := TouchArea {
+                height: 26px;
+                clicked => { root.dont-show-again = !root.dont-show-again; }
+                Rectangle {
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: root.dont-show-again ? Theme.accent : Theme.border-strong;
+                    background: root.dont-show-again ? Theme.accent : transparent;
+                    if root.dont-show-again : Image {
+                        source: @image-url("icons/check.svg");
+                        width: 12px;
+                        height: 12px;
+                        colorize: Theme.accent-ink;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                }
+                Text {
+                    x: 26px;
+                    width: parent.width - 26px;
+                    height: parent.height;
+                    text: "Don't show this again";
+                    color: Theme.text-2;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 7px;
+                Rectangle { horizontal-stretch: 1; }
+                SecondaryButton {
+                    width: 84px;
+                    text: "Cancel";
+                    clicked => { root.close(); }
+                }
+                PrimaryButton {
+                    width: 128px;
+                    text: root.confirm-label;
+                    clicked => { root.confirm(); }
+                }
+            }
+        }
+    }
+}
+
 component LogFullscreen inherits Rectangle {
     in property <bool> phone;
     in property <length> inset-top: 0px;
@@ -1439,7 +1525,7 @@ export component AppWindow inherits Window {
     in-out property <string> ipv4-mask: "";
     in-out property <string> ipv6-mask: "";
     in-out property <string> active-profile: "";
-    in-out property <image> country-flag;
+    in-out property <string> country-flag: "";
     in-out property <bool> show-ip: false;
     in-out property <bool> kill-switch: false;
     in-out property <bool> tunnel-mode: false;
@@ -1516,6 +1602,11 @@ export component AppWindow inherits Window {
     in-out property <int> toast-tone: 0;
     in-out property <float> toast-progress: 1.0;
     in-out property <bool> toast-open: false;
+    in-out property <bool> warn-open: false;
+    in-out property <string> warn-title: "";
+    in-out property <string> warn-body: "";
+    in-out property <string> warn-confirm-label: "Continue";
+    in-out property <bool> warn-dont-show: false;
     private property <color> toast-accent: root.toast-tone == 2 ? Theme.success : Theme.danger;
 
     callback toggle-connect();
@@ -1532,6 +1623,9 @@ export component AppWindow inherits Window {
     callback set-theme-mode(string);
     callback set-accent-mode(string);
     callback set-compact-layout(bool);
+    callback share-raw-logs();
+    callback warn-confirm();
+    callback warn-cancel();
     callback set-kill-switch(bool);
     callback set-tunnel-mode(bool);
     callback set-allow-lan(bool);
@@ -1691,6 +1785,7 @@ export component AppWindow inherits Window {
                     accent <=> root.accent-mode;
                     compact-layout <=> root.compact-layout;
                     set-compact-layout(value) => { root.set-compact-layout(value); }
+                    share-raw-logs => { root.share-raw-logs(); }
                     save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {
                         return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes);
                     }
@@ -1921,11 +2016,21 @@ export component AppWindow inherits Window {
             close => { root.licenses-open = false; }
         }
 
+        if root.warn-open : WarningDialog {
+            phone: root.phone;
+            title: root.warn-title;
+            body: root.warn-body;
+            confirm-label: root.warn-confirm-label;
+            dont-show-again <=> root.warn-dont-show;
+            close => { root.warn-open = false; root.warn-cancel(); }
+            confirm => { root.warn-open = false; root.warn-confirm(); }
+        }
+
         Timer {
             interval: 16ms;
             running: root.toast-open;
             triggered => {
-                root.toast-progress = Math.max(0.0, root.toast-progress - 0.00534);
+                root.toast-progress = Math.max(0.0, root.toast-progress - 0.008);
             }
         }
 

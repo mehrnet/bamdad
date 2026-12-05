@@ -166,7 +166,7 @@ Every subscription name also has a thin update line: a yellow bar slides across
 the track while the subscription is fetching, turns full green for three
 seconds after success (with a success toast), and full red for ten seconds
 after failure (with an error toast). Toasts slide in below the header, fade in,
-carry a close button and a shrinking timeout bar, and auto-hide after three
+carry a close button and a shrinking timeout bar, and auto-hide after two
 seconds. When a proxy tunnel is active, the fetch goes through its managed HTTP
 proxy, so the proxy core resolves the provider hostname as well as carrying the
 request.
@@ -419,8 +419,8 @@ them as child processes. `jniLibs` and signing files are gitignored.
 Create a release by pushing a tag:
 
 ```bash
-git tag v1.3.6
-git push origin v1.3.6
+git tag v1.3.7
+git push origin v1.3.7
 ```
 
 The workflow produces signed APKs (`arm64-v8a`, `x86_64`, universal) and
@@ -482,6 +482,7 @@ Useful options:
 - `BAMDAD_PREVIEW_OPEN=menu|manual|import|subscription` — open an overlay.
 - `BAMDAD_PREVIEW_TOAST="success:message"` or `"error:message"` — show a toast
   on startup (used to check the fade-in, close button, and progress bar).
+- `BAMDAD_PREVIEW_WARNING=1` — open the sensitive-log warning dialog.
 - `BAMDAD_PREVIEW_SPLIT_APPS="pkg.one, pkg.two"` — feed a split-apps selection.
 
 The preview hooks are development-only environment variables.
@@ -738,4 +739,4 @@ scheme. Use `scripts/bump-version.sh` to advance it. For a milestone release
 (for example `0.10.0 -> 1.1.0`) set the version by hand in `Cargo.toml`, run
 `cargo update -w` so `Cargo.lock` follows, and update the default in
 `crates/bamdad-app/android/app/build.gradle.kts`. The next release is
-`v1.3.6`.
+`v1.3.7`.

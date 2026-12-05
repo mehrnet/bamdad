@@ -1,13 +1,3 @@
-export struct NamePart {
-    text: string,
-    image: image,
-    is-emoji: bool,
-}
-
-export struct NameLine {
-    parts: [NamePart],
-}
-
 export struct SplitApp {
     package: string,
     label: string,
@@ -77,8 +67,6 @@ export struct ProfileRow {
     id: string,
     name: string,
     plain-name: string,
-    name-lines: [NameLine],
-    has-emoji: bool,
     detail: string,
     protocol: string,
     core: string,

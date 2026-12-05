@@ -55,6 +55,8 @@ async fn starts_core_and_queries_stats() {
         tunnel_routes: String::new(),
         allow_lan: false,
         compact_layout: false,
+        raw_logs_warning: false,
+        http_warning: false,
     };
     let api_port = config::free_port().unwrap();
     let profile = config::default_profile();

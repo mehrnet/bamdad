@@ -50,6 +50,12 @@ pub struct AppSettings {
     /// Put short paired fields side by side instead of stacking every field.
     #[serde(default)]
     pub compact_layout: bool,
+    /// Raw log sharing has been acknowledged; do not warn again.
+    #[serde(default)]
+    pub raw_logs_warning: bool,
+    /// Plain-HTTP subscription warning has been acknowledged.
+    #[serde(default)]
+    pub http_warning: bool,
 }
 
 impl Default for AppSettings {
@@ -70,6 +76,8 @@ impl Default for AppSettings {
             tunnel_routes: String::new(),
             allow_lan: false,
             compact_layout: false,
+            raw_logs_warning: false,
+            http_warning: false,
         }
     }
 }
