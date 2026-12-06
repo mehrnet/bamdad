@@ -123,7 +123,7 @@ echo 'native-tun-up'
 check_tunnel_options "$OUT"
 
 # Bypass routes: the app must cut 192.168.0.0/16 out of AllowedIPs = 0.0.0.0/0.
-BYPASS_LINE=$(grep -a -o 'BamdadAmnezia: bypass .*' "$OUT/full-logcat.txt" | tail -1)
+BYPASS_LINE=$(grep -a -o 'BamdadAmnezia: bypass .*' "$OUT/full-logcat.txt" | tail -1 || true)
 if [ -z "$BYPASS_LINE" ]; then
     echo 'bypass-routes-missing'
     exit 1
@@ -139,13 +139,17 @@ if '->' not in line:
     sys.exit(1)
 rewritten = line.split('->', 1)[1]
 got = {ipaddress.ip_network(c.strip()) for c in rewritten.split(',') if c.strip()}
-expected = {ipaddress.ip_network('0.0.0.0/0')}
+expected = [ipaddress.ip_network('0.0.0.0/0')]
 for cidr in ('192.168.0.0/16', '203.0.113.0/24'):
-    expected = {
-        subnet
-        for network in expected
-        for subnet in network.address_exclude(ipaddress.ip_network(cidr))
-    }
+    excluded = ipaddress.ip_network(cidr)
+    rewritten = []
+    for network in expected:
+        if excluded.subnet_of(network):
+            rewritten.extend(network.address_exclude(excluded))
+        else:
+            rewritten.append(network)
+    expected = rewritten
+expected = set(expected)
 if got != expected:
     print('bypass-routes-mismatch', sorted(map(str, got)))
     sys.exit(1)
