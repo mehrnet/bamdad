@@ -588,8 +588,11 @@ core with a Bamdad-owned `VpnService`. Global settings apply to all of them:
 custom DNS, per-app split tunneling, bypass CIDRs, and the kill-switch sinkhole
 that holds the slot whenever no tunnel is connected. The split-tunneling picker
 is searchable, shows each app's icon, display name and package, and sorts by
-name, package, system/user apps or current selection. An emulator smoke test
-verifies the VPN lifecycle: sinkhole → tunnel → sinkhole.
+name, package, system/user apps or current selection. Emulator smoke tests
+verify the VPN lifecycle (sinkhole → tunnel → sinkhole), and the native
+WireGuard, AmneziaWG, OpenVPN, and IPSec smokes seed custom DNS and a bypass
+CIDR, then assert the VPN carries the DNS and leaves the bypass prefix on the
+physical link.
 
 `KillSwitchService` is the only service advertising `android.net.VpnService`,
 so Android always-on starts the sinkhole deterministically instead of a

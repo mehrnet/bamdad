@@ -22,6 +22,18 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.2
+
+- **Live DNS/bypass checks for every native Android protocol.** WireGuard,
+  AmneziaWG, OpenVPN, and IPSec smokes now seed `custom_dns: 9.9.9.9` and
+  `bypass_cidrs: 203.0.113.0/24`, then assert the VPN LinkProperties carries the
+  DNS, the bypass prefix is not captured, and a routed destination still uses
+  the tunnel. IPSec uses its split `10.99.0.0/24` prefix for the latter.
+- **Windows store-save race fixed.** `Store::save` no longer deletes the
+  destination before renaming; Windows `rename` already replaces atomically.
+  This fixes the concurrent-save test and a real race during simultaneous
+  saves.
+
 ## Fixed in v1.5.1
 
 - **Android always-on VPN ownership.** Only `KillSwitchService` advertises
@@ -124,14 +136,16 @@ are deliberately unsigned and tested that way in CI.
 
 ## Open — live networking tests (medium-high)
 
-- **Android handover/always-on:** the emulator smoke now toggles airplane mode
-  and asserts that the VPN survives the loss and carries traffic again. Always-
-  on VPN settings still need dedicated coverage, and real Wi-Fi↔cellular
-  roaming/captive portals require a physical-device matrix.
-- **Custom DNS/bypass live tests:** the Linux helper test now applies custom DNS
-  through a temporary resolv.conf, checks the backup, verifies the endpoint
-  bypass route, and restores both on stop. Per-protocol live tests for
-  WireGuard, OpenVPN, and strongSwan are still missing.
+- **Android handover/always-on:** the emulator smoke toggles airplane mode and
+  asserts the VPN survives the loss and carries traffic again. A second phase
+  clears the app-owned sinkhole, enables always-on, reboots, and verifies the
+  sinkhole owns the slot and blocks traffic. Real Wi-Fi↔cellular roaming and
+  captive portals still require a physical-device matrix.
+- **Custom DNS/bypass live tests:** Linux applies custom DNS through a temporary
+  resolv.conf and restores it; the Android WireGuard, AmneziaWG, OpenVPN, and
+  IPSec smokes assert the VPN LinkProperties DNS and that a bypass CIDR stays
+  off the tunnel. A destination inside the routed prefix is also asserted to
+  use the tunnel (IPSec uses its split `10.99.0.0/24`).
 - **Desktop proxy commands:** the Windows registry enable/disable round-trip is
   now a unit test in the desktop CI job. `gsettings`/KDE on Linux and
   `networksetup` on macOS still need command-path and startup-cleanup coverage;
@@ -174,13 +188,13 @@ The desktop matrix now also builds the helper, packages the unsigned macOS
 DMG/app and Windows installer, and runs a silent install/uninstall round-trip.
 The macOS helper job uses utun in a TEST-NET route. The Windows job creates a
 real Wintun adapter, configures address/MTU/routes, and exercises both
-`down --state` and stop-file teardown. The Android emulator smoke now includes
-airplane-mode handover.
+`down --state` and stop-file teardown. The Android emulator suite covers
+airplane-mode handover, always-on after reboot, and per-protocol DNS/bypass for
+WireGuard, AmneziaWG, OpenVPN, and IPSec.
 
-Still desired: Android API 29/33/35 plus a 16 KiB-page emulator, always-on VPN,
-IPv6-only networks, captive-portal simulation, and per-protocol bypass/DNS
-tests. Android emulator jobs stay manual/scheduled because of runner cost and
-KVM availability.
+Still desired: Android API 29/33/35 plus a 16 KiB-page emulator, IPv6-only
+networks, and captive-portal simulation. Android emulator jobs stay
+manual/scheduled because of runner cost and KVM availability.
 
 ## Closed / already solid
 
