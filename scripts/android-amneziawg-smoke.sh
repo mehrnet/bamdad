@@ -139,9 +139,13 @@ if '->' not in line:
     sys.exit(1)
 rewritten = line.split('->', 1)[1]
 got = {ipaddress.ip_network(c.strip()) for c in rewritten.split(',') if c.strip()}
-expected = set(
-    ipaddress.ip_network('0.0.0.0/0').address_exclude(ipaddress.ip_network('192.168.0.0/16'))
-)
+expected = {ipaddress.ip_network('0.0.0.0/0')}
+for cidr in ('192.168.0.0/16', '203.0.113.0/24'):
+    expected = {
+        subnet
+        for network in expected
+        for subnet in network.address_exclude(ipaddress.ip_network(cidr))
+    }
 if got != expected:
     print('bypass-routes-mismatch', sorted(map(str, got)))
     sys.exit(1)

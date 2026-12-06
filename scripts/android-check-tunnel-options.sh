@@ -5,13 +5,16 @@
 #   custom_dns: 9.9.9.9
 #   bypass_cidrs: 203.0.113.0/24
 #
-# Call after the tunnel interface is up: check_tunnel_options <output-dir>
+# Call after the tunnel interface is up:
+#   check_tunnel_options <output-dir> [destination captured by the tunnel]
+# The default destination is a public IP for full tunnels; split protocols
+# (IPSec) pass an address inside the routed prefix.
 
 check_tunnel_options() {
     local out="$1"
     local dns="9.9.9.9"
     local bypass_ip="203.0.113.9"
-    local through_ip="1.1.1.1"
+    local through_ip="${2:-1.1.1.1}"
 
     local dns_ok=false
     for _ in $(seq 1 20); do

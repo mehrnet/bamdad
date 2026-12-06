@@ -104,7 +104,7 @@ if ! wait_for_state 1 60; then
 fi
 echo 'ipsec-connected'
 
-check_tunnel_options "$OUT"
+check_tunnel_options "$OUT" 10.99.0.2
 adb exec-out screencap -p > "$OUT/connected.png"
 adb shell ip -o addr show > "$OUT/interfaces.txt" 2>&1 || true
 
