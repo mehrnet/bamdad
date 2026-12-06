@@ -649,29 +649,39 @@ fn best_ttfb(agent: &ureq::Agent, timeout: Duration) -> Result<u64> {
     // retrying only burns the budget, so report a failure immediately.
     // One retry: a transient failure under a loaded ping-all must not mark a
     // healthy config as dead, and the budget still bounds the whole call.
-    let warm = match sample(agent, remaining(&deadline)) {
-        Some(ms) => ms,
+    match sample(agent, remaining(&deadline)) {
+        Some(_) => {}
         None => match sample(agent, remaining(&deadline)) {
-            Some(ms) => ms,
+            Some(_) => {}
             None => {
                 return Err(CoreError::Spawn("probe request failed".to_string()));
             }
         },
-    };
+    }
 
-    let mut best = None;
-    for _ in 0..SAMPLES {
+    // All three timed samples must succeed. One failed sample is a timeout,
+    // even if the other two returned a number; otherwise a flaky or partially
+    // working config could still display a misleadingly low ping.
+    let mut samples = [None; SAMPLES];
+    for slot in &mut samples {
         let left = remaining(&deadline).min(SAMPLE_CAP);
         if left < Duration::from_millis(50) {
             break;
         }
-        if let Some(ms) = sample(agent, left) {
-            best = Some(best.map_or(ms, |best: u64| best.min(ms)));
-        }
+        *slot = sample(agent, left);
     }
-    // A tunnel that answered the warm-up once but not any sample still has a
-    // number: report the warm-up instead of a timeout.
-    Ok(best.unwrap_or(warm).max(1))
+    let best = strict_best(&samples)
+        .ok_or_else(|| CoreError::Spawn("one or more probe samples failed".to_string()))?;
+    Ok(best.max(1))
+}
+
+/// Best of exactly [SAMPLES] successful samples. Any missing/failed sample
+/// makes the whole measurement a timeout.
+fn strict_best(samples: &[Option<u64>]) -> Option<u64> {
+    if samples.len() != SAMPLES || samples.iter().any(Option::is_none) {
+        return None;
+    }
+    samples.iter().filter_map(|sample| *sample).min()
 }
 
 fn remaining(deadline: &Instant) -> Duration {
@@ -695,6 +705,16 @@ fn sample(agent: &ureq::Agent, timeout: Duration) -> Option<u64> {
 #[cfg(test)]
 mod probe_tests {
     use super::*;
+
+    #[test]
+    fn strict_probe_needs_all_three_samples() {
+        assert_eq!(
+            strict_best(&[Some(100), Some(110), Some(220)]),
+            Some(100)
+        );
+        assert_eq!(strict_best(&[Some(100), None, Some(220)]), None);
+        assert_eq!(strict_best(&[Some(100), Some(110)]), None);
+    }
 
     /// Manual check: run the real config through the full-config probe.
     #[test]

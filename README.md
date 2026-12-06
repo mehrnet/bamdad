@@ -297,35 +297,32 @@ are long. The choice is saved with the other settings.
 
 ## Unified latency
 
-**Ping** and **Ping all** run stored proxy configs end to end; only inactive
-native profiles use a round-trip estimate:
+**Ping** and **Ping all** always run a real config and always measure HTTP
+TTFB; there is no TCP/ICMP ping path:
 
 - The prober warms the path with one request (connection, DNS, TLS; not
-  counted), then takes **three timed requests on the warm connection** and
-  reports the **lowest TTFB**. The whole measurement is bounded by one timeout,
-  so a dead config costs one budget.
-- **The active connection** — proxy or native — is measured through its own
-  tunnel: the proxy's SOCKS listener, or a direct request through the
-  WireGuard/AmneziaWG/OpenVPN/IPSec tun.
-- **Stored proxy profiles run their real config** through a temporary or pooled
-  core, including DNS, routing, transport and TLS. A config whose DNS or
-  transport is broken now shows `timeout` instead of a misleadingly low server
-  handshake. Single-profile pings and Shadowsocks/custom configs always use the
-  full config; larger batches share cores.
+  counted), then takes **three timed requests on the warm connection**. The
+  whole measurement is bounded by one timeout.
+- **All three timed samples must succeed.** The displayed result is the minimum
+  when they do; if any sample fails, the row shows `timeout`. A config cannot
+  look healthy because one lucky request answered.
+- **Stored proxy and direct profiles run their real config** through a
+  temporary or pooled core, including DNS, routing, transport and TLS. A config
+  whose backend, DNS, or transport is broken shows `timeout` instead of a
+  misleadingly low server handshake. Single-profile pings and
+  Shadowsocks/custom/direct configs always use the full config; larger batches
+  share cores.
 - A **custom JSON** follows the same rule and is probed through its real config
-  (`CUSTOM · XRAY` / `CUSTOM · SING-BOX` in the row), so its DoH servers and
+  (`CUSTOM · XRAY` / `CUSTOM · SING-BOX` in the row), so its DNS servers and
   routing rules apply.
 - The Ping button shows `…` while the measurement is running, then the
   measured latency or `timeout`; the row detail stays focused on the profile.
-- **Inactive native configs** have no tunnel to send HTTP through without
-  taking the Android VPN slot (which would drop the current connection), so
-  their row shows the **endpoint round trip** instead: best of three ICMP
-  echoes, then a TCP handshake to the transport port, then a `≈` path estimate
-  against the host's web ports when ICMP is filtered. Native rows measured that
-  way are marked with `≈`.
-- While a native tunnel owns the VPN slot, proxy rows use the endpoint
-  measurement too: a probe core started then would be routed through the
-  tunnel. Custom JSON with no endpoint is skipped in that state.
+- **Native transports** (WireGuard/AmneziaWG/OpenVPN/IPSec) need a VpnService
+  slot to be exercised end to end. Taking that slot would drop the current
+  connection, so their rows show `—` instead of a TCP/ICMP estimate.
+- While a native tunnel owns the VPN slot, or a desktop TUN is active, proxy
+  rows also show `—`: a temporary probe core would follow the active tunnel
+  instead of the physical network.
 
 This deliberately gives up the lowest-possible proxy latency number in exchange
 for not showing a green ping for a config that cannot resolve or carry traffic.

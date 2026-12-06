@@ -33,6 +33,8 @@ jobs:
         run: cargo test -p bamdad-core
       - name: Test desktop tunnel arguments
         run: cargo test -p bamdad-app --lib desktop_tun
+      - name: Test profile probe planning
+        run: cargo test -p bamdad-app --lib controller::tests
       - name: Check workspace
         run: cargo check --workspace
       - name: Check the always-on VPN service

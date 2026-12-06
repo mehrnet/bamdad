@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.5
+
+- **No TCP/ICMP ping path.** Every displayed ping is a full-config HTTP TTFB
+  probe; endpoint handshakes and ICMP estimates are no longer shown.
+- **Strict best-of-three.** The warm-up is excluded, all three timed samples
+  must succeed, and the result is their minimum. `[100, 110, 220]` displays
+  `100 ms`; `[100, failed, 220]` displays `timeout`.
+- **Native transports show `—`.** WireGuard/AmneziaWG/OpenVPN/IPSec cannot be
+  exercised without taking the VPN slot, so they are not faked with a TCP
+  handshake. Proxy/direct profiles run their real core config.
+- **No VPN-path probes.** On Android the app is excluded from its own VPN, so
+  probe cores use the physical network. On desktop, pings are skipped while the
+  TUN is active rather than measured through the tunnel.
+
 ## Fixed in v1.5.4
 
 - **Proxy latency is end to end.** Stored proxy profiles no longer show the

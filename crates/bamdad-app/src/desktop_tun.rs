@@ -41,6 +41,16 @@ pub fn supported() -> bool {
     ))
 }
 
+/// True while the privileged desktop tunnel owns the default route. Pings are
+/// skipped in that state because a temporary probe core would follow the TUN
+/// instead of the physical network.
+pub fn active() -> bool {
+    ACTIVE
+        .lock()
+        .map(|slot| slot.is_some())
+        .unwrap_or(false)
+}
+
 fn exe_name(stem: &str) -> String {
     if cfg!(target_os = "windows") {
         format!("{stem}.exe")

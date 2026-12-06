@@ -2734,11 +2734,7 @@ fn has_probe_outbound(profile: &config::Profile) -> bool {
 }
 
 fn initial_ping(profile: &config::Profile) -> String {
-    let no_endpoint = profile.probe_endpoint().is_none();
-    if profile.protocol.eq_ignore_ascii_case("direct")
-        || profile.address == "local"
-        || (no_endpoint && !has_probe_outbound(profile))
-    {
+    if ping_mode(profile, false, None) == PingMode::Skip {
         "—".to_string()
     } else {
         "Ping".to_string()
@@ -5022,56 +5018,29 @@ fn subscription_title(value: &str) -> Option<String> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PingMode {
     Skip,
-    /// Endpoint round trip only: an inactive native config has no tunnel to
-    /// send an HTTP probe through.
-    Endpoint,
+    /// Run the profile's real core config with a temporary SOCKS inbound.
     Proxy,
-    /// HTTP through the active proxy tunnel.
+    /// HTTP through the live proxy's SOCKS listener.
     ActiveProxy,
-    /// HTTP through the active native tunnel.
-    ActiveNative,
 }
 
 fn ping_mode(
     profile: &config::Profile,
     connected: bool,
     selected_id: Option<&str>,
-    native_active: bool,
 ) -> PingMode {
-    let no_endpoint = profile.probe_endpoint().is_none();
-    let custom_proxy = has_probe_outbound(profile);
-    if profile.protocol.eq_ignore_ascii_case("direct")
-        || profile.address == "local"
-        || (no_endpoint && !custom_proxy)
-    {
+    // Only profiles with a runnable Xray/sing-box config can be probed end to
+    // end. Native transports (WireGuard/AmneziaWG/OpenVPN/IPSec) need a
+    // VpnService slot, which cannot be taken without dropping the current
+    // connection; show no result rather than a fake endpoint handshake.
+    let runnable = has_probe_outbound(profile);
+    if profile.subscription_placeholder() || !runnable {
         PingMode::Skip
-    } else if profile.is_proxy() {
-        if native_active {
-            // A probe core started now would be routed through the native
-            // tunnel. Measure the endpoint path instead, and skip custom
-            // JSON with no endpoint.
-            if no_endpoint {
-                PingMode::Skip
-            } else {
-                PingMode::Endpoint
-            }
-        } else if connected && selected_id == Some(profile.id.as_str()) {
-            // The live proxy is already running; measure through its SOCKS.
-            PingMode::ActiveProxy
-        } else {
-            // Run the real config. An endpoint TCP handshake proved only that
-            // the server answered; it stayed green when DNS or the transport
-            // was broken. The full-config HTTP probe catches both.
-            PingMode::Proxy
-        }
-    } else if connected && selected_id == Some(profile.id.as_str()) && native_active {
-        PingMode::ActiveNative
-    } else if no_endpoint {
-        PingMode::Skip
+    } else if connected && selected_id == Some(profile.id.as_str()) {
+        // The live proxy is already running; measure through its SOCKS.
+        PingMode::ActiveProxy
     } else {
-        // Native configs cannot be HTTP-probed until their tunnel owns the VPN
-        // slot, and taking it would drop the current connection.
-        PingMode::Endpoint
+        PingMode::Proxy
     }
 }
 
@@ -5080,27 +5049,6 @@ fn ping_entry(id: String, result: Result<u64, CoreError>) -> (String, String, i3
         Ok(ms) => {
             let ms = ms.max(1);
             (id, format!("{ms} ms"), latency_state(ms))
-        }
-        Err(_) => (id, "timeout".to_string(), 4),
-    }
-}
-
-/// Endpoint latency (ICMP/TCP) for configs whose tunnel is not active. A
-/// web-port fallback is a path estimate rather than the transport's own round
-/// trip, so it is marked as such.
-fn endpoint_ping_entry(
-    id: String,
-    result: Result<probe::Latency, CoreError>,
-) -> (String, String, i32) {
-    match result {
-        Ok(latency) => {
-            let ms = latency.ms.max(1);
-            let text = if latency.approximate() {
-                format!("≈ {ms} ms")
-            } else {
-                format!("{ms} ms")
-            };
-            (id, text, latency_state(ms))
         }
         Err(_) => (id, "timeout".to_string(), 4),
     }
@@ -5131,13 +5079,22 @@ fn begin_ping_batch(
     }
 
     let connected = ui.get_connected();
-    let native_active = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst);
+    #[cfg(not(target_os = "android"))]
+    let desktop_tun_active = crate::desktop_tun::active();
+    #[cfg(target_os = "android")]
+    let desktop_tun_active = false;
     let mut plan: Vec<(config::Profile, PingMode)> = Vec::new();
     let mut waiting = Vec::new();
     let mut dashes = Vec::new();
 
     for profile in profiles {
-        let mode = ping_mode(&profile, connected, selected_id.as_deref(), native_active);
+        // A probe core would follow the desktop TUN rather than the physical
+        // network; do not report a number measured through the active tunnel.
+        let mode = if desktop_tun_active {
+            PingMode::Skip
+        } else {
+            ping_mode(&profile, connected, selected_id.as_deref())
+        };
 
         match mode {
             PingMode::Skip => dashes.push(profile.id),
@@ -5186,7 +5143,9 @@ fn begin_ping_batch(
                 PingMode::Proxy => {
                     let custom = profile.protocol == "custom";
                     let shadowsocks = matches!(profile.protocol.as_str(), "ss" | "shadowsocks");
-                    if full_config_probe || custom || shadowsocks {
+                    let direct =
+                        profile.protocol.eq_ignore_ascii_case("direct") || profile.address == "local";
+                    if full_config_probe || custom || shadowsocks || direct {
                         let permit = full_limit.clone();
                         let id = profile.id;
                         let core = profile.core;
@@ -5226,40 +5185,6 @@ fn begin_ping_batch(
                             Err(CoreError::Spawn(format!("probe task failed: {error}")))
                         });
                         ping_entry(profile.id, result)
-                    }));
-                }
-                PingMode::ActiveNative => {
-                    let permit = limit.clone();
-                    handles.push(tokio::spawn(async move {
-                        let _permit = permit.acquire().await.ok();
-                        let result = tokio::task::spawn_blocking(|| {
-                            httpprobe::measure(httpprobe::Route::Direct, Duration::from_secs(5))
-                        })
-                        .await
-                        .unwrap_or_else(|error| {
-                            Err(CoreError::Spawn(format!("probe task failed: {error}")))
-                        });
-                        ping_entry(profile.id, result)
-                    }));
-                }
-                PingMode::Endpoint => {
-                    let permit = limit.clone();
-                    handles.push(tokio::spawn(async move {
-                        let _permit = permit.acquire().await.ok();
-                        let result = match profile.probe_endpoint() {
-                            Some((address, port)) => {
-                                probe::best_native_latency(
-                                    &address,
-                                    port,
-                                    Duration::from_millis(2_000),
-                                )
-                                .await
-                            }
-                            None => Err(CoreError::InvalidLink(
-                                "profile has no reachable endpoint".to_string(),
-                            )),
-                        };
-                        endpoint_ping_entry(profile.id, result)
                     }));
                 }
                 PingMode::Skip => {}
@@ -7331,13 +7256,8 @@ mod tests {
             Some(("185.143.233.64".to_string(), 443))
         );
         assert_eq!(
-            super::ping_mode(&custom, false, None, false),
+            super::ping_mode(&custom, false, None),
             super::PingMode::Proxy
-        );
-        // Under a native tunnel the probe core would use the wrong path.
-        assert_eq!(
-            super::ping_mode(&custom, false, None, true),
-            super::PingMode::Endpoint
         );
 
         let mut singbox = config::default_profile();
@@ -7379,14 +7299,8 @@ mod tests {
             "outbounds": [{"protocol": "shadowsocks", "tag": "proxy"}]
         });
         assert_eq!(
-            super::ping_mode(&custom, false, None, false),
+            super::ping_mode(&custom, false, None),
             super::PingMode::Proxy
-        );
-        // A native tunnel would capture a temporary probe core; do not pretend
-        // a custom config with no endpoint can be measured.
-        assert_eq!(
-            super::ping_mode(&custom, false, None, true),
-            super::PingMode::Skip
         );
 
         let spec = bamdad_core::link::parse(
@@ -7395,19 +7309,26 @@ mod tests {
         )
         .unwrap();
         let normal = config::Profile::from_spec(&spec, CoreKind::Xray);
-        assert_eq!(
-            super::ping_mode(&normal, false, None, true),
-            super::PingMode::Endpoint
-        );
         // A stored proxy runs its real config so DNS/transport failures show
         // up instead of a misleading endpoint TCP handshake.
         assert_eq!(
-            super::ping_mode(&normal, false, None, false),
+            super::ping_mode(&normal, false, None),
             super::PingMode::Proxy
         );
         assert_eq!(
-            super::ping_mode(&normal, true, Some(normal.id.as_str()), false),
+            super::ping_mode(&normal, true, Some(normal.id.as_str())),
             super::PingMode::ActiveProxy
+        );
+
+        // Native transports cannot be probed without taking the VPN slot.
+        let wireguard = bamdad_core::native::profile_from_config(
+            Some("wg"),
+            "[Interface]\nPrivateKey = aGVsbG8=\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = d29ybGQ=\nEndpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\n",
+        )
+        .unwrap();
+        assert_eq!(
+            super::ping_mode(&wireguard, false, None),
+            super::PingMode::Skip
         );
     }
 
