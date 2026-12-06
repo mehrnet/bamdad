@@ -56,6 +56,7 @@ impl PlannedCommand {
         }
     }
 
+    #[allow(dead_code)]
     fn best_effort(program: &'static str, args: &[&str]) -> Self {
         Self {
             best_effort: true,

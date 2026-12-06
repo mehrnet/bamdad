@@ -146,10 +146,12 @@ are deliberately unsigned and tested that way in CI.
   IPSec smokes assert the VPN LinkProperties DNS and that a bypass CIDR stays
   off the tunnel. A destination inside the routed prefix is also asserted to
   use the tunnel (IPSec uses its split `10.99.0.0/24`).
-- **Desktop proxy commands:** the Windows registry enable/disable round-trip is
-  now a unit test in the desktop CI job. `gsettings`/KDE on Linux and
-  `networksetup` on macOS still need command-path and startup-cleanup coverage;
-  they require a desktop session or elevated network service changes.
+- **Desktop proxy commands:** enable/disable command plans for GNOME gsettings,
+  KDE kwriteconfig, macOS networksetup, and the Windows Registry are unit-tested
+  on every host. The Windows registry round-trip runs live; macOS enumerates its
+  network services and Linux performs a read-only gsettings query when a session
+  bus is available. Live enable/disable on Linux/macOS still needs a desktop
+  session or elevated network service changes.
 
 ## Open — secrets at rest (medium)
 
