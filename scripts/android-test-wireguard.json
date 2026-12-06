@@ -5,7 +5,9 @@
     "system_proxy": false,
     "api_addr": "127.0.0.1",
     "accent": "pink",
-    "theme": "dark"
+    "theme": "dark",
+    "custom_dns": "9.9.9.9",
+    "bypass_cidrs": "203.0.113.0/24"
   },
   "profiles": [
     {

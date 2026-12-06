@@ -7,6 +7,8 @@ OUT=/tmp/bamdad-wg-smoke
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+. "$(dirname "$0")/android-check-tunnel-options.sh"
+
 APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
 test -f "$APK"
 adb install -r "$APK"
@@ -44,6 +46,8 @@ store = {
         "api_addr": "127.0.0.1",
         "accent": "pink",
         "theme": "dark",
+        "custom_dns": "9.9.9.9",
+        "bypass_cidrs": "203.0.113.0/24",
     },
     "profiles": [{
         "id": "wg-test",
@@ -118,6 +122,8 @@ if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
     exit 1
 fi
 echo 'native-tun-up'
+
+check_tunnel_options "$OUT"
 
 NETCHECK=$(find "${NETCHECK_DIR:-netcheck}" -type f -name 'bamdad-netcheck' -print -quit 2>/dev/null || true)
 if [ -n "$NETCHECK" ]; then
