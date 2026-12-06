@@ -22,6 +22,16 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.6
+
+- **TTFB is measured at response headers, not body end.** The old clock kept
+  running while the whole page was downloaded, which inflated slow pages by
+  hundreds of milliseconds. HEAD requests now stop at the status line/headers.
+- **Probe target matches v2rayNG.** `https://www.gstatic.com/generate_204` with
+  HEAD is used instead of a GET to `example.com`, so HTTP numbers are
+  comparable.
+- Warm-up + strict best-of-three remains.
+
 ## Fixed in v1.5.5
 
 - **No TCP/ICMP ping path.** Every displayed ping is a full-config HTTP TTFB
