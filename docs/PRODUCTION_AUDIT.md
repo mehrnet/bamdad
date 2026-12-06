@@ -22,6 +22,18 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.1
+
+- **Android always-on VPN ownership.** Only `KillSwitchService` advertises
+  `android.net.VpnService`; proxy, OpenVPN, strongSwan, and native tunnel
+  services keep `BIND_VPN_SERVICE` but no longer match the implicit always-on
+  intent. Android therefore starts the sinkhole instead of a backend with no
+  profile.
+- **Always-on smoke.** The kill-switch emulator scenario enables always-on,
+  reboots, verifies the sinkhole owns the slot, and asserts traffic is blocked.
+- **Manifest guard** in the core CI job fails if another service starts
+  advertising `android.net.VpnService`.
+
 ## Fixed in v1.5.0
 
 - **Desktop IPv6 parity.** Linux, macOS, and Windows full tunnels now add

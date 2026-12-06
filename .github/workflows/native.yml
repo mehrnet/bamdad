@@ -35,6 +35,8 @@ jobs:
         run: cargo test -p bamdad-app --lib desktop_tun
       - name: Check workspace
         run: cargo check --workspace
+      - name: Check the always-on VPN service
+        run: ./scripts/check-android-vpn-service.sh
 
   desktop:
     name: Desktop (${{ matrix.artifact }})

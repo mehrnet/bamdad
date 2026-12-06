@@ -187,6 +187,60 @@ if ! grep -q 'KillSwitchService' "$OUT/services.txt"; then
 fi
 echo 'killswitch-service-ok'
 
+echo '--- always-on owns the slot after a reboot ---'
+adb shell am force-stop com.mehrnet.bamdad || true
+adb shell am stopservice -n com.mehrnet.bamdad/.KillSwitchService || true
+for _ in $(seq 1 30); do
+    [ -z "$(iface_with_address 10.255.255.2)" ] && break
+    sleep 1
+done
+if [ -n "$(iface_with_address 10.255.255.2)" ]; then
+    echo 'could-not-clear-the-app-owned-sinkhole'
+    dump_failure
+    exit 1
+fi
+adb shell settings put secure always_on_vpn_app com.mehrnet.bamdad
+adb shell settings put secure always_on_vpn_lockdown 0
+adb reboot
+adb wait-for-device
+for _ in $(seq 1 120); do
+    [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+    sleep 2
+done
+if ! wait_for_address 10.255.255.2 90; then
+    echo 'always-on-sinkhole-missing'
+    dump_failure
+    exit 1
+fi
+echo 'always-on-sinkhole-up'
+adb shell dumpsys activity services com.mehrnet.bamdad > "$OUT/always-on-services.txt" 2>&1 || true
+if ! grep -q 'KillSwitchService' "$OUT/always-on-services.txt"; then
+    echo 'always-on-started-the-wrong-service'
+    cat "$OUT/always-on-services.txt" || true
+    dump_failure
+    exit 1
+fi
+echo 'always-on-service-ok'
+
+if [ -n "$NETCHECK" ]; then
+    set +e
+    timeout 25 adb shell /data/local/tmp/bamdad-netcheck example.com 80 \
+        > "$OUT/always-on-netcheck.txt" 2>&1
+    status=$?
+    set -e
+    if grep -q 'HTTP/1' "$OUT/always-on-netcheck.txt"; then
+        echo 'always-on-traffic-not-blocked'
+        cat "$OUT/always-on-netcheck.txt" || true
+        dump_failure
+        exit 1
+    fi
+    echo "always-on-traffic-blocked (status $status)"
+fi
+
+adb shell settings put secure always_on_vpn_app "" || true
+adb shell settings put secure always_on_vpn_lockdown 0 || true
+adb shell am stopservice -n com.mehrnet.bamdad/.KillSwitchService || true
+
 adb logcat -d -v threadtime > "$OUT/full-logcat.txt" || true
 ! grep -q 'FATAL EXCEPTION' "$OUT/full-logcat.txt"
 echo 'killswitch-smoke-ok'

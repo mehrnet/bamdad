@@ -39,11 +39,7 @@
         <service
             android:name="org.strongswan.android.logic.CharonVpnService"
             android:exported="false"
-            android:permission="android.permission.BIND_VPN_SERVICE">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
-        </service>
+            android:permission="android.permission.BIND_VPN_SERVICE" />
 
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
@@ -183,11 +179,7 @@
         <service
             android:name=".OpenVpnService"
             android:exported="false"
-            android:permission="android.permission.BIND_VPN_SERVICE">
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
-        </service>
+            android:permission="android.permission.BIND_VPN_SERVICE" />
 
         <service
             android:name=".KillSwitchService"
@@ -210,9 +202,6 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn" />
-            <intent-filter>
-                <action android:name="android.net.VpnService" />
-            </intent-filter>
         </service>
     </application>
 </manifest>

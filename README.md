@@ -591,6 +591,12 @@ is searchable, shows each app's icon, display name and package, and sorts by
 name, package, system/user apps or current selection. An emulator smoke test
 verifies the VPN lifecycle: sinkhole → tunnel → sinkhole.
 
+`KillSwitchService` is the only service advertising `android.net.VpnService`,
+so Android always-on starts the sinkhole deterministically instead of a
+backend without a profile. The emulator smoke enables always-on, reboots, and
+checks that the sinkhole owns the slot and blocks traffic until the user
+connects.
+
 ## IPSec/IKEv2 protocol support
 
 | Flavour | Status |
