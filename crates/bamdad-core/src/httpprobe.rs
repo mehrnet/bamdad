@@ -33,7 +33,9 @@ use crate::{binary, paths, CoreKind};
 /// Probing an IP only proves that the proxy can carry a TCP stream. A profile
 /// whose DNS is broken still showed a green ping this way; using a hostname
 /// makes the latency column reflect whether ordinary domain traffic works.
-pub const TARGET: &str = "https://example.com/";
+/// This is the same endpoint v2rayNG's real-ping uses, so HTTP numbers are
+/// comparable.
+pub const TARGET: &str = "https://www.gstatic.com/generate_204";
 
 /// Profiles merged into a single core instance per batch.
 const CHUNK: usize = 128;
@@ -690,7 +692,9 @@ fn remaining(deadline: &Instant) -> Duration {
 
 fn sample(agent: &ureq::Agent, timeout: Duration) -> Option<u64> {
     let started = Instant::now();
-    let request = agent.get(TARGET).timeout(timeout);
+    // HEAD matches v2rayNG's real-ping request: no response body to wait for,
+    // only the status line and headers.
+    let request = agent.request("HEAD", TARGET).timeout(timeout);
     let response = request.call().ok()?;
     let status = response.status();
     // Consume the (empty) body so ureq can return the connection to its pool
