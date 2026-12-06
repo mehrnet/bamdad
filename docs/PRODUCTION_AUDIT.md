@@ -22,6 +22,17 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.4
+
+- **Proxy latency is end to end.** Stored proxy profiles no longer show the
+  direct server TCP handshake, which stayed green when DNS or the transport was
+  broken. They now run the real config through a temporary/pooled core and
+  report `timeout` on DNS/transport failure. Inactive native profiles still use
+  the endpoint RTT because probing them would take the VPN slot.
+- Custom JSON profiles with an endpoint now use the same full-config probe;
+  under an active native tunnel they fall back to the endpoint RTT (or skip when
+  no endpoint exists).
+
 ## Fixed in v1.5.3
 
 - **DNS defaults no longer depend on DoH over the proxy.** Xray/sing-box now

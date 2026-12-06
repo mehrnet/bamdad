@@ -297,8 +297,8 @@ are long. The choice is saved with the other settings.
 
 ## Unified latency
 
-**Ping** and **Ping all** use the endpoint RTT for stored proxies and one HTTP
-prober wherever a tunnel exists:
+**Ping** and **Ping all** run stored proxy configs end to end; only inactive
+native profiles use a round-trip estimate:
 
 - The prober warms the path with one request (connection, DNS, TLS; not
   counted), then takes **three timed requests on the warm connection** and
@@ -307,16 +307,14 @@ prober wherever a tunnel exists:
 - **The active connection** — proxy or native — is measured through its own
   tunnel: the proxy's SOCKS listener, or a direct request through the
   WireGuard/AmneziaWG/OpenVPN/IPSec tun.
-- **Stored proxy profiles** show the **endpoint round trip**, the same number
-  other clients display: best of three ICMP echoes, then a TCP handshake to the
-  server/transport port. This keeps Xray/sing-box/SS rows at the server RTT
-  instead of the much higher full-tunnel HTTP TTFB.
-- A **custom JSON** uses the server address from its primary outbound for the
-  same endpoint RTT (`CUSTOM · XRAY` / `CUSTOM · SING-BOX` in the row). If no
-  endpoint can be read from the config, it still runs its real config through a
-  temporary core; that full-config probe gives the one-time TLS/WS handshake
-  its own budget (10 s) and reports a timed warm sample rather than the cold
-  handshake.
+- **Stored proxy profiles run their real config** through a temporary or pooled
+  core, including DNS, routing, transport and TLS. A config whose DNS or
+  transport is broken now shows `timeout` instead of a misleadingly low server
+  handshake. Single-profile pings and Shadowsocks/custom configs always use the
+  full config; larger batches share cores.
+- A **custom JSON** follows the same rule and is probed through its real config
+  (`CUSTOM · XRAY` / `CUSTOM · SING-BOX` in the row), so its DoH servers and
+  routing rules apply.
 - The Ping button shows `…` while the measurement is running, then the
   measured latency or `timeout`; the row detail stays focused on the profile.
 - **Inactive native configs** have no tunnel to send HTTP through without
@@ -327,12 +325,10 @@ prober wherever a tunnel exists:
   way are marked with `≈`.
 - While a native tunnel owns the VPN slot, proxy rows use the endpoint
   measurement too: a probe core started then would be routed through the
-  tunnel.
+  tunnel. Custom JSON with no endpoint is skipped in that state.
 
-Custom Xray/sing-box JSON profiles are probed through their full config in a
-temporary core, even when they have no display address/port, so their DoH
-servers and routing rules still apply. While a native tunnel owns the VPN slot
-they are skipped rather than measured through the wrong route.
+This deliberately gives up the lowest-possible proxy latency number in exchange
+for not showing a green ping for a config that cannot resolve or carry traffic.
 
 Results are shown per row (green/amber/red) and stream in as each probe
 finishes, so a slow config no longer holds back the rest of the list.

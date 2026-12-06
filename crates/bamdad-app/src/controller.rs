@@ -5046,23 +5046,23 @@ fn ping_mode(
     {
         PingMode::Skip
     } else if profile.is_proxy() {
-        if no_endpoint {
-            if native_active {
-                // A probe core started now would be routed through the native
-                // tunnel, and this custom JSON has no endpoint to ping.
+        if native_active {
+            // A probe core started now would be routed through the native
+            // tunnel. Measure the endpoint path instead, and skip custom
+            // JSON with no endpoint.
+            if no_endpoint {
                 PingMode::Skip
-            } else if connected && selected_id == Some(profile.id.as_str()) {
-                // No endpoint to measure directly; use the live proxy.
-                PingMode::ActiveProxy
             } else {
-                // A custom JSON without an address still needs its real config.
-                PingMode::Proxy
+                PingMode::Endpoint
             }
+        } else if connected && selected_id == Some(profile.id.as_str()) {
+            // The live proxy is already running; measure through its SOCKS.
+            PingMode::ActiveProxy
         } else {
-            // Endpoint RTT is what users compare against other clients. The
-            // full-config HTTP probe measured the whole TLS/WS tunnel and made
-            // Xray/sing-box numbers look much higher than the server RTT.
-            PingMode::Endpoint
+            // Run the real config. An endpoint TCP handshake proved only that
+            // the server answered; it stayed green when DNS or the transport
+            // was broken. The full-config HTTP probe catches both.
+            PingMode::Proxy
         }
     } else if connected && selected_id == Some(profile.id.as_str()) && native_active {
         PingMode::ActiveNative
@@ -5164,9 +5164,9 @@ fn begin_ping_batch(
     let weak = weak.clone();
     let pings = pings.clone();
     let store = store.clone();
-    // A custom JSON without an endpoint must run its real config: the merged
-    // batch drops the profile's DNS, routing and mux settings. Proxies with a
-    // reachable endpoint use the endpoint RTT instead.
+    // Merged batches drop per-profile DNS/routing/mux settings. Run the full
+    // config for a single profile, and for Shadowsocks/custom configs, so DNS
+    // and transport failures are measured rather than hidden.
     let full_config_probe = plan
         .iter()
         .filter(|(_, mode)| *mode == PingMode::Proxy)
@@ -7309,7 +7309,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_json_servers_use_the_endpoint_probe() {
+    fn custom_json_servers_are_probed_through_their_config() {
         let mut custom = config::default_profile();
         custom.transport = bamdad_core::Transport::Proxy;
         custom.core = CoreKind::Xray;
@@ -7332,6 +7332,11 @@ mod tests {
         );
         assert_eq!(
             super::ping_mode(&custom, false, None, false),
+            super::PingMode::Proxy
+        );
+        // Under a native tunnel the probe core would use the wrong path.
+        assert_eq!(
+            super::ping_mode(&custom, false, None, true),
             super::PingMode::Endpoint
         );
 
@@ -7394,15 +7399,15 @@ mod tests {
             super::ping_mode(&normal, false, None, true),
             super::PingMode::Endpoint
         );
-        // Proxies with a pingable endpoint use the server RTT, not the full
-        // tunnel TTFB, whether they are active or not.
+        // A stored proxy runs its real config so DNS/transport failures show
+        // up instead of a misleading endpoint TCP handshake.
         assert_eq!(
             super::ping_mode(&normal, false, None, false),
-            super::PingMode::Endpoint
+            super::PingMode::Proxy
         );
         assert_eq!(
             super::ping_mode(&normal, true, Some(normal.id.as_str()), false),
-            super::PingMode::Endpoint
+            super::PingMode::ActiveProxy
         );
     }
 
