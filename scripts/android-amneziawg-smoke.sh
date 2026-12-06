@@ -7,6 +7,8 @@ OUT=/tmp/bamdad-awg-smoke
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+. "$(dirname "$0")/android-check-tunnel-options.sh"
+
 APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
 test -f "$APK"
 adb install -r "$APK"
@@ -44,7 +46,8 @@ store = {
         "api_addr": "127.0.0.1",
         "accent": "pink",
         "theme": "dark",
-        "bypass_cidrs": "192.168.0.0/16",
+        "custom_dns": "9.9.9.9",
+        "bypass_cidrs": "192.168.0.0/16, 203.0.113.0/24",
     },
     "profiles": [{
         "id": "awg-test",
@@ -116,6 +119,8 @@ if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
     exit 1
 fi
 echo 'native-tun-up'
+
+check_tunnel_options "$OUT"
 
 # Bypass routes: the app must cut 192.168.0.0/16 out of AllowedIPs = 0.0.0.0/0.
 BYPASS_LINE=$(grep -a -o 'BamdadAmnezia: bypass .*' "$OUT/full-logcat.txt" | tail -1)

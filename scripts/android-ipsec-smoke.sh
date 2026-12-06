@@ -8,6 +8,8 @@ OUT=/tmp/bamdad-ipsec-smoke
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+. "$(dirname "$0")/android-check-tunnel-options.sh"
+
 APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
 test -f "$APK"
 adb install -r "$APK"
@@ -34,7 +36,13 @@ DATA_DIR=/data/user/0/com.mehrnet.bamdad/files
 adb shell run-as com.mehrnet.bamdad mkdir -p "$DATA_DIR"
 PROFILE=${BAMDAD_IPSEC_PROFILE:-/tmp/bamdad-ipsec/profile.json}
 test -f "$PROFILE"
-cp "$PROFILE" "$OUT/profiles.json"
+python3 - "$PROFILE" > "$OUT/profiles.json" <<'PYJSON'
+import json, sys
+store = json.load(open(sys.argv[1]))
+store.setdefault("settings", {})["custom_dns"] = "9.9.9.9"
+store["settings"]["bypass_cidrs"] = "203.0.113.0/24"
+print(json.dumps(store))
+PYJSON
 adb shell "run-as com.mehrnet.bamdad sh -c 'cat > $DATA_DIR/profiles.json'" < "$OUT/profiles.json"
 adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
 adb shell settings put global hide_error_dialogs 1 || true
@@ -95,6 +103,8 @@ if ! wait_for_state 1 60; then
     exit 1
 fi
 echo 'ipsec-connected'
+
+check_tunnel_options "$OUT"
 adb exec-out screencap -p > "$OUT/connected.png"
 adb shell ip -o addr show > "$OUT/interfaces.txt" 2>&1 || true
 

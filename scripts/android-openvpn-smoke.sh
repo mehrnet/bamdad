@@ -7,6 +7,8 @@ OUT=/tmp/bamdad-ovpn-smoke
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+. "$(dirname "$0")/android-check-tunnel-options.sh"
+
 APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
 test -f "$APK"
 adb install -r "$APK"
@@ -44,6 +46,8 @@ store = {
         "api_addr": "127.0.0.1",
         "accent": "cyan",
         "theme": "dark",
+        "custom_dns": "9.9.9.9",
+        "bypass_cidrs": "203.0.113.0/24",
     },
     "profiles": [{
         "id": "ovpn-test",
@@ -133,6 +137,8 @@ if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
     exit 1
 fi
 echo 'openvpn-tun-up'
+
+check_tunnel_options "$OUT"
 
 # The public exit lookup runs through the tunnel; report whether it resolved.
 public_ip=false
