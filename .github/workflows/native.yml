@@ -222,6 +222,13 @@ jobs:
             unzip -l crates/bamdad-app/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk \
               | grep -q "lib/x86_64/$lib.so" || { echo "missing $lib.so in the APK"; exit 1; }
           done
+      - name: Check the merged always-on VPN service
+        run: |
+          MERGED=$(find crates/bamdad-app/android/app/build/intermediates -type f \
+            -name AndroidManifest.xml -path '*merged*' | head -1)
+          echo "$MERGED"
+          test -n "$MERGED"
+          ./scripts/check-android-vpn-service.sh "$MERGED"
       - name: Audit 16 KiB page alignment
         run: ./scripts/verify-android-16k.sh crates/bamdad-app/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk
       - uses: actions/upload-artifact@v7

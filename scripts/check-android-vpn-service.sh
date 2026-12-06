@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MANIFEST="$ROOT/crates/bamdad-app/android/app/src/main/AndroidManifest.xml"
+MANIFEST="${1:-$ROOT/crates/bamdad-app/android/app/src/main/AndroidManifest.xml}"
 
 python3 - "$MANIFEST" <<'PY'
 import sys

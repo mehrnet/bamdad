@@ -177,6 +177,14 @@
         </service>
 
         <service
+            android:name="org.amnezia.awg.backend.GoBackend$VpnService"
+            tools:node="merge">
+            <intent-filter>
+                <action android:name="android.net.VpnService" tools:node="remove" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".OpenVpnService"
             android:exported="false"
             android:permission="android.permission.BIND_VPN_SERVICE" />
