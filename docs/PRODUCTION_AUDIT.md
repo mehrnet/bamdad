@@ -22,6 +22,18 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.3
+
+- **DNS defaults no longer depend on DoH over the proxy.** Xray/sing-box now
+  default to `tcp://1.1.1.1` / `tcp://8.8.8.8`. DoH uses HTTP/2, which some
+  Shadowsocks WS/TLS transports close; that left every domain unresolved while
+  IP probes still succeeded.
+- **Latency probes now use a hostname** (`https://example.com/`) instead of
+  `https://1.1.1.1/…`, so a profile with broken DNS cannot show a green ping.
+- **DNS-only proxy checks say FAILED.** If `example.com:443` fails but
+  `1.1.1.1:443` works, the log now reports a DNS/domain failure and tells the
+  user to fix the config DNS or set Custom DNS.
+
 ## Fixed in v1.5.2
 
 - **Live DNS/bypass checks for every native Android protocol.** WireGuard,

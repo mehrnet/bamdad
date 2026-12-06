@@ -193,7 +193,11 @@ applied to every transport: the proxy VpnService, OpenVPN, strongSwan, and
 WireGuard, and it is also injected into Xray/sing-box as `tcp://<resolver>` (or
 a sing-box TCP DNS server) so the proxy core itself resolves through the chosen
 resolver. Invalid entries are ignored; an empty setting keeps the provider's
-DNS or the built-in DoH/DoT defaults.
+DNS or the built-in plain-TCP defaults (`1.1.1.1`/`8.8.8.8`). TCP DNS avoids the
+DoH/HTTP2 streams that some Shadowsocks WS/TLS servers close; if an IP check
+succeeds but domains fail, set Custom DNS to a working TCP resolver (or edit the
+profile's DNS block). The latency probe uses a hostname, not an IP, so a
+DNS-broken profile no longer shows a green result.
 
 Bypass routes accept IPv4/IPv6 CIDRs separated by commas or whitespace. The
 proxy VpnService subtracts them from `0.0.0.0/0` and `::/0`, WireGuard edits
