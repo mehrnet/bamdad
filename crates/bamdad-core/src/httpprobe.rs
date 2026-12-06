@@ -696,6 +696,9 @@ fn sample(agent: &ureq::Agent, timeout: Duration) -> Option<u64> {
     // only the status line and headers.
     let request = agent.request("HEAD", TARGET).timeout(timeout);
     let response = request.call().ok()?;
+    // Stop the clock at the response headers. Reading the body afterwards was
+    // charging the whole page download to "TTFB" and inflated slow pages.
+    let elapsed = started.elapsed().as_millis() as u64;
     let status = response.status();
     // Consume the (empty) body so ureq can return the connection to its pool
     // and the next sample reuses it.
@@ -703,7 +706,7 @@ fn sample(agent: &ureq::Agent, timeout: Duration) -> Option<u64> {
     if status >= 400 {
         return None;
     }
-    Some(started.elapsed().as_millis() as u64)
+    Some(elapsed)
 }
 
 #[cfg(test)]
