@@ -28,9 +28,12 @@ use crate::config::{self, AppSettings};
 use crate::error::{CoreError, Result};
 use crate::{binary, paths, CoreKind};
 
-/// The same cheap, globally available target Android uses for captive-portal
-/// checks.
-pub const TARGET: &str = "https://1.1.1.1/cdn-cgi/trace";
+/// A domain-based target, deliberately not an IP.
+///
+/// Probing an IP only proves that the proxy can carry a TCP stream. A profile
+/// whose DNS is broken still showed a green ping this way; using a hostname
+/// makes the latency column reflect whether ordinary domain traffic works.
+pub const TARGET: &str = "https://example.com/";
 
 /// Profiles merged into a single core instance per batch.
 const CHUNK: usize = 128;

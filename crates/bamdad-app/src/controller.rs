@@ -5988,7 +5988,7 @@ fn proxy_probe(port: u16) -> ProxyProbe {
 
     match open_through(port, "1.1.1.1", 443, Duration::from_secs(10)) {
         Ok(_) => ProxyProbe::Dns(format!(
-            "proxy check: example.com:443 failed ({last_error}), but 1.1.1.1:443 works — remote DNS/domain issue"
+            "proxy check FAILED (DNS/domain): example.com:443 failed ({last_error}); 1.1.1.1:443 works — fix the config's DNS or set Custom DNS"
         )),
         Err(ip_error) => ProxyProbe::Failed(format!(
             "proxy check FAILED via SOCKS 127.0.0.1:{port}: {last_error}; 1.1.1.1 fallback: {ip_error}"

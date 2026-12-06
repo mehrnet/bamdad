@@ -877,9 +877,11 @@ fn ensure_dns_route(
                 object.insert(
                     "dns".into(),
                     json!({
-                        // DoH/DoT travel over the proxy's TCP stream, so DNS
-                        // does not depend on the server supporting UDP.
-                        "servers": ["https://1.1.1.1/dns-query", "tcp://8.8.8.8"]
+                        // Plain DNS over TCP travels as a normal proxied TCP
+                        // stream. DoH uses HTTP/2, which some Shadowsocks
+                        // WS/TLS servers close; when that happened every
+                        // domain failed while IP probes still looked healthy.
+                        "servers": ["tcp://1.1.1.1", "tcp://8.8.8.8"]
                     }),
                 );
             }
@@ -945,12 +947,7 @@ fn ensure_dns_route(
                     "dns".into(),
                     json!({
                         "servers": [
-                            {
-                                "type": "https",
-                                "tag": "dns-1",
-                                "server": "1.1.1.1",
-                                "path": "/dns-query"
-                            },
+                            { "type": "tcp", "tag": "dns-1", "server": "1.1.1.1" },
                             { "type": "tcp", "tag": "dns-2", "server": "8.8.8.8" }
                         ]
                     }),
@@ -1336,6 +1333,22 @@ mod tests {
         assert_eq!(singbox["dns"]["servers"][0]["type"], "tcp");
         assert_eq!(singbox["dns"]["servers"][0]["server"], "9.9.9.9");
         assert_eq!(singbox["dns"]["servers"][2]["server"], "2620:fe::fe");
+    }
+
+    #[test]
+    fn default_dns_uses_plain_tcp_not_doh() {
+        let settings = AppSettings::default();
+        let xray =
+            prepare_config(CoreKind::Xray, &default_profile().config, &settings, 12345).unwrap();
+        assert_eq!(
+            xray["dns"]["servers"],
+            json!(["tcp://1.1.1.1", "tcp://8.8.8.8"])
+        );
+
+        let profile = default_profiles().remove(1);
+        let singbox = prepare_config(CoreKind::SingBox, &profile.config, &settings, 23456).unwrap();
+        assert_eq!(singbox["dns"]["servers"][0]["type"], "tcp");
+        assert_eq!(singbox["dns"]["servers"][1]["type"], "tcp");
     }
 
     #[test]
