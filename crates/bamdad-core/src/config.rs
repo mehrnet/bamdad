@@ -414,10 +414,10 @@ impl Store {
             let _ = std::fs::remove_file(&temp);
             return Err(error);
         }
-        #[cfg(windows)]
-        if path.exists() {
-            let _ = std::fs::remove_file(path);
-        }
+        // `std::fs::rename` already replaces an existing destination on
+        // Windows (MoveFileEx + MOVEFILE_REPLACE_EXISTING). Removing it first
+        // opens a race where concurrent saves can lose the destination or fail
+        // with access denied.
         if let Err(error) = std::fs::rename(&temp, path) {
             let _ = std::fs::remove_file(&temp);
             return Err(error.into());
