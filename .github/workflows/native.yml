@@ -73,6 +73,9 @@ jobs:
         run: |
           cargo build -p bamdad-app --release
           cargo build -p bamdad-tun-helper --release
+      - name: Test macOS system-proxy paths
+        if: runner.os == 'macOS'
+        run: cargo test -p bamdad-core system_proxy
       - name: Package macOS app and DMG
         if: runner.os == 'macOS'
         shell: bash

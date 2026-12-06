@@ -4,6 +4,10 @@
 //! proxy will route through Bamdad's local SOCKS/HTTP listeners after
 //! `enable()`. TUN mode (which captures traffic regardless of app support) is
 //! a separate, privileged path planned on top of the same engine.
+//!
+//! Command construction is kept separate from execution so CI can verify the
+//! GNOME/KDE, networksetup, and Windows Registry paths without mutating a
+//! runner's live proxy settings.
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
@@ -24,6 +28,42 @@ pub fn disable() -> Result<()> {
     platform_disable()
 }
 
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlannedCommand {
+    program: &'static str,
+    args: Vec<String>,
+    best_effort: bool,
+}
+
+#[cfg(any(
+    test,
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+))]
+impl PlannedCommand {
+    fn new(program: &'static str, args: &[&str]) -> Self {
+        Self {
+            program,
+            args: args.iter().map(|arg| (*arg).to_string()).collect(),
+            best_effort: false,
+        }
+    }
+
+    fn best_effort(program: &'static str, args: &[&str]) -> Self {
+        Self {
+            best_effort: true,
+            ..Self::new(program, args)
+        }
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn run(program: &str, args: &[&str]) -> Result<()> {
     let status = Command::new(program)
@@ -37,117 +77,120 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn platform_enable(settings: ProxySettings) -> Result<()> {
-    if command_exists("gsettings") {
-        let socks_port = settings.socks_port.to_string();
-        let http_port = settings.http_port.to_string();
-        run(
-            "gsettings",
-            &["set", "org.gnome.system.proxy", "mode", "manual"],
-        )?;
-        run(
-            "gsettings",
-            &["set", "org.gnome.system.proxy.socks", "host", "127.0.0.1"],
-        )?;
-        run(
-            "gsettings",
-            &["set", "org.gnome.system.proxy.socks", "port", &socks_port],
-        )?;
-        run(
-            "gsettings",
-            &["set", "org.gnome.system.proxy.http", "host", "127.0.0.1"],
-        )?;
-        run(
-            "gsettings",
-            &["set", "org.gnome.system.proxy.http", "port", &http_port],
-        )?;
-        run(
-            "gsettings",
-            &["set", "org.gnome.system.proxy.https", "host", "127.0.0.1"],
-        )?;
-        run(
-            "gsettings",
-            &["set", "org.gnome.system.proxy.https", "port", &http_port],
-        )?;
-        return Ok(());
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn run_planned(commands: &[PlannedCommand]) -> Result<()> {
+    for command in commands {
+        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+        if let Err(error) = run(command.program, &args) {
+            if command.best_effort {
+                continue;
+            }
+            return Err(error);
+        }
     }
-
-    let kwrite = if command_exists("kwriteconfig6") {
-        Some("kwriteconfig6")
-    } else if command_exists("kwriteconfig5") {
-        Some("kwriteconfig5")
-    } else {
-        None
-    };
-
-    if let Some(kwrite) = kwrite {
-        let http = format!("http://127.0.0.1:{}", settings.http_port);
-        let socks = format!("socks://127.0.0.1:{}", settings.socks_port);
-        run(
-            kwrite,
-            &[
-                "--file",
-                "kioslaverc",
-                "--group",
-                "Proxy Settings",
-                "--key",
-                "ProxyType",
-                "1",
-            ],
-        )?;
-        run(
-            kwrite,
-            &[
-                "--file",
-                "kioslaverc",
-                "--group",
-                "Proxy Settings",
-                "--key",
-                "httpProxy",
-                &http,
-            ],
-        )?;
-        run(
-            kwrite,
-            &[
-                "--file",
-                "kioslaverc",
-                "--group",
-                "Proxy Settings",
-                "--key",
-                "socksProxy",
-                &socks,
-            ],
-        )?;
-        return Ok(());
-    }
-
-    Err(CoreError::Spawn(
-        "no supported desktop proxy backend found (GNOME gsettings or KDE kwriteconfig). \
-         Configure 127.0.0.1 SOCKS/HTTP manually."
-            .to_string(),
-    ))
+    Ok(())
 }
 
-#[cfg(target_os = "linux")]
-fn platform_disable() -> Result<()> {
-    if command_exists("gsettings") {
-        return run(
+// --------------------------------------------------------------------- Linux
+
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinuxProxyBackend {
+    Gnome,
+    Kde(&'static str),
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn linux_enable_plan(settings: ProxySettings, backend: LinuxProxyBackend) -> Vec<PlannedCommand> {
+    match backend {
+        LinuxProxyBackend::Gnome => {
+            let socks_port = settings.socks_port.to_string();
+            let http_port = settings.http_port.to_string();
+            vec![
+                PlannedCommand::new(
+                    "gsettings",
+                    &["set", "org.gnome.system.proxy", "mode", "manual"],
+                ),
+                PlannedCommand::new(
+                    "gsettings",
+                    &["set", "org.gnome.system.proxy.socks", "host", "127.0.0.1"],
+                ),
+                PlannedCommand::new(
+                    "gsettings",
+                    &["set", "org.gnome.system.proxy.socks", "port", socks_port.as_str()],
+                ),
+                PlannedCommand::new(
+                    "gsettings",
+                    &["set", "org.gnome.system.proxy.http", "host", "127.0.0.1"],
+                ),
+                PlannedCommand::new(
+                    "gsettings",
+                    &["set", "org.gnome.system.proxy.http", "port", http_port.as_str()],
+                ),
+                PlannedCommand::new(
+                    "gsettings",
+                    &["set", "org.gnome.system.proxy.https", "host", "127.0.0.1"],
+                ),
+                PlannedCommand::new(
+                    "gsettings",
+                    &["set", "org.gnome.system.proxy.https", "port", http_port.as_str()],
+                ),
+            ]
+        }
+        LinuxProxyBackend::Kde(program) => {
+            let http = format!("http://127.0.0.1:{}", settings.http_port);
+            let socks = format!("socks://127.0.0.1:{}", settings.socks_port);
+            vec![
+                PlannedCommand::new(
+                    program,
+                    &[
+                        "--file",
+                        "kioslaverc",
+                        "--group",
+                        "Proxy Settings",
+                        "--key",
+                        "ProxyType",
+                        "1",
+                    ],
+                ),
+                PlannedCommand::new(
+                    program,
+                    &[
+                        "--file",
+                        "kioslaverc",
+                        "--group",
+                        "Proxy Settings",
+                        "--key",
+                        "httpProxy",
+                        http.as_str(),
+                    ],
+                ),
+                PlannedCommand::new(
+                    program,
+                    &[
+                        "--file",
+                        "kioslaverc",
+                        "--group",
+                        "Proxy Settings",
+                        "--key",
+                        "socksProxy",
+                        socks.as_str(),
+                    ],
+                ),
+            ]
+        }
+    }
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn linux_disable_plan(backend: LinuxProxyBackend) -> Vec<PlannedCommand> {
+    match backend {
+        LinuxProxyBackend::Gnome => vec![PlannedCommand::new(
             "gsettings",
             &["set", "org.gnome.system.proxy", "mode", "none"],
-        );
-    }
-    let kwrite = if command_exists("kwriteconfig6") {
-        Some("kwriteconfig6")
-    } else if command_exists("kwriteconfig5") {
-        Some("kwriteconfig5")
-    } else {
-        None
-    };
-    if let Some(kwrite) = kwrite {
-        return run(
-            kwrite,
+        )],
+        LinuxProxyBackend::Kde(program) => vec![PlannedCommand::new(
+            program,
             &[
                 "--file",
                 "kioslaverc",
@@ -157,30 +200,108 @@ fn platform_disable() -> Result<()> {
                 "ProxyType",
                 "0",
             ],
-        );
+        )],
     }
-    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn linux_backend() -> Option<LinuxProxyBackend> {
+    if command_exists("gsettings") {
+        Some(LinuxProxyBackend::Gnome)
+    } else if command_exists("kwriteconfig6") {
+        Some(LinuxProxyBackend::Kde("kwriteconfig6"))
+    } else if command_exists("kwriteconfig5") {
+        Some(LinuxProxyBackend::Kde("kwriteconfig5"))
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn platform_enable(settings: ProxySettings) -> Result<()> {
+    let backend = linux_backend().ok_or_else(|| {
+        CoreError::Spawn(
+            "no supported desktop proxy backend found (GNOME gsettings or KDE kwriteconfig). \
+             Configure 127.0.0.1 SOCKS/HTTP manually."
+                .to_string(),
+        )
+    })?;
+    run_planned(&linux_enable_plan(settings, backend))
+}
+
+#[cfg(target_os = "linux")]
+fn platform_disable() -> Result<()> {
+    match linux_backend() {
+        Some(backend) => run_planned(&linux_disable_plan(backend)),
+        None => Ok(()),
+    }
+}
+
+// --------------------------------------------------------------------- macOS
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_enable_plan(settings: ProxySettings, services: &[String]) -> Vec<PlannedCommand> {
+    let socks = settings.socks_port.to_string();
+    let http = settings.http_port.to_string();
+    let mut commands = Vec::new();
+    for service in services {
+        let service = service.as_str();
+        commands.push(PlannedCommand::new(
+            "networksetup",
+            &["-setsocksfirewallproxy", service, "127.0.0.1", socks.as_str()],
+        ));
+        commands.push(PlannedCommand::new(
+            "networksetup",
+            &["-setsocksfirewallproxystate", service, "on"],
+        ));
+        commands.push(PlannedCommand::new(
+            "networksetup",
+            &["-setwebproxy", service, "127.0.0.1", http.as_str()],
+        ));
+        commands.push(PlannedCommand::new(
+            "networksetup",
+            &["-setwebproxystate", service, "on"],
+        ));
+        commands.push(PlannedCommand::new(
+            "networksetup",
+            &["-setsecurewebproxy", service, "127.0.0.1", http.as_str()],
+        ));
+        commands.push(PlannedCommand::new(
+            "networksetup",
+            &["-setsecurewebproxystate", service, "on"],
+        ));
+    }
+    commands
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn macos_disable_plan(services: &[String]) -> Vec<PlannedCommand> {
+    let mut commands = Vec::new();
+    for service in services {
+        let service = service.as_str();
+        commands.push(PlannedCommand::best_effort(
+            "networksetup",
+            &["-setsocksfirewallproxystate", service, "off"],
+        ));
+        commands.push(PlannedCommand::best_effort(
+            "networksetup",
+            &["-setwebproxystate", service, "off"],
+        ));
+        commands.push(PlannedCommand::best_effort(
+            "networksetup",
+            &["-setsecurewebproxystate", service, "off"],
+        ));
+    }
+    commands
 }
 
 #[cfg(target_os = "macos")]
 fn platform_enable(settings: ProxySettings) -> Result<()> {
     let mut any = false;
-    let socks = settings.socks_port.to_string();
-    let http = settings.http_port.to_string();
-    for service in network_services() {
-        let service = service.as_str();
-        let commands: [&[&str]; 6] = [
-            &["-setsocksfirewallproxy", service, "127.0.0.1", &socks],
-            &["-setsocksfirewallproxystate", service, "on"],
-            &["-setwebproxy", service, "127.0.0.1", &http],
-            &["-setwebproxystate", service, "on"],
-            &["-setsecurewebproxy", service, "127.0.0.1", &http],
-            &["-setsecurewebproxystate", service, "on"],
-        ];
-        for args in commands {
-            if run("networksetup", args).is_ok() {
-                any = true;
-            }
+    for command in macos_enable_plan(settings, &network_services()) {
+        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+        if run(command.program, &args).is_ok() {
+            any = true;
         }
     }
     if any {
@@ -194,14 +315,9 @@ fn platform_enable(settings: ProxySettings) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn platform_disable() -> Result<()> {
-    for service in network_services() {
-        let service = service.as_str();
-        let _ = run(
-            "networksetup",
-            &["-setsocksfirewallproxystate", service, "off"],
-        );
-        let _ = run("networksetup", &["-setwebproxystate", service, "off"]);
-        let _ = run("networksetup", &["-setsecurewebproxystate", service, "off"]);
+    for command in macos_disable_plan(&network_services()) {
+        let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
+        let _ = run(command.program, &args);
     }
     Ok(())
 }
@@ -233,63 +349,77 @@ fn network_services() -> Vec<String> {
     services
 }
 
-#[cfg(target_os = "windows")]
-fn platform_enable(settings: ProxySettings) -> Result<()> {
+// ------------------------------------------------------------------- Windows
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_enable_plan(settings: ProxySettings) -> Vec<PlannedCommand> {
     let server = format!(
         "socks=127.0.0.1:{};http=127.0.0.1:{}",
         settings.socks_port, settings.http_port
     );
-    run(
-        "reg",
-        &[
-            "add",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-            "/v",
-            "ProxyEnable",
-            "/t",
-            "REG_DWORD",
-            "/d",
-            "1",
-            "/f",
-        ],
-    )?;
-    run(
-        "reg",
-        &[
-            "add",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-            "/v",
-            "ProxyServer",
-            "/t",
-            "REG_SZ",
-            "/d",
-            &server,
-            "/f",
-        ],
-    )?;
-    // Best-effort: refresh WinINET settings for already-running apps.
-    let _ = run("rundll32", &["wininet.dll,InternetSetOption"]);
-    Ok(())
+    vec![
+        PlannedCommand::new(
+            "reg",
+            &[
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                "/v",
+                "ProxyEnable",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "1",
+                "/f",
+            ],
+        ),
+        PlannedCommand::new(
+            "reg",
+            &[
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                "/v",
+                "ProxyServer",
+                "/t",
+                "REG_SZ",
+                "/d",
+                server.as_str(),
+                "/f",
+            ],
+        ),
+        // Best-effort: refresh WinINET settings for already-running apps.
+        PlannedCommand::best_effort("rundll32", &["wininet.dll,InternetSetOption"]),
+    ]
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn windows_disable_plan() -> Vec<PlannedCommand> {
+    vec![
+        PlannedCommand::new(
+            "reg",
+            &[
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                "/v",
+                "ProxyEnable",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "0",
+                "/f",
+            ],
+        ),
+        PlannedCommand::best_effort("rundll32", &["wininet.dll,InternetSetOption"]),
+    ]
+}
+
+#[cfg(target_os = "windows")]
+fn platform_enable(settings: ProxySettings) -> Result<()> {
+    run_planned(&windows_enable_plan(settings))
 }
 
 #[cfg(target_os = "windows")]
 fn platform_disable() -> Result<()> {
-    run(
-        "reg",
-        &[
-            "add",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
-            "/v",
-            "ProxyEnable",
-            "/t",
-            "REG_DWORD",
-            "/d",
-            "0",
-            "/f",
-        ],
-    )?;
-    let _ = run("rundll32", &["wininet.dll,InternetSetOption"]);
-    Ok(())
+    run_planned(&windows_disable_plan())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -304,7 +434,7 @@ fn platform_disable() -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 fn command_exists(name: &str) -> bool {
     std::env::var_os("PATH")
         .map(|path| {
@@ -313,6 +443,182 @@ fn command_exists(name: &str) -> bool {
                 .any(|candidate| candidate.is_file())
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    const SETTINGS: ProxySettings = ProxySettings {
+        socks_port: 18080,
+        http_port: 18081,
+    };
+
+    fn has(plan: &[PlannedCommand], program: &str, args: &[&str]) -> bool {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+        plan.iter()
+            .any(|command| command.program == program && command.args == args)
+    }
+
+    #[test]
+    fn gnome_plan_sets_manual_proxy_and_ports() {
+        let plan = linux_enable_plan(SETTINGS, LinuxProxyBackend::Gnome);
+        assert_eq!(plan.len(), 7);
+        assert!(has(
+            &plan,
+            "gsettings",
+            &["set", "org.gnome.system.proxy", "mode", "manual"]
+        ));
+        assert!(has(
+            &plan,
+            "gsettings",
+            &["set", "org.gnome.system.proxy.socks", "port", "18080"]
+        ));
+        assert!(has(
+            &plan,
+            "gsettings",
+            &["set", "org.gnome.system.proxy.http", "port", "18081"]
+        ));
+        assert!(has(
+            &plan,
+            "gsettings",
+            &["set", "org.gnome.system.proxy.https", "port", "18081"]
+        ));
+        assert!(has(
+            &linux_disable_plan(LinuxProxyBackend::Gnome),
+            "gsettings",
+            &["set", "org.gnome.system.proxy", "mode", "none"]
+        ));
+    }
+
+    #[test]
+    fn kde_plan_uses_kioslaverc() {
+        let plan = linux_enable_plan(SETTINGS, LinuxProxyBackend::Kde("kwriteconfig6"));
+        assert_eq!(plan.len(), 3);
+        assert!(has(
+            &plan,
+            "kwriteconfig6",
+            &[
+                "--file",
+                "kioslaverc",
+                "--group",
+                "Proxy Settings",
+                "--key",
+                "ProxyType",
+                "1",
+            ]
+        ));
+        assert!(has(
+            &plan,
+            "kwriteconfig6",
+            &[
+                "--file",
+                "kioslaverc",
+                "--group",
+                "Proxy Settings",
+                "--key",
+                "httpProxy",
+                "http://127.0.0.1:18081",
+            ]
+        ));
+        assert!(has(
+            &linux_disable_plan(LinuxProxyBackend::Kde("kwriteconfig5")),
+            "kwriteconfig5",
+            &[
+                "--file",
+                "kioslaverc",
+                "--group",
+                "Proxy Settings",
+                "--key",
+                "ProxyType",
+                "0",
+            ]
+        ));
+    }
+
+    #[test]
+    fn macos_plan_covers_every_service() {
+        let services = vec!["Wi-Fi".to_string(), "Ethernet".to_string()];
+        let plan = macos_enable_plan(SETTINGS, &services);
+        assert_eq!(plan.len(), 12);
+        assert!(has(
+            &plan,
+            "networksetup",
+            &["-setsocksfirewallproxy", "Wi-Fi", "127.0.0.1", "18080"]
+        ));
+        assert!(has(
+            &plan,
+            "networksetup",
+            &["-setwebproxy", "Ethernet", "127.0.0.1", "18081"]
+        ));
+        let disable = macos_disable_plan(&services);
+        assert_eq!(disable.len(), 6);
+        assert!(disable.iter().all(|command| command.best_effort));
+        assert!(has(
+            &disable,
+            "networksetup",
+            &["-setsecurewebproxystate", "Ethernet", "off"]
+        ));
+    }
+
+    #[test]
+    fn windows_plan_sets_and_clears_the_registry() {
+        let plan = windows_enable_plan(SETTINGS);
+        assert_eq!(plan.len(), 3);
+        assert!(has(
+            &plan,
+            "reg",
+            &[
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                "/v",
+                "ProxyServer",
+                "/t",
+                "REG_SZ",
+                "/d",
+                "socks=127.0.0.1:18080;http=127.0.0.1:18081",
+                "/f",
+            ]
+        ));
+        assert!(plan.iter().any(|command| command.best_effort));
+        let disable = windows_disable_plan();
+        assert_eq!(disable.len(), 2);
+        assert!(has(
+            &disable,
+            "reg",
+            &[
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                "/v",
+                "ProxyEnable",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "0",
+                "/f",
+            ]
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_lists_network_services() {
+        assert!(!network_services().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gnome_read_path_works_when_a_session_bus_exists() {
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() || !command_exists("gsettings")
+        {
+            return;
+        }
+        let status = Command::new("gsettings")
+            .args(["get", "org.gnome.system.proxy", "mode"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]
