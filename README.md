@@ -325,7 +325,14 @@ TTFB; there is no TCP/ICMP ping path:
   config can be measured without dropping the live connection. This is the
   same idea as WG Tunnel's `wireproxy-awg` proxy mode: the config carries real
   traffic in userspace instead of only answering a handshake.
-- **OpenVPN and IPSec** still need the single VpnService slot and show `—`.
+- **OpenVPN profiles use the same userspace idea.** OpenVPN 3 is given one end
+  of a packet socketpair instead of the VpnService tun; the Go netstack reads
+  the other end and exposes SOCKS5. The same strict HTTP TTFB rule applies.
+  `dev tap` (layer-2) profiles are not supported by this path.
+- **IPSec/IKEv2** still needs the charon VpnService tun and shows `—`.
+  Bamdad does not currently implement L2TP/IPSec; `.sswan` profiles are
+  strongSwan IKEv2, not L2TP. L2TP would be a separate PPP/L2TP/IPSec backend,
+  not a probe-only change.
 - While a native tunnel owns the VPN slot, or a desktop TUN is active, every
   row shows `—`: a probe would follow the active tunnel instead of the physical
   network. Probes never report a latency measured through the VPN path.

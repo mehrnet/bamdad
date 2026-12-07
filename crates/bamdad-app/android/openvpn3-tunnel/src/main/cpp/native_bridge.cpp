@@ -226,9 +226,17 @@ class Client final : public OpenVPNClient {
 
   bool socket_protect(openvpn_io::detail::socket_type socket, std::string, bool) override {
     if (!current()) return false;
-    // A probe runs outside any Bamdad VpnService; the app's normal proxy mode
-    // already excludes this UID. There is no service to protect against.
-    if (probe) return true;
+    // A probe runs outside any Bamdad VpnService. Bind its transport socket
+    // to the physical network when possible, then continue: a missing binding
+    // must not fail an otherwise direct probe.
+    if (probe) {
+      JNIEnv *env = attach();
+      if (env && g_service && g_mid_protect) {
+        env->CallBooleanMethod(g_service, g_mid_protect, static_cast<jint>(socket));
+        clear_exception(env);
+      }
+      return true;
+    }
     JNIEnv *env = attach();
     if (!env || !g_service || !g_mid_protect) return false;
     const jboolean protected_socket =

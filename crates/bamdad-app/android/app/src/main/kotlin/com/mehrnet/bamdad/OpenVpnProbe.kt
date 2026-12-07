@@ -98,9 +98,12 @@ object OpenVpnProbe {
         Log.d(TAG, line)
     }
 
-    /** No VpnService exists in probe mode; the app is already on the direct path. */
+    /** Keep the OpenVPN transport on the physical network when possible. */
     @Keep
-    fun protect(fd: Int): Boolean = true
+    fun protect(fd: Int): Boolean {
+        MainActivity.bindSocketToPhysicalNetwork(fd)
+        return true
+    }
 
     @Keep
     fun teardown(disconnect: Boolean) {}

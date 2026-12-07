@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.8
+
+- **OpenVPN profiles are probed end to end without the VPN slot.** OpenVPN 3's
+  tun builder receives one end of a `SOCK_SEQPACKET` socketpair instead of the
+  VpnService tun. The Go gVisor netstack reads the other end, exposes a
+  loopback SOCKS5 listener, and the strict HTTP TTFB prober measures through
+  it. Layer-2 (`dev tap`) profiles are rejected by the probe path.
+- **OpenVPN transport sockets bind to the physical network** when Android can
+  supply one, so a probe does not follow the active VPN path.
+- **Emulator coverage.** The OpenVPN smoke workflow starts the userspace probe
+  and asserts an HTTPS HEAD reaches gstatic (`native-probe-ok code=204`) before
+  connecting the real VpnService tunnel.
+- **L2TP clarification.** Bamdad's `.sswan` path is strongSwan IKEv2/IPSec, not
+  L2TP. L2TP/IPSec remains unsupported: it is a separate PPP + L2TP + IPsec
+  client, not something the existing charon backend can simply probe.
+
 ## Fixed in v1.5.7
 
 - **WireGuard/AmneziaWG configs are probed end to end without the VPN slot.**
