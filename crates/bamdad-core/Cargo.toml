@@ -23,6 +23,8 @@ url.workspace = true
 percent-encoding.workspace = true
 socket2 = "0.6"
 ureq = { version = "2", features = ["socks-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+webpki-roots = "0.26"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

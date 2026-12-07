@@ -14,14 +14,16 @@
 //! Core startup is excluded from each measurement.
 
 use std::collections::HashMap;
-use std::io::Write;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use serde_json::{json, Value};
 
 use crate::config::{self, AppSettings};
@@ -613,52 +615,78 @@ pub enum Route {
     Direct,
 }
 
+const TARGET_HOST: &str = "www.gstatic.com";
+const TARGET_PORT: u16 = 443;
+const TARGET_PATH: &str = "/generate_204";
+const MAX_HEADER_BYTES: usize = 32 * 1024;
+
+/// A warm HTTP/1.1 connection to the probe target.
+///
+/// ureq 2.x does not return proxied connections to its pool: the return key
+/// omits the proxy while the lookup key includes it. That made every sample pay
+/// a fresh SOCKS + TLS handshake and inflated the displayed latency. This type
+/// owns the SOCKS/TLS connection and reuses it for the warm-up and all samples.
+struct ProbeConnection {
+    stream: StreamOwned<ClientConnection, TcpStream>,
+}
+
+impl ProbeConnection {
+    fn connect(route: Route, timeout: Duration) -> Result<Self> {
+        let tcp = match route {
+            Route::Socks(port) => socks_connect(port, timeout)?,
+            Route::Direct => direct_connect(timeout)?,
+        };
+        let _ = tcp.set_nodelay(true);
+        let _ = tcp.set_read_timeout(Some(timeout));
+        let _ = tcp.set_write_timeout(Some(timeout));
+        let server_name = ServerName::try_from(TARGET_HOST.to_string())
+            .map_err(|error| CoreError::Spawn(format!("invalid probe target: {error}")))?;
+        let connection = ClientConnection::new(tls_config(), server_name)
+            .map_err(|error| CoreError::Spawn(format!("TLS setup failed: {error}")))?;
+        Ok(Self {
+            stream: StreamOwned::new(connection, tcp),
+        })
+    }
+
+    /// Send one HEAD request and stop the clock at the response headers.
+    fn request(&mut self, timeout: Duration) -> Result<u64> {
+        let _ = self.stream.get_mut().set_read_timeout(Some(timeout));
+        let _ = self.stream.get_mut().set_write_timeout(Some(timeout));
+        let request = format!(
+            "HEAD {TARGET_PATH} HTTP/1.1\r\nHost: {TARGET_HOST}\r\nUser-Agent: Bamdad\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n"
+        );
+        let started = Instant::now();
+        self.stream
+            .write_all(request.as_bytes())
+            .map_err(CoreError::Io)?;
+        self.stream.flush().map_err(CoreError::Io)?;
+        let headers = read_headers(&mut self.stream)?;
+        let elapsed = started.elapsed().as_millis() as u64;
+        let status = parse_status(&headers)?;
+        if !(200..400).contains(&status) {
+            return Err(CoreError::Spawn(format!(
+                "probe target returned HTTP {status}"
+            )));
+        }
+        Ok(elapsed.max(1))
+    }
+}
+
 /// The unified latency prober.
 ///
-/// Warms the path with one request (connection/DNS/TLS setup, excluded from
-/// the result), then takes [SAMPLES] timed requests on the warm connection and
+/// Opens one SOCKS/TLS connection, sends a warm-up request (excluded from the
+/// result), then takes [SAMPLES] timed requests on that same connection and
 /// returns the lowest TTFB. The whole call is bounded by `timeout`.
 pub fn measure(route: Route, timeout: Duration) -> Result<u64> {
-    let proxy = match route {
-        Route::Socks(port) => Some(port),
-        Route::Direct => None,
-    };
-    best_ttfb(&agent(proxy)?, timeout)
-}
-
-fn request(socks_port: u16, timeout: Duration) -> Result<u64> {
-    measure(Route::Socks(socks_port), timeout)
-}
-
-fn agent(proxy: Option<u16>) -> Result<ureq::Agent> {
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(5))
-        .timeout(Duration::from_secs(5));
-    if let Some(port) = proxy {
-        let proxy = ureq::Proxy::new(format!("socks5://127.0.0.1:{port}"))
-            .map_err(|error| CoreError::Spawn(format!("invalid probe proxy: {error}")))?;
-        builder = builder.proxy(proxy);
-    }
-    Ok(builder.build())
-}
-
-/// One warm-up request, then [SAMPLES] timed requests on the same connection.
-/// The whole loop is bounded by `timeout`, so a dead profile costs one budget,
-/// not one per sample.
-fn best_ttfb(agent: &ureq::Agent, timeout: Duration) -> Result<u64> {
     let deadline = Instant::now() + timeout;
-    // The first request pays connection, DNS and TLS setup. If it fails,
-    // retrying only burns the budget, so report a failure immediately.
-    // One retry: a transient failure under a loaded ping-all must not mark a
-    // healthy config as dead, and the budget still bounds the whole call.
-    match sample(agent, remaining(&deadline)) {
-        Some(_) => {}
-        None => match sample(agent, remaining(&deadline)) {
-            Some(_) => {}
-            None => {
-                return Err(CoreError::Spawn("probe request failed".to_string()));
-            }
-        },
+    let mut connection = ProbeConnection::connect(route, remaining(&deadline))?;
+    // The first request pays the proxy's outbound setup and DNS. Exclude it.
+    // One retry covers a transient failure; the budget still bounds the call.
+    if connection.request(remaining(&deadline)).is_err() {
+        connection = ProbeConnection::connect(route, remaining(&deadline))?;
+        connection
+            .request(remaining(&deadline))
+            .map_err(|_| CoreError::Spawn("probe request failed".to_string()))?;
     }
 
     // All three timed samples must succeed. One failed sample is a timeout,
@@ -670,11 +698,15 @@ fn best_ttfb(agent: &ureq::Agent, timeout: Duration) -> Result<u64> {
         if left < Duration::from_millis(50) {
             break;
         }
-        *slot = sample(agent, left);
+        *slot = connection.request(left).ok();
     }
     let best = strict_best(&samples)
         .ok_or_else(|| CoreError::Spawn("one or more probe samples failed".to_string()))?;
     Ok(best.max(1))
+}
+
+fn request(socks_port: u16, timeout: Duration) -> Result<u64> {
+    measure(Route::Socks(socks_port), timeout)
 }
 
 /// Best of exactly [SAMPLES] successful samples. Any missing/failed sample
@@ -690,23 +722,144 @@ fn remaining(deadline: &Instant) -> Duration {
     deadline.saturating_duration_since(Instant::now())
 }
 
-fn sample(agent: &ureq::Agent, timeout: Duration) -> Option<u64> {
-    let started = Instant::now();
-    // HEAD matches v2rayNG's real-ping request: no response body to wait for,
-    // only the status line and headers.
-    let request = agent.request("HEAD", TARGET).timeout(timeout);
-    let response = request.call().ok()?;
-    // Stop the clock at the response headers. Reading the body afterwards was
-    // charging the whole page download to "TTFB" and inflated slow pages.
-    let elapsed = started.elapsed().as_millis() as u64;
-    let status = response.status();
-    // Consume the (empty) body so ureq can return the connection to its pool
-    // and the next sample reuses it.
-    let _ = response.into_string();
-    if status >= 400 {
-        return None;
+fn tls_config() -> Arc<ClientConfig> {
+    static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let mut roots = RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            Arc::new(
+                ClientConfig::builder()
+                    .with_root_certificates(roots)
+                    .with_no_client_auth(),
+            )
+        })
+        .clone()
+}
+
+fn socks_connect(port: u16, timeout: Duration) -> Result<TcpStream> {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&address, timeout).map_err(CoreError::Io)?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    stream.write_all(&[5, 1, 0]).map_err(CoreError::Io)?;
+    let mut greeting = [0u8; 2];
+    stream.read_exact(&mut greeting).map_err(CoreError::Io)?;
+    if greeting != [5, 0] {
+        return Err(CoreError::Spawn("SOCKS5 proxy rejected the probe".to_string()));
     }
-    Some(elapsed)
+
+    let mut request = Vec::with_capacity(7 + TARGET_HOST.len());
+    request.extend_from_slice(&[5, 1, 0, 3]);
+    request.push(TARGET_HOST.len() as u8);
+    request.extend_from_slice(TARGET_HOST.as_bytes());
+    request.extend_from_slice(&TARGET_PORT.to_be_bytes());
+    stream.write_all(&request).map_err(CoreError::Io)?;
+
+    let mut reply = [0u8; 4];
+    stream.read_exact(&mut reply).map_err(CoreError::Io)?;
+    if reply[0] != 5 || reply[1] != 0 {
+        return Err(CoreError::Spawn(format!(
+            "SOCKS5 proxy connect failed with status {}",
+            reply[1]
+        )));
+    }
+    match reply[3] {
+        1 => {
+            let mut skip = [0u8; 4];
+            stream.read_exact(&mut skip).map_err(CoreError::Io)?;
+        }
+        3 => {
+            let mut length = [0u8; 1];
+            stream.read_exact(&mut length).map_err(CoreError::Io)?;
+            let mut skip = vec![0u8; usize::from(length[0])];
+            stream.read_exact(&mut skip).map_err(CoreError::Io)?;
+        }
+        4 => {
+            let mut skip = [0u8; 16];
+            stream.read_exact(&mut skip).map_err(CoreError::Io)?;
+        }
+        other => {
+            return Err(CoreError::Spawn(format!(
+                "SOCKS5 proxy returned address type {other}"
+            )));
+        }
+    }
+    let mut port_bytes = [0u8; 2];
+    stream.read_exact(&mut port_bytes).map_err(CoreError::Io)?;
+    Ok(stream)
+}
+
+fn direct_connect(timeout: Duration) -> Result<TcpStream> {
+    let addresses: Vec<SocketAddr> = (TARGET_HOST, TARGET_PORT)
+        .to_socket_addrs()
+        .map_err(CoreError::Io)?
+        .collect();
+    if addresses.is_empty() {
+        return Err(CoreError::Spawn(
+            "probe target did not resolve".to_string(),
+        ));
+    }
+    let per_address = (timeout / addresses.len() as u32).max(Duration::from_millis(100));
+    let mut last_error = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, per_address) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(CoreError::Io(last_error.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::NotFound, "no probe address")
+    })))
+}
+
+fn read_headers(stream: &mut impl Read) -> Result<Vec<u8>> {
+    let mut buffer = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 1024];
+    loop {
+        let read = stream.read(&mut chunk).map_err(CoreError::Io)?;
+        if read == 0 {
+            return Err(CoreError::Spawn(
+                "probe connection closed before headers".to_string(),
+            ));
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(end) = headers_end(&buffer) {
+            return Ok(buffer[..end].to_vec());
+        }
+        if buffer.len() > MAX_HEADER_BYTES {
+            return Err(CoreError::Spawn(
+                "probe response headers are too large".to_string(),
+            ));
+        }
+    }
+}
+
+fn headers_end(buffer: &[u8]) -> Option<usize> {
+    buffer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4)
+}
+
+fn parse_status(headers: &[u8]) -> Result<u16> {
+    let text = String::from_utf8_lossy(headers);
+    let line = text
+        .lines()
+        .next()
+        .ok_or_else(|| CoreError::Spawn("empty probe response".to_string()))?;
+    let mut parts = line.split_whitespace();
+    let version = parts.next().unwrap_or("");
+    if !version.starts_with("HTTP/") {
+        return Err(CoreError::Spawn(
+            "probe target did not return HTTP".to_string(),
+        ));
+    }
+    parts
+        .next()
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| CoreError::Spawn("probe response has no status".to_string()))
 }
 
 #[cfg(test)]
@@ -721,6 +874,14 @@ mod probe_tests {
         );
         assert_eq!(strict_best(&[Some(100), None, Some(220)]), None);
         assert_eq!(strict_best(&[Some(100), Some(110)]), None);
+    }
+
+    #[test]
+    fn parses_probe_response_headers() {
+        let headers = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n";
+        assert_eq!(headers_end(headers), Some(headers.len()));
+        assert_eq!(parse_status(headers).unwrap(), 204);
+        assert!(headers_end(b"HTTP/1.1 200 OK\r\n").is_none());
     }
 
     /// Manual check: run the real config through the full-config probe.

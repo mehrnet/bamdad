@@ -578,6 +578,7 @@ dependencies = [
  "percent-encoding",
  "prost",
  "protoc-bin-vendored",
+ "rustls",
  "serde",
  "serde_json",
  "socket2",
@@ -588,6 +589,7 @@ dependencies = [
  "tonic-prost-build",
  "ureq",
  "url",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
