@@ -38,6 +38,7 @@ class MainActivity : NativeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         instance = this
         ensureGeoAssets()
+        AnrWatchdog.start(this)
         Log.i(TAG, "onCreate")
         super.onCreate(savedInstanceState)
     }

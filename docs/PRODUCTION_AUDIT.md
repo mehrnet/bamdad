@@ -22,6 +22,21 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.11
+
+- **16 KB runtime coverage.** A `google_apis_ps16k` API 35 emulator job installs
+  the APK, asserts `getconf PAGE_SIZE` is 16384, launches the app, and runs the
+  userspace WireGuard probe through the bundled native libraries and Go
+  netstack. The job records `page-size-ok: 16384` and `native-probe-ok`.
+- **16 KB bundle audit hardened.** `scripts/verify-android-16k.sh` now also
+  checks stored (uncompressed) `.so` zip entries for 16 KiB alignment, so a
+  future switch to `extractNativeLibs=false` or an AAB cannot regress silently.
+- **Android API matrix.** The emulator workflow now runs the full native
+  WireGuard probe/tunnel smoke on API 29, 33, and 35 (x86_64).
+- **Local ANR capture.** A main-thread watchdog appends a stack trace to
+  `crash.log` after a 5-second UI stall; the existing diagnostics export
+  includes it. No remote telemetry.
+
 ## Fixed in v1.5.10
 
 - **Editing a subscription node no longer detaches it.** The profile keeps its
@@ -303,12 +318,15 @@ DMG/app and Windows installer, and runs a silent install/uninstall round-trip.
 The macOS helper job uses utun in a TEST-NET route. The Windows job creates a
 real Wintun adapter, configures address/MTU/routes, and exercises both
 `down --state` and stop-file teardown. The Android emulator suite covers
-airplane-mode handover, always-on after reboot, and per-protocol DNS/bypass for
-WireGuard, AmneziaWG, OpenVPN, and IPSec.
+airplane-mode handover, always-on after reboot, per-protocol DNS/bypass for
+WireGuard, AmneziaWG, OpenVPN, and IPSec, the userspace WireGuard probe on a
+16 KiB-page API 35 image, and the full WireGuard probe/tunnel on API 29/33/35.
 
-Still desired: Android API 29/33/35 plus a 16 KiB-page emulator, IPv6-only
-networks, and captive-portal simulation. Android emulator jobs stay
-manual/scheduled because of runner cost and KVM availability.
+Still desired: a full VpnService tunnel on the 16 KiB image (the current 16 KiB
+job runs the userspace probe because the `google_apis_ps16k` userdebug image's
+Play Services process crashes independently), IPv6-only networks, and
+captive-portal simulation. Android emulator jobs stay manual/scheduled because
+of runner cost and KVM availability.
 
 ## Closed / already solid
 
