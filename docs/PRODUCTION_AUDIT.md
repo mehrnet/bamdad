@@ -22,6 +22,25 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.9
+
+- **Probe samples reuse one SOCKS/TLS connection.** ureq 2.x did not return
+  proxied connections to its pool: the return key omitted the proxy while the
+  lookup key included it. Every warm-up and sample therefore paid a fresh
+  SOCKS + TCP + TLS handshake, which inflated Xray/sing-box and native probe
+  numbers to the 300–500 ms range. `httpprobe` now owns the SOCKS5/TLS
+  connection itself, warms it once, and sends all three timed HEAD requests on
+  that same connection. The clock still stops at the response headers.
+- **Deferred TLS handshake is excluded.** The connection and TLS setup happen
+  before the warm-up, so the displayed TTFB is a warm HTTP round trip, matching
+  v2rayNG's warm real-ping.
+- **No mux injection in batch probes.** The probe keeps each outbound exactly
+  as configured; injecting `mux` added a multiplexing layer the real connection
+  does not use.
+- **CI live check.** A mock SOCKS proxy asserts that the warm-up and all three
+  samples produce exactly one accepted SOCKS connection and still reach
+  gstatic.
+
 ## Fixed in v1.5.8
 
 - **OpenVPN profiles are probed end to end without the VPN slot.** OpenVPN 3's

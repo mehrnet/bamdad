@@ -300,9 +300,10 @@ are long. The choice is saved with the other settings.
 **Ping** and **Ping all** always run a real config and always measure HTTP
 TTFB; there is no TCP/ICMP ping path:
 
-- The prober warms the path with one request (connection, DNS, TLS; not
-  counted), then takes **three timed requests on the warm connection**. The
-  whole measurement is bounded by one timeout.
+- The prober opens one SOCKS/TLS connection, warms it with one request
+  (connection, DNS, TLS; not counted), then takes **three timed requests on
+  that same warm connection**. A new proxy/TLS handshake is never charged to a
+  sample. The whole measurement is bounded by one timeout.
 - **All three timed samples must succeed.** The displayed result is the minimum
   when they do; if any sample fails, the row shows `timeout`. A config cannot
   look healthy because one lucky request answered.
