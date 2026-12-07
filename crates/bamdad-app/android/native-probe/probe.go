@@ -78,9 +78,14 @@ func probeAddrs(csv string) []netip.Addr {
 	return out
 }
 
+func probeLog(format string, args ...any) {
+	AndroidLogger{level: 6, tag: cstring("BamdadNativeProbe")}.Printf(format, args...)
+}
+
 func probeNetstack(addresses string, dns string, mtu int32) (tun.Device, *netstack.Net, bool) {
 	local := probeAddrs(addresses)
 	if len(local) == 0 {
+		probeLog("probe config has no usable address")
 		return nil, nil, false
 	}
 	resolvers := probeAddrs(dns)
@@ -94,6 +99,7 @@ func probeNetstack(addresses string, dns string, mtu int32) (tun.Device, *netsta
 	}
 	dev, tnet, err := netstack.CreateNetTUN(local, resolvers, int(mtu))
 	if err != nil {
+		probeLog("netstack create failed: %v", err)
 		return nil, nil, false
 	}
 	return dev, tnet, true
@@ -102,6 +108,7 @@ func probeNetstack(addresses string, dns string, mtu int32) (tun.Device, *netsta
 func probeServe(tnet *netstack.Net, closeFn func()) int32 {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
+		probeLog("SOCKS listener failed: %v", err)
 		if closeFn != nil {
 			closeFn()
 		}
@@ -132,10 +139,12 @@ func probeStart(settings string, addresses string, dns string, mtu int32) int32 
 	logger := device.NewLogger(device.LogLevelError, "BamdadProbe")
 	dev := device.NewDevice(tunDev, conn.NewStdNetBind(), logger)
 	if err := dev.IpcSet(probeSettings(settings)); err != nil {
+		probeLog("WireGuard IpcSet failed: %v", err)
 		dev.Close()
 		return -1
 	}
 	if err := dev.Up(); err != nil {
+		probeLog("WireGuard Up failed: %v", err)
 		dev.Close()
 		return -1
 	}
@@ -154,6 +163,7 @@ func probeStartPacket(fd int32, addresses string, dns string, mtu int32) int32 {
 	}
 	file := os.NewFile(uintptr(fd), "bamdad-openvpn-tun")
 	if file == nil {
+		probeLog("OpenVPN tun fd is invalid")
 		tunDev.Close()
 		_ = syscall.Close(int(fd))
 		return -1
