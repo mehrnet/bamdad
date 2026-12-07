@@ -70,8 +70,20 @@ PY
 else
     cp scripts/android-test-wireguard.json "$OUT/profiles.json"
 fi
+PROBE_CONF="$OUT/probe.conf"
+if [ -f "$WG_CLIENT" ]; then
+    cp "$WG_CLIENT" "$PROBE_CONF"
+else
+    python3 - "$PROBE_CONF" <<'PY'
+import json, sys
+store = json.load(open("scripts/android-test-wireguard.json"))
+open(sys.argv[1], "w").write(store["profiles"][0]["raw_config"])
+PY
+fi
 adb shell "run-as com.mehrnet.bamdad sh -c 'cat > $DATA_DIR/profiles.json'" \
     < "$OUT/profiles.json"
+adb push "$PROBE_CONF" /data/local/tmp/bamdad-probe.conf >/dev/null
+adb shell run-as com.mehrnet.bamdad cp /data/local/tmp/bamdad-probe.conf "$DATA_DIR/probe.conf"
 adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
@@ -80,6 +92,32 @@ adb logcat -c
 launch_app
 sleep 8
 adb exec-out screencap -p > "$OUT/before.png"
+
+# Exercise the userspace WireGuard probe before connecting: it must run the
+# real config, expose a loopback SOCKS listener, and carry an HTTPS HEAD
+# without taking the VpnService slot.
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es path "$DATA_DIR/probe.conf" >/dev/null
+PROBE_LOG=""
+for _ in $(seq 1 15); do
+    PROBE_LOG=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
+    if echo "$PROBE_LOG" | grep -q 'native-probe-ok'; then
+        echo "$PROBE_LOG" | tail -1
+        break
+    fi
+    if echo "$PROBE_LOG" | grep -q 'native-probe-failed'; then
+        echo "$PROBE_LOG" | tail -1
+        echo 'native-probe-failed'
+        exit 1
+    fi
+    sleep 2
+done
+if ! echo "$PROBE_LOG" | grep -q 'native-probe-ok'; then
+    echo 'native-probe-timeout'
+    adb logcat -d | grep -Ei 'BamdadNativeProbe|BamdadAmnezia|GoBackend' | tail -40 || true
+    exit 1
+fi
 
 SIZE=$(adb shell wm size | tr -d '\r' | awk -F' ' '{print $NF}')
 W=$(echo "$SIZE" | cut -dx -f1)
