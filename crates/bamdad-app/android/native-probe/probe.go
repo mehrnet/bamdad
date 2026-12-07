@@ -60,8 +60,7 @@ func probeAddrs(csv string) []netip.Addr {
 	return out
 }
 
-//export awgProbeStart
-func awgProbeStart(settings string, addresses string, dns string, mtu int32) int32 {
+func probeStart(settings string, addresses string, dns string, mtu int32) int32 {
 	local := probeAddrs(addresses)
 	if len(local) == 0 {
 		return -1
@@ -113,8 +112,7 @@ func awgProbeStart(settings string, addresses string, dns string, mtu int32) int
 	return port
 }
 
-//export awgProbeStop
-func awgProbeStop(port int32) {
+func probeStop(port int32) {
 	probeMu.Lock()
 	handle := probePorts[port]
 	delete(probePorts, port)

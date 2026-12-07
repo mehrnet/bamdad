@@ -20,6 +20,13 @@ if ! grep -q "Bamdad userspace WireGuard/AmneziaWG probe bridge" "$LIBWG/jni.c";
     cat "$SOURCE/probe_jni.inc" >> "$LIBWG/jni.c"
 fi
 
+# //export is only honoured in a file that imports "C", so put the bridge in
+# api-android.go instead of the netstack file.
+if ! grep -q "Bamdad userspace WireGuard/AmneziaWG probe bridge" "$LIBWG/api-android.go"; then
+    printf '\n' >> "$LIBWG/api-android.go"
+    cat "$SOURCE/probe_api.inc" >> "$LIBWG/api-android.go"
+fi
+
 # netstack drags in gVisor (already listed by amneziawg-go). Let Go resolve the
 # exact module graph on the CI runner instead of hand-maintaining go.sum.
 if ! grep -q "gvisor.dev/gvisor" "$LIBWG/go.mod"; then
