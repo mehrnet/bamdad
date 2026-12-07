@@ -17,22 +17,25 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/conn"
 	"github.com/amnezia-vpn/amneziawg-go/device"
+	"github.com/amnezia-vpn/amneziawg-go/tun"
 	"github.com/amnezia-vpn/amneziawg-go/tun/netstack"
 )
 
 const probeDialTimeout = 12 * time.Second
 
 type probeTunnel struct {
-	device   *device.Device
 	listener net.Listener
 	cancel   context.CancelFunc
+	closeFn  func()
 	mu       sync.Mutex
 	clients  map[net.Conn]struct{}
 }
@@ -75,10 +78,10 @@ func probeAddrs(csv string) []netip.Addr {
 	return out
 }
 
-func probeStart(settings string, addresses string, dns string, mtu int32) int32 {
+func probeNetstack(addresses string, dns string, mtu int32) (tun.Device, *netstack.Net, bool) {
 	local := probeAddrs(addresses)
 	if len(local) == 0 {
-		return -1
+		return nil, nil, false
 	}
 	resolvers := probeAddrs(dns)
 	if len(resolvers) == 0 {
@@ -89,33 +92,27 @@ func probeStart(settings string, addresses string, dns string, mtu int32) int32 
 	if mtu <= 0 {
 		mtu = 1280
 	}
-
-	tun, tnet, err := netstack.CreateNetTUN(local, resolvers, int(mtu))
+	dev, tnet, err := netstack.CreateNetTUN(local, resolvers, int(mtu))
 	if err != nil {
-		return -1
+		return nil, nil, false
 	}
-	logger := device.NewLogger(device.LogLevelError, "BamdadProbe")
-	dev := device.NewDevice(tun, conn.NewStdNetBind(), logger)
-	if err := dev.IpcSet(probeSettings(settings)); err != nil {
-		dev.Close()
-		return -1
-	}
-	if err := dev.Up(); err != nil {
-		dev.Close()
-		return -1
-	}
+	return dev, tnet, true
+}
 
+func probeServe(tnet *netstack.Net, closeFn func()) int32 {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		dev.Close()
+		if closeFn != nil {
+			closeFn()
+		}
 		return -1
 	}
 	port := int32(listener.Addr().(*net.TCPAddr).Port)
 	ctx, cancel := context.WithCancel(context.Background())
 	handle := &probeTunnel{
-		device:   dev,
 		listener: listener,
 		cancel:   cancel,
+		closeFn:  closeFn,
 		clients:  make(map[net.Conn]struct{}),
 	}
 
@@ -125,6 +122,78 @@ func probeStart(settings string, addresses string, dns string, mtu int32) int32 
 
 	go probeAccept(ctx, handle, tnet)
 	return port
+}
+
+func probeStart(settings string, addresses string, dns string, mtu int32) int32 {
+	tunDev, tnet, ok := probeNetstack(addresses, dns, mtu)
+	if !ok {
+		return -1
+	}
+	logger := device.NewLogger(device.LogLevelError, "BamdadProbe")
+	dev := device.NewDevice(tunDev, conn.NewStdNetBind(), logger)
+	if err := dev.IpcSet(probeSettings(settings)); err != nil {
+		dev.Close()
+		return -1
+	}
+	if err := dev.Up(); err != nil {
+		dev.Close()
+		return -1
+	}
+	return probeServe(tnet, func() { dev.Close() })
+}
+
+// probeStartPacket runs a tunnel whose IP packets arrive on an existing file
+// descriptor instead of a WireGuard device. OpenVPN 3's tun builder receives
+// the peer end of a SOCK_SEQPACKET socketpair; this side feeds those packets
+// to gVisor and exposes the resulting TCP connections as SOCKS5.
+func probeStartPacket(fd int32, addresses string, dns string, mtu int32) int32 {
+	tunDev, tnet, ok := probeNetstack(addresses, dns, mtu)
+	if !ok {
+		_ = syscall.Close(int(fd))
+		return -1
+	}
+	file := os.NewFile(uintptr(fd), "bamdad-openvpn-tun")
+	if file == nil {
+		tunDev.Close()
+		_ = syscall.Close(int(fd))
+		return -1
+	}
+
+	go func() {
+		bufs := make([][]byte, 1)
+		sizes := make([]int, 1)
+		for {
+			bufs[0] = make([]byte, 65536)
+			n, err := tunDev.Read(bufs, sizes, 0)
+			if err != nil {
+				return
+			}
+			for i := 0; i < n; i++ {
+				if _, err := file.Write(bufs[i][:sizes[i]]); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		buf := make([]byte, 65536)
+		for {
+			n, err := file.Read(buf)
+			if err != nil {
+				return
+			}
+			packet := make([]byte, n)
+			copy(packet, buf[:n])
+			if _, err := tunDev.Write([][]byte{packet}, 0); err != nil {
+				return
+			}
+		}
+	}()
+
+	return probeServe(tnet, func() {
+		_ = file.Close()
+		tunDev.Close()
+	})
 }
 
 func probeStop(port int32) {
@@ -143,7 +212,9 @@ func probeStop(port int32) {
 	}
 	handle.clients = nil
 	handle.mu.Unlock()
-	handle.device.Close()
+	if handle.closeFn != nil {
+		handle.closeFn()
+	}
 }
 
 func probeAccept(ctx context.Context, handle *probeTunnel, tnet *netstack.Net) {

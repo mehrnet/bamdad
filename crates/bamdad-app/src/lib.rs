@@ -704,6 +704,14 @@ mod android {
         string_activity_call("stopNativeProbe", port);
     }
 
+    pub(super) fn probe_openvpn_config(request: &str) -> Option<String> {
+        android_string_arg_call("probeOpenVpnConfig", request)
+    }
+
+    pub(super) fn stop_openvpn_probe() {
+        android_ping_call("stopOpenVpnProbe");
+    }
+
     pub(super) fn wireguard_version() -> String {
         android_string_call("wireGuardVersion").unwrap_or_else(|| "bundled".into())
     }
@@ -945,6 +953,24 @@ pub(crate) fn stop_native_probe(port: &str) {
 
 #[cfg(not(target_os = "android"))]
 pub(crate) fn stop_native_probe(_port: &str) {}
+
+#[cfg(target_os = "android")]
+pub(crate) fn probe_openvpn_config(request: &str) -> Option<String> {
+    android::probe_openvpn_config(request)
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn probe_openvpn_config(_request: &str) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn stop_openvpn_probe() {
+    android::stop_openvpn_probe();
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn stop_openvpn_probe() {}
 
 #[cfg(target_os = "android")]
 pub fn open_import_file() {

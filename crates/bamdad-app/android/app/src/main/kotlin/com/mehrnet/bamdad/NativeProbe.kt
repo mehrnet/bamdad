@@ -27,5 +27,13 @@ object NativeProbe {
         mtu: Int,
     ): Int
 
+    /** Start a netstack on the peer end of an OpenVPN tun socketpair. */
+    external fun awgProbeStartPacket(
+        fd: Int,
+        addresses: String,
+        dns: String,
+        mtu: Int,
+    ): Int
+
     external fun awgProbeStop(port: Int)
 }

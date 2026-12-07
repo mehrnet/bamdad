@@ -12,16 +12,19 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 /**
- * Debug-only smoke hook for the userspace WireGuard/AmneziaWG probe.
+ * Debug-only smoke hook for the userspace native probes.
  *
- * The native probe normally runs from Rust's ping path. This receiver lets the
- * emulator smoke workflow exercise the same Kotlin/Go bridge without UI
+ * The probes normally run from Rust's ping path. This receiver lets the
+ * emulator smoke workflows exercise the same Kotlin/Go bridge without UI
  * coordinate guessing: it starts a config, requests one HTTPS HEAD through the
  * loopback SOCKS listener, and logs the result.
  */
 class NativeProbeSmokeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val path = intent.getStringExtra("path") ?: return
+        val kind = intent.getStringExtra("kind") ?: "wireguard"
+        val username = intent.getStringExtra("username").orEmpty()
+        val password = intent.getStringExtra("password").orEmpty()
         val pending = goAsync()
         Thread {
             try {
@@ -29,8 +32,18 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
                     Log.e(TAG, "native-probe-failed cannot read $path")
                     return@Thread
                 }
-                val request = JSONObject().put("config", config).toString()
-                val port = MainActivity.probeNativeConfig(request).toIntOrNull() ?: run {
+                val port = if (kind == "openvpn") {
+                    val request = JSONObject()
+                        .put("config", config)
+                        .put("username", username)
+                        .put("password", password)
+                        .toString()
+                    MainActivity.probeOpenVpnConfig(request).toIntOrNull()
+                } else {
+                    val request = JSONObject().put("config", config).toString()
+                    MainActivity.probeNativeConfig(request).toIntOrNull()
+                }
+                if (port == null) {
                     Log.e(TAG, "native-probe-failed backend did not start")
                     return@Thread
                 }
@@ -50,7 +63,11 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
                 } catch (error: Throwable) {
                     Log.e(TAG, "native-probe-failed ${error.message}")
                 } finally {
-                    MainActivity.stopNativeProbe(port.toString())
+                    if (kind == "openvpn") {
+                        MainActivity.stopOpenVpnProbe()
+                    } else {
+                        MainActivity.stopNativeProbe(port.toString())
+                    }
                 }
             } finally {
                 pending.finish()

@@ -12,13 +12,23 @@ object OpenVpnNative {
         System.loadLibrary("bamdad_openvpn3")
     }
 
-    /** Binds the VpnService instance that owns the tun device. */
+    /** Binds the VpnService or probe bridge that receives tun callbacks. */
     @JvmStatic
-    external fun nativeAttach(service: OpenVpnService)
+    external fun nativeAttach(service: Any)
 
     /** Starts a session; returns immediately, events arrive on the service. */
     @JvmStatic
     external fun nativeConnect(
+        profile: String,
+        username: String,
+        password: String,
+        keyPassword: String,
+        guiVersion: String,
+    )
+
+    /** Starts a probe session that uses a packet socketpair instead of VpnService. */
+    @JvmStatic
+    external fun nativeProbeConnect(
         profile: String,
         username: String,
         password: String,

@@ -7,6 +7,8 @@
 
 extern int awgProbeStart(struct go_string settings, struct go_string addresses,
                          struct go_string dns, int mtu);
+extern int awgProbeStartPacket(int fd, struct go_string addresses,
+                               struct go_string dns, int mtu);
 extern void awgProbeStop(int port);
 
 JNIEXPORT jint JNICALL Java_com_mehrnet_bamdad_NativeProbe_awgProbeStart(
@@ -24,6 +26,23 @@ JNIEXPORT jint JNICALL Java_com_mehrnet_bamdad_NativeProbe_awgProbeStart(
 		(struct go_string){.str = dns_str, .n = dns_len},
 		mtu);
 	(*env)->ReleaseStringUTFChars(env, settings, settings_str);
+	(*env)->ReleaseStringUTFChars(env, addresses, addresses_str);
+	(*env)->ReleaseStringUTFChars(env, dns, dns_str);
+	return ret;
+}
+
+JNIEXPORT jint JNICALL Java_com_mehrnet_bamdad_NativeProbe_awgProbeStartPacket(
+    JNIEnv *env, jclass c, jint fd, jstring addresses, jstring dns, jint mtu)
+{
+	const char *addresses_str = (*env)->GetStringUTFChars(env, addresses, 0);
+	jsize addresses_len = (*env)->GetStringUTFLength(env, addresses);
+	const char *dns_str = (*env)->GetStringUTFChars(env, dns, 0);
+	jsize dns_len = (*env)->GetStringUTFLength(env, dns);
+	int ret = awgProbeStartPacket(
+		fd,
+		(struct go_string){.str = addresses_str, .n = addresses_len},
+		(struct go_string){.str = dns_str, .n = dns_len},
+		mtu);
 	(*env)->ReleaseStringUTFChars(env, addresses, addresses_str);
 	(*env)->ReleaseStringUTFChars(env, dns, dns_str);
 	return ret;

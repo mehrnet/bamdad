@@ -8,6 +8,11 @@ func awgProbeStart(settings string, addresses string, dns string, mtu int32) int
 	return probeStart(settings, addresses, dns, mtu)
 }
 
+//export awgProbeStartPacket
+func awgProbeStartPacket(fd int32, addresses string, dns string, mtu int32) int32 {
+	return probeStartPacket(fd, addresses, dns, mtu)
+}
+
 //export awgProbeStop
 func awgProbeStop(port int32) {
 	probeStop(port)

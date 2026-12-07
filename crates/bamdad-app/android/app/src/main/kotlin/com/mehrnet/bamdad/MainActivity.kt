@@ -389,6 +389,33 @@ class MainActivity : NativeActivity() {
         }
 
         /**
+         * Starts a userspace OpenVPN session and returns the loopback SOCKS5
+         * port, or "" when the profile cannot be brought up. This never takes
+         * the VpnService slot.
+         */
+        @JvmStatic
+        fun probeOpenVpnConfig(request: String): String {
+            return try {
+                val json = JSONObject(request)
+                val config = json.optString("config")
+                if (config.isBlank()) return ""
+                val username = json.optString("username")
+                val password = json.optString("password")
+                val port = OpenVpnProbe.probe(config, username, password)
+                if (port > 0) port.toString() else ""
+            } catch (error: Throwable) {
+                Log.w(TAG, "OpenVPN probe failed: ${error.message}")
+                ""
+            }
+        }
+
+        @JvmStatic
+        fun stopOpenVpnProbe() {
+            runCatching { OpenVpnProbe.stop() }
+                .onFailure { Log.w(TAG, "OpenVPN probe stop failed: ${it.message}") }
+        }
+
+        /**
          * Starts a native WireGuard/AmneziaWG backend. The backend owns its
          * own VpnService; the existing proxy VpnService must already be
          * stopped by Rust.

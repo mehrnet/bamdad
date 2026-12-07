@@ -13,7 +13,9 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <sys/socket.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include <ovpncli.hpp>
@@ -42,6 +44,7 @@ static JavaVM *g_vm = nullptr;
 static jobject g_service = nullptr;
 static jclass g_service_class = nullptr;
 static jmethodID g_mid_establish_tun = nullptr;
+static jmethodID g_mid_establish_probe_tun = nullptr;
 static jmethodID g_mid_protect = nullptr;
 static jmethodID g_mid_teardown = nullptr;
 static jmethodID g_mid_event = nullptr;
@@ -115,6 +118,21 @@ static int call_int_string(JNIEnv *env, jmethodID mid, const std::string &value)
   return result;
 }
 
+static int call_int_string_int(JNIEnv *env, jmethodID mid, const std::string &value,
+                               int arg) {
+  if (!g_service || !mid) return -1;
+  std::string safe = jni_safe(value, 32768);
+  jstring jvalue = env->NewStringUTF(safe.c_str());
+  if (!jvalue) {
+    clear_exception(env);
+    return -1;
+  }
+  jint result = env->CallIntMethod(g_service, mid, jvalue, static_cast<jint>(arg));
+  env->DeleteLocalRef(jvalue);
+  clear_exception(env);
+  return result;
+}
+
 static void call_void_string(JNIEnv *env, jmethodID mid, const std::string &value) {
   if (!g_service || !mid) return;
   std::string safe = jni_safe(value);
@@ -172,9 +190,11 @@ static std::atomic<Client *> g_client{nullptr};
 
 class Client final : public OpenVPNClient {
  public:
-  explicit Client(std::uint64_t generation) : generation(generation) {}
+  Client(std::uint64_t generation, bool probe)
+      : generation(generation), probe(probe) {}
 
   TunSettings settings;
+  const bool probe;
 
   bool current() const {
     return generation == g_generation.load(std::memory_order_acquire);
@@ -206,6 +226,9 @@ class Client final : public OpenVPNClient {
 
   bool socket_protect(openvpn_io::detail::socket_type socket, std::string, bool) override {
     if (!current()) return false;
+    // A probe runs outside any Bamdad VpnService; the app's normal proxy mode
+    // already excludes this UID. There is no service to protect against.
+    if (probe) return true;
     JNIEnv *env = attach();
     if (!env || !g_service || !g_mid_protect) return false;
     const jboolean protected_socket =
@@ -227,7 +250,11 @@ class Client final : public OpenVPNClient {
     return true;
   }
 
-  bool tun_builder_set_layer(int) override { return true; }
+  bool tun_builder_set_layer(int layer) override {
+    // The userspace netstack carries IP packets; TAP/Ethernet configs cannot
+    // be probed this way.
+    return !(probe && layer == 2);
+  }
 
   bool tun_builder_set_remote_address(const std::string &, bool) override { return true; }
 
@@ -316,6 +343,25 @@ class Client final : public OpenVPNClient {
        << "],\"dns\":[" << join_strings(settings.dns) << "]}";
     JNIEnv *env = attach();
     if (!env) return -1;
+    if (probe) {
+      // Give OpenVPN 3 one end of a packet socketpair and hand the other end
+      // to the Go netstack. No VpnService slot is involved.
+      int fds[2] = {-1, -1};
+      if (socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fds) != 0) return -1;
+      if (g_mid_establish_probe_tun == nullptr) {
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+      }
+      const int result =
+          call_int_string_int(env, g_mid_establish_probe_tun, os.str(), fds[1]);
+      if (result < 0) {
+        // The Java/Go side owns fds[1] and closes it on every failure path.
+        close(fds[0]);
+        return -1;
+      }
+      return fds[0];
+    }
     return call_int_string(env, g_mid_establish_tun, os.str());
   }
 
@@ -325,6 +371,9 @@ class Client final : public OpenVPNClient {
 
   void tun_builder_teardown(bool disconnect) override {
     if (!current()) return;
+    // The probe bridge closes its netstack from the Rust guard; the socketpair
+    // peer already sees EOF when OpenVPN 3 releases the tun descriptor.
+    if (probe) return;
     JNIEnv *env = attach();
     if (env) call_void_bool(env, g_mid_teardown, disconnect);
   }
@@ -368,8 +417,9 @@ static void emit_fatal(std::uint64_t generation, const std::string &name,
 
 static void run_connect(const std::string &profile, const std::string &username,
                         const std::string &password, const std::string &private_key_password,
-                        const std::string &gui_version, std::uint64_t generation) {
-  Client client(generation);
+                        const std::string &gui_version, std::uint64_t generation,
+                        bool probe) {
+  Client client(generation, probe);
   g_client.store(&client);
 
   Config config;
@@ -422,7 +472,7 @@ static void run_connect(const std::string &profile, const std::string &username,
 
 void connect(const std::string &profile, const std::string &username,
              const std::string &password, const std::string &private_key_password,
-             const std::string &gui_version) {
+             const std::string &gui_version, bool probe) {
   std::lock_guard<std::mutex> lock(g_thread_mutex);
   if (g_thread.joinable()) {
     // Never join a live client without stopping it: a connected session would
@@ -440,8 +490,9 @@ void connect(const std::string &profile, const std::string &username,
     g_running = true;
   }
   g_thread = std::thread([profile, username, password, private_key_password, gui_version,
-                          generation]() {
-    run_connect(profile, username, password, private_key_password, gui_version, generation);
+                          generation, probe]() {
+    run_connect(profile, username, password, private_key_password, gui_version, generation,
+                probe);
     {
       std::lock_guard<std::mutex> done(g_done_mutex);
       g_running = false;
@@ -504,7 +555,7 @@ std::string stats() {
 }
 
 std::string eval(const std::string &profile) {
-  Client client(g_generation.load(std::memory_order_acquire));
+  Client client(g_generation.load(std::memory_order_acquire), false);
   Config config;
   config.content = profile;
   config.guiVersion = "Bamdad";
@@ -549,13 +600,18 @@ void set_vm_and_service(JavaVM *vm, jobject service) {
   env->DeleteLocalRef(local_class);
   if (!g_service_class) return;
 
-  g_mid_establish_tun =
-      env->GetMethodID(g_service_class, "establishTun", "(Ljava/lang/String;)I");
-  g_mid_protect = env->GetMethodID(g_service_class, "protect", "(I)Z");
-  g_mid_teardown = env->GetMethodID(g_service_class, "teardown", "(Z)V");
-  g_mid_event = env->GetMethodID(g_service_class, "onEvent", "(Ljava/lang/String;)V");
-  g_mid_log = env->GetMethodID(g_service_class, "onLog", "(Ljava/lang/String;)V");
-  clear_exception(env);
+  auto method = [&](const char *name, const char *signature) -> jmethodID {
+    jmethodID id = env->GetMethodID(g_service_class, name, signature);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return id;
+  };
+  g_mid_establish_tun = method("establishTun", "(Ljava/lang/String;)I");
+  g_mid_establish_probe_tun =
+      method("establishProbeTun", "(Ljava/lang/String;I)I");
+  g_mid_protect = method("protect", "(I)Z");
+  g_mid_teardown = method("teardown", "(Z)V");
+  g_mid_event = method("onEvent", "(Ljava/lang/String;)V");
+  g_mid_log = method("onLog", "(Ljava/lang/String;)V");
 }
 
 } // namespace ovpn3
@@ -588,7 +644,24 @@ JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeConnect(
   const char *k = keyPassword ? env->GetStringUTFChars(keyPassword, nullptr) : nullptr;
   const char *v = guiVersion ? env->GetStringUTFChars(guiVersion, nullptr) : nullptr;
   bamdad::ovpn3::connect(p ? p : "", u ? u : "", pw ? pw : "", k ? k : "",
-                         v ? v : "");
+                         v ? v : "", false);
+  if (p) env->ReleaseStringUTFChars(profile, p);
+  if (u) env->ReleaseStringUTFChars(username, u);
+  if (pw) env->ReleaseStringUTFChars(password, pw);
+  if (k) env->ReleaseStringUTFChars(keyPassword, k);
+  if (v) env->ReleaseStringUTFChars(guiVersion, v);
+}
+
+JNIEXPORT void JNICALL Java_com_mehrnet_bamdad_OpenVpnNative_nativeProbeConnect(
+    JNIEnv *env, jclass, jstring profile, jstring username, jstring password,
+    jstring keyPassword, jstring guiVersion) {
+  const char *p = profile ? env->GetStringUTFChars(profile, nullptr) : nullptr;
+  const char *u = username ? env->GetStringUTFChars(username, nullptr) : nullptr;
+  const char *pw = password ? env->GetStringUTFChars(password, nullptr) : nullptr;
+  const char *k = keyPassword ? env->GetStringUTFChars(keyPassword, nullptr) : nullptr;
+  const char *v = guiVersion ? env->GetStringUTFChars(guiVersion, nullptr) : nullptr;
+  bamdad::ovpn3::connect(p ? p : "", u ? u : "", pw ? pw : "", k ? k : "",
+                         v ? v : "", true);
   if (p) env->ReleaseStringUTFChars(profile, p);
   if (u) env->ReleaseStringUTFChars(username, u);
   if (pw) env->ReleaseStringUTFChars(password, pw);

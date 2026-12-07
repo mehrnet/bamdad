@@ -5025,6 +5025,9 @@ enum PingMode {
     /// Run a WireGuard/AmneziaWG config in a userspace netstack and measure
     /// through its temporary SOCKS listener. Never takes the VPN slot.
     Native,
+    /// Run OpenVPN 3 with a packet socketpair + userspace netstack instead of
+    /// the VpnService tun.
+    OpenVpn,
 }
 
 fn ping_mode(
@@ -5043,6 +5046,16 @@ fn ping_mode(
     if native {
         return if native_supported {
             PingMode::Native
+        } else {
+            PingMode::Skip
+        };
+    }
+
+    let openvpn = profile.transport == bamdad_core::Transport::OpenVpn
+        && profile.raw_config.is_some();
+    if openvpn {
+        return if native_supported {
+            PingMode::OpenVpn
         } else {
             PingMode::Skip
         };
@@ -5092,6 +5105,41 @@ struct NativeProbeGuard(u16);
 impl Drop for NativeProbeGuard {
     fn drop(&mut self) {
         crate::stop_native_probe(&self.0.to_string());
+    }
+}
+
+/// Run OpenVPN 3 in userspace (packet socketpair + gVisor netstack), then
+/// measure HTTP TTFB through its loopback SOCKS listener. The connection setup
+/// is excluded from the timed samples.
+#[cfg(target_os = "android")]
+fn probe_openvpn(profile: &config::Profile, timeout: Duration) -> Result<u64, CoreError> {
+    let Some(raw) = profile.raw_config.as_deref() else {
+        return Err(CoreError::Spawn(
+            "OpenVPN profile has no raw config".to_string(),
+        ));
+    };
+    let request = serde_json::json!({
+        "config": raw,
+        "username": profile.auth_user.clone().unwrap_or_default(),
+        "password": profile.auth_pass.clone().unwrap_or_default(),
+    });
+    let request = serde_json::to_string(&request)
+        .map_err(|error| CoreError::Spawn(format!("could not encode OpenVPN probe: {error}")))?;
+    let port = crate::probe_openvpn_config(&request)
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .ok_or_else(|| CoreError::Spawn("OpenVPN probe backend did not start".to_string()))?;
+    let _guard = OpenVpnProbeGuard;
+    httpprobe::measure(httpprobe::Route::Socks(port), timeout)
+}
+
+#[cfg(target_os = "android")]
+struct OpenVpnProbeGuard;
+
+#[cfg(target_os = "android")]
+impl Drop for OpenVpnProbeGuard {
+    fn drop(&mut self) {
+        crate::stop_openvpn_probe();
     }
 }
 
@@ -5190,6 +5238,8 @@ fn begin_ping_batch(
         // Keep only a couple alive so a "ping all" cannot exhaust memory.
         #[cfg(target_os = "android")]
         let native_limit = Arc::new(tokio::sync::Semaphore::new(2));
+        #[cfg(target_os = "android")]
+        let openvpn_limit = Arc::new(tokio::sync::Semaphore::new(1));
         let mut handles = Vec::new();
         let mut batch = Vec::new();
 
@@ -5251,6 +5301,25 @@ fn begin_ping_batch(
                             let _permit = permit.acquire().await.ok();
                             let result = tokio::task::spawn_blocking(move || {
                                 probe_native(&raw, Duration::from_secs(10))
+                            })
+                            .await
+                            .unwrap_or_else(|error| {
+                                Err(CoreError::Spawn(format!("probe task failed: {error}")))
+                            });
+                            ping_entry(id, result)
+                        }));
+                    }
+                }
+                PingMode::OpenVpn => {
+                    #[cfg(target_os = "android")]
+                    {
+                        let permit = openvpn_limit.clone();
+                        let profile = profile;
+                        handles.push(tokio::spawn(async move {
+                            let _permit = permit.acquire().await.ok();
+                            let id = profile.id.clone();
+                            let result = tokio::task::spawn_blocking(move || {
+                                probe_openvpn(&profile, Duration::from_secs(20))
                             })
                             .await
                             .unwrap_or_else(|error| {
@@ -7417,11 +7486,23 @@ mod tests {
             super::PingMode::Native
         );
 
-        // OpenVPN/IPSec still need the single VpnService slot.
+        // OpenVPN 3 can use a packet socketpair instead of the VpnService tun.
         let mut openvpn = wireguard.clone();
         openvpn.transport = bamdad_core::Transport::OpenVpn;
         assert_eq!(
             super::ping_mode(&openvpn, false, None, true),
+            super::PingMode::OpenVpn
+        );
+        assert_eq!(
+            super::ping_mode(&openvpn, false, None, false),
+            super::PingMode::Skip
+        );
+
+        // IPSec still needs the single VpnService slot.
+        let mut ipsec = wireguard.clone();
+        ipsec.transport = bamdad_core::Transport::IpSec;
+        assert_eq!(
+            super::ping_mode(&ipsec, false, None, true),
             super::PingMode::Skip
         );
     }
