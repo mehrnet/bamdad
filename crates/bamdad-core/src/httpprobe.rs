@@ -445,41 +445,9 @@ fn merged_config(core: CoreKind, jobs: &[BatchJob], ports: &[u16]) -> Result<Val
             .ok_or_else(|| CoreError::Spawn(format!("probe {} has no outbound", job.id)))?;
         let out_tag = format!("probe-out-{index}");
         outbound["tag"] = json!(out_tag);
-        // Mux keeps a warm connection to the proxy server between samples and
-        // across configs, which is what makes warm TTFB meaningful. Not used
-        // with XHTTP (own multiplexing) or REALITY (known failures).
-        let stream = outbound.get("streamSettings");
-        let network = stream
-            .and_then(|stream| stream.get("network"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let security = stream
-            .and_then(|stream| stream.get("security"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let protocol = outbound
-            .get("protocol")
-            .or_else(|| outbound.get("type"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let bypass = matches!(
-            protocol,
-            "freedom" | "blackhole" | "direct" | "block" | "dns"
-        );
-        let mux_disabled = outbound
-            .get("mux")
-            .and_then(|mux| mux.get("enabled"))
-            .and_then(Value::as_bool)
-            == Some(false);
-        if core == CoreKind::Xray
-            && !bypass
-            && !mux_disabled
-            && !protocol.eq_ignore_ascii_case("shadowsocks")
-            && !network.eq_ignore_ascii_case("xhttp")
-            && !security.eq_ignore_ascii_case("reality")
-        {
-            outbound["mux"] = json!({ "enabled": true, "concurrency": 8 });
-        }
+        // Keep the outbound exactly as the profile configured it. The HTTP
+        // probe now reuses one SOCKS/TLS connection, so injecting mux would
+        // only add a multiplexing layer that the real connection does not use.
         outbounds.push(outbound);
 
         let in_tag = format!("probe-in-{index}");
@@ -928,6 +896,11 @@ mod probe_tests {
                 let _ = std::io::copy(&mut remote_writer, &mut client_reader);
             });
             let _ = std::io::copy(&mut client, &mut remote);
+            // Closing the client half is not enough: the upstream copy still
+            // holds a clone of the remote socket and would wait for gstatic's
+            // idle keep-alive timeout.
+            let _ = client.shutdown(std::net::Shutdown::Both);
+            let _ = remote.shutdown(std::net::Shutdown::Both);
             let _ = upstream.join();
         });
 
