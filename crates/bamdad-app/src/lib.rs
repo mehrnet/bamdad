@@ -693,6 +693,17 @@ mod android {
         string_activity_call("startNativeTunnel", json);
     }
 
+    /// Start a userspace WireGuard/AmneziaWG config for an HTTP TTFB probe.
+    /// Returns the loopback SOCKS port, or `None` when the config cannot be
+    /// exercised without taking the VpnService slot.
+    pub(super) fn probe_native_config(request: &str) -> Option<String> {
+        android_string_arg_call("probeNativeConfig", request)
+    }
+
+    pub(super) fn stop_native_probe(port: &str) {
+        string_activity_call("stopNativeProbe", port);
+    }
+
     pub(super) fn wireguard_version() -> String {
         android_string_call("wireGuardVersion").unwrap_or_else(|| "bundled".into())
     }
@@ -916,6 +927,24 @@ pub fn stop_native_tunnel() {
 
 #[cfg(not(target_os = "android"))]
 pub fn stop_native_tunnel() {}
+
+#[cfg(target_os = "android")]
+pub(crate) fn probe_native_config(request: &str) -> Option<String> {
+    android::probe_native_config(request)
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn probe_native_config(_request: &str) -> Option<String> {
+    None
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn stop_native_probe(port: &str) {
+    android::stop_native_probe(port);
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn stop_native_probe(_port: &str) {}
 
 #[cfg(target_os = "android")]
 pub fn open_import_file() {

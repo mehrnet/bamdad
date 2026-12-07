@@ -317,12 +317,18 @@ TTFB; there is no TCP/ICMP ping path:
   routing rules apply.
 - The Ping button shows `…` while the measurement is running, then the
   measured latency or `timeout`; the row detail stays focused on the profile.
-- **Native transports** (WireGuard/AmneziaWG/OpenVPN/IPSec) need a VpnService
-  slot to be exercised end to end. Taking that slot would drop the current
-  connection, so their rows show `—` instead of a TCP/ICMP estimate.
-- While a native tunnel owns the VPN slot, or a desktop TUN is active, proxy
-  rows also show `—`: a temporary probe core would follow the active tunnel
-  instead of the physical network.
+- **WireGuard and AmneziaWG profiles run in a userspace netstack** while the
+  app stays disconnected. The probe starts the same `.conf` in `amneziawg-go`
+  with a gVisor userspace TCP/IP stack, exposes it as a loopback SOCKS5
+  listener, and then measures HTTP TTFB through it with the same strict
+  best-of-three rule. It never takes the VpnService slot, so a stored native
+  config can be measured without dropping the live connection. This is the
+  same idea as WG Tunnel's `wireproxy-awg` proxy mode: the config carries real
+  traffic in userspace instead of only answering a handshake.
+- **OpenVPN and IPSec** still need the single VpnService slot and show `—`.
+- While a native tunnel owns the VPN slot, or a desktop TUN is active, every
+  row shows `—`: a probe would follow the active tunnel instead of the physical
+  network. Probes never report a latency measured through the VPN path.
 
 This deliberately gives up the lowest-possible proxy latency number in exchange
 for not showing a green ping for a config that cannot resolve or carry traffic.

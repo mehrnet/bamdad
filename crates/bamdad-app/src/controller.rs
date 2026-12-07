@@ -2734,7 +2734,7 @@ fn has_probe_outbound(profile: &config::Profile) -> bool {
 }
 
 fn initial_ping(profile: &config::Profile) -> String {
-    if ping_mode(profile, false, None) == PingMode::Skip {
+    if ping_mode(profile, false, None, cfg!(target_os = "android")) == PingMode::Skip {
         "—".to_string()
     } else {
         "Ping".to_string()
@@ -5022,17 +5022,32 @@ enum PingMode {
     Proxy,
     /// HTTP through the live proxy's SOCKS listener.
     ActiveProxy,
+    /// Run a WireGuard/AmneziaWG config in a userspace netstack and measure
+    /// through its temporary SOCKS listener. Never takes the VPN slot.
+    Native,
 }
 
 fn ping_mode(
     profile: &config::Profile,
     connected: bool,
     selected_id: Option<&str>,
+    native_supported: bool,
 ) -> PingMode {
-    // Only profiles with a runnable Xray/sing-box config can be probed end to
-    // end. Native transports (WireGuard/AmneziaWG/OpenVPN/IPSec) need a
-    // VpnService slot, which cannot be taken without dropping the current
-    // connection; show no result rather than a fake endpoint handshake.
+    // WireGuard/AmneziaWG can be exercised end to end in a userspace netstack.
+    // OpenVPN/IPSec still need the single VpnService slot, so their rows stay
+    // blank instead of showing a fake handshake.
+    let native = matches!(
+        profile.transport,
+        bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg
+    ) && profile.raw_config.is_some();
+    if native {
+        return if native_supported {
+            PingMode::Native
+        } else {
+            PingMode::Skip
+        };
+    }
+
     let runnable = has_probe_outbound(profile);
     if profile.subscription_placeholder() || !runnable {
         PingMode::Skip
@@ -5051,6 +5066,32 @@ fn ping_entry(id: String, result: Result<u64, CoreError>) -> (String, String, i3
             (id, format!("{ms} ms"), latency_state(ms))
         }
         Err(_) => (id, "timeout".to_string(), 4),
+    }
+}
+
+/// Run a WireGuard/AmneziaWG config in the userspace netstack, then measure
+/// HTTP TTFB through its loopback SOCKS listener. The strict warm-up and
+/// best-of-three rule is the same one used for proxy profiles.
+#[cfg(target_os = "android")]
+fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
+    let request = serde_json::json!({ "config": raw });
+    let request = serde_json::to_string(&request)
+        .map_err(|error| CoreError::Spawn(format!("could not encode native probe: {error}")))?;
+    let port = crate::probe_native_config(&request)
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .ok_or_else(|| CoreError::Spawn("native probe backend did not start".to_string()))?;
+    let _guard = NativeProbeGuard(port);
+    httpprobe::measure(httpprobe::Route::Socks(port), timeout)
+}
+
+#[cfg(target_os = "android")]
+struct NativeProbeGuard(u16);
+
+#[cfg(target_os = "android")]
+impl Drop for NativeProbeGuard {
+    fn drop(&mut self) {
+        crate::stop_native_probe(&self.0.to_string());
     }
 }
 
@@ -5083,17 +5124,27 @@ fn begin_ping_batch(
     let desktop_tun_active = crate::desktop_tun::active();
     #[cfg(target_os = "android")]
     let desktop_tun_active = false;
+    // The native VpnService does not exclude Bamdad from its own tunnel, so a
+    // probe started now would follow the live tunnel. Every probe must use the
+    // physical/direct path instead of reporting a tunneled number.
+    let native_active = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst);
+    let native_supported = cfg!(target_os = "android");
     let mut plan: Vec<(config::Profile, PingMode)> = Vec::new();
     let mut waiting = Vec::new();
     let mut dashes = Vec::new();
 
     for profile in profiles {
-        // A probe core would follow the desktop TUN rather than the physical
-        // network; do not report a number measured through the active tunnel.
-        let mode = if desktop_tun_active {
+        // A probe core would follow the desktop TUN or the live native tunnel
+        // rather than the physical network; do not report a tunneled number.
+        let mode = if desktop_tun_active || native_active {
             PingMode::Skip
         } else {
-            ping_mode(&profile, connected, selected_id.as_deref())
+            ping_mode(
+                &profile,
+                connected,
+                selected_id.as_deref(),
+                native_supported,
+            )
         };
 
         match mode {
@@ -5135,6 +5186,10 @@ fn begin_ping_batch(
         // A full-config probe starts a real core per profile, so keep fewer in
         // flight than the lightweight merged batch.
         let full_limit = Arc::new(tokio::sync::Semaphore::new(4));
+        // Each native probe owns a userspace WireGuard device and netstack.
+        // Keep only a couple alive so a "ping all" cannot exhaust memory.
+        #[cfg(target_os = "android")]
+        let native_limit = Arc::new(tokio::sync::Semaphore::new(2));
         let mut handles = Vec::new();
         let mut batch = Vec::new();
 
@@ -5186,6 +5241,24 @@ fn begin_ping_batch(
                         });
                         ping_entry(profile.id, result)
                     }));
+                }
+                PingMode::Native => {
+                    #[cfg(target_os = "android")]
+                    if let Some(raw) = profile.raw_config {
+                        let permit = native_limit.clone();
+                        let id = profile.id;
+                        handles.push(tokio::spawn(async move {
+                            let _permit = permit.acquire().await.ok();
+                            let result = tokio::task::spawn_blocking(move || {
+                                probe_native(&raw, Duration::from_secs(10))
+                            })
+                            .await
+                            .unwrap_or_else(|error| {
+                                Err(CoreError::Spawn(format!("probe task failed: {error}")))
+                            });
+                            ping_entry(id, result)
+                        }));
+                    }
                 }
                 PingMode::Skip => {}
             }
@@ -7256,7 +7329,7 @@ mod tests {
             Some(("185.143.233.64".to_string(), 443))
         );
         assert_eq!(
-            super::ping_mode(&custom, false, None),
+            super::ping_mode(&custom, false, None, true),
             super::PingMode::Proxy
         );
 
@@ -7299,7 +7372,7 @@ mod tests {
             "outbounds": [{"protocol": "shadowsocks", "tag": "proxy"}]
         });
         assert_eq!(
-            super::ping_mode(&custom, false, None),
+            super::ping_mode(&custom, false, None, true),
             super::PingMode::Proxy
         );
 
@@ -7312,22 +7385,43 @@ mod tests {
         // A stored proxy runs its real config so DNS/transport failures show
         // up instead of a misleading endpoint TCP handshake.
         assert_eq!(
-            super::ping_mode(&normal, false, None),
+            super::ping_mode(&normal, false, None, true),
             super::PingMode::Proxy
         );
         assert_eq!(
-            super::ping_mode(&normal, true, Some(normal.id.as_str())),
+            super::ping_mode(&normal, true, Some(normal.id.as_str()), true),
             super::PingMode::ActiveProxy
         );
 
-        // Native transports cannot be probed without taking the VPN slot.
+        // WireGuard/AmneziaWG run in a userspace netstack, so they can be
+        // measured end to end without taking the VPN slot.
         let wireguard = bamdad_core::native::profile_from_config(
             Some("wg"),
             "[Interface]\nPrivateKey = aGVsbG8=\nAddress = 10.0.0.2/32\n\n[Peer]\nPublicKey = d29ybGQ=\nEndpoint = 192.0.2.1:51820\nAllowedIPs = 0.0.0.0/0\n",
         )
         .unwrap();
         assert_eq!(
-            super::ping_mode(&wireguard, false, None),
+            super::ping_mode(&wireguard, false, None, true),
+            super::PingMode::Native
+        );
+        // Desktop has no native runtime for these profiles.
+        assert_eq!(
+            super::ping_mode(&wireguard, false, None, false),
+            super::PingMode::Skip
+        );
+
+        let mut amnezia = wireguard.clone();
+        amnezia.transport = bamdad_core::Transport::AmneziaWg;
+        assert_eq!(
+            super::ping_mode(&amnezia, false, None, true),
+            super::PingMode::Native
+        );
+
+        // OpenVPN/IPSec still need the single VpnService slot.
+        let mut openvpn = wireguard.clone();
+        openvpn.transport = bamdad_core::Transport::OpenVpn;
+        assert_eq!(
+            super::ping_mode(&openvpn, false, None, true),
             super::PingMode::Skip
         );
     }

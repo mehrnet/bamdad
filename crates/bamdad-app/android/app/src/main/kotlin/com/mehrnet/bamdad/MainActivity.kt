@@ -21,8 +21,11 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.zxing.integration.android.IntentIntegrator
+import org.amnezia.awg.config.Config
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
+import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -344,6 +347,45 @@ class MainActivity : NativeActivity() {
             Handler(Looper.getMainLooper()).post {
                 BamdadVpnService.stop(activity)
             }
+        }
+
+        /**
+         * Starts a userspace WireGuard/AmneziaWG config for an HTTP TTFB
+         * probe and returns the loopback SOCKS5 port, or "" on failure.
+         * This never touches the VpnService slot.
+         */
+        @JvmStatic
+        fun probeNativeConfig(request: String): String {
+            return try {
+                val raw = JSONObject(request).getString("config")
+                val clean = raw.trimStart { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
+                val options = WireGuardConfig.applyTunnelOptions(clean)
+                val resolved = WireGuardConfig.prepare(options)
+                val parsed = Config.parse(BufferedReader(StringReader(resolved)))
+                val addresses = parsed.`interface`.addresses
+                    .joinToString(",") { it.address.hostAddress }
+                val dns = parsed.`interface`.dnsServers
+                    .joinToString(",") { it.hostAddress }
+                val mtu = parsed.`interface`.mtu.orElse(1280)
+                NativeProbe.load()
+                val port = NativeProbe.awgProbeStart(
+                    parsed.toAwgUserspaceString(),
+                    addresses,
+                    dns,
+                    mtu,
+                )
+                if (port > 0) port.toString() else ""
+            } catch (error: Throwable) {
+                Log.w(TAG, "native probe start failed: ${error.message}")
+                ""
+            }
+        }
+
+        @JvmStatic
+        fun stopNativeProbe(port: String) {
+            val value = port.toIntOrNull() ?: return
+            runCatching { NativeProbe.awgProbeStop(value) }
+                .onFailure { Log.w(TAG, "native probe stop failed: ${it.message}") }
         }
 
         /**

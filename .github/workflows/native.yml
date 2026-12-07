@@ -212,6 +212,8 @@ jobs:
           path: crates/bamdad-app/android/app/src/main/jniLibs
       - name: Patch AmneziaWG 16 KiB link flags
         run: ./scripts/patch-android-16k.sh
+      - name: Patch AmneziaWG userspace probe
+        run: ./scripts/patch-amneziawg-probe.sh
       - name: Build debug APK
         env:
           # setup-go exports GOTOOLCHAIN=local via GITHUB_ENV; the vendored
