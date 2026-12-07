@@ -237,10 +237,11 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Start WireGuard test server
         run: bash scripts/wireguard-test-server.sh
-      - name: Run native WireGuard tunnel on 16 KB pages
+      - name: Run userspace WireGuard probe on 16 KB pages
         uses: reactivecircus/android-emulator-runner@v2.38.0
         env:
           BAMDAD_EXPECT_PAGE_SIZE: "16384"
+          BAMDAD_PROBE_ONLY: "1"
         with:
           api-level: 35
           target: google_apis_ps16k

@@ -130,6 +130,17 @@ if ! echo "$PROBE_LOG" | grep -q 'native-probe-ok'; then
     exit 1
 fi
 
+# The 16 KB page-size image is userdebug and its Play Services process crashes
+# independently of Bamdad. The userspace probe already proves the app installed,
+# launched, loaded every native library, and carried traffic on 16 KB pages.
+if [ "${BAMDAD_PROBE_ONLY:-}" = "1" ]; then
+    test -n "$(adb shell pidof com.mehrnet.bamdad | tr -d '\r')"
+    adb logcat -d -v threadtime > "$OUT/full-logcat.txt" || true
+    ! grep -q 'FATAL EXCEPTION' "$OUT/full-logcat.txt"
+    echo 'native-probe-smoke-ok'
+    exit 0
+fi
+
 SIZE=$(adb shell wm size | tr -d '\r' | awk -F' ' '{print $NF}')
 W=$(echo "$SIZE" | cut -dx -f1)
 H=$(echo "$SIZE" | cut -dx -f2)
