@@ -14,8 +14,9 @@ if [ "$#" -eq 0 ]; then
     exit 2
 fi
 
+apks=("$@")
 status=0
-for apk in "$@"; do
+for apk in "${apks[@]}"; do
     echo "== $apk"
     libs="$(unzip -Z1 "$apk" | grep -E '^lib/.+\.so$' || true)"
     if [ -z "$libs" ]; then
@@ -54,7 +55,42 @@ for apk in "$@"; do
     done <<< "$libs"
 done
 
+# Android loads uncompressed (stored) .so files directly from the APK when
+# extractNativeLibs=false; those zip entries must also be 16 KiB aligned.
+# Compressed entries are extracted first and only need the ELF check above.
+if ! python3 - "${apks[@]}" <<'PY'
+import struct
+import sys
+import zipfile
+
+bad = False
+for apk in sys.argv[1:]:
+    with zipfile.ZipFile(apk) as archive, open(apk, "rb") as raw:
+        for info in archive.infolist():
+            if not info.filename.startswith("lib/") or not info.filename.endswith(".so"):
+                continue
+            if info.compress_type != zipfile.ZIP_STORED:
+                continue
+            raw.seek(info.header_offset)
+            header = raw.read(30)
+            if len(header) != 30:
+                print(f"  16K-ZIP-FAIL {info.filename} (short local header)")
+                bad = True
+                continue
+            name_len, extra_len = struct.unpack("<HH", header[26:30])
+            data_offset = info.header_offset + 30 + name_len + extra_len
+            if data_offset % 16384:
+                print(f"  16K-ZIP-FAIL {info.filename} (offset {data_offset})")
+                bad = True
+            else:
+                print(f"  16K-ZIP   {info.filename}")
+sys.exit(1 if bad else 0)
+PY
+then
+    status=1
+fi
+
 if [ "$status" -ne 0 ]; then
-    echo "16 KiB audit failed: rebuild the listed libraries with -Wl,-z,max-page-size=16384." >&2
+    echo "16 KiB audit failed: rebuild the listed libraries with -Wl,-z,max-page-size=16384, and zipalign stored .so entries to 16 KiB." >&2
 fi
 exit "$status"

@@ -13,6 +13,17 @@ APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
 test -f "$APK"
 adb install -r "$APK"
 
+# The 16 KB job sets this to prove the image really uses 16 KB pages; the
+# normal 4 KB smoke leaves it unset.
+if [ -n "${BAMDAD_EXPECT_PAGE_SIZE:-}" ]; then
+    PAGE_SIZE=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+    if [ "$PAGE_SIZE" != "$BAMDAD_EXPECT_PAGE_SIZE" ]; then
+        echo "page-size-mismatch: $PAGE_SIZE"
+        exit 1
+    fi
+    echo "page-size-ok: $PAGE_SIZE"
+fi
+
 launcher_component() {
     adb shell cmd package resolve-activity --brief \
         -a android.intent.action.MAIN \
