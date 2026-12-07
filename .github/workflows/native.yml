@@ -31,6 +31,10 @@ jobs:
             libx11-xcb-dev libxcb1-dev libgl1-mesa-dev
       - name: Test core
         run: cargo test -p bamdad-core
+      - name: Verify probe connection reuse
+        env:
+          BAMBAD_PROBE_LIVE: "1"
+        run: cargo test -p bamdad-core --lib live_probe_reuses_one_socks_connection -- --nocapture
       - name: Test desktop tunnel arguments
         run: cargo test -p bamdad-app --lib desktop_tun
       - name: Test profile probe planning

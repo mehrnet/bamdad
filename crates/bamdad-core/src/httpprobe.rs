@@ -884,6 +884,64 @@ mod probe_tests {
         assert!(headers_end(b"HTTP/1.1 200 OK\r\n").is_none());
     }
 
+    /// Live check that the warm-up and all timed samples share one SOCKS
+    /// connection. Without reuse every sample pays a fresh proxy/TLS
+    /// handshake, which is exactly the high-latency regression this guards.
+    #[test]
+    fn live_probe_reuses_one_socks_connection() {
+        if std::env::var("BAMBAD_PROBE_LIVE").is_err() {
+            return;
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock socks");
+        let port = listener.local_addr().expect("mock socks addr").port();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepted = accepts.clone();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().expect("accept probe");
+            accepted.fetch_add(1, Ordering::SeqCst);
+
+            let mut greeting = [0u8; 2];
+            client.read_exact(&mut greeting).expect("greeting");
+            let mut methods = vec![0u8; usize::from(greeting[1])];
+            client.read_exact(&mut methods).expect("methods");
+            client.write_all(&[5, 0]).expect("method reply");
+
+            let mut head = [0u8; 4];
+            client.read_exact(&mut head).expect("request head");
+            assert_eq!(head[3], 3, "probe must send a domain to the proxy");
+            let mut length = [0u8; 1];
+            client.read_exact(&mut length).expect("host length");
+            let mut host = vec![0u8; usize::from(length[0])];
+            client.read_exact(&mut host).expect("host");
+            let mut port_bytes = [0u8; 2];
+            client.read_exact(&mut port_bytes).expect("port");
+            let host = String::from_utf8(host).expect("host text");
+            let port = u16::from_be_bytes(port_bytes);
+            let mut remote = TcpStream::connect((host.as_str(), port)).expect("target connect");
+            client
+                .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+                .expect("socks success");
+
+            let mut client_reader = client.try_clone().expect("clone client");
+            let mut remote_writer = remote.try_clone().expect("clone remote");
+            let upstream = std::thread::spawn(move || {
+                let _ = std::io::copy(&mut remote_writer, &mut client_reader);
+            });
+            let _ = std::io::copy(&mut client, &mut remote);
+            let _ = upstream.join();
+        });
+
+        let latency = measure(Route::Socks(port), Duration::from_secs(10)).expect("live probe");
+        assert!(latency >= 1, "latency was {latency}");
+        server.join().expect("mock socks server");
+        assert_eq!(
+            accepts.load(Ordering::SeqCst),
+            1,
+            "warm-up and samples must reuse one SOCKS connection"
+        );
+        println!("live probe ttfb {latency} ms");
+    }
+
     /// Manual check: run the real config through the full-config probe.
     #[test]
     #[ignore]
