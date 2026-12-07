@@ -11,7 +11,18 @@ mkdir -p "$OUT"
 
 APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
 test -f "$APK"
-adb install -r "$APK"
+installed=false
+for _ in 1 2 3; do
+    if adb install -r "$APK"; then
+        installed=true
+        break
+    fi
+    sleep 5
+done
+if ! $installed; then
+    echo 'apk-install-failed'
+    exit 1
+fi
 
 # The 16 KB job sets this to prove the image really uses 16 KB pages; the
 # normal 4 KB smoke leaves it unset.
