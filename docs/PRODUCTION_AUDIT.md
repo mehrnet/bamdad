@@ -22,6 +22,19 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.10
+
+- **Editing a subscription node no longer detaches it.** The profile keeps its
+  group, source and subscription identity, so a refresh replaces it in place
+  instead of leaving a duplicate in Default.
+- **Subscription refreshes are authoritative.** Provider configs and names
+  replace local config edits and renames; only the user's order and selection
+  are preserved by stable node identity.
+- **Old detached duplicates are cleaned up.** If a previous build moved an
+  edited node into Default, startup and the next refresh remove it once the
+  subscription supplies a node with the same name.
+- **Refresh keeps the selection valid** when a detached copy is removed.
+
 ## Fixed in v1.5.9
 
 - **Probe samples reuse one SOCKS/TLS connection.** ureq 2.x did not return

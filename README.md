@@ -154,18 +154,18 @@ line-number gutter, and native scrolling. The save icon next to the close X
 saves; there is no separate bottom button row. On desktop the editor sits next to a live
 highlighted preview with wrapping and line numbers; there is no separate
 Highlight mode.
-The edited profile is detached from its subscription and moved to the Default
-group so a later refresh cannot overwrite it; reconnect to apply it to a live
-session. **Share config** sends the config
-text itself — Android uses the normal share sheet, desktop copies it to the
-clipboard — rather than producing a file.
+Editing a subscription profile keeps it in its subscription group. The edit is
+local until the next refresh; reconnect to apply it to a live session.
+**Share config** sends the config text itself — Android uses the normal share
+sheet, desktop copies it to the clipboard — rather than producing a file.
 
-A manual rename is sticky. Subscription refreshes replace node objects, so
-Bamdad matches nodes by a stable identity (protocol, server, port and
-credential) instead of the full link. Provider labels live in the URL fragment,
-so a provider rename no longer loses the user's name. Older stores are
-recognized by comparing the stored name with the one encoded in the link. Group
-names renamed by the user are stored separately and survive refreshes too.
+A subscription refresh is authoritative. It replaces every node object, so the
+provider's config and name overwrite a local config edit or rename. Nodes are
+matched by a stable identity (protocol, server, port and credential) only to
+keep the user's order and selection, not to keep stale names. Group names
+renamed by the user are stored separately and survive refreshes. Older builds
+that detached an edited node into Default are cleaned up once the subscription
+provides a node with the same name.
 
 Subscription URLs may carry a fragment: `https://example.com/abcdef#test` is
 fetched from `/abcdef` and names the group `test`; without a fragment the host

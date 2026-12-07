@@ -669,8 +669,10 @@ fn profile_share(profile: &config::Profile) -> (String, String) {
 }
 
 /// Validate an edited config and apply it to a copy of the existing profile.
-/// Editing detaches the profile from its subscription (if any) and moves it to
-/// the Default group, so a later refresh cannot silently replace the edit.
+///
+/// A subscription profile keeps its group and stable node identity. The edit is
+/// local until the next refresh; refreshing the subscription replaces it with
+/// the provider's config and name.
 fn profile_from_edited_text(
     existing: &config::Profile,
     text: &str,
@@ -682,11 +684,6 @@ fn profile_from_edited_text(
 
     let mut updated = existing.clone();
     updated.config_customized = true;
-    updated.subscription_state = None;
-    updated.source = None;
-    updated.group_id = None;
-    updated.group_name = None;
-    updated.group_url = None;
 
     if trimmed.starts_with('{') {
         let value: serde_json::Value =
@@ -1131,7 +1128,6 @@ fn apply_edited_config(
         return false;
     };
     let existing = guard.profiles[position].clone();
-    let moved = existing.group_id.is_some();
     let reconnect = ui.get_connected() && active_profile_id() == id;
     let updated = match profile_from_edited_text(&existing, text) {
         Ok(profile) => profile,
@@ -1151,15 +1147,7 @@ fn apply_edited_config(
     crate::persist::save(&guard);
     publish_groups(ui, &guard, pings);
     drop(guard);
-    push_log(
-        ui,
-        logs,
-        if moved {
-            "config updated (moved to Default)".to_string()
-        } else {
-            "config updated".to_string()
-        },
-    );
+    push_log(ui, logs, "config updated".to_string());
     if reconnect {
         push_log(ui, logs, "reconnect to apply the edited config".to_string());
     }
@@ -1170,7 +1158,7 @@ fn apply_edited_config(
 /// Validate and persist an edited config without touching the UI. This runs on
 /// the Java main thread so the native Save button never waits on Slint (which
 /// may itself be calling into Java for the live notification).
-fn store_edited_config(id: &str, text: &str, store: &Arc<Mutex<Store>>) -> Result<bool, String> {
+fn store_edited_config(id: &str, text: &str, store: &Arc<Mutex<Store>>) -> Result<(), String> {
     let mut guard = store
         .lock()
         .map_err(|_| "profile store is busy".to_string())?;
@@ -1178,7 +1166,6 @@ fn store_edited_config(id: &str, text: &str, store: &Arc<Mutex<Store>>) -> Resul
         return Err("config no longer exists".to_string());
     };
     let existing = guard.profiles[position].clone();
-    let moved = existing.group_id.is_some();
     let updated = profile_from_edited_text(&existing, text)?;
     guard.profiles[position] = updated;
     guard.selected = guard
@@ -1187,7 +1174,7 @@ fn store_edited_config(id: &str, text: &str, store: &Arc<Mutex<Store>>) -> Resul
         .and_then(|selected| guard.profile_by_id(selected))
         .map(|profile| profile.name.clone());
     crate::persist::save(&guard);
-    Ok(moved)
+    Ok(())
 }
 
 /// Called from the native Android editor when the user presses Save. The
@@ -1208,19 +1195,16 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
     let Some((ui, store, pings, logs)) = context else {
         return false;
     };
-    let moved = match store_edited_config(&id, &text, &store) {
-        Ok(moved) => moved,
-        Err(error) => {
-            let weak = ui.clone();
-            let logs = logs.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = weak.upgrade() else { return };
-                push_log(&ui, &logs, format!("config update failed: {error}"));
-                ui.set_status_text("Invalid config".into());
-            });
-            return false;
-        }
-    };
+    if let Err(error) = store_edited_config(&id, &text, &store) {
+        let weak = ui.clone();
+        let logs = logs.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            push_log(&ui, &logs, format!("config update failed: {error}"));
+            ui.set_status_text("Invalid config".into());
+        });
+        return false;
+    }
     let weak = ui;
     let store = store.clone();
     let pings = pings.clone();
@@ -1232,15 +1216,7 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
             let guard = store.lock().unwrap();
             publish_groups(&ui, &guard, &pings);
         }
-        push_log(
-            &ui,
-            &logs,
-            if moved {
-                "config updated (moved to Default)".to_string()
-            } else {
-                "config updated".to_string()
-            },
-        );
+        push_log(&ui, &logs, "config updated".to_string());
         if ui.get_connected() && active_profile_id() == id {
             push_log(
                 &ui,
@@ -4495,11 +4471,6 @@ fn setup_callbacks(
                             } else {
                                 new_name.unwrap_or_else(|| old_name.clone())
                             };
-                            // Names the user set on nodes of this subscription,
-                            // keyed by the stable node identity. A refresh
-                            // replaces the node objects, so this is the only
-                            // way to keep a manual rename.
-                            let custom_names = customized_subscription_names(&guard.profiles, &id);
                             let old_keys: HashMap<String, String> = guard
                                 .profiles
                                 .iter()
@@ -4520,12 +4491,9 @@ fn setup_callbacks(
                                 node.group_id = Some(id.clone());
                                 node.group_name = Some(group_name.clone());
                                 node.group_url = Some(url.clone());
-                                if let Some(name) = node.source.as_deref().and_then(|source| {
-                                    custom_names.get(&subscription_node_key(source))
-                                }) {
-                                    node.name = name.clone();
-                                    node.name_customized = true;
-                                }
+                                // A refresh is authoritative: the provider's
+                                // name and config replace any local rename or
+                                // edit of this node.
                                 if first_id.is_none() {
                                     first_id = Some(node.id.clone());
                                 }
@@ -4539,6 +4507,10 @@ fn setup_callbacks(
                             // Replace in place: appending would move the whole
                             // group to the end of the list on every refresh.
                             guard.replace_group(&id, replacement);
+                            // Older builds moved an edited subscription node
+                            // to Default. Drop that detached duplicate now that
+                            // the provider has supplied the real node again.
+                            guard.remove_orphaned_subscription_edits();
                             // Keep the user's custom order across subscription
                             // refreshes by matching stable node identities.
                             let new_profiles: Vec<(String, String)> = guard
@@ -4719,29 +4691,6 @@ fn merge_subscription_order(
         order.insert(insert_at, id.clone());
     }
     order
-}
-
-/// Names the user set on subscription nodes, keyed by their stable node
-/// identity. Stores written before `name_customized` existed are recognized by
-/// comparing the stored name with the name that its own source link parses
-/// back to.
-fn customized_subscription_names(
-    profiles: &[config::Profile],
-    group: &str,
-) -> HashMap<String, String> {
-    profiles
-        .iter()
-        .filter(|profile| profile.group_key() == group)
-        .filter_map(|profile| {
-            let source = profile.source.as_deref()?;
-            let parsed_name = link::parse(None, source).ok().map(|spec| spec.name);
-            let customized = profile.name_customized
-                || parsed_name
-                    .as_deref()
-                    .is_some_and(|parsed| parsed != profile.name);
-            customized.then(|| (subscription_node_key(source), profile.name.clone()))
-        })
-        .collect()
 }
 
 /// The `#fragment` of a subscription URL, decoded and trimmed.
@@ -7061,69 +7010,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_names_the_user_set_on_subscription_nodes() {
-        let source =
-            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Original";
-        let spec = bamdad_core::link::parse(None, source).unwrap();
-        let mut profile = config::Profile::from_spec(&spec, CoreKind::Xray);
-        profile.group_id = Some("sub".into());
-        profile.name = "My server".into();
-        profile.name_customized = true;
-
-        let names = super::customized_subscription_names(&[profile], "sub");
-        assert_eq!(
-            names
-                .get(&super::subscription_node_key(source))
-                .map(String::as_str),
-            Some("My server")
-        );
-    }
-
-    #[test]
-    fn a_provider_rename_does_not_lose_the_custom_name() {
-        let old =
-            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Original";
-        let new =
-            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Renamed";
-        let spec = bamdad_core::link::parse(None, old).unwrap();
-        let mut profile = config::Profile::from_spec(&spec, CoreKind::Xray);
-        profile.group_id = Some("sub".into());
-        profile.name = "My server".into();
-        profile.name_customized = true;
-
-        let names = super::customized_subscription_names(&[profile], "sub");
-        assert_eq!(
-            names
-                .get(&super::subscription_node_key(new))
-                .map(String::as_str),
-            Some("My server")
-        );
-    }
-
-    #[test]
-    fn recognizes_legacy_renames_without_the_flag() {
-        let source =
-            "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#Original";
-        let spec = bamdad_core::link::parse(None, source).unwrap();
-        let mut renamed = config::Profile::from_spec(&spec, CoreKind::Xray);
-        renamed.group_id = Some("sub".into());
-        renamed.name = "My server".into();
-        renamed.name_customized = false;
-
-        let mut untouched = config::Profile::from_spec(&spec, CoreKind::Xray);
-        untouched.group_id = Some("sub".into());
-        untouched.name = "Original".into();
-
-        assert_eq!(
-            super::customized_subscription_names(&[renamed], "sub")
-                .get(&super::subscription_node_key(source))
-                .map(String::as_str),
-            Some("My server")
-        );
-        assert!(super::customized_subscription_names(&[untouched], "sub").is_empty());
-    }
-
-    #[test]
     fn subscription_url_fragment_becomes_the_group_name() {
         assert_eq!(
             super::subscription_name("https://example.com/abcdef#test"),
@@ -7227,7 +7113,7 @@ mod tests {
     }
 
     #[test]
-    fn edited_config_is_validated_and_detached() {
+    fn edited_config_keeps_its_subscription_identity() {
         let mut profile = config::default_profile();
         profile.id = "keep-id".into();
         profile.name = "My Config".into();
@@ -7243,10 +7129,18 @@ mod tests {
         let updated = super::profile_from_edited_text(&profile, &json.to_string()).unwrap();
         assert_eq!(updated.id, "keep-id");
         assert_eq!(updated.name, "My Config");
-        assert!(updated.group_id.is_none());
-        assert!(updated.group_name.is_none());
-        assert!(updated.group_url.is_none());
-        assert!(updated.source.is_none());
+        // The edit stays attached to the subscription, so a refresh can replace
+        // it in place instead of leaving a detached duplicate.
+        assert_eq!(updated.group_id.as_deref(), Some("sub"));
+        assert_eq!(updated.group_name.as_deref(), Some("Subscription"));
+        assert_eq!(
+            updated.group_url.as_deref(),
+            Some("https://example.com/sub")
+        );
+        assert_eq!(
+            updated.source.as_deref(),
+            Some("vless://old@example.com:443#Old")
+        );
         assert!(updated.config_customized);
         assert_eq!(updated.protocol, "custom");
         assert!(updated.raw_config.is_none());
@@ -7256,12 +7150,17 @@ mod tests {
         assert_eq!(updated.transport, bamdad_core::Transport::WireGuard);
         assert_eq!(updated.address, "vpn.example.com");
         assert_eq!(updated.raw_config.as_deref(), Some(wg.trim_end()));
+        assert_eq!(updated.group_id.as_deref(), Some("sub"));
 
         let link = "vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#New";
         let updated = super::profile_from_edited_text(&profile, link).unwrap();
         assert_eq!(updated.protocol, "vless");
         assert_eq!(updated.address, "example.com");
-        assert!(updated.source.is_none());
+        assert_eq!(updated.group_id.as_deref(), Some("sub"));
+        assert_eq!(
+            updated.source.as_deref(),
+            Some("vless://old@example.com:443#Old")
+        );
     }
 
     #[test]

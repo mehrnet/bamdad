@@ -589,6 +589,35 @@ impl Store {
         }
         self.profiles.len() != before
     }
+
+    /// Older builds detached an edited subscription node into Default. Once a
+    /// refresh or a stored subscription provides a node with the same name,
+    /// that detached copy is a duplicate and can be removed.
+    pub fn remove_orphaned_subscription_edits(&mut self) -> usize {
+        let names: std::collections::HashSet<String> = self
+            .profiles
+            .iter()
+            .filter(|profile| profile.group_url.is_some() && !profile.subscription_placeholder())
+            .map(|profile| profile.name.clone())
+            .collect();
+        let before = self.profiles.len();
+        self.profiles.retain(|profile| {
+            !(profile.config_customized
+                && profile.source.is_none()
+                && profile.group_id.is_none()
+                && names.contains(&profile.name))
+        });
+        if self
+            .selected_id
+            .as_ref()
+            .is_some_and(|id| self.profile_by_id(id).is_none())
+        {
+            let first = self.profiles.first();
+            self.selected_id = first.map(|profile| profile.id.clone());
+            self.selected = first.map(|profile| profile.name.clone());
+        }
+        before - self.profiles.len()
+    }
 }
 
 /// `profiles.json.<pid>.<n>.tmp` next to the store. Concurrent writers get
@@ -613,7 +642,11 @@ pub fn new_id() -> String {
 }
 
 pub fn load_store() -> Store {
-    Store::load_or_default(&paths::store_path())
+    let mut store = Store::load_or_default(&paths::store_path());
+    if store.remove_orphaned_subscription_edits() > 0 {
+        let _ = save_store(&store);
+    }
+    store
 }
 
 pub fn save_store(store: &Store) -> Result<()> {
@@ -1185,6 +1218,29 @@ mod tests {
 
         let ids: Vec<&str> = store.profiles.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["a", "b3", "b4", "c"]);
+    }
+
+    #[test]
+    fn removes_detached_subscription_edits_once_refreshed() {
+        let mut store = Store::default();
+        let mut subscription = grouped_profile("node", "sub", 443);
+        subscription.name = "✅ DontDelete".into();
+        subscription.group_url = Some("https://example.com/sub".into());
+
+        let mut detached = grouped_profile("detached", "sub", 443);
+        detached.name = "✅ DontDelete".into();
+        detached.group_id = None;
+        detached.group_name = None;
+        detached.group_url = None;
+        detached.source = None;
+        detached.config_customized = true;
+
+        store.profiles = vec![subscription, detached];
+        store.selected_id = Some("detached".to_string());
+        assert_eq!(store.remove_orphaned_subscription_edits(), 1);
+        assert_eq!(store.profiles.len(), 1);
+        assert_eq!(store.profiles[0].id, "node");
+        assert_eq!(store.selected_id.as_deref(), Some("node"));
     }
 
     #[test]
