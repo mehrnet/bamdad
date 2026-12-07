@@ -22,6 +22,23 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Fixed in v1.5.7
+
+- **WireGuard/AmneziaWG configs are probed end to end without the VPN slot.**
+  The same `.conf` runs in `amneziawg-go` on a gVisor userspace netstack,
+  exposed as a loopback SOCKS5 listener. The existing strict HTTP TTFB prober
+  measures through it (warm-up + three samples, all three must succeed,
+  minimum wins). OpenVPN/IPSec still show `—`.
+- **The probe never uses the VPN path.** It is skipped while a native tunnel
+  owns the VPN slot or a desktop TUN is active. Proxy probes keep using the
+  app exclusion/physical path.
+- **Emulator coverage.** The WireGuard and AmneziaWG smoke workflows start the
+  userspace probe and assert an HTTPS HEAD reaches gstatic through the tunnel
+  (`native-probe-ok code=204`), then connect the real VpnService tunnel.
+- The implementation follows WG Tunnel's proxy-mode idea (`wireproxy-awg`
+  runs the config in userspace and exposes SOCKS), not its ICMP endpoint ping,
+  because an endpoint ping does not prove the config can carry HTTP.
+
 ## Fixed in v1.5.6
 
 - **TTFB is measured at response headers, not body end.** The old clock kept

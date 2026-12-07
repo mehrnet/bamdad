@@ -42,6 +42,21 @@ var (
 	probePorts = make(map[int32]*probeTunnel)
 )
 
+// Clear a fixed ListenPort so two concurrent probes with the same config do
+// not fight over the same UDP port. The source port does not affect whether
+// the tunnel can carry traffic.
+func probeSettings(settings string) string {
+	lines := strings.Split(settings, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(line, "listen_port=") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
 func probeAddrs(csv string) []netip.Addr {
 	var out []netip.Addr
 	for _, item := range strings.Split(csv, ",") {
@@ -81,7 +96,7 @@ func probeStart(settings string, addresses string, dns string, mtu int32) int32 
 	}
 	logger := device.NewLogger(device.LogLevelError, "BamdadProbe")
 	dev := device.NewDevice(tun, conn.NewStdNetBind(), logger)
-	if err := dev.IpcSet(settings); err != nil {
+	if err := dev.IpcSet(probeSettings(settings)); err != nil {
 		dev.Close()
 		return -1
 	}
