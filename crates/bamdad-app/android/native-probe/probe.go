@@ -83,17 +83,17 @@ func awgProbeStart(settings string, addresses string, dns string, mtu int32) int
 	logger := device.NewLogger(device.LogLevelError, "BamdadProbe")
 	dev := device.NewDevice(tun, conn.NewStdNetBind(), logger)
 	if err := dev.IpcSet(settings); err != nil {
-		_ = dev.Close()
+		dev.Close()
 		return -1
 	}
 	if err := dev.Up(); err != nil {
-		_ = dev.Close()
+		dev.Close()
 		return -1
 	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		_ = dev.Close()
+		dev.Close()
 		return -1
 	}
 	port := int32(listener.Addr().(*net.TCPAddr).Port)
@@ -130,7 +130,7 @@ func awgProbeStop(port int32) {
 	}
 	handle.clients = nil
 	handle.mu.Unlock()
-	_ = handle.device.Close()
+	handle.device.Close()
 }
 
 func probeAccept(ctx context.Context, handle *probeTunnel, tnet *netstack.Net) {
