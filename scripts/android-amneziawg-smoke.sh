@@ -81,9 +81,10 @@ sleep 8
 adb exec-out screencap -p > "$OUT/before.png"
 
 # Exercise the userspace AmneziaWG probe before connecting.
+echo 'native-probe: starting userspace AmneziaWG request'
 adb logcat -c
 adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --es path "$DATA_DIR/probe.conf" >/dev/null
+    --es path "$DATA_DIR/probe.conf" 2>&1 | tail -1
 PROBE_LOG=""
 for _ in $(seq 1 15); do
     PROBE_LOG=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
@@ -100,6 +101,7 @@ for _ in $(seq 1 15); do
 done
 if ! echo "$PROBE_LOG" | grep -q 'native-probe-ok'; then
     echo 'native-probe-timeout'
+    echo "probe log: $PROBE_LOG"
     adb logcat -d | grep -Ei 'BamdadNativeProbe|BamdadAmnezia|GoBackend' | tail -40 || true
     exit 1
 fi
