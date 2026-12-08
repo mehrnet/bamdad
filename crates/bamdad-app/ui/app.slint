@@ -1673,6 +1673,74 @@ export component WidgetPage inherits Rectangle {
     }
 }
 
+export component CommandPalette inherits Rectangle {
+    in-out property <string> query;
+    callback close();
+    callback connect();
+    callback ping-selected();
+    callback ping-all();
+    callback settings();
+    callback edit-selected();
+
+    width: 100%;
+    height: 100%;
+
+    Rectangle {
+        x: (parent.width - Math.min(parent.width - 32px, 460px)) / 2;
+        y: Math.max(48px, parent.height * 0.12);
+        width: Math.min(parent.width - 32px, 460px);
+        height: 292px;
+        border-radius: 12px;
+        background: Theme.bg-raised;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000088;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 7px;
+
+            Text {
+                text: "Command palette";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+            }
+            TextField {
+                text <=> root.query;
+                placeholder: "Type a command…";
+                accepted => { root.connect(); root.close(); }
+            }
+            SecondaryButton {
+                width: 100%;
+                text: "Connect / Disconnect";
+                clicked => { root.connect(); root.close(); }
+            }
+            SecondaryButton {
+                width: 100%;
+                text: "Ping selected profile";
+                clicked => { root.ping-selected(); root.close(); }
+            }
+            SecondaryButton {
+                width: 100%;
+                text: "Ping all profiles";
+                clicked => { root.ping-all(); root.close(); }
+            }
+            SecondaryButton {
+                width: 100%;
+                text: "Open settings";
+                clicked => { root.settings(); root.close(); }
+            }
+            SecondaryButton {
+                width: 100%;
+                text: "Edit selected config";
+                clicked => { root.edit-selected(); root.close(); }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Bamdad";
     preferred-width: 1120px;
@@ -1775,6 +1843,8 @@ export component AppWindow inherits Window {
     in-out property <string> rename-name: "";
     in-out property <bool> logs-full: false;
     in-out property <bool> licenses-open: false;
+    in-out property <bool> palette-open: false;
+    in-out property <string> palette-query: "";
     in-out property <[LicenseRow]> licenses;
     in-out property <string> toast-text: "";
     in-out property <int> toast-tone: 0;
@@ -1876,7 +1946,27 @@ export component AppWindow inherits Window {
         init => { root-focus.focus(); }
 
         key-pressed(event) => {
+            if (event.modifiers.control || event.modifiers.meta) {
+                if (event.text == Key.K) {
+                    root.palette-open = true;
+                    root.palette-query = "";
+                    return accept;
+                }
+                if (event.text == Key.Return) {
+                    root.toggle-connect();
+                    return accept;
+                }
+                if (event.text == Key.Comma) {
+                    root.page = 1;
+                    return accept;
+                }
+                if (event.modifiers.shift && event.text == Key.P) {
+                    root.ping-all();
+                    return accept;
+                }
+            }
             if (event.text == Key.Back || event.text == Key.Escape) {
+                if (root.palette-open) { root.palette-open = false; return accept; }
                 if (root.licenses-open) { root.licenses-open = false; return accept; }
                 if (root.logs-full) { root.logs-full = false; return accept; }
                 if (root.credentials-open) { root.close-credentials(); return accept; }

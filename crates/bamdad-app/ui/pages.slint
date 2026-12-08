@@ -102,6 +102,57 @@ export component ProfilesPage inherits Rectangle {
     }
 }
 
+component SettingsRailButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 8px;
+    background: active ? Theme.surface-2 : transparent;
+
+    Text {
+        text: root.label;
+        color: root.active ? Theme.text : Theme.text-2;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 400;
+        vertical-alignment: center;
+        padding-left: 10px;
+        width: 100%;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component SettingsRail inherits Rectangle {
+    in property <int> category;
+    callback set-category(int);
+
+    width: 180px;
+    height: 100%;
+    background: Theme.bg;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 3px;
+        Text {
+            text: "Settings";
+            color: Theme.muted;
+            font-size: 11px;
+            font-weight: 700;
+            height: 26px;
+            vertical-alignment: center;
+        }
+        SettingsRailButton { label: "Appearance"; active: root.category == 0; clicked => { root.set-category(0); } }
+        SettingsRailButton { label: "Network"; active: root.category == 1; clicked => { root.set-category(1); } }
+        SettingsRailButton { label: "Backup"; active: root.category == 2; clicked => { root.set-category(2); } }
+        SettingsRailButton { label: "Logs"; active: root.category == 3; clicked => { root.set-category(3); } }
+        SettingsRailButton { label: "About"; active: root.category == 4; clicked => { root.set-category(4); } }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     accessible-role: main;
     in property <bool> phone;
@@ -116,6 +167,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> http-port;
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
+    in-out property <int> category: 0;
     in-out property <string> custom-dns;
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text;
@@ -173,7 +225,15 @@ export component SettingsPage inherits Rectangle {
         );
     }
 
-    ScrollView {
+    HorizontalLayout {
+        spacing: 0px;
+
+        if !root.phone : SettingsRail {
+            category: root.category;
+            set-category(value) => { root.category = value; root.scroll-y = 0px; }
+        }
+
+        ScrollView {
         width: Math.min(parent.width, 820px);
         x: (parent.width - self.width) / 2;
         content-y <=> root.scroll-y;
@@ -184,7 +244,7 @@ export component SettingsPage inherits Rectangle {
             padding: root.phone ? 16px : 28px;
             spacing: 14px;
 
-            Card {
+            if root.phone || root.category == 0 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -279,7 +339,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Card {
+            if root.phone || root.category == 1 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -574,7 +634,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Card {
+            if root.phone || root.category == 2 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 10px;
@@ -612,7 +672,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Card {
+            if root.phone || root.category == 3 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 8px;
@@ -687,7 +747,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Card {
+            if root.phone || root.category == 4 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 10px;
@@ -748,6 +808,7 @@ export component SettingsPage inherits Rectangle {
 
             Rectangle { vertical-stretch: 1; background: transparent; }
         }
+    }
     }
 }
 
