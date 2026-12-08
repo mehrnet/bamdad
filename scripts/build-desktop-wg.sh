@@ -11,6 +11,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:?usage: build-desktop-wg.sh <output-dir>}"
 SRC="$ROOT/crates/bamdad-desktop-wg"
 mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
 
 EXT=""
 if [[ "${GOOS:-$(go env GOOS)}" == "windows" ]]; then
