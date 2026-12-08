@@ -2060,8 +2060,10 @@ fn refresh_user_ip_async(weak: Weak<AppWindow>) {
         return;
     }
     std::thread::spawn(move || {
-        let v4 = fetch_user_ip(false);
-        let v6 = fetch_user_ip(true);
+        let v4_probe = std::thread::spawn(|| fetch_user_ip(false));
+        let v6_probe = std::thread::spawn(|| fetch_user_ip(true));
+        let v4 = v4_probe.join().ok().flatten();
+        let v6 = v6_probe.join().ok().flatten();
         USER_IP_FETCHING.store(false, Ordering::SeqCst);
         if v4.is_none() && v6.is_none() {
             return;
