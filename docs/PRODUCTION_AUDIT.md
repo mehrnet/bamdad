@@ -22,7 +22,7 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
-## Added for v1.6.0
+## v1.6.0
 
 - **Desktop WireGuard/AmneziaWG userspace data plane.** A cross-platform
   `bamdad-wg` sidecar runs the `.conf` through `amneziawg-go` + a gVisor
@@ -31,14 +31,15 @@ closed when there is a test or a reproducible CI check for it.
   `LaunchMode::Sidecar`, then the existing desktop TUN helper/tun2socks routes
   system traffic into it. Linux CI starts a real WireGuard server and verifies
   HTTP through the sidecar; macOS and Windows build and package it.
-- **Adaptive desktop layout, phase 2a:** 2-pane master-detail profile view with
-  a column table (name, type, endpoint, ping, status), a right-hand detail pane
-  with existing actions/config preview, a top connection capsule, an
-  automatically detected widget layout for small square windows, and a
-  max-width settings column. Builds on Linux, macOS, Windows, and Android pass.
-- **Still to do for v1.6.0 layout phase 2b:** two-pane settings categories,
-  keyboard shortcuts/command palette, persisted pane width/window state, and
-  the screenshot matrix.
+- **Adaptive desktop layout:** 2-pane master-detail profile view with a column
+  table (name, type, endpoint, ping, status), a right-hand detail pane with
+  existing actions/config preview, a top connection capsule, an automatically
+  detected widget layout for small square windows, a two-pane settings rail,
+  and a max-width settings form. `Cmd/Ctrl+K` opens a command palette;
+  `Cmd/Ctrl+Enter` connects, `Cmd/Ctrl+,` opens settings, and
+  `Cmd/Ctrl+Shift+P` pings all.
+- **Remaining layout hardening:** persisted window/left-pane width and the
+  GitHub Actions screenshot matrix.
 
 ## Fixed in v1.5.11
 
