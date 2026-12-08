@@ -17,8 +17,10 @@ export BIN OUT
 export SLINT_BACKEND="winit-software"
 export BAMDAD_PREVIEW_TUNNEL="${BAMDAD_PREVIEW_TUNNEL:-10.0.0.2/32}"
 export BAMDAD_PREVIEW_COUNTRY="${BAMDAD_PREVIEW_COUNTRY:-NL}"
+export BAMDAD_PREVIEW_USER_IP="${BAMDAD_PREVIEW_USER_IP:-203.0.113.9}"
+export BAMDAD_PREVIEW_USER_IP6="${BAMDAD_PREVIEW_USER_IP6:-2001:db8::9}"
 
-xvfb-run -a --server-args="-screen 0 1440x900x24" bash -c '
+xvfb-run -a --server-args="-screen 0 1920x1080x24" bash -c '
 set -euo pipefail
 "$BIN" >"$OUT/app.log" 2>&1 &
 app=$!
@@ -36,8 +38,8 @@ if [ -z "$win" ]; then
     exit 1
 fi
 
-for width in 1280 900 420; do
-    xdotool windowsize "$win" "$width" 800
+for width in 1920 1280 900 420; do
+    xdotool windowsize "$win" "$width" 900
     sleep 1.5
     import -window "$win" "$OUT/bamdad-$width.png"
     echo "captured $OUT/bamdad-$width.png"

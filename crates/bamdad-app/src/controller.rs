@@ -29,6 +29,10 @@ static NATIVE_TUNNEL_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_IPV4: Mutex<String> = Mutex::new(String::new());
 static LAST_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_COUNTRY: Mutex<String> = Mutex::new(String::new());
+static LAST_USER_IPV4: Mutex<String> = Mutex::new(String::new());
+static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
+static LAST_USER_COUNTRY: Mutex<String> = Mutex::new(String::new());
+static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static LOG_LAST_PUBLISH: Mutex<Option<Instant>> = Mutex::new(None);
 static LOG_FLUSH_PENDING: AtomicBool = AtomicBool::new(false);
 static ACTIVE_PROFILE: Mutex<String> = Mutex::new(String::new());
@@ -1396,6 +1400,7 @@ pub fn init(
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
     seed(ui, &store, &pings);
+    start_user_ip_watch(ui);
     prefetch_dns(&store, &runtime);
     // A native tunnel outlives the activity. Reset the event dedupe so the
     // backend's next status poll repaints this fresh UI as Connected instead
@@ -1615,6 +1620,7 @@ pub(crate) fn init_attached(
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
     seed(ui, &store, &pings);
+    seed_last_user_ip(ui);
     prefetch_dns(&store, &runtime);
     {
         let items: Vec<SharedString> = logs
@@ -1698,6 +1704,9 @@ pub(crate) fn init_attached(
         }
         idle
     };
+    if idle {
+        refresh_user_ip_async(ui.as_weak());
+    }
     if idle && KILL_SWITCH.load(Ordering::SeqCst) {
         // No tunnel owns the VPN slot; hold it with the blackhole so apps
         // cannot fall back to the physical network.
@@ -1956,6 +1965,156 @@ fn fetch_trace_ip(url: &str, ipv6: bool, socks_port: Option<u16>) -> Option<std:
     #[cfg(target_os = "android")]
     crate::logcat(&format!("public exit: trace {url} had no address"));
     None
+}
+
+/// Direct (no proxy, no tunnel) public-IP probes for the local device. Global
+/// endpoints are tried first; regional endpoints cover blackouts where the
+/// global services are unreachable. A second pass retries the whole list.
+const USER_IPV4_ENDPOINTS: &[&str] = &[
+    "https://api4.ipify.org/",
+    "https://ipv4.seeip.org",
+    "https://everyapi.ir/api/ip",
+    "https://ip.harrytech.ir",
+    "http://ip.harrytech.ir",
+    "https://api.ipmyp.ir",
+    "http://api.ipmyp.ir",
+    "http://4.ipvx.cz",
+    "https://4.ipvx.cz",
+    "https://ifconfig.co",
+    "https://api-ipv4.ip.ci/ip",
+];
+
+const USER_IPV6_ENDPOINTS: &[&str] = &[
+    "https://api6.ipify.org/",
+    "https://ipv6.seeip.org",
+    "http://6.ipvx.cz",
+    "https://6.ipvx.cz",
+    "https://ifconfig.co",
+    "https://api-ipv6.ip.ci/ip",
+];
+
+/// Pull the first address of the requested family out of plain text, JSON, or
+/// an HTML response. Public IP services do not agree on a response shape.
+fn extract_user_ip(body: &str, ipv6: bool) -> Option<std::net::IpAddr> {
+    body.split(|character: char| {
+        !(character.is_ascii_hexdigit() || character == '.' || character == ':')
+    })
+    .filter_map(|token| token.trim().parse::<std::net::IpAddr>().ok())
+    .find(|ip| {
+        ip.is_ipv6() == ipv6 && !ip.is_loopback() && !ip.is_unspecified()
+    })
+}
+
+fn fetch_direct_text(url: &str) -> Option<String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(5))
+        .build();
+    let response = agent
+        .get(url)
+        .set("User-Agent", concat!("Bamdad/", env!("CARGO_PKG_VERSION")))
+        .call()
+        .ok()?;
+    response.into_string().ok()
+}
+
+fn fetch_user_ip(ipv6: bool) -> Option<std::net::IpAddr> {
+    let endpoints = if ipv6 {
+        USER_IPV6_ENDPOINTS
+    } else {
+        USER_IPV4_ENDPOINTS
+    };
+    for pass in 0..2 {
+        for url in endpoints {
+            if let Some(body) = fetch_direct_text(url) {
+                if let Some(ip) = extract_user_ip(&body, ipv6) {
+                    #[cfg(target_os = "android")]
+                    crate::logcat(&format!("user ip: {url} -> {ip}"));
+                    return Some(ip);
+                }
+            }
+        }
+        if pass == 0 {
+            std::thread::sleep(Duration::from_millis(350));
+        }
+    }
+    #[cfg(target_os = "android")]
+    crate::logcat(&format!(
+        "user ip: no {} address from any endpoint",
+        if ipv6 { "IPv6" } else { "IPv4" }
+    ));
+    None
+}
+
+fn seed_last_user_ip(ui: &AppWindow) {
+    let v4 = LAST_USER_IPV4.lock().unwrap().clone();
+    let v6 = LAST_USER_IPV6.lock().unwrap().clone();
+    let country = LAST_USER_COUNTRY.lock().unwrap().clone();
+    ui.set_user_ipv4(v4.into());
+    ui.set_user_ipv6(v6.into());
+    ui.set_user_country(country.into());
+}
+
+fn refresh_user_ip_async(weak: Weak<AppWindow>) {
+    if USER_IP_FETCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let v4 = fetch_user_ip(false);
+        let v6 = fetch_user_ip(true);
+        USER_IP_FETCHING.store(false, Ordering::SeqCst);
+        if v4.is_none() && v6.is_none() {
+            return;
+        }
+        let country = v4
+            .or(v6)
+            .and_then(crate::country::lookup)
+            .and_then(crate::country_names::short_name)
+            .map(str::to_string);
+        let v4 = v4.map(|ip| ip.to_string());
+        let v6 = v6.map(|ip| ip.to_string());
+        {
+            let mut cached = LAST_USER_IPV4.lock().unwrap();
+            if let Some(value) = &v4 {
+                *cached = value.clone();
+            }
+        }
+        {
+            let mut cached = LAST_USER_IPV6.lock().unwrap();
+            if let Some(value) = &v6 {
+                *cached = value.clone();
+            }
+        }
+        if let Some(value) = &country {
+            *LAST_USER_COUNTRY.lock().unwrap() = value.clone();
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Some(value) = v4 {
+                ui.set_user_ipv4(value.into());
+            }
+            if let Some(value) = v6 {
+                ui.set_user_ipv6(value.into());
+            }
+            if let Some(value) = country {
+                ui.set_user_country(value.into());
+            }
+        });
+    });
+}
+
+/// Refresh the local address when the app is idle, and keep a slow periodic
+/// retry so a DHCP/Wi-Fi change eventually updates the Inspector.
+fn start_user_ip_watch(ui: &AppWindow) {
+    seed_last_user_ip(ui);
+    if let Ok(v4) = std::env::var("BAMDAD_PREVIEW_USER_IP") {
+        ui.set_user_ipv4(v4.into());
+        if let Ok(v6) = std::env::var("BAMDAD_PREVIEW_USER_IP6") {
+            ui.set_user_ipv6(v6.into());
+        }
+        return;
+    }
+    refresh_user_ip_async(ui.as_weak());
 }
 
 /// Fast exit-address lookup using Cloudflare's fixed-IP trace endpoint. When
@@ -6267,6 +6426,11 @@ fn stop_connection(
             }
         });
     }
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        refresh_user_ip_async(weak);
+    });
 }
 
 fn start_bridge(
@@ -6362,6 +6526,11 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 }
                 #[cfg(not(target_os = "android"))]
                 stop_desktop_tunnel_async();
+                let weak_user = ui.as_weak();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    refresh_user_ip_async(weak_user);
+                });
                 *BUSY_SINCE.lock().unwrap() = None;
                 if KILL_SWITCH.load(Ordering::SeqCst) && !external_takeover {
                     if native_released {
@@ -7989,6 +8158,24 @@ mod tests {
         );
         assert!(bypass.contains(&"2.144.0.0/14".to_string()));
         assert!(bypass.contains(&"1.0.1.0/24".to_string()));
+    }
+
+    #[test]
+    fn extracts_user_ips_from_plain_and_json() {
+        assert_eq!(
+            super::extract_user_ip("203.0.113.9\n", false),
+            Some("203.0.113.9".parse().unwrap())
+        );
+        assert_eq!(
+            super::extract_user_ip("{\"ip\":\"2001:db8::9\"}", true),
+            Some("2001:db8::9".parse().unwrap())
+        );
+        assert_eq!(
+            super::extract_user_ip("address: 198.51.100.4", false),
+            Some("198.51.100.4".parse().unwrap())
+        );
+        assert!(super::extract_user_ip("203.0.113.9", true).is_none());
+        assert!(super::extract_user_ip("", false).is_none());
     }
 
     #[test]

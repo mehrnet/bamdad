@@ -92,18 +92,14 @@ component ConnectionBar inherits Rectangle {
     callback toggle-connect();
     callback toggle-ip();
 
-    height: root.phone ? 76px : 70px;
+    height: root.phone ? 64px : 62px;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: Theme.border;
     background: Theme.bg-raised;
-    drop-shadow-blur: 16px;
-    drop-shadow-offset-y: -5px;
-    drop-shadow-color: #00000066;
-
-    Rectangle {
-        width: 100%;
-        height: 1px;
-        background: Theme.border;
-        visible: root.connected;
-    }
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 0px;
+    drop-shadow-color: #00000033;
 
     HorizontalLayout {
         padding-left: 14px;
@@ -1783,6 +1779,8 @@ component InspectorField inherits VerticalLayout {
         color: Theme.text;
         font-size: 12px;
         font-weight: 600;
+        wrap: word-wrap;
+        max-lines: 2;
         overflow: elide;
     }
 }
@@ -1795,7 +1793,9 @@ component ProfileInspector inherits Rectangle {
     in property <string> down;
     in property <string> up;
     in property <string> uptime;
-    in property <string> local-ip;
+    in property <string> user-ipv4;
+    in property <string> user-ipv6;
+    in property <string> user-country;
     in property <string> outbound-ip;
     in property <string> outbound-country;
     in property <length> top-inset: 14px;
@@ -1919,8 +1919,9 @@ component ProfileInspector inherits Rectangle {
                     }
 
                     RoutePath {
-                        user-value: root.local-ip == "" ? "Local" : root.local-ip;
-                        user-detail: "This device";
+                        user-value: root.user-ipv4 != "" ? root.user-ipv4
+                            : root.user-ipv6 != "" ? root.user-ipv6 : "Local";
+                        user-detail: root.user-country == "" ? "This device" : root.user-country;
                         endpoint-value: root.profile.address == "" ? "Remote" : root.profile.address;
                         endpoint-detail: root.profile.country == "" ? "Tunnel server" : root.profile.country;
                         outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
@@ -1974,6 +1975,7 @@ component ProfileInspector inherits Rectangle {
                             spacing: 10px;
                             InspectorField { label: "PROTOCOL"; value: root.profile.protocol; }
                             InspectorField { label: "ENDPOINT"; value: root.profile.endpoint; }
+                            InspectorField { label: "LOCAL IPV4"; value: root.user-ipv4; }
                         }
                         VerticalLayout {
                             horizontal-stretch: 1;
@@ -1983,6 +1985,7 @@ component ProfileInspector inherits Rectangle {
                                 label: "OUTBOUND";
                                 value: root.outbound-ip == "" ? "" : root.outbound-ip;
                             }
+                            InspectorField { label: "LOCAL IPV6"; value: root.user-ipv6; }
                         }
                     }
                 }
@@ -2155,6 +2158,9 @@ export component AppWindow inherits Window {
     in-out property <string> selected-id: "";
     in-out property <ProfileRow> selected-profile;
     in-out property <string> outbound-country: "";
+    in-out property <string> user-ipv4: "";
+    in-out property <string> user-ipv6: "";
+    in-out property <string> user-country: "";
     in-out property <bool> custom-csd: true;
     in-out property <int> uptime-h: 0;
     in-out property <int> uptime-m: 0;
@@ -2294,13 +2300,28 @@ export component AppWindow inherits Window {
     private property <bool> tablet: page-width >= 700px && page-width < 1024px;
     private property <bool> desktop: page-width >= 1024px;
     private property <bool> custom-frame: root.desktop && root.custom-csd;
-    private property <length> inspector-width: root.width >= 1280px ? 392px : 344px;
     no-frame: root.custom-frame;
     resize-border-width: root.custom-frame ? 6px : 0px;
     private property <length> inset-left: root.safe-area-insets.left;
     private property <length> inset-top: root.safe-area-insets.top;
     private property <length> inset-right: root.safe-area-insets.right;
     private property <length> inset-bottom: root.safe-area-insets.bottom;
+
+    // The workspace is capped and centered on ultrawide displays. Inside the
+    // cap the middle list stays compact and the Inspector absorbs the rest.
+    private property <length> usable-width: root.width - root.inset-left - root.inset-right;
+    private property <length> workspace-max: 1440px;
+    private property <length> workspace-pad: root.phone ? 0px : 10px;
+    private property <length> workspace-gap: root.phone ? 0px : 10px;
+    private property <length> workspace-width: Math.min(root.usable-width, root.workspace-max);
+    private property <length> workspace-x: root.inset-left + (root.usable-width - root.workspace-width) / 2;
+    private property <length> rail-width: root.tablet ? 184px : 202px;
+    private property <length> inner-width: root.workspace-width - root.workspace-pad * 2;
+    private property <length> solo-width: root.phone ? root.inner-width : root.inner-width - root.rail-width - root.workspace-gap;
+    private property <length> workspace-available: root.inner-width - root.rail-width - root.workspace-gap * 2;
+    private property <length> compact-middle: Math.max(360px, Math.min(480px, root.workspace-available * 0.40));
+    private property <length> list-width: root.desktop && root.page == 0 ? root.compact-middle : root.solo-width;
+    private property <length> inspector-width: Math.max(360px, root.workspace-available - root.compact-middle);
 
     changed connected => {
         if (!root.connected) {
@@ -2380,188 +2401,210 @@ export component AppWindow inherits Window {
                 close-settings => { root.page = 0; }
             }
 
-            HorizontalLayout {
+            Rectangle {
                 vertical-stretch: 1;
                 width: 100%;
-                padding-left: root.phone ? 0px : 10px;
-                padding-right: root.phone ? 0px : 10px;
-                padding-top: root.phone ? 0px : 10px;
-                padding-bottom: root.phone ? 0px : 10px;
-                spacing: root.phone ? 0px : 10px;
 
-                if !root.phone : LeftRail {
-                    width: root.tablet ? 184px : 202px;
-                    page: root.page;
-                    version: root.app-version;
-                    navigate(id) => { root.page = id; }
-                }
+                HorizontalLayout {
+                    width: root.workspace-width;
+                    x: (parent.width - self.width) / 2;
+                    height: 100%;
+                    padding-left: root.workspace-pad;
+                    padding-right: root.workspace-pad;
+                    padding-top: root.workspace-pad;
+                    padding-bottom: root.workspace-pad;
+                    spacing: root.workspace-gap;
 
-                if root.page == 0 : FloatingPane {
-                    horizontal-stretch: 1;
-                    floating: !root.phone;
+                    if !root.phone : LeftRail {
+                        width: root.rail-width;
+                        page: root.page;
+                        version: root.app-version;
+                        navigate(id) => { root.page = id; }
+                    }
 
-                    ProfilesPage {
-                        phone: root.phone;
-                        desktop: root.desktop;
-                        groups: root.groups;
-                        selected-id: root.selected-id;
-                        status-text: root.status-text;
-                        add(x, y) => {
-                            root.menu-x = x;
-                            root.menu-y = y;
-                            root.open-menu();
+                    VerticalLayout {
+                        width: root.list-width;
+                        horizontal-stretch: 0;
+                        spacing: root.phone ? 8px : root.workspace-gap;
+
+                        if root.page == 0 : FloatingPane {
+                            vertical-stretch: 1;
+                            floating: !root.phone;
+
+                            ProfilesPage {
+                                phone: root.phone;
+                                desktop: root.desktop;
+                                groups: root.groups;
+                                selected-id: root.selected-id;
+                                status-text: root.status-text;
+                                add(x, y) => {
+                                    root.menu-x = x;
+                                    root.menu-y = y;
+                                    root.open-menu();
+                                }
+                                select(id) => { root.select-profile(id); }
+                                ping(id) => { root.ping-profile(id); }
+                                open-group-menu(id, x, y) => {
+                                    root.group-menu-x = x;
+                                    root.group-menu-y = y;
+                                    root.open-group-menu(id);
+                                }
+                                open-config-menu(id, x, y) => {
+                                    root.config-menu-x = x;
+                                    root.config-menu-y = y;
+                                    root.open-config-menu(id);
+                                }
+                                toggle-group(id) => { root.toggle-group(id); }
+                                ping-group(id) => { root.ping-group(id); }
+                            }
                         }
-                        select(id) => { root.select-profile(id); }
-                        ping(id) => { root.ping-profile(id); }
-                        open-group-menu(id, x, y) => {
-                            root.group-menu-x = x;
-                            root.group-menu-y = y;
-                            root.open-group-menu(id);
+
+                        if root.page != 0 : FloatingPane {
+                            vertical-stretch: 1;
+                            floating: !root.phone;
+
+                            SettingsPage {
+                                phone: root.phone;
+                                mobile: root.mobile;
+                                rail: !root.phone;
+                                category: root.page;
+                                kill-switch: root.kill-switch;
+                                tunnel-mode: root.tunnel-mode;
+                                allow-lan: root.allow-lan;
+                                scroll-y <=> root.settings-scroll-y;
+                                custom-dns: root.custom-dns;
+                                split-mode: root.split-mode;
+                                split-apps-text: root.split-apps-text;
+                                split-apps: root.split-apps;
+                                split-apps-strip: root.split-apps-strip;
+                                split-icons-compact: root.split-icons-compact;
+                                split-apps-summary: root.split-apps-summary;
+                                bypass-cidrs: root.bypass-cidrs;
+                                bypass-ir <=> root.bypass-ir;
+                                bypass-cn <=> root.bypass-cn;
+                                bypass-ru <=> root.bypass-ru;
+                                tunnel-routes: root.tunnel-routes;
+                                app-version: root.app-version;
+                                xray-version: root.xray-version;
+                                singbox-version: root.singbox-version;
+                                wireguard-version: root.wireguard-version;
+                                openvpn-version: root.openvpn-version;
+                                logs: root.logs;
+                                socks-port <=> root.socks-port;
+                                http-port <=> root.http-port;
+                                system-proxy <=> root.system-proxy;
+                                theme <=> root.theme-mode;
+                                accent <=> root.accent-mode;
+                                compact-layout <=> root.compact-layout;
+                                custom-csd <=> root.custom-csd;
+                                set-compact-layout(value) => { root.set-compact-layout(value); }
+                                set-custom-csd(value) => { root.set-custom-csd(value); }
+                                share-raw-logs => { root.share-raw-logs(); }
+                                diagnostics => { root.diagnostics(); }
+                                export-backup => { root.export-backup(); }
+                                import-backup => { root.import-backup(); }
+                                save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {
+                                    return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes);
+                                }
+                                set-system-proxy(enabled) => { root.set-system-proxy(enabled); }
+                                set-bypass-country(code, enabled) => { root.set-bypass-country(code, enabled); }
+                                set-split-mode(mode) => { root.set-split-mode(mode); }
+                                set-split-apps(apps) => { root.set-split-apps(apps); }
+                                split-icons-width(width) => { root.split-icons-width(width); }
+                                set-theme(mode) => { root.set-theme-mode(mode); }
+                                set-accent(name) => { root.set-accent-mode(name); }
+                                set-kill-switch(enabled) => { root.set-kill-switch(enabled); }
+                                set-tunnel-mode(enabled) => { root.set-tunnel-mode(enabled); }
+                                set-allow-lan(enabled) => { root.set-allow-lan(enabled); }
+                                pick-split-apps(current) => { root.pick-split-apps(current); }
+                                full-logs => { root.logs-full = true; }
+                                clear-logs => { root.clear-logs(); }
+                                test-proxy => { root.test-proxy(); }
+                                copy-logs => { root.copy-logs(); }
+                                share-logs => { root.share-logs(); }
+                                open-licenses => { root.licenses-open = true; }
+                            }
                         }
-                        open-config-menu(id, x, y) => {
-                            root.config-menu-x = x;
-                            root.config-menu-y = y;
-                            root.open-config-menu(id);
+
+                        if root.page == 0 && !root.desktop : HorizontalLayout {
+                            height: root.phone ? 74px : 72px;
+                            padding-left: root.phone ? 8px : 0px;
+                            padding-right: root.phone ? 8px : 0px;
+                            cross-axis-alignment: center;
+
+                            ConnectionBar {
+                                horizontal-stretch: 1;
+                                phone: root.phone;
+                                connected: root.connected;
+                                busy: root.busy;
+                                down: root.total-down-text;
+                                up: root.total-up-text;
+                                ipv4: root.ipv4-text;
+                                ipv6: root.ipv6-text;
+                                ipv4-mask: root.ipv4-mask;
+                                ipv6-mask: root.ipv6-mask;
+                                country: root.country-flag;
+                                revealed: root.show-ip;
+                                status: root.status-text;
+                                toggle-connect => { root.toggle-connect(); }
+                                toggle-ip => { root.toggle-ip(); }
+                            }
                         }
-                        toggle-group(id) => { root.toggle-group(id); }
-                        ping-group(id) => { root.ping-group(id); }
+                    }
+
+                    if root.page == 0 && root.desktop : FloatingPane {
+                        width: root.inspector-width;
+                        floating: true;
+
+                        ProfileInspector {
+                            profile: root.selected-profile;
+                            connected: root.connected;
+                            busy: root.busy;
+                            status-text: root.status-text;
+                            down: root.total-down-text;
+                            up: root.total-up-text;
+                            uptime: root.uptime_text();
+                            user-ipv4: root.user-ipv4;
+                            user-ipv6: root.user-ipv6;
+                            user-country: root.user-country;
+                            outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
+                            outbound-country: root.outbound-country;
+                            top-inset: root.custom-csd ? 46px : 16px;
+                            connect => { root.toggle-connect(); }
+                            edit => {
+                                if (root.selected-profile.id != "") {
+                                    root.edit-config(root.selected-profile.id);
+                                }
+                            }
+                            rename => {
+                                if (root.selected-profile.id != "") {
+                                    root.request-rename(
+                                        root.selected-profile.id,
+                                        "Rename profile",
+                                        root.selected-profile.name,
+                                    );
+                                }
+                            }
+                            share => {
+                                if (root.selected-profile.id != "") {
+                                    root.show-qr(root.selected-profile.id);
+                                }
+                            }
+                            delete => {
+                                if (root.selected-profile.id != "") {
+                                    root.delete-config(root.selected-profile.id);
+                                }
+                            }
+                        }
                     }
                 }
-
-                if root.page == 0 && root.desktop : FloatingPane {
-                    width: root.inspector-width;
-                    floating: true;
-
-                    ProfileInspector {
-                        profile: root.selected-profile;
-                        connected: root.connected;
-                        busy: root.busy;
-                        status-text: root.status-text;
-                        down: root.total-down-text;
-                        up: root.total-up-text;
-                        uptime: root.uptime_text();
-                        local-ip: root.tunnel-ip;
-                        outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
-                        outbound-country: root.outbound-country;
-                        top-inset: root.custom-csd ? 46px : 16px;
-                        connect => { root.toggle-connect(); }
-                        edit => {
-                            if (root.selected-profile.id != "") {
-                                root.edit-config(root.selected-profile.id);
-                            }
-                        }
-                        rename => {
-                            if (root.selected-profile.id != "") {
-                                root.request-rename(
-                                    root.selected-profile.id,
-                                    "Rename profile",
-                                    root.selected-profile.name,
-                                );
-                            }
-                        }
-                        share => {
-                            if (root.selected-profile.id != "") {
-                                root.show-qr(root.selected-profile.id);
-                            }
-                        }
-                        delete => {
-                            if (root.selected-profile.id != "") {
-                                root.delete-config(root.selected-profile.id);
-                            }
-                        }
-                    }
-                }
-
-                if root.page != 0 : FloatingPane {
-                    horizontal-stretch: 1;
-                    floating: !root.phone;
-
-                    SettingsPage {
-                        phone: root.phone;
-                        mobile: root.mobile;
-                        rail: !root.phone;
-                        category: root.page;
-                        kill-switch: root.kill-switch;
-                        tunnel-mode: root.tunnel-mode;
-                        allow-lan: root.allow-lan;
-                        scroll-y <=> root.settings-scroll-y;
-                        custom-dns: root.custom-dns;
-                        split-mode: root.split-mode;
-                        split-apps-text: root.split-apps-text;
-                        split-apps: root.split-apps;
-                        split-apps-strip: root.split-apps-strip;
-                        split-icons-compact: root.split-icons-compact;
-                        split-apps-summary: root.split-apps-summary;
-                        bypass-cidrs: root.bypass-cidrs;
-                        bypass-ir <=> root.bypass-ir;
-                        bypass-cn <=> root.bypass-cn;
-                        bypass-ru <=> root.bypass-ru;
-                        tunnel-routes: root.tunnel-routes;
-                        app-version: root.app-version;
-                        xray-version: root.xray-version;
-                        singbox-version: root.singbox-version;
-                        wireguard-version: root.wireguard-version;
-                        openvpn-version: root.openvpn-version;
-                        logs: root.logs;
-                        socks-port <=> root.socks-port;
-                        http-port <=> root.http-port;
-                        system-proxy <=> root.system-proxy;
-                        theme <=> root.theme-mode;
-                        accent <=> root.accent-mode;
-                        compact-layout <=> root.compact-layout;
-                        custom-csd <=> root.custom-csd;
-                        set-compact-layout(value) => { root.set-compact-layout(value); }
-                        set-custom-csd(value) => { root.set-custom-csd(value); }
-                        share-raw-logs => { root.share-raw-logs(); }
-                        diagnostics => { root.diagnostics(); }
-                        export-backup => { root.export-backup(); }
-                        import-backup => { root.import-backup(); }
-                        save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {
-                            return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes);
-                        }
-                        set-system-proxy(enabled) => { root.set-system-proxy(enabled); }
-                        set-bypass-country(code, enabled) => { root.set-bypass-country(code, enabled); }
-                        set-split-mode(mode) => { root.set-split-mode(mode); }
-                        set-split-apps(apps) => { root.set-split-apps(apps); }
-                        split-icons-width(width) => { root.split-icons-width(width); }
-                        set-theme(mode) => { root.set-theme-mode(mode); }
-                        set-accent(name) => { root.set-accent-mode(name); }
-                        set-kill-switch(enabled) => { root.set-kill-switch(enabled); }
-                        set-tunnel-mode(enabled) => { root.set-tunnel-mode(enabled); }
-                        set-allow-lan(enabled) => { root.set-allow-lan(enabled); }
-                        pick-split-apps(current) => { root.pick-split-apps(current); }
-                        full-logs => { root.logs-full = true; }
-                        clear-logs => { root.clear-logs(); }
-                        test-proxy => { root.test-proxy(); }
-                        copy-logs => { root.copy-logs(); }
-                        share-logs => { root.share-logs(); }
-                        open-licenses => { root.licenses-open = true; }
-                    }
-                }
-            }
-
-            if root.page == 0 && !root.desktop : ConnectionBar {
-                phone: root.phone;
-                connected: root.connected;
-                busy: root.busy;
-                down: root.total-down-text;
-                up: root.total-up-text;
-                ipv4: root.ipv4-text;
-                ipv6: root.ipv6-text;
-                ipv4-mask: root.ipv4-mask;
-                ipv6-mask: root.ipv6-mask;
-                country: root.country-flag;
-                revealed: root.show-ip;
-                status: root.status-text;
-                toggle-connect => { root.toggle-connect(); }
-                toggle-ip => { root.toggle-ip(); }
             }
         }
 
         if root.desktop && root.custom-csd : WindowMoveArea {
-            x: root.inset-left + 10px;
-            y: root.inset-top + 10px;
-            width: 202px;
+            x: root.workspace-x + root.workspace-pad;
+            y: root.inset-top + root.workspace-pad;
+            width: root.rail-width;
             height: 44px;
 
             TouchArea {
@@ -2569,8 +2612,8 @@ export component AppWindow inherits Window {
             }
         }
         if root.desktop && root.custom-csd : WindowMoveArea {
-            x: root.width - root.inset-right - 10px - root.inspector-width;
-            y: root.inset-top + 10px;
+            x: root.workspace-x + root.workspace-width - root.workspace-pad - root.inspector-width;
+            y: root.inset-top + root.workspace-pad;
             width: root.inspector-width;
             height: 42px;
 
@@ -2579,8 +2622,8 @@ export component AppWindow inherits Window {
             }
         }
         if root.desktop && root.custom-csd : WindowControls {
-            x: root.width - root.inset-right - 10px - 108px;
-            y: root.inset-top + 10px;
+            x: root.workspace-x + root.workspace-width - root.workspace-pad - 108px;
+            y: root.inset-top + root.workspace-pad;
             width: 108px;
             height: 28px;
             minimize => { root.minimized = true; }
