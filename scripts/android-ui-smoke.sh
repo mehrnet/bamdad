@@ -118,6 +118,11 @@ adb exec-out screencap -p > "$OUT/settings-top.png"
 adb shell input swipe $((W / 2)) $((H * 80 / 100)) $((W / 2)) $((H * 55 / 100)) 800
 sleep 1
 adb exec-out screencap -p > "$OUT/settings-scrolled.png"
+# The country bypass rows sit above split tunneling; scroll once more so the
+# picker row is inside the tap range below.
+adb shell input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 50 / 100)) 800
+sleep 1
+adb exec-out screencap -p > "$OUT/settings-scrolled-further.png"
 
 echo '--- split apps picker ---'
 opened=false
