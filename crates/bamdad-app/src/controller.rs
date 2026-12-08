@@ -8246,6 +8246,17 @@ mod tests {
     }
 
     #[test]
+    fn live_user_ip_probe() {
+        if std::env::var("BAMDAD_LIVE_IP").is_err() {
+            return;
+        }
+        let v4 = super::fetch_user_ip(false);
+        let v6 = super::fetch_user_ip(true);
+        eprintln!("live user ip: v4={v4:?} v6={v6:?}");
+        assert!(v4.is_some() || v6.is_some());
+    }
+
+    #[test]
     fn bypass_toggle_state_matches_country_list() {
         let mut settings = config::AppSettings::default();
         assert!(!super::bypasses_country(&settings, "IR"));

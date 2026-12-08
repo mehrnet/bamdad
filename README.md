@@ -53,15 +53,26 @@ Breakpoints are derived from `root.width`:
 
 | Width          | Shell |
 | -------------- | ----- |
-| `< 700 px`     | Phone: top bar, single-pane profile list, bottom connection bar. |
-| `700–1023 px`  | Tablet: floating left navigation rail plus the profile list; the bottom connection bar stays and the profiles header drops its settings button. |
-| `≥ 1024 px`    | Desktop: three-pane workspace with the left rail, Profiles, and the right Inspector. The profiles pane has no bottom bar and profile rows drop their per-row `…` menus; actions live in the Inspector. |
+| `< 700 px`     | Phone: top bar, single-pane profile list, and a floating connection card inside the profile column. |
+| `700–1023 px`  | Tablet: floating left navigation rail plus the profile column; the connection card is a second small pane under the list, and the profiles header drops its settings button. |
+| `≥ 1024 px`    | Desktop: three-pane workspace with the left rail, Profiles, and the right Inspector. The profiles pane has no connection card and profile rows drop their per-row `…` menus; actions live in the Inspector. |
 
 The rail opens Profiles, Network, Appearance, Logs, Backup, and About. On
 desktop the right Inspector shows the connection state, a 3-hop route path
-(User IP → Endpoint IP → Outbound IP), totals and uptime, protocol/core
-details, and direct Edit, Rename, Share / QR, and Delete actions. Share / QR
-renders the profile payload as a scannable QR code.
+(User IP → Endpoint IP → Outbound IP), a live traffic sparkline, totals and
+uptime, protocol/core details, and direct Edit, Rename, Share / QR, and Delete
+actions. Share / QR renders the profile payload as a scannable QR code.
+
+The three-pane workspace is capped at **1440 px** and centered on ultrawide
+displays. Within that cap the middle list stays comfortable (360–480 px) and
+the Inspector absorbs the remaining width, so the route path, sparkline, and
+parameter fields grow before the list does.
+
+The User IP hop is fetched from the local network, not through the proxy or
+tunnel. The probe tries global endpoints first, then Iranian, Russian, and
+Chinese fallbacks, with retries and a second pass; IPv4 and IPv6 are probed in
+parallel and both are shown in the Inspector. The result is refreshed at
+startup and after a disconnect.
 
 The left rail and both content panes are floating cards. Desktop builds default
 to custom client-side decorations: the `—`, `□`, and `×` controls sit in the

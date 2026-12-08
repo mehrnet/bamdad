@@ -22,6 +22,23 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.1
+
+- **Ultrawide workspace cap.** The three-pane workspace is capped at 1440 px
+  and centered. The Profiles list stays between 360 and 480 px and the right
+  Inspector absorbs the remaining width, so the route path, traffic sparkline,
+  and parameter fields stay readable without stretching the list.
+- **Connection card inside the profile column.** Phones and tablets no longer
+  render a full-width third bar. The connection controls are a floating card
+  under the profile list, matching the rail and panes.
+- **Local public-IP probe.** The Inspector's User IP hop is fetched directly
+  from the device, not through the proxy or tunnel. The probe runs IPv4 and
+  IPv6 in parallel across global, Iranian, Russian, and Chinese endpoints with
+  retries and a second pass, then refreshes after a disconnect. Both families
+  are displayed in the Inspector.
+- **Traffic sparkline.** The Inspector keeps a short download-rate history and
+  renders it as a live path above the protocol parameters.
+
 ## v1.7.0
 
 - **Width-driven responsive shell.** The shell is derived from `root.width`:
