@@ -70,6 +70,7 @@ store = {
         "theme": "dark",
         "custom_dns": "9.9.9.9",
         "bypass_cidrs": "203.0.113.0/24",
+        "bypass_countries": ["IR"],
     },
     "profiles": [{
         "id": "wg-test",
@@ -195,6 +196,18 @@ fi
 echo 'native-tun-up'
 
 check_tunnel_options "$OUT"
+
+# Country bypass: 2.144.0.0/14 is in the bundled IR list and the seed store has
+# bypass_countries = [IR]. It must stay on the physical link even though the
+# client AllowedIPs covers 2.0.0.0/7.
+adb shell ip route get 2.144.0.1 > "$OUT/route-country.txt" 2>&1 || true
+if grep -q 'tun' "$OUT/route-country.txt"; then
+    echo 'country-bypass-captured-by-tunnel'
+    cat "$OUT/route-country.txt" || true
+    adb shell ip route show table all > "$OUT/routes-country.txt" 2>&1 || true
+    exit 1
+fi
+echo 'country-bypass-route-ok'
 
 NETCHECK=$(find "${NETCHECK_DIR:-netcheck}" -type f -name 'bamdad-netcheck' -print -quit 2>/dev/null || true)
 if [ -n "$NETCHECK" ]; then
