@@ -5805,7 +5805,7 @@ fn start_connection(
                     api_port: stats_port,
                     ready_port: Some(settings.socks_port),
                     mode: LaunchMode::Sidecar(SidecarSpec {
-                        label: profile.transport_label(),
+                        label: profile.transport_label().to_string(),
                         config_flag: "--config".to_string(),
                         config: raw,
                         extra_args: vec![
