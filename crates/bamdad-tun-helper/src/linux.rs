@@ -204,11 +204,31 @@ fn up(options: Options) -> Result<(), String> {
     let gateway = snapshot_default
         .as_deref()
         .and_then(|line| parse_default(line));
+    let gateway6 = snapshot_default6
+        .as_deref()
+        .and_then(|line| parse_default(line));
     let mut added: Vec<String> = Vec::new();
     let mut routed: Vec<String> = Vec::new();
     if options.routes.is_empty() {
+        let mut bypass4 = Vec::new();
+        let mut bypass6 = Vec::new();
+        for cidr in &options.bypass {
+            if cidr.contains(':') {
+                bypass6.push(cidr.clone());
+            } else {
+                bypass4.push(cidr.clone());
+            }
+        }
         if let Some((via, dev)) = &gateway {
-            added.extend(add_bypass_routes(&options.bypass, via, dev)?);
+            added.extend(add_bypass_routes(&bypass4, via, dev, false)?);
+        }
+        if let Some((via, dev)) = &gateway6 {
+            added.extend(add_bypass_routes(&bypass6, via, dev, true)?);
+        } else if !bypass6.is_empty() {
+            eprintln!(
+                "bamdad-tun-helper: no IPv6 default route; ignoring {} IPv6 bypass entries",
+                bypass6.len()
+            );
         }
         // Prefer the tunnel for everything else. `replace` keeps the old route
         // in the snapshot only; it is restored on the way down.
@@ -382,6 +402,20 @@ fn restore(default: Option<&str>, default6: Option<&str>, added: &[String]) {
 }
 
 fn delete_routes(routes: &[String]) {
+    let mut routes4 = Vec::new();
+    let mut routes6 = Vec::new();
+    for cidr in routes {
+        if cidr.contains(':') {
+            routes6.push(cidr.clone());
+        } else {
+            routes4.push(cidr.clone());
+        }
+    }
+    delete_routes_family(&routes4, false);
+    delete_routes_family(&routes6, true);
+}
+
+fn delete_routes_family(routes: &[String], ipv6: bool) {
     if routes.is_empty() {
         return;
     }
@@ -389,8 +423,13 @@ fn delete_routes(routes: &[String]) {
     for cidr in routes {
         script.push_str(&format!("route del {cidr}\n"));
     }
-    let mut child = match Command::new(ip_binary())
-        .args(["-batch", "-"])
+    let mut command = Command::new(ip_binary());
+    if ipv6 {
+        command.args(["-6", "-batch", "-"]);
+    } else {
+        command.args(["-batch", "-"]);
+    }
+    let mut child = match command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -405,7 +444,11 @@ fn delete_routes(routes: &[String]) {
     let ok = child.wait().map(|status| status.success()).unwrap_or(false);
     if !ok {
         for cidr in routes {
-            let _ = run_ip(&["route", "del", cidr]);
+            if ipv6 {
+                let _ = run_ip(&["-6", "route", "del", cidr]);
+            } else {
+                let _ = run_ip(&["route", "del", cidr]);
+            }
         }
     }
 }
@@ -643,7 +686,12 @@ fn ip_binary() -> &'static str {
 /// carry thousands of prefixes; spawning one `ip` per prefix dominates the
 /// connect time. A failed batch falls back to individual calls so the first
 /// real error is still reported.
-fn add_bypass_routes(bypass: &[String], via: &str, dev: &str) -> Result<Vec<String>, String> {
+fn add_bypass_routes(
+    bypass: &[String],
+    via: &str,
+    dev: &str,
+    ipv6: bool,
+) -> Result<Vec<String>, String> {
     if bypass.is_empty() {
         return Ok(Vec::new());
     }
@@ -651,8 +699,13 @@ fn add_bypass_routes(bypass: &[String], via: &str, dev: &str) -> Result<Vec<Stri
     for cidr in bypass {
         script.push_str(&format!("route replace {cidr} via {via} dev {dev}\n"));
     }
-    let mut child = Command::new(ip_binary())
-        .args(["-batch", "-"])
+    let mut command = Command::new(ip_binary());
+    if ipv6 {
+        command.args(["-6", "-batch", "-"]);
+    } else {
+        command.args(["-batch", "-"]);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -669,7 +722,11 @@ fn add_bypass_routes(bypass: &[String], via: &str, dev: &str) -> Result<Vec<Stri
     }
     let mut added = Vec::new();
     for cidr in bypass {
-        run_ip(&["route", "replace", cidr, "via", via, "dev", dev])?;
+        if ipv6 {
+            run_ip(&["-6", "route", "replace", cidr, "via", via, "dev", dev])?;
+        } else {
+            run_ip(&["route", "replace", cidr, "via", via, "dev", dev])?;
+        }
         added.push(cidr.clone());
     }
     Ok(added)
