@@ -1645,13 +1645,16 @@ component LeftRail inherits FloatingPane {
 
         Rectangle { vertical-stretch: 1; background: transparent; }
 
-        Text {
-            text: root.version;
-            color: Theme.muted;
-            font-size: 11px;
-            x: 8px;
-            width: parent.width - 8px;
-            vertical-alignment: center;
+        HorizontalLayout {
+            height: 24px;
+            padding-left: 8px;
+
+            Text {
+                text: root.version;
+                color: Theme.muted;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
         }
     }
 }
@@ -1939,29 +1942,53 @@ component ProfileInspector inherits Rectangle {
                     padding: 14px;
                     spacing: 9px;
 
-                    GridLayout {
-                        columns: 2;
-                        spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 12px;
 
-                        InspectorField { label: "PROTOCOL"; value: root.profile.protocol; }
-                        InspectorField { label: "CORE"; value: root.profile.core; }
-                        InspectorField { label: "ENDPOINT"; value: root.profile.endpoint; }
-                        InspectorField {
-                            label: "OUTBOUND";
-                            value: root.outbound-ip == "" ? "" : root.outbound-ip;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 10px;
+                            InspectorField { label: "PROTOCOL"; value: root.profile.protocol; }
+                            InspectorField { label: "ENDPOINT"; value: root.profile.endpoint; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 10px;
+                            InspectorField { label: "CORE"; value: root.profile.core; }
+                            InspectorField {
+                                label: "OUTBOUND";
+                                value: root.outbound-ip == "" ? "" : root.outbound-ip;
+                            }
                         }
                     }
                 }
             }
 
-            if !root.profile.placeholder : GridLayout {
-                columns: 2;
+            if !root.profile.placeholder : HorizontalLayout {
                 spacing: 8px;
-
-                SecondaryButton { text: "Edit"; clicked => { root.edit(); } }
-                SecondaryButton { text: "Rename"; clicked => { root.rename(); } }
-                SecondaryButton { text: "Share / QR"; clicked => { root.share(); } }
-                SecondaryButton { text: "Delete"; clicked => { root.delete(); } }
+                SecondaryButton {
+                    text: "Edit";
+                    horizontal-stretch: 1;
+                    clicked => { root.edit(); }
+                }
+                SecondaryButton {
+                    text: "Rename";
+                    horizontal-stretch: 1;
+                    clicked => { root.rename(); }
+                }
+            }
+            if !root.profile.placeholder : HorizontalLayout {
+                spacing: 8px;
+                SecondaryButton {
+                    text: "Share / QR";
+                    horizontal-stretch: 1;
+                    clicked => { root.share(); }
+                }
+                SecondaryButton {
+                    text: "Delete";
+                    horizontal-stretch: 1;
+                    clicked => { root.delete(); }
+                }
             }
         }
     }
@@ -2204,7 +2231,7 @@ export component AppWindow inherits Window {
     function two(value: int) -> string {
         return value < 10 ? "0" + value : "" + value;
     }
-    function uptime-label() -> string {
+    function uptime_text() -> string {
         return two(root.uptime-h) + ":" + two(root.uptime-m) + ":" + two(root.uptime-s);
     }
 
@@ -2312,7 +2339,7 @@ export component AppWindow inherits Window {
                         status-text: root.status-text;
                         down: root.total-down-text;
                         up: root.total-up-text;
-                        uptime: root.uptime-label();
+                        uptime: root.uptime_text();
                         local-ip: root.tunnel-ip;
                         outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
                         outbound-country: root.outbound-country;
