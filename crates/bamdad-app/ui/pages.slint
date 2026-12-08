@@ -123,7 +123,7 @@ export component ProfilesPage inherits Rectangle {
 
                 for group in root.groups : GroupCard {
                     group-data: group;
-                    compact: root.phone;
+                    compact: root.phone || root.desktop;
                     show-row-menu: !root.desktop;
                     toggle(id) => { root.toggle-group(id); }
                     ping-group(id) => { root.ping-group(id); }
