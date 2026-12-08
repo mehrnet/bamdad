@@ -58,7 +58,7 @@ object WireGuardConfig {
             val text = rewritten.joinToString(", ")
             if (text != value) {
                 lines[index] = line.substringBefore('=') + "= " + text
-                MainActivity.nativeLog("BamdadAmnezia: bypass $value -> $text")
+                MainActivity.nativeLog("BamdadAmnezia: bypass $value -> ${rewritten.size} prefixes")
             }
         }
     }

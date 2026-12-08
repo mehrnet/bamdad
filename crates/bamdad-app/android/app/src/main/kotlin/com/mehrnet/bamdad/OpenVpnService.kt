@@ -229,15 +229,18 @@ class OpenVpnService : VpnService() {
                 }
             }
 
+            val modernExclude = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             val routes = json.optJSONArray("routes") ?: JSONArray()
             for (index in 0 until routes.length()) {
                 val entry = routes.optJSONObject(index) ?: continue
                 val address = entry.optString("addr")
                 val ipv6 = entry.optBoolean("ipv6")
                 val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
-                // Bypassed ranges are cut out of every pushed route, because
-                // VpnService.Builder.excludeRoute needs API 33.
-                val routed = TunnelOptions.bypassRoutes("$address/$prefix")
+                // API 33 subtracts bypass ranges directly. Older releases have
+                // no excludeRoute, so every pushed route is cut into its
+                // complement prefixes first. Country lists are large, so the
+                // exclude path matters for connect time and the route table.
+                val routed = if (modernExclude) emptyList() else TunnelOptions.bypassRoutes("$address/$prefix")
                 if (routed.isEmpty()) {
                     try {
                         builder.addRoute(InetAddress.getByName(address), prefix)
@@ -255,8 +258,18 @@ class OpenVpnService : VpnService() {
                 }
             }
 
+            if (modernExclude) {
+                for (cidr in TunnelOptions.bypass) {
+                    try {
+                        builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
+                    } catch (error: Throwable) {
+                        Log.w(TAG, "excludeRoute $cidr failed: ${error.message}")
+                    }
+                }
+            }
+
             val excluded = json.optJSONArray("exclude_routes") ?: JSONArray()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (modernExclude) {
                 for (index in 0 until excluded.length()) {
                     val entry = excluded.optJSONObject(index) ?: continue
                     val address = entry.optString("addr")

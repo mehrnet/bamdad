@@ -114,6 +114,7 @@ impl Options {
                 // the flag so every platform takes the same arguments.
                 "--default" => {}
                 "--bypass" => options.bypass.push(value(&mut rest)?),
+                "--bypass-file" => read_bypass_file(&value(&mut rest)?, &mut options.bypass)?,
                 "--route" => options.routes.push(value(&mut rest)?),
                 "--dns" => options.dns.push(value(&mut rest)?),
                 "--dns-method" => options.dns_method = value(&mut rest)?,
@@ -135,6 +136,18 @@ impl Options {
         }
         Ok(options)
     }
+}
+
+fn read_bypass_file(path: &str, bypass: &mut Vec<String>) -> Result<(), String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("read bypass file {path}: {error}"))?;
+    bypass.extend(
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(ToOwned::to_owned),
+    );
+    Ok(())
 }
 
 fn up(options: Options) -> Result<(), String> {

@@ -3,6 +3,7 @@ package com.mehrnet.bamdad
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -74,11 +75,28 @@ class BamdadVpnService : VpnService() {
             // Capture IPv6 as well. Even if the proxy has no IPv6 egress,
             // capturing it prevents apps from leaking over the physical link.
             .addAddress("fdfe:dcba:9876::1", 126)
-        for (route in TunnelOptions.bypassRoutes("0.0.0.0/0")) {
-            builder.addRoute(InetAddress.getByName(route.address), route.prefix)
-        }
-        for (route in TunnelOptions.bypassRoutes("::/0")) {
-            builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+        // API 33 can subtract the bypass set directly. Older releases have no
+        // excludeRoute, so the complement prefixes are added instead. A country
+        // list has thousands of entries; the exclude path keeps the route table
+        // small there.
+        val bypass = TunnelOptions.bypass
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && bypass.isNotEmpty()) {
+            builder.addRoute(InetAddress.getByName("0.0.0.0"), 0)
+            builder.addRoute(InetAddress.getByName("::"), 0)
+            for (cidr in bypass) {
+                try {
+                    builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
+                } catch (error: Throwable) {
+                    Log.w(TAG, "excludeRoute $cidr failed: ${error.message}")
+                }
+            }
+        } else {
+            for (route in TunnelOptions.bypassRoutes("0.0.0.0/0")) {
+                builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+            }
+            for (route in TunnelOptions.bypassRoutes("::/0")) {
+                builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+            }
         }
         if (TunnelOptions.dns.isEmpty()) {
             builder.addDnsServer("1.1.1.1")

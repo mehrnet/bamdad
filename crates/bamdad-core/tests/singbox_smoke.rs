@@ -50,6 +50,7 @@ async fn starts_singbox_and_reads_clash_api() {
         split_mode: "off".to_string(),
         split_apps: Vec::new(),
         bypass_cidrs: String::new(),
+        bypass_countries: Vec::new(),
         tunnel_mode: false,
         tunnel_routes: String::new(),
         allow_lan: false,

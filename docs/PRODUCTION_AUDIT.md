@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.6.1
+
+- **Adaptive desktop layout reverted.** The two-pane profile view, connection
+  capsule, widget layout, settings rail, command palette, and desktop-only
+  keyboard shortcuts were removed. Bamdad is a single-column layout again on
+  every platform, with Profiles capped at 1100 px and Settings at 980 px and
+  centered on wide windows.
+- **Unified CIDR-only country bypass.** Iran, China, and Russia switches feed
+  bundled aggregated IPv4 + IPv6 `geoip`-style lists into the existing bypass
+  plumbing, so every transport behaves identically: proxy VpnService route
+  subtraction, WireGuard/AmneziaWG `AllowedIPs`, OpenVPN and IPSec complement
+  routes, and the desktop TUN helper. No domain/geosite routing is added; users
+  can still edit Xray/sing-box configs manually for domain rules.
+
 ## v1.6.0
 
 - **Desktop WireGuard/AmneziaWG userspace data plane.** A cross-platform
@@ -31,15 +45,10 @@ closed when there is a test or a reproducible CI check for it.
   `LaunchMode::Sidecar`, then the existing desktop TUN helper/tun2socks routes
   system traffic into it. Linux CI starts a real WireGuard server and verifies
   HTTP through the sidecar; macOS and Windows build and package it.
-- **Adaptive desktop layout:** 2-pane master-detail profile view with a column
-  table (name, type, endpoint, ping, status), a right-hand detail pane with
-  existing actions/config preview, a top connection capsule, an automatically
-  detected widget layout for small square windows, a two-pane settings rail,
-  and a max-width settings form. `Cmd/Ctrl+K` opens a command palette;
-  `Cmd/Ctrl+Enter` connects, `Cmd/Ctrl+,` opens settings, and
-  `Cmd/Ctrl+Shift+P` pings all.
-- **Remaining layout hardening:** persisted window/left-pane width and the
-  GitHub Actions screenshot matrix.
+- **Adaptive desktop layout (reverted in v1.6.1).** v1.6.0 shipped a two-pane
+  profile view, connection capsule, widget layout, settings rail, and command
+  palette. The next release restores the single-column layout and keeps only
+  the centered max-width content.
 
 ## Fixed in v1.5.11
 

@@ -103,6 +103,12 @@ fn log_path() -> PathBuf {
     paths::run_dir().join("tun.log")
 }
 
+/// Country bypass lists are far larger than a Windows command line allows, so
+/// the helper reads them from this file instead of `--bypass` arguments.
+fn bypass_path() -> PathBuf {
+    paths::run_dir().join("tun.bypass")
+}
+
 /// Checks that the binaries the tunnel needs are in place, so the UI can warn
 /// before a connection silently runs without a tunnel.
 pub fn probe() -> Result<(), String> {
@@ -178,8 +184,10 @@ pub fn start(
 
     let state = state_path();
     let stop = stop_path();
+    let bypass_file = bypass_path();
     let _ = fs::remove_file(&state);
     let _ = fs::remove_file(&stop);
+    let _ = fs::remove_file(&bypass_file);
 
     let mut args: Vec<String> = vec!["up".into()];
     // macOS lets the kernel pick the utun unit; Windows needs the adapter
@@ -217,9 +225,15 @@ pub fn start(
     if routes.is_empty() {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         args.push("--default".into());
-        for cidr in bypass {
-            args.push("--bypass".into());
-            args.push(cidr.clone());
+        if !bypass.is_empty() {
+            let text: String = bypass
+                .iter()
+                .map(|cidr| format!("{cidr}\n"))
+                .collect();
+            fs::write(&bypass_file, text)
+                .map_err(|error| format!("write {}: {error}", bypass_file.display()))?;
+            args.push("--bypass-file".into());
+            args.push(bypass_file.display().to_string());
         }
     }
     for server in dns {
@@ -319,6 +333,7 @@ fn stop_locked() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let _ = fs::remove_file(&stop);
+    let _ = fs::remove_file(&bypass_path());
     // A stale state file would make the next start think the tunnel is ready.
     let _ = fs::remove_file(&state);
 }

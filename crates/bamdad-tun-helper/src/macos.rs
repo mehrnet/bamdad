@@ -105,6 +105,7 @@ impl Options {
                 "--route6" => options.routes6.push(value()?),
                 "--default" => options.default = true,
                 "--bypass" => options.bypass.push(value()?),
+                "--bypass-file" => read_bypass_file(&value()?, &mut options.bypass)?,
                 "--dns" => options.dns.push(value()?),
                 "--dns-method" => options.dns_method = value()?,
                 "--state" => options.state = Some(PathBuf::from(value()?)),
@@ -123,6 +124,18 @@ impl Options {
         }
         Ok(options)
     }
+}
+
+fn read_bypass_file(path: &str, bypass: &mut Vec<String>) -> Result<(), String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("read bypass file {path}: {error}"))?;
+    bypass.extend(
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(ToOwned::to_owned),
+    );
+    Ok(())
 }
 
 fn up(options: Options) -> Result<(), String> {
@@ -176,9 +189,8 @@ fn up(options: Options) -> Result<(), String> {
                 if is_ipv6(bypass) {
                     continue;
                 }
-                let host = bypass.split('/').next().unwrap_or(bypass);
-                if exec_command("route", &["-n", "add", "-host", host, &gateway]).is_ok() {
-                    added.push(format!("host:{host}"));
+                if exec_command("route", &["-n", "add", "-net", bypass, &gateway]).is_ok() {
+                    added.push(bypass.clone());
                 }
             }
         }
@@ -207,14 +219,13 @@ fn up(options: Options) -> Result<(), String> {
                         if !is_ipv6(bypass) {
                             continue;
                         }
-                        let host = bypass.split('/').next().unwrap_or(bypass);
                         if exec_command(
                             "route",
-                            &["-n", "add", "-inet6", "-host", host, &gateway],
+                            &["-n", "add", "-inet6", "-net", bypass, &gateway],
                         )
                         .is_ok()
                         {
-                            added.push(format!("host:{host}"));
+                            added.push(bypass.clone());
                         }
                     }
                 }

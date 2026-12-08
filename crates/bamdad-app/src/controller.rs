@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -2173,21 +2173,40 @@ pub(crate) fn qr_result(text: String) {
 /// User bypass routes plus the private ranges kept outside the tunnel when
 /// "Allow LAN" is enabled.
 fn effective_bypass(settings: &config::AppSettings) -> Vec<String> {
-    let mut bypass: Vec<String> = settings
+    let mut bypass: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for cidr in settings
         .bypass_cidrs
         .split(|character: char| character == ',' || character.is_whitespace())
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
+    {
+        if seen.insert(cidr.to_string()) {
+            bypass.push(cidr.to_string());
+        }
+    }
     if settings.allow_lan {
         for cidr in config::LAN_CIDRS {
-            if !bypass.iter().any(|value| value == cidr) {
+            if seen.insert((*cidr).to_string()) {
                 bypass.push((*cidr).to_string());
             }
         }
     }
+    for code in &settings.bypass_countries {
+        for cidr in config::country_cidrs(code) {
+            if seen.insert(cidr.to_string()) {
+                bypass.push(cidr.to_string());
+            }
+        }
+    }
     bypass
+}
+
+fn bypasses_country(settings: &config::AppSettings, code: &str) -> bool {
+    settings
+        .bypass_countries
+        .iter()
+        .any(|value| value.eq_ignore_ascii_case(code))
 }
 
 fn apply_tunnel_options(settings: &config::AppSettings) {
@@ -2247,6 +2266,9 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
     ui.set_compact_layout(store.settings.compact_layout);
     ui.set_bypass_cidrs(store.settings.bypass_cidrs.clone().into());
+    ui.set_bypass_ir(bypasses_country(&store.settings, "IR"));
+    ui.set_bypass_cn(bypasses_country(&store.settings, "CN"));
+    ui.set_bypass_ru(bypasses_country(&store.settings, "RU"));
     ui.set_allow_lan(store.settings.allow_lan);
     ui.set_split_mode(store.settings.split_mode.clone().into());
     ui.set_split_apps_text(store.settings.split_apps.join(", ").into());
@@ -3080,6 +3102,38 @@ fn setup_callbacks(
             }
             if let Some(ui) = weak.upgrade() {
                 ui.set_allow_lan(enabled);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        ui.on_set_bypass_country(move |code, enabled| {
+            let code = code.trim().to_ascii_uppercase();
+            if !config::BYPASS_COUNTRIES.contains(&code.as_str()) {
+                return;
+            }
+            {
+                let mut guard = store.lock().unwrap();
+                guard
+                    .settings
+                    .bypass_countries
+                    .retain(|value| !value.eq_ignore_ascii_case(&code));
+                if enabled {
+                    guard.settings.bypass_countries.push(code.clone());
+                }
+                guard.settings.bypass_countries.sort();
+                apply_tunnel_options(&guard.settings);
+                crate::persist::save(&guard);
+            }
+            if let Some(ui) = weak.upgrade() {
+                match code.as_str() {
+                    "IR" => ui.set_bypass_ir(enabled),
+                    "CN" => ui.set_bypass_cn(enabled),
+                    "RU" => ui.set_bypass_ru(enabled),
+                    _ => {}
+                }
             }
         });
     }
@@ -6645,6 +6699,10 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
         guard.settings.tunnel_routes,
         guard.settings.split_mode
     ));
+    out.push_str(&format!(
+        "bypass countries: {}\n",
+        guard.settings.bypass_countries.join(", ")
+    ));
     out.push_str("\ncores\n");
     for (name, version) in [
         ("xray", ui.get_xray_version()),
@@ -7745,6 +7803,37 @@ mod tests {
 
         let off = config::AppSettings::default();
         assert!(super::effective_bypass(&off).is_empty());
+    }
+
+    #[test]
+    fn country_bypass_adds_cidrs_without_duplicates() {
+        let settings = config::AppSettings {
+            bypass_cidrs: config::country_cidrs("IR")
+                .first()
+                .copied()
+                .unwrap_or_default()
+                .to_string(),
+            bypass_countries: vec!["IR".to_string(), "CN".to_string(), "ir".to_string()],
+            ..config::AppSettings::default()
+        };
+        let bypass = super::effective_bypass(&settings);
+        let unique: std::collections::HashSet<_> = bypass.iter().collect();
+        assert_eq!(unique.len(), bypass.len());
+        assert_eq!(
+            bypass.len(),
+            config::country_cidrs("IR").len() + config::country_cidrs("CN").len()
+        );
+        assert!(bypass.contains(&"2.144.0.0/14".to_string()));
+        assert!(bypass.contains(&"1.0.1.0/24".to_string()));
+    }
+
+    #[test]
+    fn bypass_toggle_state_matches_country_list() {
+        let mut settings = config::AppSettings::default();
+        assert!(!super::bypasses_country(&settings, "IR"));
+        settings.bypass_countries = vec!["ir".to_string()];
+        assert!(super::bypasses_country(&settings, "IR"));
+        assert!(!super::bypasses_country(&settings, "CN"));
     }
 
     #[cfg(not(target_os = "android"))]

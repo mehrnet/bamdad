@@ -1550,6 +1550,9 @@ export component AppWindow inherits Window {
     in-out property <bool> split-icons-compact: false;
     in-out property <string> split-apps-summary: "";
     in-out property <string> bypass-cidrs: "";
+    in-out property <bool> bypass-ir: false;
+    in-out property <bool> bypass-cn: false;
+    in-out property <bool> bypass-ru: false;
     in-out property <string> tunnel-routes: "";
     in-out property <string> socks-port: "10808";
     in-out property <string> http-port: "10809";
@@ -1629,6 +1632,7 @@ export component AppWindow inherits Window {
     callback scan-qr();
     callback save-settings(string, string, bool, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
+    callback set-bypass-country(string, bool);
     callback set-split-mode(string);
     callback set-split-apps(string);
     callback split-icons-width(length);
@@ -1786,6 +1790,9 @@ export component AppWindow inherits Window {
                     split-icons-compact: root.split-icons-compact;
                     split-apps-summary: root.split-apps-summary;
                     bypass-cidrs: root.bypass-cidrs;
+                    bypass-ir <=> root.bypass-ir;
+                    bypass-cn <=> root.bypass-cn;
+                    bypass-ru <=> root.bypass-ru;
                     tunnel-routes: root.tunnel-routes;
                     app-version: root.app-version;
                     xray-version: root.xray-version;
@@ -1808,6 +1815,7 @@ export component AppWindow inherits Window {
                         return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes);
                     }
                     set-system-proxy(enabled) => { root.set-system-proxy(enabled); }
+                    set-bypass-country(code, enabled) => { root.set-bypass-country(code, enabled); }
                     set-split-mode(mode) => { root.set-split-mode(mode); }
                     set-split-apps(apps) => { root.set-split-apps(apps); }
                     split-icons-width(width) => { root.split-icons-width(width); }

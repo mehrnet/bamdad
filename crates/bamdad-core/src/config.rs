@@ -38,6 +38,11 @@ pub struct AppSettings {
     /// CIDRs that stay on the physical network instead of the tunnel.
     #[serde(default)]
     pub bypass_cidrs: String,
+    /// ISO country codes whose bundled CIDR blocks stay on the physical
+    /// network. Routing is CIDR-only so every transport and OS behaves the
+    /// same way.
+    #[serde(default)]
+    pub bypass_countries: Vec<String>,
     /// Route all desktop traffic through the tunnel (privileged helper).
     #[serde(default)]
     pub tunnel_mode: bool,
@@ -72,6 +77,7 @@ impl Default for AppSettings {
             split_mode: default_split_mode(),
             split_apps: Vec::new(),
             bypass_cidrs: String::new(),
+            bypass_countries: Vec::new(),
             tunnel_mode: false,
             tunnel_routes: String::new(),
             allow_lan: false,
@@ -92,6 +98,25 @@ pub const LAN_CIDRS: &[&str] = &[
     "fc00::/7",
     "fe80::/10",
 ];
+
+/// Country bypass profiles shipped with the app. The lists are CIDR-only so
+/// WireGuard/AmneziaWG, OpenVPN, IPSec, and the desktop TUN all understand the
+/// same policy. Domains are intentionally not routed here.
+pub const BYPASS_COUNTRIES: &[&str] = &["IR", "CN", "RU"];
+
+/// Aggregated IPv4 + IPv6 CIDR blocks for a supported country code.
+pub fn country_cidrs(code: &str) -> Vec<&'static str> {
+    let raw = match code.trim().to_ascii_uppercase().as_str() {
+        "IR" => include_str!("../assets/country-cidrs/ir.cidr"),
+        "CN" => include_str!("../assets/country-cidrs/cn.cidr"),
+        "RU" => include_str!("../assets/country-cidrs/ru.cidr"),
+        _ => return Vec::new(),
+    };
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
 
 fn default_socks_port() -> u16 {
     10808
@@ -1199,6 +1224,22 @@ mod tests {
     }
 
     #[test]
+    fn country_cidr_lists_are_bundled_and_valid() {
+        for code in BYPASS_COUNTRIES {
+            let cidrs = country_cidrs(code);
+            assert!(!cidrs.is_empty(), "{code} has no CIDRs");
+            assert!(
+                cidrs.iter().all(|cidr| cidr.contains('/')),
+                "{code} has a non-CIDR entry"
+            );
+            assert!(cidrs.iter().any(|cidr| cidr.contains('.')), "{code} has no IPv4");
+            assert!(cidrs.iter().any(|cidr| cidr.contains(':')), "{code} has no IPv6");
+        }
+        assert!(country_cidrs("ir").len() == country_cidrs("IR").len());
+        assert!(country_cidrs("ZZ").is_empty());
+    }
+
+    #[test]
     fn replacing_a_group_keeps_its_position() {
         let mut store = Store::default();
         store.profiles = vec![
@@ -1322,6 +1363,7 @@ mod tests {
         let legacy = json!({ "socks_port": 1080, "http_port": 1081 });
         let settings: AppSettings = serde_json::from_value(legacy).unwrap();
         assert!(settings.bypass_cidrs.is_empty());
+        assert!(settings.bypass_countries.is_empty());
         assert_eq!(settings.split_mode, "off");
 
         let stored = serde_json::to_value(AppSettings {

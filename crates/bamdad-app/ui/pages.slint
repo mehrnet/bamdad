@@ -67,8 +67,8 @@ export component ProfilesPage inherits Rectangle {
     background: transparent;
 
     VerticalLayout {
-        padding-left: root.phone ? 16px : 28px;
-        padding-right: root.phone ? 16px : 28px;
+        padding-left: root.phone ? 16px : Math.max(28px, (root.width - 1100px) / 2);
+        padding-right: root.phone ? 16px : Math.max(28px, (root.width - 1100px) / 2);
         padding-top: 0px;
         padding-bottom: 0px;
         spacing: 10px;
@@ -122,6 +122,9 @@ export component SettingsPage inherits Rectangle {
     in property <bool> split-icons-compact: false;
     in property <string> split-apps-summary;
     in-out property <string> bypass-cidrs;
+    in-out property <bool> bypass-ir: false;
+    in-out property <bool> bypass-cn: false;
+    in-out property <bool> bypass-ru: false;
     in-out property <string> tunnel-routes;
     in-out property <string> theme: "system";
     in-out property <string> accent: "cyan";
@@ -139,6 +142,7 @@ export component SettingsPage inherits Rectangle {
     callback open-licenses();
     callback save-settings(string, string, bool, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
+    callback set-bypass-country(string, bool);
     callback set-split-mode(string);
     callback set-split-apps(string);
     callback split-icons-width(length);
@@ -172,6 +176,8 @@ export component SettingsPage inherits Rectangle {
     }
 
     ScrollView {
+        width: Math.min(parent.width, 980px);
+        x: (parent.width - self.width) / 2;
         content-y <=> root.scroll-y;
         content-width: self.visible-width;
         horizontal-scrollbar-policy: always-off;
@@ -363,6 +369,55 @@ export component SettingsPage inherits Rectangle {
                                 if (root.persist()) { return true; }
                                 root.bypass-cidrs = old;
                                 return false;
+                            }
+                        }
+                        FieldLabel { text: "BYPASS COUNTRY CIDRS"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            Text {
+                                text: "Iran (IR)";
+                                color: Theme.text-2;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Switch {
+                                checked: root.bypass-ir;
+                                label: "Bypass Iran";
+                                toggled => { root.set-bypass-country("IR", !root.bypass-ir); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            Text {
+                                text: "China (CN)";
+                                color: Theme.text-2;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Switch {
+                                checked: root.bypass-cn;
+                                label: "Bypass China";
+                                toggled => { root.set-bypass-country("CN", !root.bypass-cn); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            Text {
+                                text: "Russia (RU)";
+                                color: Theme.text-2;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Switch {
+                                checked: root.bypass-ru;
+                                label: "Bypass Russia";
+                                toggled => { root.set-bypass-country("RU", !root.bypass-ru); }
                             }
                         }
                     }

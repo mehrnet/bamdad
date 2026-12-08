@@ -51,11 +51,15 @@ tablet surfaces.
 
 Breakpoints:
 
-| Width        | Shell                                        |
-| ------------ | -------------------------------------------- |
-| `< 700 px`   | top bar + bottom navigation + stacked cards  |
-| `700–1023 px`| icon rail sidebar + adaptive content         |
-| `≥ 1024 px`  | full sidebar + multi-column dashboard        |
+| Width       | Shell                                              |
+| ----------- | -------------------------------------------------- |
+| `< 700 px`  | top bar + connection bar + stacked cards            |
+| `≥ 700 px`  | same single-column shell, wider centered content    |
+
+Every page stays a single column on every platform. On wide windows the content
+is centered: the Profiles list is capped at 1100 px and Settings at 980 px, so
+rows do not stretch across an ultrawide monitor. There is no two-pane profile
+view, connection capsule, widget layout, settings rail, or command palette.
 
 The breakpoints are updated from Rust by watching the real window size (rather
 than binding `root.width` inside the layout, which creates a Slint binding
@@ -71,13 +75,12 @@ the selected apps as a read-only icon strip: as many launcher icons as fit, with
 the last slot becoming a "+N" tile. If only one app would overflow, that icon is
 shown instead of a useless "+1". Short listener fields follow the Appearance →
 Layout choice (Comfortable or Compact); custom DNS and bypass routes always
-remain full-width. Kill switch lives in the Network card next to Allow LAN and
-the proxy/tunnel switches.
+remain full-width. Kill switch lives in the Network card next to Allow LAN, the
+proxy/tunnel switches, and the IR/CN/RU country bypass switches.
 
-The default screen is **Profiles**. A circular connect control sits in the
-center of the bottom navigation on phones and at the bottom of the sidebar on
-desktop/tablet. Session download/upload totals replace the old
-connected/disconnected badge. Logs are part of Settings; **Share logs** writes
+The default screen is **Profiles**. The connect control and session totals live
+in the connection bar at the bottom of the window on every platform. Logs are
+part of Settings; **Share logs** writes
 `bamdad-log-<timestamp>.txt` and shares it as a document through Android's
 FileProvider, rather than sending the log body as plain text. **Export
 diagnostics** is the opt-in local support bundle: app and core versions,
@@ -204,6 +207,24 @@ proxy VpnService subtracts them from `0.0.0.0/0` and `::/0`, WireGuard edits
 `AllowedIPs`, OpenVPN/strongSwan add the complement routes, and the desktop TUN
 helper applies the same subtraction. Allow LAN adds RFC1918, link-local and ULA
 ranges to the same list.
+
+### Country bypass profiles (CIDR-only)
+
+The Network settings card has **Iran (IR)**, **China (CN)** and **Russia (RU)**
+switches. Turning one on appends that country's bundled, aggregated IPv4 + IPv6
+CIDR blocks to the same bypass list used by every transport. "Bypass IR, proxy
+everything else" therefore behaves the same for Xray, sing-box,
+WireGuard/AmneziaWG, OpenVPN, IPSec, the Android proxy VpnService, and the
+desktop TUN helper.
+
+Routing is deliberately **CIDR-only**. Bamdad does not add domain or geosite
+rules for these profiles, so there is no protocol-specific routing behavior to
+explain. A `.ir` domain that resolves to a foreign IP is still proxied; only
+traffic to an IP inside the IR CIDR list stays on the physical network. Users
+who need domain rules can edit an Xray/sing-box config directly.
+
+Country bypass needs a route-level tunnel. In system-proxy-only mode there are
+no routes to subtract, so switch to tunnel/VPN mode to use it.
 
 ### Local network and split tunneling
 
