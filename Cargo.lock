@@ -556,6 +556,7 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "percent-encoding",
+ "qrcodegen",
  "rfd",
  "serde",
  "serde_json",
