@@ -58,7 +58,14 @@ object WireGuardConfig {
             val text = rewritten.joinToString(", ")
             if (text != value) {
                 lines[index] = line.substringBefore('=') + "= " + text
-                MainActivity.nativeLog("BamdadAmnezia: bypass $value -> ${rewritten.size} prefixes")
+                // Keep the smoke's exact complement check, but never dump a
+                // whole country list into logcat.
+                val detail = if (rewritten.size <= 64) {
+                    rewritten.joinToString(", ")
+                } else {
+                    "${rewritten.size} prefixes"
+                }
+                MainActivity.nativeLog("BamdadAmnezia: bypass $value -> $detail")
             }
         }
     }
