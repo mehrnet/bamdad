@@ -1793,6 +1793,7 @@ component ProfileInspector inherits Rectangle {
     in property <string> down;
     in property <string> up;
     in property <string> uptime;
+    in property <string> sparkline-path;
     in property <string> user-ipv4;
     in property <string> user-ipv6;
     in property <string> user-country;
@@ -1962,6 +1963,24 @@ component ProfileInspector inherits Rectangle {
                         }
                     }
 
+                    Rectangle {
+                        height: 38px;
+                        border-radius: 8px;
+                        background: Theme.bg;
+
+                        Path {
+                            x: 6px;
+                            y: 3px;
+                            width: parent.width - 12px;
+                            height: 32px;
+                            viewbox-width: 300;
+                            viewbox-height: 40;
+                            commands: root.sparkline-path;
+                            stroke: Theme.accent;
+                            stroke-width: 2px;
+                            fill: transparent;
+                        }
+                    }
                 }
             }
 
@@ -2121,6 +2140,7 @@ export component AppWindow inherits Window {
     in-out property <string> status-text: "Disconnected";
     in-out property <string> total-down-text: "0 B";
     in-out property <string> total-up-text: "0 B";
+    in-out property <string> sparkline-path: "M 0 20 L 300 20";
     in-out property <string> tunnel-ip: "";
     in-out property <string> ipv4-text: "";
     in-out property <string> ipv6-text: "";
@@ -2570,6 +2590,7 @@ export component AppWindow inherits Window {
                             down: root.total-down-text;
                             up: root.total-up-text;
                             uptime: root.uptime_text();
+                            sparkline-path: root.sparkline-path;
                             user-ipv4: root.user-ipv4;
                             user-ipv6: root.user-ipv6;
                             user-country: root.user-country;

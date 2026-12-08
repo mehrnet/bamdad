@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -33,6 +33,14 @@ static LAST_USER_IPV4: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_COUNTRY: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
+static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
+
+#[derive(Default)]
+struct TrafficHistory {
+    last: Option<Instant>,
+    down: u64,
+    samples: VecDeque<f64>,
+}
 static LOG_LAST_PUBLISH: Mutex<Option<Instant>> = Mutex::new(None);
 static LOG_FLUSH_PENDING: AtomicBool = AtomicBool::new(false);
 static ACTIVE_PROFILE: Mutex<String> = Mutex::new(String::new());
@@ -1569,6 +1577,10 @@ pub fn init(
         set_network_text(&ui, "203.0.113.7", "");
         ui.set_total_down_text("11.0 MB".into());
         ui.set_total_up_text("1.5 MB".into());
+        ui.set_sparkline_path(
+            "M 0 30 L 30 28 L 60 30 L 90 22 L 120 25 L 150 16 L 180 24 L 210 12 L 240 20 L 270 8 L 300 14"
+                .into(),
+        );
     }
     if let Ok(code) = std::env::var("BAMDAD_PREVIEW_COUNTRY") {
         ui.set_country_flag(country_flag(&code));
@@ -7266,6 +7278,59 @@ fn prefetch_dns(store: &Arc<Mutex<Store>>, runtime: &tokio::runtime::Handle) {
 fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
     ui.set_total_down_text(format_bytes(down).into());
     ui.set_total_up_text(format_bytes(up).into());
+    ui.set_sparkline_path(traffic_sparkline(up, down).into());
+}
+
+/// Keep a short download-rate history and turn it into a 300x40 SVG path.
+fn traffic_sparkline(up: u64, down: u64) -> String {
+    let mut guard = TRAFFIC_HISTORY.lock().unwrap();
+    if up == 0 && down == 0 {
+        *guard = None;
+        return "M 0 20 L 300 20".to_string();
+    }
+    let now = Instant::now();
+    let history = guard.get_or_insert_with(TrafficHistory::default);
+    let reset = history.down > down;
+    if reset {
+        history.samples.clear();
+    }
+    if let Some(last) = history.last {
+        let elapsed = now.duration_since(last).as_secs_f64();
+        if elapsed >= 0.2 {
+            let rate = down.saturating_sub(history.down) as f64 / elapsed;
+            history.samples.push_back(rate);
+            while history.samples.len() > 48 {
+                history.samples.pop_front();
+            }
+        }
+    }
+    history.last = Some(now);
+    history.down = down;
+    if history.samples.is_empty() {
+        return "M 0 20 L 300 20".to_string();
+    }
+    let max = history
+        .samples
+        .iter()
+        .copied()
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let count = history.samples.len();
+    let mut path = String::new();
+    for (index, sample) in history.samples.iter().enumerate() {
+        let x = if count <= 1 {
+            0.0
+        } else {
+            index as f64 / (count - 1) as f64 * 300.0
+        };
+        let y = 38.0 - (sample / max).sqrt() * 32.0;
+        if index == 0 {
+            path.push_str(&format!("M {x:.1} {y:.1}"));
+        } else {
+            path.push_str(&format!(" L {x:.1} {y:.1}"));
+        }
+    }
+    path
 }
 
 pub(crate) fn format_bytes(bytes: u64) -> String {
