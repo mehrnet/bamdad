@@ -947,15 +947,18 @@ export component DesktopProfilesPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
                             PrimaryButton {
+                                width: 120px;
                                 text: root.busy ? "Connecting…" : (root.connected ? "Disconnect" : "Connect");
                                 enabled: !root.busy;
                                 clicked => { root.connect(); }
                             }
                             SecondaryButton {
+                                width: 80px;
                                 text: "Ping";
                                 clicked => { root.ping(root.selected-profile.id); }
                             }
                             edit-button := SecondaryButton {
+                                width: 120px;
                                 text: "Edit config";
                                 clicked => {
                                     root.open-config-menu(
