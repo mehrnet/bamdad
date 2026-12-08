@@ -55,6 +55,7 @@ async fn starts_singbox_and_reads_clash_api() {
         tunnel_routes: String::new(),
         allow_lan: false,
         compact_layout: false,
+        custom_csd: true,
         raw_logs_warning: false,
         http_warning: false,
     };

@@ -269,6 +269,7 @@ pub(crate) fn vpn_revoked(reason: &str) {
         ui.set_status_text("VPN taken over".into());
         set_network_text(&ui, "", "");
         ui.set_country_flag(Default::default());
+        ui.set_outbound_country(Default::default());
         push_log(
             &ui,
             &logs,
@@ -1369,7 +1370,6 @@ pub fn init(
         logs.clone(),
         pings.clone(),
     );
-    start_size_watch(ui);
     start_bridge(ui.as_weak(), events, logs, store.clone());
     if KILL_SWITCH.load(Ordering::SeqCst) {
         crate::start_kill_switch();
@@ -1601,6 +1601,7 @@ pub(crate) fn init_attached(
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
                 ui.set_country_flag(Default::default());
+                ui.set_outbound_country(Default::default());
                 ui.set_status_text("Core error".into());
                 idle = true;
             }
@@ -1629,6 +1630,7 @@ pub(crate) fn init_attached(
                     ui.set_status_text("Disconnected".into());
                     set_network_text(ui, "", "");
                     ui.set_country_flag(Default::default());
+                    ui.set_outbound_country(Default::default());
                     idle = true;
                 }
             }
@@ -1649,7 +1651,6 @@ pub(crate) fn init_attached(
         logs.clone(),
         pings.clone(),
     );
-    start_size_watch(ui);
     start_bridge(ui.as_weak(), events, logs, store);
 }
 
@@ -1663,6 +1664,12 @@ fn clear_last_network() {
     LAST_IPV4.lock().unwrap().clear();
     LAST_IPV6.lock().unwrap().clear();
     LAST_COUNTRY.lock().unwrap().clear();
+}
+
+fn country_label(code: &str) -> slint::SharedString {
+    crate::country_names::name(code)
+        .map(|name| slint::SharedString::from(name))
+        .unwrap_or_else(|| slint::SharedString::from(code))
 }
 
 fn country_flag(code: &str) -> slint::SharedString {
@@ -1689,6 +1696,11 @@ fn seed_last_network(ui: &AppWindow) {
         Default::default()
     } else {
         country_flag(&country)
+    });
+    ui.set_outbound_country(if country.is_empty() {
+        Default::default()
+    } else {
+        country_label(&country)
     });
 }
 
@@ -1946,6 +1958,12 @@ fn refresh_native_exit_ips(ui: &AppWindow) {
                 v6.as_deref().unwrap_or_default(),
             );
             ui.set_country_flag(country.as_deref().map(country_flag).unwrap_or_default());
+            ui.set_outbound_country(
+                country
+                    .as_deref()
+                    .map(country_label)
+                    .unwrap_or_default(),
+            );
         });
     });
 }
@@ -2265,6 +2283,7 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_kill_switch(store.settings.kill_switch);
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
     ui.set_compact_layout(store.settings.compact_layout);
+    ui.set_custom_csd(store.settings.custom_csd);
     ui.set_bypass_cidrs(store.settings.bypass_cidrs.clone().into());
     ui.set_bypass_ir(bypasses_country(&store.settings, "IR"));
     ui.set_bypass_cn(bypasses_country(&store.settings, "CN"));
@@ -2429,6 +2448,16 @@ fn node_row(
     // Every name uses Slint's native bidi/text layout. The bundled Noto Color
     // Emoji font renders country flags consistently, and native layout
     // measures the real shaped widths.
+    let endpoint = profile.endpoint();
+    let address = profile.address.clone();
+    let country = profile
+        .address
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .and_then(crate::country::lookup)
+        .and_then(crate::country_names::name)
+        .unwrap_or_default()
+        .to_string();
     let detail = match profile.subscription_state.as_deref() {
         Some("loading") => "Waiting for the provider…".to_string(),
         Some(state) if state.starts_with("failed:") => state
@@ -2437,7 +2466,6 @@ fn node_row(
             .to_string(),
         Some(_) => "Subscription unavailable".to_string(),
         None => {
-            let endpoint = profile.endpoint();
             if profile.protocol.eq_ignore_ascii_case("custom") && endpoint == "custom config" {
                 format!(
                     "{} · {}",
@@ -2454,6 +2482,9 @@ fn node_row(
         name: profile.name.as_str().into(),
         plain_name: plain_name.as_str().into(),
         detail: detail.into(),
+        endpoint: endpoint.into(),
+        address: address.into(),
+        country: country.into(),
         protocol: protocol_label(&profile.protocol).into(),
         core: profile.transport_label().into(),
         ping: ping.into(),
@@ -2515,6 +2546,7 @@ struct GroupsModel {
     rows: Vec<ModelRc<ProfileRow>>,
     /// Profile id -> (group index, row index) in [model].
     positions: HashMap<String, (usize, usize)>,
+    selected: Option<ProfileRow>,
 }
 
 thread_local! {
@@ -2526,7 +2558,30 @@ thread_local! {
 fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     let built = group_model(store, pings);
     ui.set_groups(built.model.clone());
+    ui.set_selected_profile(built.selected.clone().unwrap_or_else(empty_profile_row));
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
+}
+
+fn empty_profile_row() -> ProfileRow {
+    ProfileRow {
+        id: "".into(),
+        name: "No profile selected".into(),
+        plain_name: "No profile selected".into(),
+        detail: "Select a profile to see its route".into(),
+        endpoint: "".into(),
+        address: "".into(),
+        country: "".into(),
+        protocol: "".into(),
+        core: "".into(),
+        ping: "".into(),
+        ping_state: 0,
+        selected: false,
+        rtl: false,
+        math_name: false,
+        loading: false,
+        failed: false,
+        placeholder: true,
+    }
 }
 
 fn begin_group_update(ui: &AppWindow, store: &Store, pings: &PingState, id: &str) -> u64 {
@@ -2653,6 +2708,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
     let mut rows = Vec::with_capacity(groups.len());
     let mut row_models = Vec::with_capacity(groups.len());
     let mut positions: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut selected_row = None;
 
     for (group_index, (key, title, nodes)) in groups.into_iter().enumerate() {
         let expanded = GROUP_STATE.with(|state| {
@@ -2680,7 +2736,11 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             .enumerate()
             .map(|(row_index, profile)| {
                 positions.insert(profile.id.clone(), (group_index, row_index));
-                node_row(profile, &pings, store.selected_id.as_deref())
+                let row = node_row(profile, &pings, store.selected_id.as_deref());
+                if row.selected {
+                    selected_row = Some(row.clone());
+                }
+                row
             })
             .collect();
         let loading = nodes.iter().any(|profile| profile.subscription_loading());
@@ -2719,6 +2779,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
         model: ModelRc::new(VecModel::from(rows)),
         rows: row_models,
         positions,
+        selected: selected_row,
     }
 }
 
@@ -3212,6 +3273,23 @@ fn setup_callbacks(
                 crate::persist::save(&guard);
             }
             ui.set_compact_layout(compact);
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        ui.on_set_custom_csd(move |custom| {
+            let Some(ui) = weak.upgrade() else { return };
+            {
+                let mut guard = store.lock().unwrap();
+                if guard.settings.custom_csd == custom {
+                    return;
+                }
+                guard.settings.custom_csd = custom;
+                crate::persist::save(&guard);
+            }
+            ui.set_custom_csd(custom);
         });
     }
 
@@ -5694,6 +5772,7 @@ fn enter_starting_state(ui: &AppWindow, switching: bool) {
     ui.set_tunnel_ip("".into());
     set_network_text(ui, "", "");
     ui.set_country_flag(Default::default());
+    ui.set_outbound_country(Default::default());
     clear_last_network();
 }
 
@@ -6178,6 +6257,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
                 ui.set_country_flag(Default::default());
+                ui.set_outbound_country(Default::default());
                 let native_released = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
                 let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
                 crate::stop_android_vpn();
@@ -6227,6 +6307,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
                 ui.set_country_flag(Default::default());
+                ui.set_outbound_country(Default::default());
             }
             EngineState::Running => {
                 SWITCHING.store(false, Ordering::SeqCst);
@@ -6342,6 +6423,12 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                                     ui.set_country_flag(
                                         country.as_deref().map(country_flag).unwrap_or_default(),
                                     );
+                                    ui.set_outbound_country(
+                                        country
+                                            .as_deref()
+                                            .map(country_label)
+                                            .unwrap_or_default(),
+                                    );
                                 });
                             }
                         }
@@ -6434,6 +6521,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 );
                 set_network_text(ui, "", "");
                 ui.set_country_flag(Default::default());
+                ui.set_outbound_country(Default::default());
                 #[cfg(not(target_os = "android"))]
                 let _ = system_proxy::disable();
                 // A failed proxy VpnService never held the slot: on Android the
@@ -6483,40 +6571,6 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
             ui.set_tunnel_ip(local_address.into());
         }
     }
-}
-
-fn update_breakpoints(ui: &AppWindow) {
-    let window = ui.window();
-    let scale = window.scale_factor().max(0.1);
-    let width = window.size().width as f32 / scale;
-    // Before the first frame the window can report 0; keep the defaults.
-    if width < 100.0 {
-        return;
-    }
-    let phone = width < 700.0;
-    let tablet = width >= 700.0 && width < 1024.0;
-    if ui.get_phone() != phone {
-        ui.set_phone(phone);
-    }
-    if ui.get_tablet() != tablet {
-        ui.set_tablet(tablet);
-    }
-}
-
-fn start_size_watch(ui: &AppWindow) {
-    update_breakpoints(ui);
-    let weak = ui.as_weak();
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(80),
-        move || {
-            if let Some(ui) = weak.upgrade() {
-                update_breakpoints(&ui);
-            }
-        },
-    );
-    std::mem::forget(timer);
 }
 
 fn redact_log_line(line: &str) -> String {

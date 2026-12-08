@@ -55,6 +55,9 @@ pub struct AppSettings {
     /// Put short paired fields side by side instead of stacking every field.
     #[serde(default)]
     pub compact_layout: bool,
+    /// Draw the custom CSD title controls instead of the system window frame.
+    #[serde(default = "default_custom_csd")]
+    pub custom_csd: bool,
     /// Raw log sharing has been acknowledged; do not warn again.
     #[serde(default)]
     pub raw_logs_warning: bool,
@@ -82,6 +85,7 @@ impl Default for AppSettings {
             tunnel_routes: String::new(),
             allow_lan: false,
             compact_layout: false,
+            custom_csd: default_custom_csd(),
             raw_logs_warning: false,
             http_warning: false,
         }
@@ -116,6 +120,10 @@ pub fn country_cidrs(code: &str) -> Vec<&'static str> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .collect()
+}
+
+fn default_custom_csd() -> bool {
+    !cfg!(target_os = "android")
 }
 
 fn default_socks_port() -> u16 {

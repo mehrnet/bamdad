@@ -10,6 +10,7 @@ import {
     EditField,
     FieldLabel,
     GroupCard,
+    HeaderButton,
     PrimaryButton,
     SecondaryButton,
     SectionIcon,
@@ -52,6 +53,7 @@ component ProgramRow inherits HorizontalLayout {
 export component ProfilesPage inherits Rectangle {
     accessible-role: main;
     in property <bool> phone;
+    in property <bool> desktop;
     in property <[GroupRow]> groups;
     in property <string> selected-id;
     in property <string> status-text: "Disconnected";
@@ -61,17 +63,49 @@ export component ProfilesPage inherits Rectangle {
     callback ping-group(string);
     callback open-group-menu(string, length, length);
     callback open-config-menu(string, length, length);
+    callback add(length, length);
 
     width: 100%;
     height: 100%;
     background: transparent;
 
     VerticalLayout {
-        padding-left: root.phone ? 16px : Math.max(28px, (root.width - 1100px) / 2);
-        padding-right: root.phone ? 16px : Math.max(28px, (root.width - 1100px) / 2);
-        padding-top: 0px;
-        padding-bottom: 0px;
-        spacing: 10px;
+        spacing: 0px;
+
+        if !root.phone : Rectangle {
+            height: 58px;
+            background: transparent;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                Text {
+                    text: "Profiles";
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                add-button := HeaderButton {
+                    icon: @image-url("icons/plus.svg");
+                    label: "Add profile";
+                    clicked => {
+                        root.add(self.absolute-position.x, self.absolute-position.y);
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                width: 100%;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
 
         ScrollView {
             vertical-stretch: 1;
@@ -81,6 +115,8 @@ export component ProfilesPage inherits Rectangle {
             mouse-drag-pan-enabled: false;
 
             VerticalLayout {
+                padding-left: root.phone ? 16px : 12px;
+                padding-right: root.phone ? 16px : 12px;
                 padding-top: 10px;
                 padding-bottom: 10px;
                 spacing: 8px;
@@ -88,6 +124,7 @@ export component ProfilesPage inherits Rectangle {
                 for group in root.groups : GroupCard {
                     group-data: group;
                     compact: root.phone;
+                    show-row-menu: !root.desktop;
                     toggle(id) => { root.toggle-group(id); }
                     ping-group(id) => { root.ping-group(id); }
                     open-menu(id, x, y) => { root.open-group-menu(id, x, y); }
@@ -104,6 +141,8 @@ export component SettingsPage inherits Rectangle {
     accessible-role: main;
     in property <bool> phone;
     in property <bool> mobile;
+    in property <bool> rail: false;
+    in property <int> category: 1;
     in property <string> app-version;
     in property <string> xray-version;
     in property <string> singbox-version;
@@ -114,6 +153,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> http-port;
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
+    in-out property <bool> custom-csd: true;
     in-out property <string> custom-dns;
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text;
@@ -138,6 +178,7 @@ export component SettingsPage inherits Rectangle {
     callback set-allow-lan(bool);
     callback set-tunnel-mode(bool);
     callback set-compact-layout(bool);
+    callback set-custom-csd(bool);
     callback pick-split-apps(string);
     callback open-licenses();
     callback save-settings(string, string, bool, string, string, string, string, string) -> bool;
@@ -186,7 +227,7 @@ export component SettingsPage inherits Rectangle {
             padding: root.phone ? 16px : 28px;
             spacing: 14px;
 
-            Card {
+            if !root.rail || root.category == 2 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -278,10 +319,40 @@ export component SettingsPage inherits Rectangle {
                             clicked => { root.set-compact-layout(true); }
                         }
                     }
+                    if !root.mobile : VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "WINDOW FRAME";
+                            color: Theme.muted;
+                            font-size: 10px;
+                            font-weight: 700;
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ChoicePill {
+                                text: "Custom controls";
+                                horizontal-stretch: 1;
+                                active: root.custom-csd;
+                                clicked => { root.set-custom-csd(true); }
+                            }
+                            ChoicePill {
+                                text: "System frame";
+                                horizontal-stretch: 1;
+                                active: !root.custom-csd;
+                                clicked => { root.set-custom-csd(false); }
+                            }
+                        }
+                        Text {
+                            text: "Custom controls appear in the three-pane desktop workspace.";
+                            color: Theme.muted;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                    }
                 }
             }
 
-            Card {
+            if !root.rail || root.category == 1 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -625,7 +696,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Card {
+            if !root.rail || root.category == 4 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 10px;
@@ -663,7 +734,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Card {
+            if !root.rail || root.category == 3 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 8px;
@@ -738,7 +809,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Card {
+            if !root.rail || root.category == 5 : Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 10px;

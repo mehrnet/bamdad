@@ -56,6 +56,7 @@ async fn starts_core_and_queries_stats() {
         tunnel_routes: String::new(),
         allow_lan: false,
         compact_layout: false,
+        custom_csd: true,
         raw_logs_warning: false,
         http_warning: false,
     };

@@ -775,6 +775,7 @@ component MenuDots inherits Rectangle {
 export component ProfileRowView inherits Rectangle {
     in property <ProfileRow> row-data;
     in property <bool> compact: false;
+    in property <bool> show-menu: true;
     in property <int> index: 0;
     callback select(string);
     callback ping(string);
@@ -884,7 +885,7 @@ export component ProfileRowView inherits Rectangle {
             clicked => { root.ping(root.row-data.id); }
         }
 
-        if !root.row-data.placeholder : menu-button := MenuDots {
+        if !root.row-data.placeholder && root.show-menu : menu-button := MenuDots {
             clicked => {
                 root.open-menu(
                     root.row-data.id,
@@ -1034,6 +1035,7 @@ export component InfoRow inherits Rectangle {
 export component GroupCard inherits Rectangle {
     in property <GroupRow> group-data;
     in property <bool> compact: false;
+    in property <bool> show-row-menu: true;
     callback toggle(string);
     callback ping-group(string);
     callback open-menu(string, length, length);
@@ -1134,6 +1136,7 @@ export component GroupCard inherits Rectangle {
                 row-data: node;
                 index: index;
                 compact: root.compact;
+                show-menu: root.show-row-menu;
                 select(id) => { root.select(id); }
                 ping(id) => { root.ping(id); }
                 open-menu(id, x, y) => { root.open-config-menu(id, x, y); }
