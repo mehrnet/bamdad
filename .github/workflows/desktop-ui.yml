@@ -2,6 +2,8 @@ name: Desktop UI
 
 on:
   workflow_dispatch:
+  push:
+    branches: [feature/three-pane]
 
 permissions:
   contents: read
