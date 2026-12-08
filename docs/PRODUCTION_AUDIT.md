@@ -31,9 +31,14 @@ closed when there is a test or a reproducible CI check for it.
   `LaunchMode::Sidecar`, then the existing desktop TUN helper/tun2socks routes
   system traffic into it. Linux CI starts a real WireGuard server and verifies
   HTTP through the sidecar; macOS and Windows build and package it.
-- **Adaptive desktop layout is next in v1.6.0:** 2-pane master-detail, profile
-  table, top connection capsule, two-pane settings, auto widget mode, and
-  keyboard/command palette. The design is decided; implementation is pending.
+- **Adaptive desktop layout, phase 2a:** 2-pane master-detail profile view with
+  a column table (name, type, endpoint, ping, status), a right-hand detail pane
+  with existing actions/config preview, a top connection capsule, an
+  automatically detected widget layout for small square windows, and a
+  max-width settings column. Builds on Linux, macOS, Windows, and Android pass.
+- **Still to do for v1.6.0 layout phase 2b:** two-pane settings categories,
+  keyboard shortcuts/command palette, persisted pane width/window state, and
+  the screenshot matrix.
 
 ## Fixed in v1.5.11
 
