@@ -1516,8 +1516,12 @@ pub fn init(
         ui.set_status_text("Connected".into());
         ui.set_tunnel_ip(tunnel.into());
         set_network_text(&ui, "203.0.113.7", "");
-        ui.set_total_down_text("1.2 MB".into());
-        ui.set_total_up_text("312 KB".into());
+        ui.set_total_down_text("11.0 MB".into());
+        ui.set_total_up_text("1.5 MB".into());
+    }
+    if let Ok(code) = std::env::var("BAMDAD_PREVIEW_COUNTRY") {
+        ui.set_country_flag(country_flag(&code));
+        ui.set_outbound_country(country_label(&code));
     }
 }
 

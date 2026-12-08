@@ -1,0 +1,39 @@
+name: Desktop UI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Desktop screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: desktop-ui
+      - name: Install build and screenshot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libfontconfig1-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libgl1-mesa-dev \
+            xvfb xauth xdotool imagemagick fonts-dejavu-core
+      - name: Build the app
+        run: cargo build -p bamdad-app
+      - name: Capture the phone, tablet, and desktop layouts
+        run: bash scripts/x11-preview.sh /tmp/bamdad-x11
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-ui-screenshots
+          path: |
+            /tmp/bamdad-x11/*.png
+            /tmp/bamdad-x11/app.log
+          if-no-files-found: warn

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Headless X11 screenshots for the desktop layout. Runs only in CI; see
+# .github/workflows/desktop-ui.yml. The Xvfb display is isolated from the host.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="${1:-/tmp/bamdad-x11}"
+BIN="${BAMDAD_BIN:-$ROOT/target/debug/bamdad}"
+DATA="$OUT/data"
+
+rm -rf "$OUT"
+mkdir -p "$DATA"
+python3 "$ROOT/scripts/seed-preview-store.py" "$DATA/bamdad/profiles.json"
+
+export XDG_DATA_HOME="$DATA"
+export BIN OUT
+export SLINT_BACKEND="winit-software"
+export BAMDAD_PREVIEW_TUNNEL="${BAMDAD_PREVIEW_TUNNEL:-10.0.0.2/32}"
+export BAMDAD_PREVIEW_COUNTRY="${BAMDAD_PREVIEW_COUNTRY:-NL}"
+
+xvfb-run -a --server-args="-screen 0 1440x900x24" bash -c '
+set -euo pipefail
+"$BIN" >"$OUT/app.log" 2>&1 &
+app=$!
+trap "kill $app 2>/dev/null || true" EXIT
+
+win=""
+for _ in $(seq 1 100); do
+    win="$(xdotool search --name "^Bamdad$" 2>/dev/null | head -1 || true)"
+    [ -n "$win" ] && break
+    sleep 0.2
+done
+if [ -z "$win" ]; then
+    echo "desktop-ui-window-missing" >&2
+    cat "$OUT/app.log" >&2 || true
+    exit 1
+fi
+
+for width in 1280 900 420; do
+    xdotool windowsize "$win" "$width" 800
+    sleep 1.5
+    import -window "$win" "$OUT/bamdad-$width.png"
+    echo "captured $OUT/bamdad-$width.png"
+done
+'
+
+ls -lh "$OUT"/*.png
