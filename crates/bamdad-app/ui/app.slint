@@ -2183,7 +2183,7 @@ export component AppWindow inherits Window {
     }
 }
 
-component ConnectionCapsule inherits Rectangle {
+export component ConnectionCapsule inherits Rectangle {
     in property <string> profile;
     in property <string> protocol;
     in property <string> ping;
@@ -2278,7 +2278,7 @@ component ConnectionCapsule inherits Rectangle {
     }
 }
 
-component WidgetPage inherits Rectangle {
+export component WidgetPage inherits Rectangle {
     in property <ProfileRow> profile;
     in property <bool> connected;
     in property <bool> busy;
