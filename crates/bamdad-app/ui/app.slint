@@ -1506,7 +1506,7 @@ component LicensesFullscreen inherits Rectangle {
     }
 }
 
-export component ConnectionCapsule inherits Rectangle {
+component ConnectionCapsule inherits Rectangle {
     in property <string> profile;
     in property <string> protocol;
     in property <string> ping;
@@ -1601,7 +1601,7 @@ export component ConnectionCapsule inherits Rectangle {
     }
 }
 
-export component WidgetPage inherits Rectangle {
+component WidgetPage inherits Rectangle {
     in property <ProfileRow> profile;
     in property <bool> connected;
     in property <bool> busy;
@@ -1673,7 +1673,7 @@ export component WidgetPage inherits Rectangle {
     }
 }
 
-export component CommandPalette inherits Rectangle {
+component CommandPalette inherits Rectangle {
     in-out property <string> query;
     callback close();
     callback connect();
@@ -2011,7 +2011,7 @@ export component AppWindow inherits Window {
                 alignment: center;
 
                 ConnectionCapsule {
-                    width: Math.min(parent.width - 40px, 760px);
+                    width: 720px;
                     profile: root.selected-profile.name;
                     protocol: root.selected-profile.protocol;
                     ping: root.selected-profile.ping;
