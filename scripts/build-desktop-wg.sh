@@ -23,4 +23,5 @@ fi
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/bamdad-wg$EXT" .
 )
 
+chmod +x "$OUT/bamdad-wg$EXT"
 echo "built $OUT/bamdad-wg$EXT"
