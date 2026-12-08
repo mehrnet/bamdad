@@ -1569,6 +1569,17 @@ pub fn init(
         ui.set_country_flag(country_flag(&code));
         ui.set_outbound_country(country_label(&code));
     }
+    if let Ok(id) = std::env::var("BAMDAD_PREVIEW_QR") {
+        let profile = store.lock().unwrap().profile_by_id(id.trim()).cloned();
+        if let Some(profile) = profile {
+            if let Some(image) = qr_image(&profile_config_text(&profile)) {
+                ui.set_qr_name(profile.name.clone().into());
+                ui.set_qr_id(profile.id.clone().into());
+                ui.set_qr_image(image);
+                ui.set_qr_open(true);
+            }
+        }
+    }
 }
 
 /// Shared state that survives activity destruction on Android.

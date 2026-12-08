@@ -63,6 +63,27 @@ xdotool windowsize "$win" 1280 800
 sleep 1.5
 import -window "$win" "$OUT/bamdad-appearance.png"
 echo "captured $OUT/bamdad-appearance.png"
+
+# A third launch opens the QR dialog for the selected profile.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+BAMDAD_PREVIEW_QR=preview-ss "$BIN" >"$OUT/qr.log" 2>&1 &
+app=$!
+win=""
+for _ in $(seq 1 100); do
+    win="$(xdotool search --name "^Bamdad$" 2>/dev/null | head -1 || true)"
+    [ -n "$win" ] && break
+    sleep 0.2
+done
+if [ -z "$win" ]; then
+    echo "desktop-ui-qr-window-missing" >&2
+    cat "$OUT/qr.log" >&2 || true
+    exit 1
+fi
+xdotool windowsize "$win" 1280 800
+sleep 1.5
+import -window "$win" "$OUT/bamdad-qr.png"
+echo "captured $OUT/bamdad-qr.png"
 '
 
 ls -lh "$OUT"/*.png
