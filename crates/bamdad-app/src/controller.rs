@@ -2407,6 +2407,7 @@ fn node_row(
     // Every name uses Slint's native bidi/text layout. The bundled Noto Color
     // Emoji font renders country flags consistently, and native layout
     // measures the real shaped widths.
+    let endpoint = profile.endpoint();
     let detail = match profile.subscription_state.as_deref() {
         Some("loading") => "Waiting for the provider…".to_string(),
         Some(state) if state.starts_with("failed:") => state
@@ -2415,7 +2416,6 @@ fn node_row(
             .to_string(),
         Some(_) => "Subscription unavailable".to_string(),
         None => {
-            let endpoint = profile.endpoint();
             if profile.protocol.eq_ignore_ascii_case("custom") && endpoint == "custom config" {
                 format!(
                     "{} · {}",
@@ -2427,16 +2427,28 @@ fn node_row(
             }
         }
     };
+    let selected = selected_id == Some(profile.id.as_str());
+    let status = if loading {
+        "Loading"
+    } else if failed {
+        "Failed"
+    } else if selected {
+        "Selected"
+    } else {
+        ""
+    };
     ProfileRow {
         id: profile.id.as_str().into(),
         name: profile.name.as_str().into(),
         plain_name: plain_name.as_str().into(),
         detail: detail.into(),
+        endpoint: endpoint.into(),
+        status: status.into(),
         protocol: protocol_label(&profile.protocol).into(),
         core: profile.transport_label().into(),
         ping: ping.into(),
         ping_state,
-        selected: selected_id == Some(profile.id.as_str()),
+        selected,
         rtl,
         math_name: plain_name.chars().any(|character| {
             let code = character as u32;
@@ -2493,6 +2505,7 @@ struct GroupsModel {
     rows: Vec<ModelRc<ProfileRow>>,
     /// Profile id -> (group index, row index) in [model].
     positions: HashMap<String, (usize, usize)>,
+    selected: Option<ProfileRow>,
 }
 
 thread_local! {
@@ -2504,7 +2517,36 @@ thread_local! {
 fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     let built = group_model(store, pings);
     ui.set_groups(built.model.clone());
+    ui.set_selected_profile(built.selected.clone().unwrap_or_else(empty_profile_row));
+    ui.set_selected_config(
+        store
+            .selected_profile()
+            .map(profile_config_text)
+            .unwrap_or_default()
+            .into(),
+    );
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
+}
+
+fn empty_profile_row() -> ProfileRow {
+    ProfileRow {
+        id: "".into(),
+        name: "No profile selected".into(),
+        plain_name: "No profile selected".into(),
+        detail: "Choose a profile from the list".into(),
+        endpoint: "".into(),
+        status: "".into(),
+        protocol: "".into(),
+        core: "".into(),
+        ping: "".into(),
+        ping_state: 0,
+        selected: false,
+        rtl: false,
+        math_name: false,
+        loading: false,
+        failed: false,
+        placeholder: true,
+    }
 }
 
 fn begin_group_update(ui: &AppWindow, store: &Store, pings: &PingState, id: &str) -> u64 {
@@ -2631,6 +2673,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
     let mut rows = Vec::with_capacity(groups.len());
     let mut row_models = Vec::with_capacity(groups.len());
     let mut positions: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut selected_row = None;
 
     for (group_index, (key, title, nodes)) in groups.into_iter().enumerate() {
         let expanded = GROUP_STATE.with(|state| {
@@ -2658,7 +2701,11 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             .enumerate()
             .map(|(row_index, profile)| {
                 positions.insert(profile.id.clone(), (group_index, row_index));
-                node_row(profile, &pings, store.selected_id.as_deref())
+                let row = node_row(profile, &pings, store.selected_id.as_deref());
+                if row.selected {
+                    selected_row = Some(row.clone());
+                }
+                row
             })
             .collect();
         let loading = nodes.iter().any(|profile| profile.subscription_loading());
@@ -2697,6 +2744,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
         model: ModelRc::new(VecModel::from(rows)),
         rows: row_models,
         positions,
+        selected: selected_row,
     }
 }
 
@@ -6425,17 +6473,29 @@ fn update_breakpoints(ui: &AppWindow) {
     let window = ui.window();
     let scale = window.scale_factor().max(0.1);
     let width = window.size().width as f32 / scale;
+    let height = window.size().height as f32 / scale;
     // Before the first frame the window can report 0; keep the defaults.
-    if width < 100.0 {
+    if width < 100.0 || height < 100.0 {
         return;
     }
-    let phone = width < 700.0;
-    let tablet = width >= 700.0 && width < 1024.0;
+    let widget = !cfg!(target_os = "android")
+        && width <= 560.0
+        && width / height >= 0.75
+        && width / height <= 1.33;
+    let phone = !widget && width < 600.0;
+    let tablet = !widget && width >= 600.0 && width < 900.0;
+    let desktop = !widget && width >= 900.0;
     if ui.get_phone() != phone {
         ui.set_phone(phone);
     }
     if ui.get_tablet() != tablet {
         ui.set_tablet(tablet);
+    }
+    if ui.get_desktop() != desktop {
+        ui.set_desktop(desktop);
+    }
+    if ui.get_widget() != widget {
+        ui.set_widget(widget);
     }
 }
 
