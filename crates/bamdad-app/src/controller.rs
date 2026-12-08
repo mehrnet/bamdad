@@ -2028,13 +2028,15 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
                 return is_public_ip(IpAddr::V4(v4));
             }
             let segments = ip.segments();
+            let unique_local = (segments[0] & 0xfe00) == 0xfc00;
+            let link_local = (segments[0] & 0xffc0) == 0xfe80;
             (segments[0] & 0xe000) == 0x2000
                 && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
+                && !unique_local
+                && !link_local
                 && !ip.is_loopback()
                 && !ip.is_unspecified()
                 && !ip.is_multicast()
-                && !ip.is_unique_local()
-                && !ip.is_link_local()
         }
     }
 }
