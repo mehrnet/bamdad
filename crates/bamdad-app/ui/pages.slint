@@ -1,17 +1,15 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, ProfileRow, SplitApp } from "models.slint";
+import { GroupRow, SplitApp } from "models.slint";
 import {
     AccentSwatch,
     Badge,
     Card,
     ChoicePill,
-    DesktopGroupCard,
     Divider,
     EditField,
     FieldLabel,
     GroupCard,
-    PingButton,
     PrimaryButton,
     SecondaryButton,
     SectionIcon,
@@ -102,57 +100,6 @@ export component ProfilesPage inherits Rectangle {
     }
 }
 
-component SettingsRailButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> active: false;
-    callback clicked();
-
-    height: 36px;
-    border-radius: 8px;
-    background: active ? Theme.surface-2 : transparent;
-
-    Text {
-        text: root.label;
-        color: root.active ? Theme.text : Theme.text-2;
-        font-size: 13px;
-        font-weight: root.active ? 600 : 400;
-        vertical-alignment: center;
-        padding-left: 10px;
-        width: 100%;
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component SettingsRail inherits Rectangle {
-    in property <int> category;
-    callback set-category(int);
-
-    width: 180px;
-    height: 100%;
-    background: Theme.bg;
-
-    VerticalLayout {
-        padding: 12px;
-        spacing: 3px;
-        Text {
-            text: "Settings";
-            color: Theme.muted;
-            font-size: 11px;
-            font-weight: 700;
-            height: 26px;
-            vertical-alignment: center;
-        }
-        SettingsRailButton { label: "Appearance"; active: root.category == 0; clicked => { root.set-category(0); } }
-        SettingsRailButton { label: "Network"; active: root.category == 1; clicked => { root.set-category(1); } }
-        SettingsRailButton { label: "Backup"; active: root.category == 2; clicked => { root.set-category(2); } }
-        SettingsRailButton { label: "Logs"; active: root.category == 3; clicked => { root.set-category(3); } }
-        SettingsRailButton { label: "About"; active: root.category == 4; clicked => { root.set-category(4); } }
-    }
-}
-
 export component SettingsPage inherits Rectangle {
     accessible-role: main;
     in property <bool> phone;
@@ -167,7 +114,6 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> http-port;
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
-    in-out property <int> category: 0;
     in-out property <string> custom-dns;
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text;
@@ -225,16 +171,7 @@ export component SettingsPage inherits Rectangle {
         );
     }
 
-    HorizontalLayout {
-        spacing: 0px;
-
-        if !root.phone : SettingsRail {
-            category: root.category;
-            set-category(value) => { root.category = value; root.scroll-y = 0px; }
-        }
-
-        ScrollView {
-        width: Math.min(parent.width, 820px);
+    ScrollView {
         content-y <=> root.scroll-y;
         content-width: self.visible-width;
         horizontal-scrollbar-policy: always-off;
@@ -243,7 +180,7 @@ export component SettingsPage inherits Rectangle {
             padding: root.phone ? 16px : 28px;
             spacing: 14px;
 
-            if root.phone || root.category == 0 : Card {
+            Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -338,7 +275,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            if root.phone || root.category == 1 : Card {
+            Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -633,7 +570,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            if root.phone || root.category == 2 : Card {
+            Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 10px;
@@ -671,7 +608,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            if root.phone || root.category == 3 : Card {
+            Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 8px;
@@ -746,7 +683,7 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            if root.phone || root.category == 4 : Card {
+            Card {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 10px;
@@ -806,264 +743,6 @@ export component SettingsPage inherits Rectangle {
             }
 
             Rectangle { vertical-stretch: 1; background: transparent; }
-        }
-    }
-    }
-}
-
-export component DesktopProfilesPage inherits Rectangle {
-    accessible-role: main;
-    in property <[GroupRow]> groups;
-    in property <string> selected-id;
-    in property <ProfileRow> selected-profile;
-    in property <string> selected-config;
-    in property <bool> connected;
-    in property <bool> busy;
-    in property <string> status-text;
-    callback select(string);
-    callback ping(string);
-    callback toggle-group(string);
-    callback ping-group(string);
-    callback open-group-menu(string, length, length);
-    callback open-config-menu(string, length, length);
-    callback connect();
-
-    width: 100%;
-    height: 100%;
-    background: transparent;
-
-    private property <length> pane-width: Math.min(620px, Math.max(420px, root.width * 0.40));
-    private property <bool> show-endpoint: root.pane-width >= 520px;
-    private property <bool> has-selection: root.selected-profile.id != "";
-
-    HorizontalLayout {
-        spacing: 0px;
-
-        Rectangle {
-            width: root.pane-width;
-            height: 100%;
-            background: Theme.bg;
-
-            VerticalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 8px;
-                spacing: 6px;
-
-                HorizontalLayout {
-                    height: 22px;
-                    padding-left: 10px;
-                    padding-right: 6px;
-                    spacing: 8px;
-                    cross-axis-alignment: center;
-
-                    Text {
-                        text: "Name";
-                        horizontal-stretch: 1;
-                        color: Theme.muted;
-                        font-size: 11px;
-                        font-weight: 600;
-                    }
-                    if root.show-endpoint : Text {
-                        text: "Endpoint";
-                        width: 150px;
-                        color: Theme.muted;
-                        font-size: 11px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: "Type";
-                        width: 58px;
-                        color: Theme.muted;
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "Ping";
-                        width: 70px;
-                        color: Theme.muted;
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "Status";
-                        width: 66px;
-                        color: Theme.muted;
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                    }
-                    Rectangle {
-                        width: 24px;
-                    }
-                }
-
-                ScrollView {
-                    vertical-stretch: 1;
-                    vertical-scrollbar-policy: always-off;
-                    horizontal-scrollbar-policy: always-off;
-                    content-width: self.visible-width;
-                    mouse-drag-pan-enabled: false;
-
-                    VerticalLayout {
-                        padding-top: 2px;
-                        spacing: 8px;
-                        for group in root.groups : DesktopGroupCard {
-                            group-data: group;
-                            show-endpoint: root.show-endpoint;
-                            toggle(id) => { root.toggle-group(id); }
-                            ping-group(id) => { root.ping-group(id); }
-                            open-menu(id, x, y) => { root.open-group-menu(id, x, y); }
-                            open-config-menu(id, x, y) => { root.open-config-menu(id, x, y); }
-                            select(id) => { root.select(id); }
-                            ping(id) => { root.ping(id); }
-                        }
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            width: 1px;
-            height: 100%;
-            background: Theme.border;
-        }
-
-        Rectangle {
-            horizontal-stretch: 1;
-            height: 100%;
-            background: transparent;
-
-            ScrollView {
-                vertical-scrollbar-policy: always-off;
-                horizontal-scrollbar-policy: always-off;
-                content-width: self.visible-width;
-                mouse-drag-pan-enabled: false;
-
-                VerticalLayout {
-                    padding-left: 22px;
-                    padding-right: 22px;
-                    padding-top: 18px;
-                    padding-bottom: 22px;
-                    spacing: 12px;
-
-                    if !root.has-selection : VerticalLayout {
-                        alignment: center;
-                        spacing: 6px;
-                        Text {
-                            text: "Select a profile";
-                            color: Theme.text;
-                            font-size: 17px;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                        }
-                        Text {
-                            text: "Its details and actions appear here.";
-                            color: Theme.muted;
-                            font-size: 13px;
-                            horizontal-alignment: center;
-                        }
-                    }
-
-                    if root.has-selection : VerticalLayout {
-                        spacing: 10px;
-
-                        Text {
-                            text: root.selected-profile.name;
-                            color: Theme.text;
-                            font-size: 22px;
-                            font-weight: 700;
-                            wrap: word-wrap;
-                            max-lines: 2;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: root.selected-profile.detail;
-                            color: Theme.muted;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 6px;
-                            Badge {
-                                label: root.selected-profile.protocol;
-                                tint: Theme.accent;
-                            }
-                            Badge {
-                                label: root.selected-profile.core;
-                                tint: Theme.text-2;
-                            }
-                            PingButton {
-                                text: root.selected-profile.ping;
-                                state: root.selected-profile.ping-state;
-                                clicked => { root.ping(root.selected-profile.id); }
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            PrimaryButton {
-                                width: 120px;
-                                text: root.busy ? "Connecting…" : (root.connected ? "Disconnect" : "Connect");
-                                enabled: !root.busy;
-                                clicked => { root.connect(); }
-                            }
-                            SecondaryButton {
-                                width: 80px;
-                                text: "Ping";
-                                clicked => { root.ping(root.selected-profile.id); }
-                            }
-                            edit-button := SecondaryButton {
-                                width: 120px;
-                                text: "Edit config";
-                                clicked => {
-                                    root.open-config-menu(
-                                        root.selected-profile.id,
-                                        edit-button.absolute-position.x,
-                                        edit-button.absolute-position.y,
-                                    );
-                                }
-                            }
-                        }
-
-                        Text {
-                            text: "CONFIGURATION";
-                            color: Theme.muted;
-                            font-size: 11px;
-                            font-weight: 700;
-                        }
-                        Rectangle {
-                            border-radius: Theme.radius-sm;
-                            border-width: 1px;
-                            border-color: Theme.border;
-                            background: Theme.bg-raised;
-                            height: 340px;
-                            clip: true;
-
-                            ScrollView {
-                                vertical-scrollbar-policy: as-needed;
-                                horizontal-scrollbar-policy: always-off;
-                                content-width: self.visible-width;
-
-                                VerticalLayout {
-                                    padding: 10px;
-                                    Text {
-                                        text: root.selected-config;
-                                        color: Theme.text-2;
-                                        font-size: 12px;
-                                        font-family: "monospace";
-                                        wrap: word-wrap;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
