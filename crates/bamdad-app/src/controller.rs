@@ -31,7 +31,7 @@ static LAST_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_COUNTRY: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_IPV4: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
-static LAST_USER_COUNTRY: Mutex<String> = Mutex::new(String::new());
+static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
@@ -39,7 +39,9 @@ static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 struct TrafficHistory {
     last: Option<Instant>,
     down: u64,
-    samples: VecDeque<f64>,
+    up: u64,
+    down_samples: VecDeque<f64>,
+    up_samples: VecDeque<f64>,
 }
 static LOG_LAST_PUBLISH: Mutex<Option<Instant>> = Mutex::new(None);
 static LOG_FLUSH_PENDING: AtomicBool = AtomicBool::new(false);
@@ -280,8 +282,7 @@ pub(crate) fn vpn_revoked(reason: &str) {
         ui.set_busy(false);
         ui.set_status_text("VPN taken over".into());
         set_network_text(&ui, "", "");
-        ui.set_country_flag(Default::default());
-        ui.set_outbound_country(Default::default());
+        set_outbound_location(&ui, None);
         push_log(
             &ui,
             &logs,
@@ -1577,14 +1578,17 @@ pub fn init(
         set_network_text(&ui, "203.0.113.7", "");
         ui.set_total_down_text("11.0 MB".into());
         ui.set_total_up_text("1.5 MB".into());
-        ui.set_sparkline_path(
+        ui.set_sparkline_down_path(
             "M 0 30 L 30 28 L 60 30 L 90 22 L 120 25 L 150 16 L 180 24 L 210 12 L 240 20 L 270 8 L 300 14"
+                .into(),
+        );
+        ui.set_sparkline_up_path(
+            "M 0 34 L 30 32 L 60 33 L 90 30 L 120 31 L 150 27 L 180 30 L 210 25 L 240 28 L 270 22 L 300 26"
                 .into(),
         );
     }
     if let Ok(code) = std::env::var("BAMDAD_PREVIEW_COUNTRY") {
-        ui.set_country_flag(country_flag(&code));
-        ui.set_outbound_country(country_label(&code));
+        set_outbound_location(ui, Some(&code));
     }
     if let Ok(id) = std::env::var("BAMDAD_PREVIEW_QR") {
         let profile = store.lock().unwrap().profile_by_id(id.trim()).cloned();
@@ -1679,8 +1683,7 @@ pub(crate) fn init_attached(
                 ui.set_busy(false);
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
-                ui.set_country_flag(Default::default());
-                ui.set_outbound_country(Default::default());
+                set_outbound_location(ui, None);
                 ui.set_status_text("Core error".into());
                 idle = true;
             }
@@ -1708,8 +1711,7 @@ pub(crate) fn init_attached(
                     ui.set_busy(false);
                     ui.set_status_text("Disconnected".into());
                     set_network_text(ui, "", "");
-                    ui.set_country_flag(Default::default());
-                    ui.set_outbound_country(Default::default());
+                    set_outbound_location(ui, None);
                     idle = true;
                 }
             }
@@ -1754,6 +1756,35 @@ fn country_label(code: &str) -> slint::SharedString {
         .unwrap_or_else(|| slint::SharedString::from(code))
 }
 
+fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
+    ui.set_country_flag(code.map(country_flag).unwrap_or_default());
+    ui.set_outbound_country(
+        code.and_then(crate::country_names::short_name)
+            .map(slint::SharedString::from)
+            .unwrap_or_default(),
+    );
+    ui.set_outbound_country_code(code.unwrap_or_default().into());
+    let (lat, lon) = code
+        .and_then(crate::country_coords::capital)
+        .unwrap_or((0.0, 0.0));
+    ui.set_outbound_lat(lat);
+    ui.set_outbound_lon(lon);
+}
+
+fn set_user_location(ui: &AppWindow, code: Option<&str>) {
+    ui.set_user_country_code(code.unwrap_or_default().into());
+    ui.set_user_country(
+        code.and_then(crate::country_names::short_name)
+            .map(slint::SharedString::from)
+            .unwrap_or_default(),
+    );
+    let (lat, lon) = code
+        .and_then(crate::country_coords::capital)
+        .unwrap_or((0.0, 0.0));
+    ui.set_user_lat(lat);
+    ui.set_user_lon(lon);
+}
+
 fn country_flag(code: &str) -> slint::SharedString {
     if code.len() != 2 || !code.is_ascii() {
         return Default::default();
@@ -1774,16 +1805,14 @@ fn seed_last_network(ui: &AppWindow) {
     let ipv6 = LAST_IPV6.lock().unwrap().clone();
     let country = LAST_COUNTRY.lock().unwrap().clone();
     set_network_text(ui, &ipv4, &ipv6);
-    ui.set_country_flag(if country.is_empty() {
-        Default::default()
-    } else {
-        country_flag(&country)
-    });
-    ui.set_outbound_country(if country.is_empty() {
-        Default::default()
-    } else {
-        country_label(&country)
-    });
+    set_outbound_location(
+        ui,
+        if country.is_empty() {
+            None
+        } else {
+            Some(country.as_str())
+        },
+    );
 }
 
 fn mask_ipv4(ip: &str) -> String {
@@ -2096,10 +2125,17 @@ fn fetch_user_ip(ipv6: bool) -> Option<std::net::IpAddr> {
 fn seed_last_user_ip(ui: &AppWindow) {
     let v4 = LAST_USER_IPV4.lock().unwrap().clone();
     let v6 = LAST_USER_IPV6.lock().unwrap().clone();
-    let country = LAST_USER_COUNTRY.lock().unwrap().clone();
+    let country = LAST_USER_COUNTRY_CODE.lock().unwrap().clone();
     ui.set_user_ipv4(v4.into());
     ui.set_user_ipv6(v6.into());
-    ui.set_user_country(country.into());
+    set_user_location(
+        ui,
+        if country.is_empty() {
+            None
+        } else {
+            Some(country.as_str())
+        },
+    );
 }
 
 fn refresh_user_ip_async(weak: Weak<AppWindow>) {
@@ -2118,7 +2154,6 @@ fn refresh_user_ip_async(weak: Weak<AppWindow>) {
         let country = v4
             .or(v6)
             .and_then(crate::country::lookup)
-            .and_then(crate::country_names::short_name)
             .map(str::to_string);
         let v4 = v4.map(|ip| ip.to_string());
         let v6 = v6.map(|ip| ip.to_string());
@@ -2135,7 +2170,7 @@ fn refresh_user_ip_async(weak: Weak<AppWindow>) {
             }
         }
         if let Some(value) = &country {
-            *LAST_USER_COUNTRY.lock().unwrap() = value.clone();
+            *LAST_USER_COUNTRY_CODE.lock().unwrap() = value.clone();
         }
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -2145,9 +2180,7 @@ fn refresh_user_ip_async(weak: Weak<AppWindow>) {
             if let Some(value) = v6 {
                 ui.set_user_ipv6(value.into());
             }
-            if let Some(value) = country {
-                ui.set_user_country(value.into());
-            }
+            set_user_location(&ui, country.as_deref());
         });
     });
 }
@@ -2160,6 +2193,9 @@ fn start_user_ip_watch(ui: &AppWindow) {
         ui.set_user_ipv4(v4.into());
         if let Ok(v6) = std::env::var("BAMDAD_PREVIEW_USER_IP6") {
             ui.set_user_ipv6(v6.into());
+        }
+        if let Ok(code) = std::env::var("BAMDAD_PREVIEW_USER_COUNTRY") {
+            set_user_location(ui, Some(&code));
         }
         return;
     }
@@ -2226,13 +2262,7 @@ fn refresh_native_exit_ips(ui: &AppWindow) {
                 v4.as_deref().unwrap_or_default(),
                 v6.as_deref().unwrap_or_default(),
             );
-            ui.set_country_flag(country.as_deref().map(country_flag).unwrap_or_default());
-            ui.set_outbound_country(
-                country
-                    .as_deref()
-                    .map(country_label)
-                    .unwrap_or_default(),
-            );
+            set_outbound_location(&ui, country.as_deref());
         });
     });
 }
@@ -2719,12 +2749,14 @@ fn node_row(
     // measures the real shaped widths.
     let endpoint = profile.endpoint();
     let address = profile.address.clone();
-    let country = profile
+    let country_code = profile
         .address
         .parse::<std::net::IpAddr>()
         .ok()
         .and_then(crate::country::lookup)
-        .and_then(crate::country_names::short_name)
+        .unwrap_or_default()
+        .to_string();
+    let country = crate::country_names::short_name(&country_code)
         .unwrap_or_default()
         .to_string();
     let detail = match profile.subscription_state.as_deref() {
@@ -2754,6 +2786,7 @@ fn node_row(
         endpoint: endpoint.into(),
         address: address.into(),
         country: country.into(),
+        country_code: country_code.into(),
         protocol: protocol_label(&profile.protocol).into(),
         core: profile.transport_label().into(),
         ping: ping.into(),
@@ -2827,6 +2860,17 @@ thread_local! {
 fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     let built = group_model(store, pings);
     ui.set_groups(built.model.clone());
+    if let Some(row) = &built.selected {
+        let code = row.country_code.as_str();
+        ui.set_endpoint_country_code(code.into());
+        let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
+        ui.set_endpoint_lat(lat);
+        ui.set_endpoint_lon(lon);
+    } else {
+        ui.set_endpoint_country_code(Default::default());
+        ui.set_endpoint_lat(0.0);
+        ui.set_endpoint_lon(0.0);
+    }
     ui.set_selected_profile(built.selected.clone().unwrap_or_else(empty_profile_row));
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
 }
@@ -2840,6 +2884,7 @@ fn empty_profile_row() -> ProfileRow {
         endpoint: "".into(),
         address: "".into(),
         country: "".into(),
+        country_code: "".into(),
         protocol: "".into(),
         core: "".into(),
         ping: "".into(),
@@ -6071,8 +6116,7 @@ fn enter_starting_state(ui: &AppWindow, switching: bool) {
     ui.set_total_up_text("0 B".into());
     ui.set_tunnel_ip("".into());
     set_network_text(ui, "", "");
-    ui.set_country_flag(Default::default());
-    ui.set_outbound_country(Default::default());
+    set_outbound_location(ui, None);
     clear_last_network();
 }
 
@@ -6561,8 +6605,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 ui.set_total_up_text("0 B".into());
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
-                ui.set_country_flag(Default::default());
-                ui.set_outbound_country(Default::default());
+                set_outbound_location(ui, None);
                 let native_released = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
                 let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
                 crate::stop_android_vpn();
@@ -6616,8 +6659,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 ui.set_total_up_text("0 B".into());
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
-                ui.set_country_flag(Default::default());
-                ui.set_outbound_country(Default::default());
+                set_outbound_location(ui, None);
             }
             EngineState::Running => {
                 SWITCHING.store(false, Ordering::SeqCst);
@@ -6730,15 +6772,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                                         v4.as_deref().unwrap_or_default(),
                                         v6.as_deref().unwrap_or_default(),
                                     );
-                                    ui.set_country_flag(
-                                        country.as_deref().map(country_flag).unwrap_or_default(),
-                                    );
-                                    ui.set_outbound_country(
-                                        country
-                                            .as_deref()
-                                            .map(country_label)
-                                            .unwrap_or_default(),
-                                    );
+                                    set_outbound_location(&ui, country.as_deref());
                                 });
                             }
                         }
@@ -6830,8 +6864,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                     .into(),
                 );
                 set_network_text(ui, "", "");
-                ui.set_country_flag(Default::default());
-                ui.set_outbound_country(Default::default());
+                set_outbound_location(ui, None);
                 #[cfg(not(target_os = "android"))]
                 let _ = system_proxy::disable();
                 // A failed proxy VpnService never held the slot: on Android the
@@ -7313,46 +7346,18 @@ fn prefetch_dns(store: &Arc<Mutex<Store>>, runtime: &tokio::runtime::Handle) {
 fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
     ui.set_total_down_text(format_bytes(down).into());
     ui.set_total_up_text(format_bytes(up).into());
-    ui.set_sparkline_path(traffic_sparkline(up, down).into());
+    let (down_path, up_path) = traffic_sparklines(up, down);
+    ui.set_sparkline_down_path(down_path.into());
+    ui.set_sparkline_up_path(up_path.into());
 }
 
-/// Keep a short download-rate history and turn it into a 300x40 SVG path.
-fn traffic_sparkline(up: u64, down: u64) -> String {
-    let mut guard = TRAFFIC_HISTORY.lock().unwrap();
-    if up == 0 && down == 0 {
-        *guard = None;
+fn sparkline_path(samples: &VecDeque<f64>, max: f64) -> String {
+    if samples.is_empty() {
         return "M 0 20 L 300 20".to_string();
     }
-    let now = Instant::now();
-    let history = guard.get_or_insert_with(TrafficHistory::default);
-    let reset = history.down > down;
-    if reset {
-        history.samples.clear();
-    }
-    if let Some(last) = history.last {
-        let elapsed = now.duration_since(last).as_secs_f64();
-        if elapsed >= 0.2 {
-            let rate = down.saturating_sub(history.down) as f64 / elapsed;
-            history.samples.push_back(rate);
-            while history.samples.len() > 48 {
-                history.samples.pop_front();
-            }
-        }
-    }
-    history.last = Some(now);
-    history.down = down;
-    if history.samples.is_empty() {
-        return "M 0 20 L 300 20".to_string();
-    }
-    let max = history
-        .samples
-        .iter()
-        .copied()
-        .fold(0.0_f64, f64::max)
-        .max(1.0);
-    let count = history.samples.len();
+    let count = samples.len();
     let mut path = String::new();
-    for (index, sample) in history.samples.iter().enumerate() {
+    for (index, sample) in samples.iter().enumerate() {
         let x = if count <= 1 {
             0.0
         } else {
@@ -7366,6 +7371,56 @@ fn traffic_sparkline(up: u64, down: u64) -> String {
         }
     }
     path
+}
+
+/// Keep short upload/download rate histories and turn them into two 300x40
+/// paths on a shared scale.
+fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
+    let mut guard = TRAFFIC_HISTORY.lock().unwrap();
+    if up == 0 && down == 0 {
+        *guard = None;
+        return (
+            "M 0 20 L 300 20".to_string(),
+            "M 0 20 L 300 20".to_string(),
+        );
+    }
+    let now = Instant::now();
+    let history = guard.get_or_insert_with(TrafficHistory::default);
+    if history.down > down || history.up > up {
+        history.down_samples.clear();
+        history.up_samples.clear();
+    }
+    if let Some(last) = history.last {
+        let elapsed = now.duration_since(last).as_secs_f64();
+        if elapsed >= 0.2 {
+            history
+                .down_samples
+                .push_back(down.saturating_sub(history.down) as f64 / elapsed);
+            history
+                .up_samples
+                .push_back(up.saturating_sub(history.up) as f64 / elapsed);
+            while history.down_samples.len() > 48 {
+                history.down_samples.pop_front();
+            }
+            while history.up_samples.len() > 48 {
+                history.up_samples.pop_front();
+            }
+        }
+    }
+    history.last = Some(now);
+    history.down = down;
+    history.up = up;
+    let max = history
+        .down_samples
+        .iter()
+        .chain(history.up_samples.iter())
+        .copied()
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    (
+        sparkline_path(&history.down_samples, max),
+        sparkline_path(&history.up_samples, max),
+    )
 }
 
 pub(crate) fn format_bytes(bytes: u64) -> String {

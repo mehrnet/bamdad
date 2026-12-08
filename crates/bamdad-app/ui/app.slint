@@ -1548,18 +1548,8 @@ component WindowControlButton inherits Rectangle {
 }
 
 component WindowControls inherits HorizontalLayout {
-    spacing: 2px;
+    spacing: 0px;
 
-    WindowControlButton {
-        glyph: "—";
-        label: "Minimize";
-        clicked => { root.minimize(); }
-    }
-    WindowControlButton {
-        glyph: "□";
-        label: "Maximize or restore";
-        clicked => { root.toggle-maximize(); }
-    }
     WindowControlButton {
         glyph: "×";
         label: "Close";
@@ -1567,8 +1557,6 @@ component WindowControls inherits HorizontalLayout {
         clicked => { root.close(); }
     }
 
-    callback minimize();
-    callback toggle-maximize();
     callback close();
 }
 
@@ -1713,52 +1701,123 @@ component RoutePath inherits Rectangle {
     in property <string> endpoint-detail;
     in property <string> outbound-value;
     in property <string> outbound-detail;
+    in property <string> user-code;
+    in property <string> endpoint-code;
+    in property <string> outbound-code;
+    in property <float> user-lat: 0.0;
+    in property <float> user-lon: 0.0;
+    in property <float> endpoint-lat: 0.0;
+    in property <float> endpoint-lon: 0.0;
+    in property <float> outbound-lat: 0.0;
+    in property <float> outbound-lon: 0.0;
 
-    height: 112px;
+    height: self.width * 0.3612 + 82px;
     border-radius: 10px;
     background: Theme.bg;
     clip: true;
 
-    private property <length> hop-width: (self.width - 20px) / 3;
+    private property <length> map-height: self.width * 0.3612;
+    private property <float> ux: (root.user-lon + 180.0) * 2.0;
+    private property <float> uy: (70.0 - root.user-lat) * 2.0;
+    private property <float> ex: (root.endpoint-lon + 180.0) * 2.0;
+    private property <float> ey: (70.0 - root.endpoint-lat) * 2.0;
+    private property <float> ox: (root.outbound-lon + 180.0) * 2.0;
+    private property <float> oy: (70.0 - root.outbound-lat) * 2.0;
+    private property <float> c1x: (root.ux + root.ex) / 2.0;
+    private property <float> c1y: Math.max(0.0, Math.min(root.uy, root.ey) - 42.0);
+    private property <float> c2x: (root.ex + root.ox) / 2.0;
+    private property <float> c2y: Math.max(0.0, Math.min(root.ey, root.oy) - 42.0);
+    private property <bool> show-route: root.user-code != ""
+        && root.endpoint-code != "" && root.outbound-code != "";
+    private property <string> route-commands: "M \{root.ux.to-string-unlocalized()} \{root.uy.to-string-unlocalized()} Q \{root.c1x.to-string-unlocalized()} \{root.c1y.to-string-unlocalized()} \{root.ex.to-string-unlocalized()} \{root.ey.to-string-unlocalized()} Q \{root.c2x.to-string-unlocalized()} \{root.c2y.to-string-unlocalized()} \{root.ox.to-string-unlocalized()} \{root.oy.to-string-unlocalized()}";
 
-    Path {
-        x: 10px;
-        y: 2px;
-        width: parent.width - 20px;
-        height: 26px;
-        viewbox-width: 300;
-        viewbox-height: 26;
-        commands: "M 6 20 C 80 2, 220 2, 294 20";
-        stroke: Theme.accent;
-        stroke-width: 2px;
-        fill: transparent;
+    Rectangle {
+        width: 100%;
+        height: root.map-height;
+        clip: true;
+        background: Theme.bg;
+
+        Image {
+            source: @image-url("icons/world-map.svg");
+            width: 100%;
+            height: 100%;
+            image-fit: fill;
+            colorize: Theme.text-2;
+            opacity: 0.20;
+        }
+
+        if root.show-route : Path {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            viewbox-width: 720;
+            viewbox-height: 260;
+            commands: root.route-commands;
+            stroke: Theme.accent;
+            stroke-width: 1.8px;
+            fill: transparent;
+        }
+
+        if root.user-code != "" : Rectangle {
+            x: parent.width * (root.ux / 720.0) - 4px;
+            y: root.uy / 260.0 * parent.height - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.text;
+            border-width: 2px;
+            border-color: Theme.bg;
+        }
+        if root.endpoint-code != "" : Rectangle {
+            x: parent.width * (root.ex / 720.0) - 4px;
+            y: root.ey / 260.0 * parent.height - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.accent;
+            border-width: 2px;
+            border-color: Theme.bg;
+        }
+        if root.outbound-code != "" : Rectangle {
+            x: parent.width * (root.ox / 720.0) - 4px;
+            y: root.oy / 260.0 * parent.height - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.success;
+            border-width: 2px;
+            border-color: Theme.bg;
+        }
     }
 
-    RouteNode {
-        x: 8px;
-        y: 6px;
-        width: root.hop-width;
-        label: "USER IP";
-        value: root.user-value;
-        detail: root.user-detail;
-        dot: Theme.text-2;
-    }
-    RouteNode {
-        x: 8px + root.hop-width;
-        y: 6px;
-        width: root.hop-width;
-        label: "ENDPOINT IP";
-        value: root.endpoint-value;
-        detail: root.endpoint-detail;
-    }
-    RouteNode {
-        x: 8px + root.hop-width * 2;
-        y: 6px;
-        width: root.hop-width;
-        label: "OUTBOUND IP";
-        value: root.outbound-value;
-        detail: root.outbound-detail;
-        dot: Theme.success;
+    HorizontalLayout {
+        y: root.map-height;
+        width: 100%;
+        height: 82px;
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 6px;
+        spacing: 4px;
+
+        RouteNode {
+            label: "USER IP";
+            value: root.user-value;
+            detail: root.user-detail;
+            dot: Theme.text;
+        }
+        RouteNode {
+            label: "ENDPOINT IP";
+            value: root.endpoint-value;
+            detail: root.endpoint-detail;
+            dot: Theme.accent;
+        }
+        RouteNode {
+            label: "OUTBOUND IP";
+            value: root.outbound-value;
+            detail: root.outbound-detail;
+            dot: Theme.success;
+        }
     }
 }
 
@@ -1793,10 +1852,20 @@ component ProfileInspector inherits Rectangle {
     in property <string> down;
     in property <string> up;
     in property <string> uptime;
-    in property <string> sparkline-path;
+    in property <string> sparkline-down-path;
+    in property <string> sparkline-up-path;
     in property <string> user-ipv4;
     in property <string> user-ipv6;
     in property <string> user-country;
+    in property <string> user-country-code;
+    in property <string> endpoint-country-code;
+    in property <string> outbound-country-code;
+    in property <float> user-lat;
+    in property <float> user-lon;
+    in property <float> endpoint-lat;
+    in property <float> endpoint-lon;
+    in property <float> outbound-lat;
+    in property <float> outbound-lon;
     in property <string> outbound-ip;
     in property <string> outbound-country;
     in property <length> top-inset: 14px;
@@ -1870,9 +1939,9 @@ component ProfileInspector inherits Rectangle {
                         }
                         HeaderButton {
                             icon: @image-url("icons/pencil.svg");
-                            label: "Edit profile";
+                            label: "Rename profile";
                             button-size: 32px;
-                            clicked => { root.edit(); }
+                            clicked => { root.rename(); }
                         }
                     }
 
@@ -1929,6 +1998,15 @@ component ProfileInspector inherits Rectangle {
                         endpoint-detail: root.profile.country == "" ? "Tunnel server" : root.profile.country;
                         outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
                         outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
+                        user-code: root.user-country-code;
+                        endpoint-code: root.endpoint-country-code;
+                        outbound-code: root.outbound-country-code;
+                        user-lat: root.user-lat;
+                        user-lon: root.user-lon;
+                        endpoint-lat: root.endpoint-lat;
+                        endpoint-lon: root.endpoint-lon;
+                        outbound-lat: root.outbound-lat;
+                        outbound-lon: root.outbound-lon;
                     }
                 }
             }
@@ -1942,23 +2020,17 @@ component ProfileInspector inherits Rectangle {
                     HorizontalLayout {
                         spacing: 12px;
                         cross-axis-alignment: center;
-                        Text {
-                            text: "↓ " + root.down;
-                            color: Theme.success;
-                            font-size: 12px;
-                            font-weight: 700;
+                        TransferRow {
+                            horizontal-stretch: 1;
+                            down: root.down;
+                            up: root.up;
                         }
-                        Text {
-                            text: "↑ " + root.up;
-                            color: Theme.accent;
-                            font-size: 12px;
-                            font-weight: 700;
-                        }
-                        Rectangle { horizontal-stretch: 1; background: transparent; }
                         Text {
                             text: root.connected ? "Uptime " + root.uptime : root.status-text;
                             color: Theme.muted;
                             font-size: 11px;
+                            width: 112px;
+                            horizontal-alignment: right;
                             vertical-alignment: center;
                         }
                     }
@@ -1975,9 +2047,21 @@ component ProfileInspector inherits Rectangle {
                             height: 32px;
                             viewbox-width: 300;
                             viewbox-height: 40;
-                            commands: root.sparkline-path;
-                            stroke: Theme.accent;
+                            commands: root.sparkline-down-path;
+                            stroke: Theme.success;
                             stroke-width: 2px;
+                            fill: transparent;
+                        }
+                        Path {
+                            x: 6px;
+                            y: 3px;
+                            width: parent.width - 12px;
+                            height: 32px;
+                            viewbox-width: 300;
+                            viewbox-height: 40;
+                            commands: root.sparkline-up-path;
+                            stroke: Theme.accent;
+                            stroke-width: 1.6px;
                             fill: transparent;
                         }
                     }
@@ -2017,12 +2101,16 @@ component ProfileInspector inherits Rectangle {
             if !root.profile.placeholder : HorizontalLayout {
                 spacing: 8px;
                 SecondaryButton {
-                    text: "Edit";
+                    text: "Edit config";
+                    show-icon: true;
+                    icon: @image-url("icons/wrench.svg");
                     horizontal-stretch: 1;
                     clicked => { root.edit(); }
                 }
                 SecondaryButton {
                     text: "Rename";
+                    show-icon: true;
+                    icon: @image-url("icons/pencil.svg");
                     horizontal-stretch: 1;
                     clicked => { root.rename(); }
                 }
@@ -2031,11 +2119,15 @@ component ProfileInspector inherits Rectangle {
                 spacing: 8px;
                 SecondaryButton {
                     text: "Share / QR";
+                    show-icon: true;
+                    icon: @image-url("icons/qr.svg");
                     horizontal-stretch: 1;
                     clicked => { root.share(); }
                 }
                 SecondaryButton {
                     text: "Delete";
+                    show-icon: true;
+                    icon: @image-url("icons/trash.svg");
                     horizontal-stretch: 1;
                     clicked => { root.delete(); }
                 }
@@ -2140,7 +2232,8 @@ export component AppWindow inherits Window {
     in-out property <string> status-text: "Disconnected";
     in-out property <string> total-down-text: "0 B";
     in-out property <string> total-up-text: "0 B";
-    in-out property <string> sparkline-path: "M 0 20 L 300 20";
+    in-out property <string> sparkline-down-path: "M 0 20 L 300 20";
+    in-out property <string> sparkline-up-path: "M 0 20 L 300 20";
     in-out property <string> tunnel-ip: "";
     in-out property <string> ipv4-text: "";
     in-out property <string> ipv6-text: "";
@@ -2187,6 +2280,15 @@ export component AppWindow inherits Window {
     in-out property <string> user-ipv4: "";
     in-out property <string> user-ipv6: "";
     in-out property <string> user-country: "";
+    in-out property <string> user-country-code: "";
+    in-out property <string> endpoint-country-code: "";
+    in-out property <string> outbound-country-code: "";
+    in-out property <float> user-lat: 0.0;
+    in-out property <float> user-lon: 0.0;
+    in-out property <float> endpoint-lat: 0.0;
+    in-out property <float> endpoint-lon: 0.0;
+    in-out property <float> outbound-lat: 0.0;
+    in-out property <float> outbound-lon: 0.0;
     in-out property <bool> custom-csd: true;
     in-out property <int> uptime-h: 0;
     in-out property <int> uptime-m: 0;
@@ -2590,10 +2692,20 @@ export component AppWindow inherits Window {
                             down: root.total-down-text;
                             up: root.total-up-text;
                             uptime: root.uptime_text();
-                            sparkline-path: root.sparkline-path;
+                            sparkline-down-path: root.sparkline-down-path;
+                            sparkline-up-path: root.sparkline-up-path;
                             user-ipv4: root.user-ipv4;
                             user-ipv6: root.user-ipv6;
                             user-country: root.user-country;
+                            user-country-code: root.user-country-code;
+                            endpoint-country-code: root.endpoint-country-code;
+                            outbound-country-code: root.outbound-country-code;
+                            user-lat: root.user-lat;
+                            user-lon: root.user-lon;
+                            endpoint-lat: root.endpoint-lat;
+                            endpoint-lon: root.endpoint-lon;
+                            outbound-lat: root.outbound-lat;
+                            outbound-lon: root.outbound-lon;
                             outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
                             outbound-country: root.outbound-country;
                             top-inset: root.custom-csd ? 46px : 16px;
@@ -2649,12 +2761,10 @@ export component AppWindow inherits Window {
             }
         }
         if root.desktop && root.custom-csd : WindowControls {
-            x: root.workspace-x + root.workspace-width - root.workspace-pad - 108px;
+            x: root.workspace-x + root.workspace-width - root.workspace-pad - 34px;
             y: root.inset-top + root.workspace-pad;
-            width: 108px;
+            width: 34px;
             height: 28px;
-            minimize => { root.minimized = true; }
-            toggle-maximize => { root.maximized = !root.maximized; }
             close => { root.close(); }
         }
         if root.menu-open : TouchArea {

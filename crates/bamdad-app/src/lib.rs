@@ -11,6 +11,7 @@ mod android_session;
 mod backup;
 pub mod controller;
 pub(crate) mod country;
+pub(crate) mod country_coords;
 pub(crate) mod country_names;
 #[cfg(not(target_os = "android"))]
 mod desktop_tun;
