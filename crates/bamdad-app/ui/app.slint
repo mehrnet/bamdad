@@ -1710,6 +1710,62 @@ component RouteNode inherits Rectangle {
     }
 }
 
+component RoutePath inherits Rectangle {
+    in property <string> user-value;
+    in property <string> user-detail;
+    in property <string> endpoint-value;
+    in property <string> endpoint-detail;
+    in property <string> outbound-value;
+    in property <string> outbound-detail;
+
+    height: 142px;
+    border-radius: 10px;
+    background: Theme.bg;
+    clip: true;
+
+    private property <length> hop-width: (self.width - 20px) / 3;
+
+    Path {
+        x: 10px;
+        y: 2px;
+        width: parent.width - 20px;
+        height: 26px;
+        viewbox-width: 300;
+        viewbox-height: 26;
+        commands: "M 6 20 C 80 2, 220 2, 294 20";
+        stroke: Theme.accent;
+        stroke-width: 2px;
+        fill: transparent;
+    }
+
+    RouteNode {
+        x: 8px;
+        y: 6px;
+        width: root.hop-width;
+        label: "USER IP";
+        value: root.user-value;
+        detail: root.user-detail;
+        dot: Theme.text-2;
+    }
+    RouteNode {
+        x: 8px + root.hop-width;
+        y: 6px;
+        width: root.hop-width;
+        label: "ENDPOINT IP";
+        value: root.endpoint-value;
+        detail: root.endpoint-detail;
+    }
+    RouteNode {
+        x: 8px + root.hop-width * 2;
+        y: 6px;
+        width: root.hop-width;
+        label: "OUTBOUND IP";
+        value: root.outbound-value;
+        detail: root.outbound-detail;
+        dot: Theme.success;
+    }
+}
+
 component InspectorField inherits VerticalLayout {
     in property <string> label;
     in property <string> value;
@@ -1862,51 +1918,13 @@ component ProfileInspector inherits Rectangle {
                         font-weight: 700;
                     }
 
-                    Rectangle {
-                        height: 142px;
-                        border-radius: 10px;
-                        background: Theme.bg;
-                        clip: true;
-
-                        Path {
-                            x: 10px;
-                            y: 2px;
-                            width: parent.width - 20px;
-                            height: 26px;
-                            viewbox-width: 300;
-                            viewbox-height: 26;
-                            commands: "M 6 20 C 80 2, 220 2, 294 20";
-                            stroke: Theme.accent;
-                            stroke-width: 2px;
-                            fill: transparent;
-                        }
-
-                        HorizontalLayout {
-                            y: 6px;
-                            width: 100%;
-                            height: 128px;
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            spacing: 4px;
-
-                            RouteNode {
-                                label: "USER IP";
-                                value: root.local-ip == "" ? "Local" : root.local-ip;
-                                detail: "This device";
-                                dot: Theme.text-2;
-                            }
-                            RouteNode {
-                                label: "ENDPOINT IP";
-                                value: root.profile.address == "" ? "Remote" : root.profile.address;
-                                detail: root.profile.country == "" ? "Tunnel server" : root.profile.country;
-                            }
-                            RouteNode {
-                                label: "OUTBOUND IP";
-                                value: root.outbound-ip == "" ? "—" : root.outbound-ip;
-                                detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
-                                dot: Theme.success;
-                            }
-                        }
+                    RoutePath {
+                        user-value: root.local-ip == "" ? "Local" : root.local-ip;
+                        user-detail: "This device";
+                        endpoint-value: root.profile.address == "" ? "Remote" : root.profile.address;
+                        endpoint-detail: root.profile.country == "" ? "Tunnel server" : root.profile.country;
+                        outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
+                        outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
                     }
                 }
             }
