@@ -2005,16 +2005,49 @@ const USER_IPV6_ENDPOINTS: &[&str] = &[
     "https://api-ipv6.ip.ci/ip",
 ];
 
-/// Pull the first address of the requested family out of plain text, JSON, or
-/// an HTML response. Public IP services do not agree on a response shape.
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(ip) => {
+            let octets = ip.octets();
+            !(ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_documentation()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || octets[0] == 0
+                || octets[0] >= 224
+                || (octets[0] == 100 && (octets[1] & 0xc0) == 64)
+                || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
+                || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19)))
+        }
+        IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let segments = ip.segments();
+            (segments[0] & 0xe000) == 0x2000
+                && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+                && !ip.is_unique_local()
+                && !ip.is_link_local()
+        }
+    }
+}
+
+/// Pull the first public address of the requested family out of plain text,
+/// JSON, or an HTML response. Public IP services do not agree on a response
+/// shape, and error pages can contain fragments that still parse as IPv6.
 fn extract_user_ip(body: &str, ipv6: bool) -> Option<std::net::IpAddr> {
     body.split(|character: char| {
         !(character.is_ascii_hexdigit() || character == '.' || character == ':')
     })
     .filter_map(|token| token.trim().parse::<std::net::IpAddr>().ok())
-    .find(|ip| {
-        ip.is_ipv6() == ipv6 && !ip.is_loopback() && !ip.is_unspecified()
-    })
+    .find(|ip| ip.is_ipv6() == ipv6 && is_public_ip(*ip))
 }
 
 fn fetch_direct_text(url: &str) -> Option<String> {
@@ -8230,18 +8263,23 @@ mod tests {
     #[test]
     fn extracts_user_ips_from_plain_and_json() {
         assert_eq!(
-            super::extract_user_ip("203.0.113.9\n", false),
-            Some("203.0.113.9".parse().unwrap())
+            super::extract_user_ip("1.1.1.1\n", false),
+            Some("1.1.1.1".parse().unwrap())
         );
         assert_eq!(
-            super::extract_user_ip("{\"ip\":\"2001:db8::9\"}", true),
-            Some("2001:db8::9".parse().unwrap())
+            super::extract_user_ip("{\"ip\":\"2001:4860:4860::8888\"}", true),
+            Some("2001:4860:4860::8888".parse().unwrap())
         );
         assert_eq!(
-            super::extract_user_ip("address: 198.51.100.4", false),
-            Some("198.51.100.4".parse().unwrap())
+            super::extract_user_ip("address: 8.8.4.4", false),
+            Some("8.8.4.4".parse().unwrap())
         );
-        assert!(super::extract_user_ip("203.0.113.9", true).is_none());
+        // Documentation, private, loopback, and stray IPv6 fragments must not
+        // be shown as the user's public address.
+        assert!(super::extract_user_ip("203.0.113.9", false).is_none());
+        assert!(super::extract_user_ip("192.168.1.2", false).is_none());
+        assert!(super::extract_user_ip("d::bef", true).is_none());
+        assert!(super::extract_user_ip("1.1.1.1", true).is_none());
         assert!(super::extract_user_ip("", false).is_none());
     }
 
