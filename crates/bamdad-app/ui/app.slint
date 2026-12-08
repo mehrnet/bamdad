@@ -1718,7 +1718,7 @@ component RoutePath inherits Rectangle {
     in property <string> outbound-value;
     in property <string> outbound-detail;
 
-    height: 142px;
+    height: 112px;
     border-radius: 10px;
     background: Theme.bg;
     clip: true;
@@ -2018,6 +2018,76 @@ component ProfileInspector inherits Rectangle {
     }
 }
 
+component QrDialog inherits Rectangle {
+    in property <image> code;
+    in property <string> name;
+    callback share();
+    callback close();
+
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Card {
+        ModalBlocker {}
+        width: root.width < 440px ? parent.width - 24px : 360px;
+        height: 452px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            Text {
+                text: "Share / QR";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            Text {
+                text: root.name;
+                color: Theme.text-2;
+                font-size: 13px;
+                overflow: elide;
+            }
+
+            Rectangle {
+                height: 248px;
+                border-radius: 10px;
+                background: #ffffff;
+
+                Image {
+                    source: root.code;
+                    image-fit: contain;
+                    x: 12px;
+                    y: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height - 24px;
+                }
+            }
+
+            Rectangle { vertical-stretch: 1; background: transparent; }
+
+            HorizontalLayout {
+                spacing: 7px;
+                SecondaryButton {
+                    horizontal-stretch: 1;
+                    text: "Copy / Share";
+                    clicked => { root.share(); }
+                }
+                SecondaryButton {
+                    width: 92px;
+                    text: "Close";
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Bamdad";
     preferred-width: 1280px;
@@ -2128,6 +2198,10 @@ export component AppWindow inherits Window {
     in-out property <string> rename-title: "";
     in-out property <string> rename-name: "";
     in-out property <bool> logs-full: false;
+    in-out property <bool> qr-open: false;
+    in-out property <image> qr-image;
+    in-out property <string> qr-name: "";
+    in-out property <string> qr-id: "";
     in-out property <bool> licenses-open: false;
     in-out property <[LicenseRow]> licenses;
     in-out property <string> toast-text: "";
@@ -2204,6 +2278,7 @@ export component AppWindow inherits Window {
     callback close-config-menu();
     callback edit-config(string);
     callback share-config(string);
+    callback show-qr(string);
     callback save-edit-config(string, string) -> bool;
     callback highlight-config(string);
     callback request-rename(string, string, string);
@@ -2267,6 +2342,7 @@ export component AppWindow inherits Window {
 
         key-pressed(event) => {
             if (event.text == Key.Back || event.text == Key.Escape) {
+                if (root.qr-open) { root.qr-open = false; return accept; }
                 if (root.licenses-open) { root.licenses-open = false; return accept; }
                 if (root.logs-full) { root.logs-full = false; return accept; }
                 if (root.credentials-open) { root.close-credentials(); return accept; }
@@ -2385,7 +2461,7 @@ export component AppWindow inherits Window {
                         }
                         share => {
                             if (root.selected-profile.id != "") {
-                                root.share-config(root.selected-profile.id);
+                                root.show-qr(root.selected-profile.id);
                             }
                         }
                         delete => {
@@ -2679,6 +2755,16 @@ export component AppWindow inherits Window {
             name <=> root.rename-name;
             close => { root.close-rename(); }
             save(name) => { root.save-rename(root.rename-target, name); }
+        }
+
+        if root.qr-open : QrDialog {
+            code: root.qr-image;
+            name: root.qr-name;
+            share => {
+                root.share-config(root.qr-id);
+                root.qr-open = false;
+            }
+            close => { root.qr-open = false; }
         }
 
         if root.logs-full : LogFullscreen {

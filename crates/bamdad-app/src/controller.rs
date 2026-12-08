@@ -671,6 +671,52 @@ fn profile_share(profile: &config::Profile) -> (String, String) {
     (profile.name.clone(), profile_config_text(profile))
 }
 
+/// Render share text as a scannable QR code on a white background.
+fn qr_image(text: &str) -> Option<slint::Image> {
+    let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Low).ok()?;
+    let border = 4i32;
+    let scale = 4i32;
+    let modules = code.size();
+    let dimension = (modules + border * 2) * scale;
+    let dimension = dimension.max(1) as u32;
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(dimension, dimension);
+    {
+        let pixels = buffer.make_mut_slice();
+        for pixel in pixels.iter_mut() {
+            *pixel = slint::Rgba8Pixel {
+                r: 255,
+                g: 255,
+                b: 255,
+                a: 255,
+            };
+        }
+    }
+    {
+        let pixels = buffer.make_mut_slice();
+        for y in 0..modules {
+            for x in 0..modules {
+                if !code.get_module(x, y) {
+                    continue;
+                }
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let px = ((x + border) * scale + dx) as u32;
+                        let py = ((y + border) * scale + dy) as u32;
+                        let index = (py * dimension + px) as usize;
+                        pixels[index] = slint::Rgba8Pixel {
+                            r: 8,
+                            g: 17,
+                            b: 27,
+                            a: 255,
+                        };
+                    }
+                }
+            }
+        }
+    }
+    Some(slint::Image::from_rgba8(buffer))
+}
+
 /// Validate an edited config and apply it to a copy of the existing profile.
 ///
 /// A subscription profile keeps its group and stable node identity. The edit is
@@ -1671,7 +1717,7 @@ fn clear_last_network() {
 }
 
 fn country_label(code: &str) -> slint::SharedString {
-    crate::country_names::name(code)
+    crate::country_names::short_name(code)
         .map(|name| slint::SharedString::from(name))
         .unwrap_or_else(|| slint::SharedString::from(code))
 }
@@ -2459,7 +2505,7 @@ fn node_row(
         .parse::<std::net::IpAddr>()
         .ok()
         .and_then(crate::country::lookup)
-        .and_then(crate::country_names::name)
+        .and_then(crate::country_names::short_name)
         .unwrap_or_default()
         .to_string();
     let detail = match profile.subscription_state.as_deref() {
@@ -4423,6 +4469,37 @@ fn setup_callbacks(
                         push_log(&ui, &logs, format!("share failed: {error}"));
                     }
                 }
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
+        ui.on_show_qr(move |id| {
+            let Some(ui) = weak.upgrade() else { return };
+            let share = {
+                let guard = store.lock().unwrap();
+                guard.profile_by_id(id.as_str()).map(profile_share)
+            };
+            let Some((name, text)) = share else { return };
+            if text.trim().is_empty() {
+                push_log(&ui, &logs, "this config has no body to share".to_string());
+                return;
+            }
+            match qr_image(&text) {
+                Some(image) => {
+                    ui.set_qr_name(name.into());
+                    ui.set_qr_id(id);
+                    ui.set_qr_image(image);
+                    ui.set_qr_open(true);
+                }
+                None => push_log(
+                    &ui,
+                    &logs,
+                    "this profile is too large for a QR code; use Share instead".to_string(),
+                ),
             }
         });
     }

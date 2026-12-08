@@ -42,6 +42,27 @@ for width in 1280 900 420; do
     import -window "$win" "$OUT/bamdad-$width.png"
     echo "captured $OUT/bamdad-$width.png"
 done
+
+# A second launch opens Appearance so the CSD/system-frame toggle is visible.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+BAMDAD_PREVIEW_PAGE=2 "$BIN" >"$OUT/appearance.log" 2>&1 &
+app=$!
+win=""
+for _ in $(seq 1 100); do
+    win="$(xdotool search --name "^Bamdad$" 2>/dev/null | head -1 || true)"
+    [ -n "$win" ] && break
+    sleep 0.2
+done
+if [ -z "$win" ]; then
+    echo "desktop-ui-appearance-window-missing" >&2
+    cat "$OUT/appearance.log" >&2 || true
+    exit 1
+fi
+xdotool windowsize "$win" 1280 800
+sleep 1.5
+import -window "$win" "$OUT/bamdad-appearance.png"
+echo "captured $OUT/bamdad-appearance.png"
 '
 
 ls -lh "$OUT"/*.png

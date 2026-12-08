@@ -28,6 +28,7 @@ url.workspace = true
 zip = { version = "2", default-features = false, features = ["deflate"] }
 unicode-normalization = "0.1"
 percent-encoding = "2"
+qrcodegen = "1.8"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }

@@ -1,5 +1,10 @@
 //! ISO 3166-1 alpha-2 country names for the offline country database.
 
+/// A compact display name, without the official suffix after a comma.
+pub fn short_name(code: &str) -> Option<&'static str> {
+    name(code).map(|name| name.split(',').next().unwrap_or(name).trim())
+}
+
 pub fn name(code: &str) -> Option<&'static str> {
     Some(match code {
         "AF" => "Afghanistan",
