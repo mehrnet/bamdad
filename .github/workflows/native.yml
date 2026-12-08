@@ -80,12 +80,15 @@ jobs:
           cargo build -p bamdad-app --release
           cargo build -p bamdad-tun-helper --release
       - name: Build desktop WireGuard sidecar
+        shell: bash
         run: ./scripts/build-desktop-wg.sh target/release
       - name: Test desktop WireGuard sidecar
         if: runner.os == 'Linux' && matrix.artifact == 'linux-x86_64'
         run: |
           sudo bash scripts/wireguard-test-server.sh
-          bash scripts/test-desktop-wg.sh target/release/bamdad-wg /tmp/bamdad-wg/client.conf
+          sudo chmod 755 /tmp/bamdad-wg
+          sudo install -m 644 /tmp/bamdad-wg/client.conf /tmp/bamdad-wg-client.conf
+          bash scripts/test-desktop-wg.sh target/release/bamdad-wg /tmp/bamdad-wg-client.conf
           sudo wg-quick down wg0 || true
       - name: Test macOS system-proxy paths
         if: runner.os == 'macOS'

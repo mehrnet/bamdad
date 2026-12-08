@@ -61,6 +61,7 @@ jobs:
           cargo build -p bamdad-app --release
           cargo build -p bamdad-tun-helper --release
       - name: Build desktop WireGuard sidecar
+        shell: bash
         run: ./scripts/build-desktop-wg.sh target/release
       - name: Package macOS app and DMG
         if: runner.os == 'macOS'
