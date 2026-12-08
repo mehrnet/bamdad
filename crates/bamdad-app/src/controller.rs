@@ -6842,6 +6842,14 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
         out.push_str("selected: none\n");
     }
     out.push_str(&format!(
+        "window frame: {}\n",
+        if guard.settings.custom_csd {
+            "custom"
+        } else {
+            "system"
+        }
+    ));
+    out.push_str(&format!(
         "system proxy: {}\ntunnel mode: {}\nkill switch: {}\nallow LAN: {}\n",
         guard.settings.system_proxy,
         guard.settings.tunnel_mode,

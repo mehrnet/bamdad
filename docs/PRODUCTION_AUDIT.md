@@ -22,6 +22,28 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.0
+
+- **Width-driven responsive shell.** The shell is derived from `root.width`:
+  phones keep the single-pane profile list and bottom connection bar, tablets
+  add the floating left navigation rail and keep the bottom bar, and desktops
+  expand to a three-pane workspace with the rail, Profiles, and a right
+  Inspector. The profiles header loses its settings button on tablet/desktop,
+  and desktop profile rows drop their per-row action menus.
+- **Right Inspector.** Desktop inspection shows the connection state, a 3-hop
+  route path (User IP → Endpoint IP → Outbound IP), totals, uptime,
+  protocol/core/endpoint details, and direct Edit, Rename, Share / QR, and
+  Delete actions. Share / QR renders the profile payload as a QR image;
+  Copy / Share still uses the native share sheet or clipboard.
+- **Custom CSD window controls.** Desktop builds default to a frameless window
+  with `—`, `□`, and `×` controls in the top-right of the right pane. The
+  window can be moved from the rail or Inspector header and resized from the
+  edges. Appearance → Window frame switches between custom controls and the
+  system frame, and the preference is persisted.
+- **Screenshot coverage.** A `Desktop UI` workflow runs the app under Xvfb and
+  captures the 1280 px desktop workspace, 900 px tablet shell, 420 px phone
+  shell, Appearance, and the QR dialog.
+
 ## v1.6.1
 
 - **Adaptive desktop layout reverted.** The two-pane profile view, connection

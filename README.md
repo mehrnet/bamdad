@@ -49,23 +49,29 @@ The window has **no fixed width/height**. It sets `preferred-width`,
 environment is free to tile, maximize, or resize it — including phone and
 tablet surfaces.
 
-Breakpoints:
+Breakpoints are derived from `root.width`:
 
-| Width       | Shell                                              |
-| ----------- | -------------------------------------------------- |
-| `< 700 px`  | top bar + connection bar + stacked cards            |
-| `≥ 700 px`  | same single-column shell, wider centered content    |
+| Width          | Shell |
+| -------------- | ----- |
+| `< 700 px`     | Phone: top bar, single-pane profile list, bottom connection bar. |
+| `700–1023 px`  | Tablet: floating left navigation rail plus the profile list; the bottom connection bar stays and the profiles header drops its settings button. |
+| `≥ 1024 px`    | Desktop: three-pane workspace with the left rail, Profiles, and the right Inspector. The profiles pane has no bottom bar and profile rows drop their per-row `…` menus; actions live in the Inspector. |
 
-Every page stays a single column on every platform. On wide windows the content
-is centered: the Profiles list is capped at 1100 px and Settings at 980 px, so
-rows do not stretch across an ultrawide monitor. There is no two-pane profile
-view, connection capsule, widget layout, settings rail, or command palette.
+The rail opens Profiles, Network, Appearance, Logs, Backup, and About. On
+desktop the right Inspector shows the connection state, a 3-hop route path
+(User IP → Endpoint IP → Outbound IP), totals and uptime, protocol/core
+details, and direct Edit, Rename, Share / QR, and Delete actions. Share / QR
+renders the profile payload as a scannable QR code.
 
-The breakpoints are updated from Rust by watching the real window size (rather
-than binding `root.width` inside the layout, which creates a Slint binding
-loop). The layout also applies `safe-area-insets`, so phones with notches and
-gesture bars are handled correctly, including the full-screen Logs and
-Open-source licenses views.
+The left rail and both content panes are floating cards. Desktop builds default
+to custom client-side decorations: the `—`, `□`, and `×` controls sit in the
+top-right of the right pane, and the window can be moved from the rail or
+Inspector header and resized from its edges. Appearance → Window frame switches
+back to the system frame at any time.
+
+The layout applies `safe-area-insets`, so phones with notches and gesture bars
+are handled correctly, including the full-screen Logs and Open-source licenses
+views.
 
 Settings values use an explicit edit cycle: the pencil next to a port, custom
 DNS, bypass routes or tunnel routes opens a draft, and only the checkmark (or
@@ -78,8 +84,9 @@ Layout choice (Comfortable or Compact); custom DNS and bypass routes always
 remain full-width. Kill switch lives in the Network card next to Allow LAN, the
 proxy/tunnel switches, and the IR/CN/RU country bypass switches.
 
-The default screen is **Profiles**. The connect control and session totals live
-in the connection bar at the bottom of the window on every platform. Logs are
+The default screen is **Profiles**. On phones and tablets the connect control
+and session totals live in the connection bar at the bottom; on desktop they
+live in the Inspector. Logs are
 part of Settings; **Share logs** writes
 `bamdad-log-<timestamp>.txt` and shares it as a document through Android's
 FileProvider, rather than sending the log body as plain text. **Export
