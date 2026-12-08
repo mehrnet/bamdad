@@ -208,10 +208,7 @@ fn up(options: Options) -> Result<(), String> {
     let mut routed: Vec<String> = Vec::new();
     if options.routes.is_empty() {
         if let Some((via, dev)) = &gateway {
-            for bypass in &options.bypass {
-                run_ip(&["route", "replace", bypass, "via", via, "dev", dev])?;
-                added.push(bypass.clone());
-            }
+            added.extend(add_bypass_routes(&options.bypass, via, dev)?);
         }
         // Prefer the tunnel for everything else. `replace` keeps the old route
         // in the snapshot only; it is restored on the way down.
@@ -381,8 +378,35 @@ fn restore(default: Option<&str>, default6: Option<&str>, added: &[String]) {
             let _ = run_ip(&["-6", "route", "del", "default"]);
         }
     }
-    for cidr in added {
-        let _ = run_ip(&["route", "del", cidr]);
+    delete_routes(added);
+}
+
+fn delete_routes(routes: &[String]) {
+    if routes.is_empty() {
+        return;
+    }
+    let mut script = String::new();
+    for cidr in routes {
+        script.push_str(&format!("route del {cidr}\n"));
+    }
+    let mut child = match Command::new(ip_binary())
+        .args(["-batch", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return,
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(script.as_bytes());
+    }
+    let ok = child.wait().map(|status| status.success()).unwrap_or(false);
+    if !ok {
+        for cidr in routes {
+            let _ = run_ip(&["route", "del", cidr]);
+        }
     }
 }
 
@@ -613,6 +637,42 @@ fn ip_binary() -> &'static str {
         }
     }
     "ip"
+}
+
+/// Installs the bypass routes in one `ip -batch` process. Country profiles
+/// carry thousands of prefixes; spawning one `ip` per prefix dominates the
+/// connect time. A failed batch falls back to individual calls so the first
+/// real error is still reported.
+fn add_bypass_routes(bypass: &[String], via: &str, dev: &str) -> Result<Vec<String>, String> {
+    if bypass.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut script = String::new();
+    for cidr in bypass {
+        script.push_str(&format!("route replace {cidr} via {via} dev {dev}\n"));
+    }
+    let mut child = Command::new(ip_binary())
+        .args(["-batch", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("ip -batch: {error}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(script.as_bytes());
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("ip -batch: {error}"))?;
+    if output.status.success() {
+        return Ok(bypass.to_vec());
+    }
+    let mut added = Vec::new();
+    for cidr in bypass {
+        run_ip(&["route", "replace", cidr, "via", via, "dev", dev])?;
+        added.push(cidr.clone());
+    }
+    Ok(added)
 }
 
 fn run_ip(args: &[&str]) -> Result<(), String> {

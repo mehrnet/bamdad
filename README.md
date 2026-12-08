@@ -204,9 +204,12 @@ DNS-broken profile no longer shows a green result.
 
 Bypass routes accept IPv4/IPv6 CIDRs separated by commas or whitespace. The
 proxy VpnService subtracts them from `0.0.0.0/0` and `::/0`, WireGuard edits
-`AllowedIPs`, OpenVPN/strongSwan add the complement routes, and the desktop TUN
-helper applies the same subtraction. Allow LAN adds RFC1918, link-local and ULA
-ranges to the same list.
+`AllowedIPs`, and the native OpenVPN/IPSec builders subtract them from the
+pushed routes. Android 13+ uses `VpnService.Builder.excludeRoute`; older
+releases install the complement prefixes. The desktop TUN helper reads the
+same list from a file and applies the same subtraction (Linux installs it in a
+single `ip -batch` pass). Allow LAN adds RFC1918, link-local and ULA ranges to
+the same list.
 
 ### Country bypass profiles (CIDR-only)
 
@@ -215,7 +218,9 @@ switches. Turning one on appends that country's bundled, aggregated IPv4 + IPv6
 CIDR blocks to the same bypass list used by every transport. "Bypass IR, proxy
 everything else" therefore behaves the same for Xray, sing-box,
 WireGuard/AmneziaWG, OpenVPN, IPSec, the Android proxy VpnService, and the
-desktop TUN helper.
+desktop TUN helper. Since the lists contain thousands of prefixes, Android 13+
+uses `excludeRoute`, and the desktop helpers receive the list as a file rather
+than as command-line arguments.
 
 Routing is deliberately **CIDR-only**. Bamdad does not add domain or geosite
 rules for these profiles, so there is no protocol-specific routing behavior to

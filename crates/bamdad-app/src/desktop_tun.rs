@@ -226,10 +226,11 @@ pub fn start(
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         args.push("--default".into());
         if !bypass.is_empty() {
-            let text: String = bypass
-                .iter()
-                .map(|cidr| format!("{cidr}\n"))
-                .collect();
+            let mut text = String::new();
+            for cidr in bypass {
+                text.push_str(cidr);
+                text.push('\n');
+            }
             fs::write(&bypass_file, text)
                 .map_err(|error| format!("write {}: {error}", bypass_file.display()))?;
             args.push("--bypass-file".into());

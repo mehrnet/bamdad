@@ -240,7 +240,7 @@ class OpenVpnService : VpnService() {
                 // no excludeRoute, so every pushed route is cut into its
                 // complement prefixes first. Country lists are large, so the
                 // exclude path matters for connect time and the route table.
-                val routed = if (modernExclude) emptyList() else TunnelOptions.bypassRoutes("$address/$prefix")
+                val routed = if (modernExclude) emptyList<Cidr>() else TunnelOptions.bypassRoutes("$address/$prefix")
                 if (routed.isEmpty()) {
                     try {
                         builder.addRoute(InetAddress.getByName(address), prefix)

@@ -32,9 +32,13 @@ closed when there is a test or a reproducible CI check for it.
 - **Unified CIDR-only country bypass.** Iran, China, and Russia switches feed
   bundled aggregated IPv4 + IPv6 `geoip`-style lists into the existing bypass
   plumbing, so every transport behaves identically: proxy VpnService route
-  subtraction, WireGuard/AmneziaWG `AllowedIPs`, OpenVPN and IPSec complement
-  routes, and the desktop TUN helper. No domain/geosite routing is added; users
-  can still edit Xray/sing-box configs manually for domain rules.
+  subtraction, WireGuard/AmneziaWG `AllowedIPs`, OpenVPN and IPSec route
+  subtraction, and the desktop TUN helper. Android 13+ uses
+  `VpnService.Builder.excludeRoute` instead of installing thousands of
+  complement routes; older releases still subtract prefixes. The desktop app
+  passes the list in a file, and the Linux helper installs/removes it with a
+  single `ip -batch` pass. No domain/geosite routing is added; users can still
+  edit Xray/sing-box configs manually for domain rules.
 
 ## v1.6.0
 

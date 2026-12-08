@@ -3,6 +3,7 @@ package org.strongswan.android.logic
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -403,14 +404,19 @@ class CharonVpnService : VpnService() {
 
         @Synchronized
         fun addRoute(address: String, prefixLength: Int): Boolean = runCatching {
-            // Bypassed prefixes are cut out of the routes the gateway pushes,
-            // the same way the proxy and OpenVPN builders do it.
-            val routed = TunnelOptions.bypassRoutes("$address/$prefixLength")
-            if (routed.isEmpty()) {
+            // API 33 subtracts the bypass set in establish(). Older releases
+            // have no excludeRoute, so the pushed route is cut into its
+            // complement prefixes here.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 builder.addRoute(address, prefixLength)
             } else {
-                for (route in routed) {
-                    builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+                val routed = TunnelOptions.bypassRoutes("$address/$prefixLength")
+                if (routed.isEmpty()) {
+                    builder.addRoute(address, prefixLength)
+                } else {
+                    for (route in routed) {
+                        builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+                    }
                 }
             }
             true
@@ -435,6 +441,13 @@ class CharonVpnService : VpnService() {
         @Synchronized
         fun establish(): Int {
             TunnelOptions.apply(builder, selfPackage)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                for (cidr in TunnelOptions.bypass) {
+                    runCatching {
+                        builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
+                    }
+                }
+            }
             val fd: ParcelFileDescriptor = runCatching { builder.establish() }.getOrNull()
                 ?: return -1
             established = builder
