@@ -76,6 +76,48 @@ fn which(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Resolve the desktop WireGuard/AmneziaWG userspace sidecar.
+pub fn resolve_desktop_wg() -> Option<PathBuf> {
+    if let Ok(value) = std::env::var("BAMDAD_WG_BIN") {
+        if !value.trim().is_empty() {
+            let path = PathBuf::from(value);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+
+    let name = if cfg!(target_os = "windows") {
+        "bamdad-wg.exe"
+    } else {
+        "bamdad-wg"
+    };
+
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(dir) = executable.parent() {
+            for candidate in [dir.join(name), dir.join("bin").join(name)] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(resources) = dir.parent().map(|contents| contents.join("Resources")) {
+                let candidate = resources.join("bin").join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+
+    let managed = paths::bin_dir().join(name);
+    if managed.is_file() {
+        return Some(managed);
+    }
+
+    which(name)
+}
+
 /// Copy a core binary into the managed location and make it executable.
 pub fn install_from_path(source: &std::path::Path, kind: CoreKind) -> Result<PathBuf> {
     paths::ensure_layout()?;

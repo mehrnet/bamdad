@@ -60,6 +60,8 @@ jobs:
         run: |
           cargo build -p bamdad-app --release
           cargo build -p bamdad-tun-helper --release
+      - name: Build desktop WireGuard sidecar
+        run: ./scripts/build-desktop-wg.sh target/release
       - name: Package macOS app and DMG
         if: runner.os == 'macOS'
         shell: bash
@@ -82,6 +84,7 @@ jobs:
           cp target/release/bamdad-tun-helper package/
           ./scripts/fetch-desktop-tun2socks.sh package
           cp target/release/bamdad package/bamdad
+          cp target/release/bamdad-wg package/bin/bamdad-wg
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-xray.sh
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-singbox.sh
           if [ -d package/assets ]; then

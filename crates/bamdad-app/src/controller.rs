@@ -9,7 +9,9 @@ use base64::Engine as _;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use bamdad_core::config::{self, load_store, Store};
-use bamdad_core::engine::{EngineEvent, EngineHandle, EngineState, LaunchSpec, LogStream};
+use bamdad_core::engine::{
+    EngineEvent, EngineHandle, EngineState, LaunchMode, LaunchSpec, LogStream, SidecarSpec,
+};
 use bamdad_core::error::CoreError;
 use bamdad_core::httpprobe;
 use bamdad_core::system_proxy::{self, ProxySettings};
@@ -5759,6 +5761,66 @@ fn start_connection(
         }
         #[cfg(not(target_os = "android"))]
         {
+            let desktop_sidecar = matches!(
+                profile.transport,
+                bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg
+            );
+            if desktop_sidecar {
+                let Some(raw) = profile.raw_config.clone() else {
+                    push_log(ui, logs, "native profile has no raw config".to_string());
+                    cancel_starting(ui, was_connected);
+                    return;
+                };
+                let Some(sidecar) = binary::resolve_desktop_wg() else {
+                    push_log(
+                        ui,
+                        logs,
+                        "WireGuard sidecar not found (bamdad-wg)".to_string(),
+                    );
+                    ui.set_status_text("WireGuard sidecar missing".into());
+                    cancel_starting(ui, was_connected);
+                    return;
+                };
+                if let Err(error) = paths::ensure_layout() {
+                    push_log(ui, logs, format!("could not create data directory: {error}"));
+                    cancel_starting(ui, was_connected);
+                    return;
+                }
+                let stats_port = match config::free_port() {
+                    Ok(port) => port,
+                    Err(error) => {
+                        push_log(ui, logs, format!("could not reserve stats port: {error}"));
+                        cancel_starting(ui, was_connected);
+                        return;
+                    }
+                };
+                VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
+                let spec = LaunchSpec {
+                    core: CoreKind::SingBox,
+                    binary: sidecar,
+                    config: serde_json::Value::Null,
+                    assets_dir: binary::asset_dir(),
+                    work_dir: paths::run_dir(),
+                    api_addr: settings.api_addr.clone(),
+                    api_port: stats_port,
+                    ready_port: Some(settings.socks_port),
+                    mode: LaunchMode::Sidecar(SidecarSpec {
+                        label: profile.transport_label(),
+                        config_flag: "--config".to_string(),
+                        config: raw,
+                        extra_args: vec![
+                            "--socks-port".to_string(),
+                            settings.socks_port.to_string(),
+                            "--stats-port".to_string(),
+                            stats_port.to_string(),
+                        ],
+                    }),
+                };
+                engine.start(spec);
+                spawn_start_watchdog(ui, engine, logs, false);
+                maybe_enable_system_proxy(ui, &settings, logs);
+                return;
+            }
             push_log(
                 ui,
                 logs,
@@ -5887,30 +5949,49 @@ fn start_connection(
         api_addr: settings.api_addr.clone(),
         api_port,
         ready_port: Some(settings.socks_port),
+        mode: LaunchMode::Core,
     };
 
     engine.start(spec);
     spawn_start_watchdog(ui, engine, logs, false);
 
-    if settings.system_proxy && !cfg!(target_os = "android") {
-        let proxy = ProxySettings {
-            socks_port: settings.socks_port,
-            http_port: settings.http_port,
-        };
-        // `gsettings`/`netsh`/`networksetup` can take hundreds of ms; never run
-        // them on the Slint thread.
-        let weak = ui.as_weak();
-        let logs = logs.clone();
-        std::thread::spawn(move || {
-            if let Err(error) = system_proxy::enable(proxy) {
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = weak.upgrade() {
-                        push_log(&ui, &logs, format!("system proxy: {error}"));
-                    }
-                });
-            }
-        });
+    maybe_enable_system_proxy(ui, &settings, logs);
+}
+
+#[cfg(not(target_os = "android"))]
+fn maybe_enable_system_proxy(
+    ui: &AppWindow,
+    settings: &config::AppSettings,
+    logs: &LogBuffer,
+) {
+    if !settings.system_proxy {
+        return;
     }
+    let proxy = ProxySettings {
+        socks_port: settings.socks_port,
+        http_port: settings.http_port,
+    };
+    // `gsettings`/`netsh`/`networksetup` can take hundreds of ms; never run
+    // them on the Slint thread.
+    let weak = ui.as_weak();
+    let logs = logs.clone();
+    std::thread::spawn(move || {
+        if let Err(error) = system_proxy::enable(proxy) {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    push_log(&ui, &logs, format!("system proxy: {error}"));
+                }
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+fn maybe_enable_system_proxy(
+    _ui: &AppWindow,
+    _settings: &config::AppSettings,
+    _logs: &LogBuffer,
+) {
 }
 
 fn stop_connection(

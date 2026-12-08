@@ -35,6 +35,7 @@ cp "$ROOT/target/release/bamdad-tun-helper.exe" "$PACKAGE/bamdad-tun-helper.exe"
 "$ROOT/scripts/fetch-wintun.sh" "$PACKAGE"
 BAMDAD_CORE_DIR="$PACKAGE" "$ROOT/scripts/fetch-xray.sh"
 BAMDAD_CORE_DIR="$PACKAGE" "$ROOT/scripts/fetch-singbox.sh"
+cp "$ROOT/target/release/bamdad-wg.exe" "$PACKAGE/bin/bamdad-wg.exe"
 if [[ -d "$PACKAGE/assets" ]]; then
     cp -a "$PACKAGE/assets/." "$PACKAGE/bin/assets/"
     rm -rf "$PACKAGE/assets"

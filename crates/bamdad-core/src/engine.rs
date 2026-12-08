@@ -48,6 +48,23 @@ pub enum EngineEvent {
 }
 
 #[derive(Debug, Clone)]
+pub enum LaunchMode {
+    /// Xray/sing-box config through the normal core supervisor.
+    Core,
+    /// A userspace sidecar that takes a config file and exposes a local SOCKS
+    /// listener. Used by the desktop WireGuard/AmneziaWG data plane.
+    Sidecar(SidecarSpec),
+}
+
+#[derive(Debug, Clone)]
+pub struct SidecarSpec {
+    pub label: String,
+    pub config_flag: String,
+    pub config: String,
+    pub extra_args: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct LaunchSpec {
     pub core: CoreKind,
     pub binary: PathBuf,
@@ -59,6 +76,16 @@ pub struct LaunchSpec {
     /// Local inbound the core must accept on before `Running` is reported.
     /// `None` for cores without a synchronous inbound (tests, future types).
     pub ready_port: Option<u16>,
+    pub mode: LaunchMode,
+}
+
+impl LaunchSpec {
+    pub fn display_name(&self) -> &str {
+        match &self.mode {
+            LaunchMode::Core => self.core.label(),
+            LaunchMode::Sidecar(sidecar) => &sidecar.label,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -157,10 +184,11 @@ async fn run_session(
     events: Sender<EngineEvent>,
 ) {
     send_state(&events, EngineState::Starting);
+    let display = spec.display_name().to_string();
     log(
         &events,
         LogStream::App,
-        format!("starting {}: {}", spec.core.label(), spec.binary.display()),
+        format!("starting {display}: {}", spec.binary.display()),
     );
 
     // A missing working directory makes `spawn` fail with a confusing ENOENT.
@@ -177,23 +205,44 @@ async fn run_session(
 
     let mut config_file: Option<PathBuf> = None;
 
-    match spec.core {
-        CoreKind::Xray => {
-            command.stdin(Stdio::piped());
-        }
-        CoreKind::SingBox => {
+    match &spec.mode {
+        LaunchMode::Core => match spec.core {
+            CoreKind::Xray => {
+                command.stdin(Stdio::piped());
+            }
+            CoreKind::SingBox => {
+                let path = spec.work_dir.join(format!(
+                    "singbox-{}-{}.json",
+                    std::process::id(),
+                    crate::config::new_id()
+                ));
+                if let Err(error) = write_private(&path, &spec.config.to_string()) {
+                    let message = format!("failed to write sing-box config: {error}");
+                    log(&events, LogStream::App, message.clone());
+                    send_state(&events, EngineState::Error(message));
+                    return;
+                }
+                command.arg("run").arg("-c").arg(&path).stdin(Stdio::null());
+                config_file = Some(path);
+            }
+        },
+        LaunchMode::Sidecar(sidecar) => {
             let path = spec.work_dir.join(format!(
-                "singbox-{}-{}.json",
+                "sidecar-{}-{}.conf",
                 std::process::id(),
                 crate::config::new_id()
             ));
-            if let Err(error) = write_private(&path, &spec.config.to_string()) {
-                let message = format!("failed to write sing-box config: {error}");
+            if let Err(error) = write_private(&path, &sidecar.config) {
+                let message = format!("failed to write {display} config: {error}");
                 log(&events, LogStream::App, message.clone());
                 send_state(&events, EngineState::Error(message));
                 return;
             }
-            command.arg("run").arg("-c").arg(&path).stdin(Stdio::null());
+            command
+                .arg(&sidecar.config_flag)
+                .arg(&path)
+                .args(&sidecar.extra_args)
+                .stdin(Stdio::null());
             config_file = Some(path);
         }
     }
@@ -202,7 +251,7 @@ async fn run_session(
         Ok(child) => child,
         Err(error) => {
             remove_config(&config_file);
-            let message = format!("failed to spawn {}: {error}", spec.core.label());
+            let message = format!("failed to spawn {display}: {error}");
             log(&events, LogStream::App, message.clone());
             send_state(&events, EngineState::Error(message));
             return;
@@ -210,7 +259,7 @@ async fn run_session(
     };
 
     // Xray reads its configuration from stdin when no `-c` argument is given.
-    if spec.core == CoreKind::Xray {
+    if matches!(&spec.mode, LaunchMode::Core) && spec.core == CoreKind::Xray {
         if let Some(mut stdin) = child.stdin.take() {
             let config = spec.config.to_string();
             if let Err(error) = stdin.write_all(config.as_bytes()).await {
@@ -235,7 +284,7 @@ async fn run_session(
     log(
         &events,
         LogStream::App,
-        format!("{} running (pid {pid})", spec.core.label()),
+        format!("{display} running (pid {pid})"),
     );
 
     // "Running" is what turns the bar green, so wait for the inbound to accept
@@ -276,12 +325,12 @@ async fn run_session(
             send_state(&events, EngineState::Stopped);
         }
         Exit::Exited(Ok(status)) => {
-            let message = format!("core exited unexpectedly ({status})");
+            let message = format!("{display} exited unexpectedly ({status})");
             log(&events, LogStream::App, message.clone());
             send_state(&events, EngineState::Error(message));
         }
         Exit::Exited(Err(error)) => {
-            let message = format!("failed while waiting for core: {error}");
+            let message = format!("failed while waiting for {display}: {error}");
             log(&events, LogStream::App, message.clone());
             send_state(&events, EngineState::Error(message));
         }

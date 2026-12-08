@@ -42,6 +42,7 @@ cp "$ROOT/target/release/bamdad-tun-helper" "$APP/Contents/MacOS/bamdad-tun-help
 "$ROOT/scripts/fetch-desktop-tun2socks.sh" "$APP/Contents/MacOS"
 BAMDAD_CORE_DIR="$APP/Contents/Resources" "$ROOT/scripts/fetch-xray.sh"
 BAMDAD_CORE_DIR="$APP/Contents/Resources" "$ROOT/scripts/fetch-singbox.sh"
+cp "$ROOT/target/release/bamdad-wg" "$APP/Contents/Resources/bin/bamdad-wg"
 if [[ -d "$APP/Contents/Resources/assets" ]]; then
     cp -a "$APP/Contents/Resources/assets/." "$APP/Contents/Resources/bin/assets/"
     rm -rf "$APP/Contents/Resources/assets"
@@ -99,7 +100,7 @@ echo "--- signing (ad-hoc)"
 for binary in bamdad bamdad-tun-helper bamdad-tun2socks; do
     codesign --force --sign - "$APP/Contents/MacOS/$binary"
 done
-for binary in xray sing-box; do
+for binary in xray sing-box bamdad-wg; do
     codesign --force --sign - "$APP/Contents/Resources/bin/$binary"
 done
 codesign --force --sign - "$APP"

@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use bamdad_core::config::{self, AppSettings};
-use bamdad_core::engine::{self, EngineEvent, EngineState, LaunchSpec};
+use bamdad_core::engine::{self, EngineEvent, EngineState, LaunchMode, LaunchSpec};
 use bamdad_core::stats;
 use bamdad_core::CoreKind;
 
@@ -73,6 +73,7 @@ async fn starts_core_and_queries_stats() {
         api_port,
         // The smoke asserts the state transition, not the inbound.
         ready_port: None,
+        mode: LaunchMode::Core,
     };
 
     let (tx, rx) = mpsc::channel();
