@@ -565,7 +565,7 @@ is present.
 | Subscriptions | supported (import, refresh, reorder) |
 | Libre `node.conf` | imported from a file or ZIP |
 | `.ovpn` (inline or external CA/cert/key/tls-auth/tls-crypt/dh/pkcs12) | supported on Android |
-| WireGuard / AmneziaWG `.conf` | supported on Android |
+| WireGuard / AmneziaWG `.conf` | supported on Android and Linux/macOS/Windows |
 | SSR, SIP003 plugins (`obfs`, `v2ray-plugin`) | not yet |
 | Hysteria2, TUIC | not yet |
 | IPSec/IKEv2 `.sswan` | Android: certificates (tested) and EAP username/password (plumbed, untested); no PSK, IKEv1, or L2TP |
@@ -610,6 +610,17 @@ so Android always-on starts the sinkhole deterministically instead of a
 backend without a profile. The emulator smoke enables always-on, reboots, and
 checks that the sinkhole owns the slot and blocks traffic until the user
 connects.
+
+## Desktop native WireGuard / AmneziaWG
+
+Linux, macOS, and Windows run the same `.conf` through a bundled userspace
+sidecar (`bamdad-wg`). The sidecar uses `amneziawg-go` and a gVisor netstack,
+exposes a loopback SOCKS5 listener, and reports byte counters on a loopback
+HTTP endpoint. Bamdad supervises it like a core, then the existing desktop TUN
+helper/tun2socks routes system traffic into it. The WireGuard endpoint is
+bypassed from the TUN so the UDP transport cannot loop back into the tunnel.
+This needs no kernel WireGuard module and no platform VPN API. OpenVPN and
+IPSec remain Android-only.
 
 ## IPSec/IKEv2 protocol support
 

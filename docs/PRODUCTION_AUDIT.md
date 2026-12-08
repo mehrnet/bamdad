@@ -22,6 +22,19 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Added for v1.6.0
+
+- **Desktop WireGuard/AmneziaWG userspace data plane.** A cross-platform
+  `bamdad-wg` sidecar runs the `.conf` through `amneziawg-go` + a gVisor
+  netstack, exposes loopback SOCKS5, and reports up/down counters over a
+  loopback HTTP endpoint. The app supervises it through the engine's
+  `LaunchMode::Sidecar`, then the existing desktop TUN helper/tun2socks routes
+  system traffic into it. Linux CI starts a real WireGuard server and verifies
+  HTTP through the sidecar; macOS and Windows build and package it.
+- **Adaptive desktop layout is next in v1.6.0:** 2-pane master-detail, profile
+  table, top connection capsule, two-pane settings, auto widget mode, and
+  keyboard/command palette. The design is decided; implementation is pending.
+
 ## Fixed in v1.5.11
 
 - **16 KB runtime coverage.** A `google_apis_ps16k` API 35 emulator job installs
