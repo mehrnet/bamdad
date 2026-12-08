@@ -5622,6 +5622,16 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
     if !enabled {
         return;
     }
+    if bypass.len() > 1000 {
+        push_log(
+            ui,
+            logs,
+            format!(
+                "installing {} bypass prefixes; the first connect may take a little longer",
+                bypass.len()
+            ),
+        );
+    }
     // Starting the helper waits for it to report ready; keep that off the UI
     // thread and post the result back.
     let weak = ui.as_weak();

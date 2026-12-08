@@ -193,25 +193,7 @@ fn up(options: Options) -> Result<(), String> {
             added.push(half.to_string());
         }
         if let Some((alias, gateway)) = default_gateway() {
-            for bypass in &options.bypass {
-                if is_ipv6(bypass) {
-                    continue;
-                }
-                if netsh(&[
-                    "interface",
-                    "ipv4",
-                    "add",
-                    "route",
-                    bypass,
-                    &alias,
-                    &gateway,
-                    "store=active",
-                ])
-                .is_ok()
-                {
-                    added.push(format!("bypass:{bypass}|{alias}|{gateway}"));
-                }
-            }
+            add_bypass_routes(&options.bypass, "ipv4", &alias, &gateway, &mut added);
         }
     }
 
@@ -237,25 +219,7 @@ fn up(options: Options) -> Result<(), String> {
                     added.push(half.to_string());
                 }
                 if let Some((alias, gateway)) = default_gateway6() {
-                    for bypass in &options.bypass {
-                        if !is_ipv6(bypass) {
-                            continue;
-                        }
-                        if netsh(&[
-                            "interface",
-                            "ipv6",
-                            "add",
-                            "route",
-                            bypass,
-                            &alias,
-                            &gateway,
-                            "store=active",
-                        ])
-                        .is_ok()
-                        {
-                            added.push(format!("bypass:{bypass}|{alias}|{gateway}"));
-                        }
-                    }
+                    add_bypass_routes(&options.bypass, "ipv6", &alias, &gateway, &mut added);
                 }
             } else {
                 for cidr in &options.routes6 {
@@ -337,9 +301,7 @@ fn up(options: Options) -> Result<(), String> {
         let _ = child.wait();
     }
 
-    for entry in &added {
-        let _ = remove_route(entry, &options.name);
-    }
+    remove_routes(&added, &options.name);
     if let Some(path) = &options.stop_file {
         let _ = fs::remove_file(path);
     }
@@ -393,9 +355,7 @@ fn down(options: Options) -> Result<(), String> {
             taskkill(pid);
         }
     }
-    for entry in &routes {
-        let _ = remove_route(entry, &device);
-    }
+    remove_routes(&routes, &device);
     let _ = fs::remove_file(&path);
     println!("stopped");
     Ok(())
@@ -563,6 +523,111 @@ fn powershell(script: &str) -> Result<String, String> {
         return Err(format!("{}{}", stderr.trim(), stdout.trim()));
     }
     Ok(stdout.to_string())
+}
+
+/// Installs one address family's bypass routes with a single `netsh -f`
+/// script. Country lists carry thousands of prefixes; one process per prefix
+/// would exceed the app's connect timeout. A failed script falls back to
+/// individual calls so the first real error is still visible.
+fn add_bypass_routes(
+    bypass: &[String],
+    family: &str,
+    alias: &str,
+    gateway: &str,
+    added: &mut Vec<String>,
+) {
+    let ipv6 = family == "ipv6";
+    let matching: Vec<&String> = bypass
+        .iter()
+        .filter(|cidr| is_ipv6(cidr) == ipv6)
+        .collect();
+    if matching.is_empty() {
+        return;
+    }
+    let script: Vec<String> = matching
+        .iter()
+        .map(|cidr| {
+            format!("interface {family} add route {cidr} \"{alias}\" {gateway} store=active")
+        })
+        .collect();
+    if run_netsh_script(&script) {
+        for cidr in matching {
+            added.push(format!("bypass:{cidr}|{alias}|{gateway}"));
+        }
+        return;
+    }
+    for cidr in matching {
+        if netsh(&[
+            "interface",
+            family,
+            "add",
+            "route",
+            cidr,
+            alias,
+            gateway,
+            "store=active",
+        ])
+        .is_ok()
+        {
+            added.push(format!("bypass:{cidr}|{alias}|{gateway}"));
+        }
+    }
+}
+
+fn remove_routes(entries: &[String], device: &str) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut script = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(rest) = entry.strip_prefix("bypass:") {
+            let (target, alias, gateway) = if let Some((target, rest)) = rest.split_once('|') {
+                let (alias, gateway) = rest.split_once('|').unwrap_or((rest, ""));
+                (target, alias, gateway)
+            } else {
+                let mut parts = rest.splitn(3, ':');
+                (
+                    parts.next().unwrap_or_default(),
+                    parts.next().unwrap_or_default(),
+                    parts.next().unwrap_or_default(),
+                )
+            };
+            let family = if is_ipv6(target) { "ipv6" } else { "ipv4" };
+            script.push(format!(
+                "interface {family} delete route {target} \"{alias}\" {gateway} store=active"
+            ));
+        } else {
+            let family = if is_ipv6(entry) { "ipv6" } else { "ipv4" };
+            script.push(format!(
+                "interface {family} delete route {entry} {device} store=active"
+            ));
+        }
+    }
+    if run_netsh_script(&script) {
+        return;
+    }
+    for entry in entries {
+        let _ = remove_route(entry, device);
+    }
+}
+
+fn run_netsh_script(lines: &[String]) -> bool {
+    if lines.is_empty() {
+        return true;
+    }
+    let path = std::env::temp_dir().join(format!("bamdad-routes-{}.txt", std::process::id()));
+    let text = format!("{}\r\n", lines.join("\r\n"));
+    if fs::write(&path, text).is_err() {
+        return false;
+    }
+    let path_text = path.display().to_string();
+    let ok = Command::new("netsh")
+        .args(["-f", path_text.as_str()])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    let _ = fs::remove_file(&path);
+    ok
 }
 
 fn netsh(args: &[&str]) -> Result<String, String> {

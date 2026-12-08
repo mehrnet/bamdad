@@ -27,8 +27,9 @@ static ACTIVE: Mutex<Option<Child>> = Mutex::new(None);
 static LIFECYCLE: Mutex<()> = Mutex::new(());
 
 /// How long the user has to approve the elevation prompt and the helper has to
-/// configure the device.
-const READY_TIMEOUT: Duration = Duration::from_secs(90);
+/// configure the device. Country bypass lists can contain thousands of routes,
+/// which macOS installs one prefix at a time.
+const READY_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long the helper gets to restore routing before the app gives up.
 const STOP_TIMEOUT: Duration = Duration::from_secs(8);
 
