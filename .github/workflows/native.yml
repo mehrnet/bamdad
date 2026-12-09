@@ -89,6 +89,11 @@ jobs:
           sudo chmod 755 /tmp/bamdad-wg
           sudo install -m 644 /tmp/bamdad-wg/client.conf /tmp/bamdad-wg-client.conf
           bash scripts/test-desktop-wg.sh target/release/bamdad-wg /tmp/bamdad-wg-client.conf
+          sed -e 's/^Endpoint = 10\.0\.2\.2:/Endpoint = 127.0.0.1:/' \
+            /tmp/bamdad-wg/client.conf > /tmp/bamdad-wg/probe-client.conf
+          BAMDAD_WG_BIN="$PWD/target/release/bamdad-wg" \
+            BAMDAD_WG_PROBE_CONFIG=/tmp/bamdad-wg/probe-client.conf \
+            cargo test -p bamdad-app --lib controller::tests::desktop_native_probe_uses_the_sidecar -- --nocapture
           sudo wg-quick down wg0 || true
       - name: Test macOS system-proxy paths
         if: runner.os == 'macOS'

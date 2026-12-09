@@ -1712,7 +1712,7 @@ component RoutePath inherits Rectangle {
     background: Theme.bg;
     clip: true;
 
-    private property <length> map-height: Math.min(self.width * 0.65, 320px);
+    private property <length> map-height: Math.min(self.width * 0.72, 400px);
     private property <length> globe-size: Math.min(self.width, root.map-height);
     private property <length> globe-x: (self.width - root.globe-size) / 2;
     private property <length> globe-y: (root.map-height - root.globe-size) / 2;
@@ -1759,9 +1759,9 @@ component RoutePath inherits Rectangle {
             viewbox-height: 640;
             commands: root.globe-land;
             fit: contain;
-            fill: #a7bccf33;
+            fill: #b7cadb44;
             fill-rule: evenodd;
-            stroke: #dbe7f34d;
+            stroke: #eaf3fb59;
             stroke-width: 0.6px;
         }
 
@@ -1774,7 +1774,7 @@ component RoutePath inherits Rectangle {
             viewbox-height: 640;
             commands: root.globe-coast;
             fit: contain;
-            stroke: #dbe7f359;
+            stroke: #eaf3fb5c;
             stroke-width: 0.6px;
             fill: transparent;
         }
@@ -1789,36 +1789,36 @@ component RoutePath inherits Rectangle {
             commands: root.globe-path;
             fit: contain;
             stroke: Theme.accent;
-            stroke-width: 1.8px;
+            stroke-width: 2.2px;
             fill: transparent;
         }
 
         if root.route-visible : Rectangle {
-            x: root.globe-x + root.globe-size * root.route-user-x - 4px;
-            y: root.globe-y + root.globe-size * root.route-user-y - 4px;
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
+            x: root.globe-x + root.globe-size * root.route-user-x - 4.5px;
+            y: root.globe-y + root.globe-size * root.route-user-y - 4.5px;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
             background: Theme.text;
             border-width: 2px;
             border-color: Theme.bg;
         }
         if root.route-visible : Rectangle {
-            x: root.globe-x + root.globe-size * root.route-endpoint-x - 4px;
-            y: root.globe-y + root.globe-size * root.route-endpoint-y - 4px;
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
+            x: root.globe-x + root.globe-size * root.route-endpoint-x - 4.5px;
+            y: root.globe-y + root.globe-size * root.route-endpoint-y - 4.5px;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
             background: Theme.accent;
             border-width: 2px;
             border-color: Theme.bg;
         }
         if root.route-visible && root.route-two-hop : Rectangle {
-            x: root.globe-x + root.globe-size * root.route-outbound-x - 4px;
-            y: root.globe-y + root.globe-size * root.route-outbound-y - 4px;
-            width: 8px;
-            height: 8px;
-            border-radius: 4px;
+            x: root.globe-x + root.globe-size * root.route-outbound-x - 4.5px;
+            y: root.globe-y + root.globe-size * root.route-outbound-y - 4.5px;
+            width: 9px;
+            height: 9px;
+            border-radius: 4.5px;
             background: Theme.success;
             border-width: 2px;
             border-color: Theme.bg;

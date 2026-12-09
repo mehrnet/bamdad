@@ -8319,6 +8319,17 @@ mod tests {
     }
 
     #[test]
+    fn desktop_native_probe_uses_the_sidecar() {
+        let Some(config) = std::env::var_os("BAMDAD_WG_PROBE_CONFIG") else {
+            return;
+        };
+        let raw = std::fs::read_to_string(config).expect("read probe config");
+        let latency = super::probe_native(&raw, std::time::Duration::from_secs(10))
+            .expect("desktop WireGuard probe");
+        assert!(latency > 0);
+    }
+
+    #[test]
     fn long_highlight_lines_wrap_with_line_numbers() {
         let text = format!("{{\"key\": \"{}\"}}", "x".repeat(120));
         let lines = super::wrap_highlight_lines(super::highlight_lines(&text), 40);
