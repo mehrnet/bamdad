@@ -40,7 +40,7 @@ if [ -z "$win" ]; then
 fi
 
 for width in 1920 1280 900 420; do
-    xdotool windowsize "$win" "$width" 900
+    xdotool windowsize "$win" "$width" 1000
     sleep 1.5
     import -window "$win" "$OUT/bamdad-$width.png"
     echo "captured $OUT/bamdad-$width.png"
