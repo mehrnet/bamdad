@@ -1750,12 +1750,6 @@ fn clear_last_network() {
     LAST_COUNTRY.lock().unwrap().clear();
 }
 
-fn country_label(code: &str) -> slint::SharedString {
-    crate::country_names::short_name(code)
-        .map(|name| slint::SharedString::from(name))
-        .unwrap_or_else(|| slint::SharedString::from(code))
-}
-
 fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
     ui.set_country_flag(code.map(country_flag).unwrap_or_default());
     ui.set_outbound_country(
