@@ -22,6 +22,26 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.5
+
+- **Filtered endpoint DNS.** Endpoint hostnames are resolved with the system
+  resolver first and then DNS-over-HTTPS (Cloudflare and Google), including a
+  retry through the active SOCKS proxy after connect. The Inspector shows
+  `Resolving…`/`Unresolved` instead of presenting a domain as an IP, and the
+  resolved address drives the map and country lookup.
+- **Exit hop visibility.** A differing outbound IP now creates a third route
+  node even when the exit country is not known; the dot and line are drawn once
+  the exit location is available.
+- **Animated globe and map mode.** The route view is generated in two
+  projections: a route-centered orthographic globe for local routes and a
+  north-up flat map for routes that span too much of the world. View boxes
+  animate on route changes, and the two layers crossfade when the mode changes.
+  A wide-route screenshot (`bamdad-map.png`) covers the switch.
+- **SOCKS5 UDP ASSOCIATE.** The desktop WireGuard/AmneziaWG sidecar now relays
+  UDP associations through the userspace netstack, so tunnel mode carries UDP,
+  QUIC, and DNS in addition to TCP. The Linux CI sidecar test sends a UDP echo
+  through the relay.
+
 ## v1.7.4
 
 - **Orthographic globe.** The Inspector route map is now a vector globe drawn

@@ -58,16 +58,18 @@ Breakpoints are derived from `root.width`:
 | `≥ 1024 px`    | Desktop: three-pane workspace with the left rail, Profiles, and the right Inspector. The profiles pane has no connection card and profile rows drop their per-row `…` menus; actions live in the Inspector. |
 
 The rail opens Profiles, Network, Appearance, Logs, Backup, and About. On
-desktop the right Inspector shows the connection state, a route path drawn on a
-zoomed **orthographic globe**, a compact two-line upload/download sparkline, and
-protocol/core details, plus direct Edit config, Rename, Share / QR, and Delete
-actions with icons. The globe is generated as vector path geometry from Natural
-Earth 1:50m country outlines, centered on the route, so it stays sharp at every
-window size. The route is User → Server when the endpoint and exit IP are the
-same, and User → Server → Exit when they differ. Endpoint hostnames are resolved
-to their actual IP; the globe uses country-capital coordinates (Natural Earth
-fallback) until exact IP geolocation lands. Share / QR renders the profile
-payload as a scannable QR code.
+desktop the right Inspector shows the connection state, an animated route map,
+a compact two-line upload/download sparkline, and protocol/core details, plus
+direct Edit config, Rename, Share / QR, and Delete actions with icons. The map
+uses vector path geometry generated from Natural Earth 1:50m country outlines:
+an orthographic globe centered on the route for local routes, and a zoomed flat
+map for routes that span too much of the world to read on a globe. The route is
+User → Server when the endpoint and exit IP are the same, and User → Server →
+Exit when they differ; the exit hop is shown even when its country is not yet
+known. Endpoint hostnames are resolved to their actual IP, with DNS-over-HTTPS
+as a fallback when the system resolver is filtered. The map uses country-capital
+coordinates (Natural Earth fallback) until exact IP geolocation lands. Share /
+QR renders the profile payload as a scannable QR code.
 
 The three-pane workspace is capped at **1440 px** and centered on ultrawide
 displays. Within that cap the middle list stays comfortable (360–480 px) and
@@ -375,9 +377,11 @@ TTFB; there is no TCP/ICMP ping path:
   best-of-three rule. It never takes the VpnService slot, so a stored native
   config can be measured without dropping the live connection. On desktop the
   same measurement runs through the bundled `bamdad-wg` sidecar on a temporary
-  loopback SOCKS port, so `.conf` profiles are probe-able there too. This is
-  the same idea as WG Tunnel's `wireproxy-awg` proxy mode: the config carries
-  real traffic in userspace instead of only answering a handshake.
+  loopback SOCKS port, so `.conf` profiles are probe-able there too. The
+  desktop sidecar also implements SOCKS5 UDP ASSOCIATE, so tunnel mode carries
+  UDP (including QUIC and DNS) as well as TCP. This is the same idea as WG
+  Tunnel's `wireproxy-awg` proxy mode: the config carries real traffic in
+  userspace instead of only answering a handshake.
 - **OpenVPN profiles use the same userspace idea on Android.** OpenVPN 3 is
   given one end of a packet socketpair instead of the VpnService tun; the Go
   netstack reads the other end and exposes SOCKS5. The same strict HTTP TTFB
