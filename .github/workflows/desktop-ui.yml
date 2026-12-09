@@ -28,10 +28,13 @@ jobs:
             xvfb xauth xdotool imagemagick fonts-dejavu-core
       - name: Build the app
         run: cargo build -p bamdad-app
-      - name: Probe the live user-IP endpoints
+      - name: Probe the live user-IP and DoH endpoints
         env:
           BAMDAD_LIVE_IP: "1"
-        run: cargo test -p bamdad-app --lib controller::tests::live_user_ip_probe -- --nocapture
+          BAMDAD_LIVE_DNS: "1"
+        run: |
+          cargo test -p bamdad-app --lib controller::tests::live_user_ip_probe -- --nocapture
+          cargo test -p bamdad-app --lib controller::tests::live_doh_resolution -- --nocapture
       - name: Capture the phone, tablet, and desktop layouts
         run: bash scripts/x11-preview.sh /tmp/bamdad-x11
       - name: Upload screenshots

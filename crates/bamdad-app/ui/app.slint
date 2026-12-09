@@ -1692,10 +1692,12 @@ component RoutePath inherits Rectangle {
     in property <string> user-detail;
     in property <string> endpoint-value;
     in property <string> endpoint-detail;
+    in property <string> endpoint-ip;
     in property <string> outbound-value;
     in property <string> outbound-detail;
     in property <bool> route-visible: false;
     in property <bool> route-two-hop: false;
+    in property <bool> exit-located: false;
     in property <string> globe-land;
     in property <string> globe-coast;
     in property <string> globe-grid;
@@ -1813,7 +1815,7 @@ component RoutePath inherits Rectangle {
             border-width: 2px;
             border-color: Theme.bg;
         }
-        if root.route-visible && root.route-two-hop : Rectangle {
+        if root.route-visible && root.route-two-hop && root.exit-located : Rectangle {
             x: root.globe-x + root.globe-size * root.route-outbound-x - 4.5px;
             y: root.globe-y + root.globe-size * root.route-outbound-y - 4.5px;
             width: 9px;
@@ -1895,6 +1897,7 @@ component ProfileInspector inherits Rectangle {
     in property <string> endpoint-country;
     in property <string> endpoint-ip;
     in property <string> resolved-endpoint;
+    in property <bool> endpoint-resolving;
     in property <string> outbound-country-code;
     in property <string> globe-land;
     in property <string> globe-coast;
@@ -2047,13 +2050,18 @@ component ProfileInspector inherits Rectangle {
                         user-value: root.user-ipv4 != "" ? root.user-ipv4
                             : root.user-ipv6 != "" ? root.user-ipv6 : "Local";
                         user-detail: root.user-country == "" ? "This device" : root.user-country;
-                        endpoint-value: root.resolved-endpoint != "" ? root.resolved-endpoint
+                        endpoint-value: root.endpoint-resolving ? "Resolving…"
+                            : root.endpoint-ip != "" ? root.resolved-endpoint : "Unresolved";
+                        endpoint-detail: root.endpoint-resolving ? "Looking up endpoint"
+                            : root.endpoint-country != "" ? root.endpoint-country
+                            : root.endpoint-ip != "" ? "Server location unknown"
                             : root.profile.endpoint;
-                        endpoint-detail: root.endpoint-country == "" ? "Tunnel server" : root.endpoint-country;
+                        endpoint-ip: root.endpoint-ip;
                         outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
                         outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
                         route-visible: root.route-visible;
                         route-two-hop: root.route-two-hop;
+                        exit-located: root.exit-located;
                         globe-land: root.globe-land;
                         globe-coast: root.globe-coast;
                         globe-grid: root.globe-grid;
@@ -2343,6 +2351,7 @@ export component AppWindow inherits Window {
     in-out property <string> endpoint-country: "";
     in-out property <string> endpoint-ip: "";
     in-out property <string> resolved-endpoint: "";
+    in-out property <bool> endpoint-resolving: false;
     in-out property <string> outbound-country-code: "";
     in-out property <string> globe-land: "";
     in-out property <string> globe-coast: "";
@@ -2355,6 +2364,7 @@ export component AppWindow inherits Window {
     in-out property <float> route-outbound-x: 0.0;
     in-out property <float> route-outbound-y: 0.0;
     in-out property <bool> route-two-hop: false;
+    in-out property <bool> exit-located: false;
     in-out property <bool> route-visible: false;
     in-out property <float> user-lat: 0.0;
     in-out property <float> user-lon: 0.0;
@@ -2776,6 +2786,7 @@ export component AppWindow inherits Window {
                             endpoint-country: root.endpoint-country;
                             endpoint-ip: root.endpoint-ip;
                             resolved-endpoint: root.resolved-endpoint;
+                            endpoint-resolving: root.endpoint-resolving;
                             outbound-country-code: root.outbound-country-code;
                             globe-land: root.globe-land;
                             globe-coast: root.globe-coast;
@@ -2788,6 +2799,7 @@ export component AppWindow inherits Window {
                             route-outbound-x: root.route-outbound-x;
                             route-outbound-y: root.route-outbound-y;
                             route-two-hop: root.route-two-hop;
+                            exit-located: root.exit-located;
                             route-visible: root.route-visible;
                             user-lat: root.user-lat;
                             user-lon: root.user-lon;

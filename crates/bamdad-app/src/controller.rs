@@ -35,7 +35,6 @@ static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
-static ENDPOINT_RESOLVING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static LAST_GLOBE_CENTER: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
@@ -1801,15 +1800,15 @@ fn recompute_route(ui: &AppWindow) {
     let two_hop = ui.get_connected()
         && !endpoint_ip.is_empty()
         && !outbound_ip.is_empty()
-        && endpoint_ip != outbound_ip
-        && !ui.get_outbound_country_code().is_empty();
-    let outbound = if two_hop {
+        && endpoint_ip != outbound_ip;
+    let exit_located = two_hop && !ui.get_outbound_country_code().is_empty();
+    let outbound = if exit_located {
         (ui.get_outbound_lat(), ui.get_outbound_lon())
     } else {
         endpoint
     };
     let mut points = vec![user, endpoint];
-    if two_hop {
+    if exit_located {
         points.push(outbound);
     }
     let (center_lat, center_lon) = crate::globe::center(&points);
@@ -1836,7 +1835,11 @@ fn recompute_route(ui: &AppWindow) {
     }
     let user_point = crate::globe::normalized(user.0, user.1, center_lat, center_lon);
     let endpoint_point = crate::globe::normalized(endpoint.0, endpoint.1, center_lat, center_lon);
-    let outbound_point = crate::globe::normalized(outbound.0, outbound.1, center_lat, center_lon);
+    let outbound_point = if exit_located {
+        crate::globe::normalized(outbound.0, outbound.1, center_lat, center_lon)
+    } else {
+        Some((0.5, 0.5))
+    };
     let (Some((ux, uy)), Some((ex, ey)), Some((ox, oy))) =
         (user_point, endpoint_point, outbound_point)
     else {
@@ -1852,6 +1855,7 @@ fn recompute_route(ui: &AppWindow) {
     ui.set_route_outbound_x(ox);
     ui.set_route_outbound_y(oy);
     ui.set_route_two_hop(two_hop);
+    ui.set_exit_located(exit_located);
     ui.set_route_visible(true);
 }
 
@@ -1871,6 +1875,7 @@ fn set_endpoint_location(
 ) {
     let code = ip.and_then(crate::country::lookup).unwrap_or_default();
     let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
+    ui.set_endpoint_resolving(false);
     ui.set_endpoint_ip(ip.map(|ip| ip.to_string()).unwrap_or_default().into());
     ui.set_resolved_endpoint(
         ip.map(|ip| endpoint_text(&ip.to_string(), port))
@@ -1888,6 +1893,98 @@ fn set_endpoint_location(
     recompute_route(ui);
 }
 
+const DOH_ENDPOINTS: [&str; 2] = [
+    "https://1.1.1.1/dns-query",
+    "https://dns.google/resolve",
+];
+
+fn parse_doh_answer(
+    value: &serde_json::Value,
+    record_type: u64,
+) -> Option<std::net::IpAddr> {
+    value
+        .get("Answer")
+        .and_then(serde_json::Value::as_array)?
+        .iter()
+        .filter(|answer| {
+            answer.get("type").and_then(serde_json::Value::as_u64) == Some(record_type)
+        })
+        .find_map(|answer| {
+            answer
+                .get("data")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|data| data.parse().ok())
+        })
+}
+
+fn doh_lookup(
+    host: &str,
+    endpoint: &str,
+    record_type: u64,
+    socks_port: Option<u16>,
+) -> Option<std::net::IpAddr> {
+    let mut url = url::Url::parse(endpoint).ok()?;
+    let kind = if record_type == 28 { "AAAA" } else { "A" };
+    url.query_pairs_mut()
+        .append_pair("name", host)
+        .append_pair("type", kind);
+    let mut builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(4));
+    if let Some(port) = socks_port {
+        let proxy = ureq::Proxy::new(format!("socks5://127.0.0.1:{port}")).ok()?;
+        builder = builder.proxy(proxy);
+    }
+    let agent = builder.build();
+    let response = agent
+        .get(url.as_str())
+        .set("Accept", "application/dns-json")
+        .call()
+        .ok()?;
+    let value: serde_json::Value = response.into_json().ok()?;
+    parse_doh_answer(&value, record_type)
+}
+
+/// Resolve an endpoint host, preferring IPv4 and falling back to DNS-over-HTTPS
+/// when the system resolver is filtered or unreachable.
+fn resolve_endpoint_host(
+    host: &str,
+    port: u16,
+    socks_port: Option<u16>,
+) -> Option<std::net::IpAddr> {
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(addresses) = (host, port.max(1)).to_socket_addrs() {
+        let mut v6 = None;
+        for address in addresses {
+            if address.is_ipv4() {
+                return Some(address.ip());
+            }
+            if v6.is_none() {
+                v6 = Some(address.ip());
+            }
+        }
+        if v6.is_some() {
+            return v6;
+        }
+    }
+    let mut attempts = Vec::new();
+    if let Some(port) = socks_port {
+        attempts.push(Some(port));
+    }
+    attempts.push(None);
+    for socks in attempts {
+        for endpoint in DOH_ENDPOINTS {
+            if let Some(ip) = doh_lookup(host, endpoint, 1, socks) {
+                return Some(ip);
+            }
+            if let Some(ip) = doh_lookup(host, endpoint, 28, socks) {
+                return Some(ip);
+            }
+        }
+    }
+    None
+}
+
 fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
     let (address, port) = if !profile.address.trim().is_empty() && profile.port != 0 {
         (profile.address.trim().to_string(), profile.port)
@@ -1902,10 +1999,12 @@ fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
         endpoint_text(&address, port)
     };
     if address.is_empty() || address.eq_ignore_ascii_case("custom config") {
+        ui.set_endpoint_resolving(false);
         set_endpoint_location(ui, None, fallback, port);
         return;
     }
     if let Ok(ip) = address.parse::<std::net::IpAddr>() {
+        ui.set_endpoint_resolving(false);
         set_endpoint_location(ui, Some(ip), fallback, port);
         return;
     }
@@ -1913,58 +2012,35 @@ fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
         .lock()
         .ok()
         .and_then(|cache| cache.as_ref()?.get(&address).cloned());
-    if let Some(cached) = cached {
-        let ip = cached.and_then(|value| value.parse::<std::net::IpAddr>().ok());
-        set_endpoint_location(ui, ip, fallback, port);
-        return;
-    }
-    // Keep the domain visible while DNS is in flight.
-    set_endpoint_location(ui, None, fallback.clone(), port);
-    {
-        let mut resolving = ENDPOINT_RESOLVING.lock().unwrap();
-        if !resolving
-            .get_or_insert_with(HashSet::new)
-            .insert(address.clone())
-        {
+    if let Some(Some(cached)) = cached {
+        if let Ok(ip) = cached.parse::<std::net::IpAddr>() {
+            ui.set_endpoint_resolving(false);
+            set_endpoint_location(ui, Some(ip), fallback, port);
             return;
         }
     }
+    ui.set_endpoint_resolving(true);
     let weak = ui.as_weak();
     let profile_id = profile.id.clone();
+    let socks_port = ui
+        .get_connected()
+        .then(|| VPN_SOCKS_PORT.load(Ordering::Relaxed));
     std::thread::spawn(move || {
-        let ip = (address.as_str(), port.max(1))
-            .to_socket_addrs()
-            .ok()
-            .and_then(|mut addresses| {
-                let mut v6 = None;
-                for address in addresses.by_ref() {
-                    if address.is_ipv4() {
-                        return Some(address.ip());
-                    }
-                    if v6.is_none() {
-                        v6 = Some(address.ip());
-                    }
-                }
-                v6
-            });
+        let ip = resolve_endpoint_host(&address, port, socks_port);
         let cached_value = ip.map(|ip| ip.to_string());
-        if let Ok(mut cache) = ENDPOINT_DNS_CACHE.lock() {
-            cache
-                .get_or_insert_with(HashMap::new)
-                .insert(address.clone(), cached_value.clone());
-        }
-        if let Ok(mut resolving) = ENDPOINT_RESOLVING.lock() {
-            if let Some(set) = resolving.as_mut() {
-                set.remove(&address);
+        if let Some(value) = cached_value.clone() {
+            if let Ok(mut cache) = ENDPOINT_DNS_CACHE.lock() {
+                cache.get_or_insert_with(HashMap::new).insert(address, value);
             }
         }
-        if let Some(ui) = weak.upgrade() {
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
             if ui.get_selected_id().as_str() != profile_id {
                 return;
             }
-            let ip = cached_value.and_then(|value| value.parse::<std::net::IpAddr>().ok());
+            let ip = cached_value.and_then(|value| value.parse().ok());
             set_endpoint_location(&ui, ip, fallback, port);
-        }
+        });
     });
 }
 
@@ -6996,6 +7072,11 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                                 }
                                 if let Some(ui) = weak.upgrade() {
                                     start_desktop_tunnel(&ui, &logs, &store, port);
+                                    let profile =
+                                        store.lock().unwrap().selected_profile().cloned();
+                                    if let Some(profile) = profile {
+                                        resolve_endpoint_async(&ui, &profile);
+                                    }
                                 }
                             });
                         }
@@ -8645,6 +8726,42 @@ mod tests {
         let v6 = super::fetch_user_ip(true);
         eprintln!("live user ip: v4={v4:?} v6={v6:?}");
         assert!(v4.is_some() || v6.is_some());
+    }
+
+    #[test]
+    fn doh_answers_pick_the_requested_record_type() {
+        let value = serde_json::json!({
+            "Answer": [
+                {"type": 5, "data": "alias.example."},
+                {"type": 28, "data": "2001:db8::1"},
+                {"type": 1, "data": "203.0.113.7"}
+            ]
+        });
+        assert_eq!(
+            super::parse_doh_answer(&value, 1).unwrap().to_string(),
+            "203.0.113.7"
+        );
+        assert_eq!(
+            super::parse_doh_answer(&value, 28).unwrap().to_string(),
+            "2001:db8::1"
+        );
+        assert!(super::parse_doh_answer(&value, 16).is_none());
+    }
+
+    #[test]
+    fn endpoint_host_resolution_accepts_literals() {
+        let ip = super::resolve_endpoint_host("203.0.113.9", 443, None).unwrap();
+        assert_eq!(ip.to_string(), "203.0.113.9");
+    }
+
+    #[test]
+    fn live_doh_resolution() {
+        if std::env::var("BAMDAD_LIVE_DNS").is_err() {
+            return;
+        }
+        let ip = super::doh_lookup("example.com", super::DOH_ENDPOINTS[0], 1, None);
+        eprintln!("live DoH example.com: {ip:?}");
+        assert!(ip.is_some());
     }
 
     #[test]
