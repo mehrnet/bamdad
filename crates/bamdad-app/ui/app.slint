@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, HighlightLine, LicenseRow, ManualDraft, ProfileRow, SplitApp } from "models.slint";
+import { GroupRow, HighlightLine, LicenseRow, ManualDraft, ProfileRow, RouteLayerData, SplitApp } from "models.slint";
 import {
     Badge,
     Card,
@@ -1687,27 +1687,166 @@ component RouteNode inherits Rectangle {
     }
 }
 
+component ProjectionLayer inherits Rectangle {
+    in property <RouteLayerData> data;
+    in property <bool> route-visible: false;
+    in property <bool> two-hop: false;
+    in property <bool> exit-located: false;
+    in property <float> layer-opacity: 1.0;
+    in property <bool> show-backdrop: false;
+
+    clip: true;
+    opacity: root.layer-opacity;
+    visible: root.layer-opacity > 0.001;
+
+    private property <float> vb-x: root.data.vb-x;
+    private property <float> vb-y: root.data.vb-y;
+    private property <float> vb-width: Math.max(1.0, root.data.vb-width);
+    private property <float> vb-height: Math.max(1.0, root.data.vb-height);
+    animate vb-x { duration: 550ms; easing: ease-out; }
+    animate vb-y { duration: 550ms; easing: ease-out; }
+    animate vb-width { duration: 550ms; easing: ease-out; }
+    animate vb-height { duration: 550ms; easing: ease-out; }
+
+    Rectangle {
+        visible: root.show-backdrop;
+        x: 3px;
+        y: 3px;
+        width: parent.width - 6px;
+        height: parent.height - 6px;
+        border-radius: 8px;
+        background: #0a151f;
+        border-width: 1px;
+        border-color: #243b50;
+    }
+
+    if root.data.ocean != "" : Path {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        viewbox-x: root.vb-x;
+        viewbox-y: root.vb-y;
+        viewbox-width: root.vb-width;
+        viewbox-height: root.vb-height;
+        commands: root.data.ocean;
+        fit: contain;
+        fill: #0d1b28;
+        stroke: #36506a;
+        stroke-width: 1px;
+    }
+
+    Path {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        viewbox-x: root.vb-x;
+        viewbox-y: root.vb-y;
+        viewbox-width: root.vb-width;
+        viewbox-height: root.vb-height;
+        commands: root.data.grid;
+        fit: contain;
+        stroke: #38546e;
+        stroke-width: 0.7px;
+        fill: transparent;
+    }
+
+    Path {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        viewbox-x: root.vb-x;
+        viewbox-y: root.vb-y;
+        viewbox-width: root.vb-width;
+        viewbox-height: root.vb-height;
+        commands: root.data.land;
+        fit: contain;
+        fill: #b7cadb44;
+        fill-rule: evenodd;
+        stroke: #eaf3fb59;
+        stroke-width: 0.6px;
+    }
+
+    Path {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        viewbox-x: root.vb-x;
+        viewbox-y: root.vb-y;
+        viewbox-width: root.vb-width;
+        viewbox-height: root.vb-height;
+        commands: root.data.coast;
+        fit: contain;
+        stroke: #eaf3fb5c;
+        stroke-width: 0.6px;
+        fill: transparent;
+    }
+
+    if root.route-visible && root.data.route != "" : Path {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        viewbox-x: root.vb-x;
+        viewbox-y: root.vb-y;
+        viewbox-width: root.vb-width;
+        viewbox-height: root.vb-height;
+        commands: root.data.route;
+        fit: contain;
+        stroke: Theme.accent;
+        stroke-width: 2.2px;
+        fill: transparent;
+    }
+
+    if root.route-visible : Rectangle {
+        x: (root.data.user-x - root.vb-x) / root.vb-width * parent.width - 4.5px;
+        y: (root.data.user-y - root.vb-y) / root.vb-height * parent.height - 4.5px;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: Theme.text;
+        border-width: 2px;
+        border-color: Theme.bg;
+    }
+    if root.route-visible : Rectangle {
+        x: (root.data.endpoint-x - root.vb-x) / root.vb-width * parent.width - 4.5px;
+        y: (root.data.endpoint-y - root.vb-y) / root.vb-height * parent.height - 4.5px;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: Theme.accent;
+        border-width: 2px;
+        border-color: Theme.bg;
+    }
+    if root.route-visible && root.two-hop && root.exit-located : Rectangle {
+        x: (root.data.outbound-x - root.vb-x) / root.vb-width * parent.width - 4.5px;
+        y: (root.data.outbound-y - root.vb-y) / root.vb-height * parent.height - 4.5px;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: Theme.success;
+        border-width: 2px;
+        border-color: Theme.bg;
+    }
+}
+
 component RoutePath inherits Rectangle {
     in property <string> user-value;
     in property <string> user-detail;
     in property <string> endpoint-value;
     in property <string> endpoint-detail;
-    in property <string> endpoint-ip;
     in property <string> outbound-value;
     in property <string> outbound-detail;
     in property <bool> route-visible: false;
     in property <bool> route-two-hop: false;
     in property <bool> exit-located: false;
-    in property <string> globe-land;
-    in property <string> globe-coast;
-    in property <string> globe-grid;
-    in property <string> globe-path;
-    in property <float> route-user-x: 0.0;
-    in property <float> route-user-y: 0.0;
-    in property <float> route-endpoint-x: 0.0;
-    in property <float> route-endpoint-y: 0.0;
-    in property <float> route-outbound-x: 0.0;
-    in property <float> route-outbound-y: 0.0;
+    in property <RouteLayerData> globe-layer;
+    in property <RouteLayerData> map-layer;
+    in property <float> map-blend: 0.0;
+    animate map-blend { duration: 500ms; easing: ease-in-out; }
 
     height: self.map-height + 82px;
     border-radius: 10px;
@@ -1727,103 +1866,30 @@ component RoutePath inherits Rectangle {
         clip: true;
         background: Theme.bg;
 
-        Rectangle {
+        ProjectionLayer {
             x: root.globe-x;
             y: root.globe-y;
             width: root.globe-size;
             height: root.globe-size;
-            border-radius: root.globe-size / 2;
-            background: #0d1b28;
-            border-width: 1px;
-            border-color: #36506a;
+            data: root.map-layer;
+            route-visible: root.route-visible;
+            two-hop: root.route-two-hop;
+            exit-located: root.exit-located;
+            layer-opacity: root.map-blend;
+            show-backdrop: true;
         }
 
-        Path {
+        ProjectionLayer {
             x: root.globe-x;
             y: root.globe-y;
             width: root.globe-size;
             height: root.globe-size;
-            viewbox-width: 640;
-            viewbox-height: 640;
-            commands: root.globe-grid;
-            fit: contain;
-            stroke: #38546e;
-            stroke-width: 0.7px;
-            fill: transparent;
-        }
-
-        Path {
-            x: root.globe-x;
-            y: root.globe-y;
-            width: root.globe-size;
-            height: root.globe-size;
-            viewbox-width: 640;
-            viewbox-height: 640;
-            commands: root.globe-land;
-            fit: contain;
-            fill: #b7cadb44;
-            fill-rule: evenodd;
-            stroke: #eaf3fb59;
-            stroke-width: 0.6px;
-        }
-
-        Path {
-            x: root.globe-x;
-            y: root.globe-y;
-            width: root.globe-size;
-            height: root.globe-size;
-            viewbox-width: 640;
-            viewbox-height: 640;
-            commands: root.globe-coast;
-            fit: contain;
-            stroke: #eaf3fb5c;
-            stroke-width: 0.6px;
-            fill: transparent;
-        }
-
-        if root.route-visible : Path {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 100%;
-            viewbox-width: 640;
-            viewbox-height: 640;
-            commands: root.globe-path;
-            fit: contain;
-            stroke: Theme.accent;
-            stroke-width: 2.2px;
-            fill: transparent;
-        }
-
-        if root.route-visible : Rectangle {
-            x: root.globe-x + root.globe-size * root.route-user-x - 4.5px;
-            y: root.globe-y + root.globe-size * root.route-user-y - 4.5px;
-            width: 9px;
-            height: 9px;
-            border-radius: 4.5px;
-            background: Theme.text;
-            border-width: 2px;
-            border-color: Theme.bg;
-        }
-        if root.route-visible : Rectangle {
-            x: root.globe-x + root.globe-size * root.route-endpoint-x - 4.5px;
-            y: root.globe-y + root.globe-size * root.route-endpoint-y - 4.5px;
-            width: 9px;
-            height: 9px;
-            border-radius: 4.5px;
-            background: Theme.accent;
-            border-width: 2px;
-            border-color: Theme.bg;
-        }
-        if root.route-visible && root.route-two-hop && root.exit-located : Rectangle {
-            x: root.globe-x + root.globe-size * root.route-outbound-x - 4.5px;
-            y: root.globe-y + root.globe-size * root.route-outbound-y - 4.5px;
-            width: 9px;
-            height: 9px;
-            border-radius: 4.5px;
-            background: Theme.success;
-            border-width: 2px;
-            border-color: Theme.bg;
+            data: root.globe-layer;
+            route-visible: root.route-visible;
+            two-hop: root.route-two-hop;
+            exit-located: root.exit-located;
+            layer-opacity: 1.0 - root.map-blend;
+            show-backdrop: false;
         }
     }
 
@@ -1899,16 +1965,9 @@ component ProfileInspector inherits Rectangle {
     in property <string> resolved-endpoint;
     in property <bool> endpoint-resolving;
     in property <string> outbound-country-code;
-    in property <string> globe-land;
-    in property <string> globe-coast;
-    in property <string> globe-grid;
-    in property <string> globe-path;
-    in property <float> route-user-x;
-    in property <float> route-user-y;
-    in property <float> route-endpoint-x;
-    in property <float> route-endpoint-y;
-    in property <float> route-outbound-x;
-    in property <float> route-outbound-y;
+    in property <RouteLayerData> globe-layer;
+    in property <RouteLayerData> map-layer;
+    in property <float> map-blend;
     in property <bool> route-two-hop;
     in property <bool> exit-located;
     in property <bool> route-visible;
@@ -2057,22 +2116,14 @@ component ProfileInspector inherits Rectangle {
                             : root.endpoint-country != "" ? root.endpoint-country
                             : root.endpoint-ip != "" ? "Server location unknown"
                             : root.profile.endpoint;
-                        endpoint-ip: root.endpoint-ip;
                         outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
                         outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
                         route-visible: root.route-visible;
                         route-two-hop: root.route-two-hop;
                         exit-located: root.exit-located;
-                        globe-land: root.globe-land;
-                        globe-coast: root.globe-coast;
-                        globe-grid: root.globe-grid;
-                        globe-path: root.globe-path;
-                        route-user-x: root.route-user-x;
-                        route-user-y: root.route-user-y;
-                        route-endpoint-x: root.route-endpoint-x;
-                        route-endpoint-y: root.route-endpoint-y;
-                        route-outbound-x: root.route-outbound-x;
-                        route-outbound-y: root.route-outbound-y;
+                        globe-layer: root.globe-layer;
+                        map-layer: root.map-layer;
+                        map-blend: root.map-blend;
                     }
                 }
             }
@@ -2354,16 +2405,9 @@ export component AppWindow inherits Window {
     in-out property <string> resolved-endpoint: "";
     in-out property <bool> endpoint-resolving: false;
     in-out property <string> outbound-country-code: "";
-    in-out property <string> globe-land: "";
-    in-out property <string> globe-coast: "";
-    in-out property <string> globe-grid: "";
-    in-out property <string> globe-path: "";
-    in-out property <float> route-user-x: 0.0;
-    in-out property <float> route-user-y: 0.0;
-    in-out property <float> route-endpoint-x: 0.0;
-    in-out property <float> route-endpoint-y: 0.0;
-    in-out property <float> route-outbound-x: 0.0;
-    in-out property <float> route-outbound-y: 0.0;
+    in-out property <RouteLayerData> globe-layer;
+    in-out property <RouteLayerData> map-layer;
+    in-out property <float> map-blend: 0.0;
     in-out property <bool> route-two-hop: false;
     in-out property <bool> exit-located: false;
     in-out property <bool> route-visible: false;
@@ -2789,16 +2833,9 @@ export component AppWindow inherits Window {
                             resolved-endpoint: root.resolved-endpoint;
                             endpoint-resolving: root.endpoint-resolving;
                             outbound-country-code: root.outbound-country-code;
-                            globe-land: root.globe-land;
-                            globe-coast: root.globe-coast;
-                            globe-grid: root.globe-grid;
-                            globe-path: root.globe-path;
-                            route-user-x: root.route-user-x;
-                            route-user-y: root.route-user-y;
-                            route-endpoint-x: root.route-endpoint-x;
-                            route-endpoint-y: root.route-endpoint-y;
-                            route-outbound-x: root.route-outbound-x;
-                            route-outbound-y: root.route-outbound-y;
+                            globe-layer: root.globe-layer;
+                            map-layer: root.map-layer;
+                            map-blend: root.map-blend;
                             route-two-hop: root.route-two-hop;
                             exit-located: root.exit-located;
                             route-visible: root.route-visible;

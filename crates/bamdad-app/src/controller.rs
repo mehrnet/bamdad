@@ -35,7 +35,7 @@ static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
-static LAST_GLOBE_CENTER: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+static LAST_ROUTE_KEY: Mutex<Option<Vec<(i32, i32)>>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
 #[derive(Default)]
@@ -1784,8 +1784,40 @@ fn set_user_location(ui: &AppWindow, code: Option<&str>) {
     recompute_route(ui);
 }
 
-/// Recompute the globe center, the great-circle route, and normalized point
-/// positions from the current country coordinates.
+fn route_key_point((lat, lon): (f32, f32)) -> (i32, i32) {
+    (
+        (lat * 100.0).round() as i32,
+        (lon * 100.0).round() as i32,
+    )
+}
+
+fn route_layer_data(layer: &crate::globe::RouteLayer) -> crate::RouteLayerData {
+    crate::RouteLayerData {
+        ocean: layer.ocean.as_str().into(),
+        land: layer.land.as_str().into(),
+        coast: layer.coast.as_str().into(),
+        grid: layer.grid.as_str().into(),
+        route: layer.route.as_str().into(),
+        vb_x: layer.view.x,
+        vb_y: layer.view.y,
+        vb_width: layer.view.width,
+        vb_height: layer.view.height,
+        user_x: layer.user.0,
+        user_y: layer.user.1,
+        endpoint_x: layer.endpoint.0,
+        endpoint_y: layer.endpoint.1,
+        outbound_x: layer.outbound.map(|point| point.0).unwrap_or(0.5),
+        outbound_y: layer.outbound.map(|point| point.1).unwrap_or(0.5),
+    }
+}
+
+fn apply_route_layers(ui: &AppWindow, layers: &crate::globe::RouteLayers) {
+    ui.set_globe_layer(route_layer_data(&layers.globe));
+    ui.set_map_layer(route_layer_data(&layers.map));
+    ui.set_map_blend(if layers.map_mode { 1.0 } else { 0.0 });
+}
+
+/// Recompute the globe/map geometry from the current country coordinates.
 fn recompute_route(ui: &AppWindow) {
     let has_route = !ui.get_user_country_code().is_empty()
         && !ui.get_endpoint_country_code().is_empty();
@@ -1802,20 +1834,20 @@ fn recompute_route(ui: &AppWindow) {
         && !outbound_ip.is_empty()
         && endpoint_ip != outbound_ip;
     let exit_located = two_hop && !ui.get_outbound_country_code().is_empty();
-    let outbound = if exit_located {
-        (ui.get_outbound_lat(), ui.get_outbound_lon())
+    let outbound = (ui.get_outbound_lat(), ui.get_outbound_lon());
+
+    let key = if has_route {
+        let mut key = vec![route_key_point(user), route_key_point(endpoint)];
+        if exit_located {
+            key.push(route_key_point(outbound));
+        }
+        key
     } else {
-        endpoint
+        Vec::new()
     };
-    let mut points = vec![user, endpoint];
-    if exit_located {
-        points.push(outbound);
-    }
-    let (center_lat, center_lon) = crate::globe::center(&points);
-    let key = (center_lat.round() as i32, center_lon.round() as i32);
     let changed = {
-        let mut last = LAST_GLOBE_CENTER.lock().unwrap();
-        if *last == Some(key) {
+        let mut last = LAST_ROUTE_KEY.lock().unwrap();
+        if *last == Some(key.clone()) {
             false
         } else {
             *last = Some(key);
@@ -1823,40 +1855,20 @@ fn recompute_route(ui: &AppWindow) {
         }
     };
     if changed {
-        let globe = crate::globe::render(center_lat, center_lon);
-        ui.set_globe_land(globe.land.into());
-        ui.set_globe_coast(globe.coast.into());
-        ui.set_globe_grid(globe.grid.into());
+        if has_route {
+            let layers = crate::globe::route_layers(
+                user,
+                endpoint,
+                exit_located.then_some(outbound),
+            );
+            apply_route_layers(ui, &layers);
+        } else {
+            apply_route_layers(ui, &crate::globe::idle_layers());
+        }
     }
-    if !has_route {
-        ui.set_route_visible(false);
-        ui.set_globe_path(Default::default());
-        return;
-    }
-    let user_point = crate::globe::normalized(user.0, user.1, center_lat, center_lon);
-    let endpoint_point = crate::globe::normalized(endpoint.0, endpoint.1, center_lat, center_lon);
-    let outbound_point = if exit_located {
-        crate::globe::normalized(outbound.0, outbound.1, center_lat, center_lon)
-    } else {
-        Some((0.5, 0.5))
-    };
-    let (Some((ux, uy)), Some((ex, ey)), Some((ox, oy))) =
-        (user_point, endpoint_point, outbound_point)
-    else {
-        ui.set_route_visible(false);
-        ui.set_globe_path(Default::default());
-        return;
-    };
-    ui.set_globe_path(crate::globe::route_path(&points, center_lat, center_lon).into());
-    ui.set_route_user_x(ux);
-    ui.set_route_user_y(uy);
-    ui.set_route_endpoint_x(ex);
-    ui.set_route_endpoint_y(ey);
-    ui.set_route_outbound_x(ox);
-    ui.set_route_outbound_y(oy);
     ui.set_route_two_hop(two_hop);
     ui.set_exit_located(exit_located);
-    ui.set_route_visible(true);
+    ui.set_route_visible(has_route);
 }
 
 fn endpoint_text(ip: &str, port: u16) -> String {
@@ -1930,7 +1942,7 @@ fn doh_lookup(
         .append_pair("type", kind);
     let mut builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(4));
     if let Some(port) = socks_port {
-        let proxy = ureq::Proxy::new(format!("socks5://127.0.0.1:{port}")).ok()?;
+        let proxy = ureq::Proxy::new(&format!("socks5://127.0.0.1:{port}")).ok()?;
         builder = builder.proxy(proxy);
     }
     let agent = builder.build();
@@ -1939,7 +1951,8 @@ fn doh_lookup(
         .set("Accept", "application/dns-json")
         .call()
         .ok()?;
-    let value: serde_json::Value = response.into_json().ok()?;
+    let body = response.into_string().ok()?;
+    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
     parse_doh_answer(&value, record_type)
 }
 
@@ -2030,7 +2043,9 @@ fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
         let cached_value = ip.map(|ip| ip.to_string());
         if let Some(value) = cached_value.clone() {
             if let Ok(mut cache) = ENDPOINT_DNS_CACHE.lock() {
-                cache.get_or_insert_with(HashMap::new).insert(address, value);
+                cache
+                    .get_or_insert_with(HashMap::new)
+                    .insert(address, Some(value));
             }
         }
         let _ = slint::invoke_from_event_loop(move || {

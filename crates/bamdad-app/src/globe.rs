@@ -1,9 +1,15 @@
-//! Orthographic globe renderer for the Inspector route map.
+//! Route map geometry for the Inspector.
 //!
-//! Country outlines come from a compact Natural Earth 1:50m dataset. The
-//! projection is re-computed whenever the route center changes and handed to
-//! Slint as native `Path` commands, so the globe stays crisp at any size
-//! without rasterizing an intermediate bitmap.
+//! Two projections are generated for every route:
+//!
+//! * an orthographic globe centered on the route, clipped to the visible
+//!   hemisphere, for routes that fit at a glance; and
+//! * a flat, north-up world map centered on the route's mean longitude, with a
+//!   view box zoomed to the route, for routes that span too much of the globe.
+//!
+//! Slint renders the geometry as native `Path` commands. The view box is part
+//! of the data, so the UI can animate a zoom between route changes without
+//! regenerating geometry on every frame.
 
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -11,6 +17,7 @@ use std::sync::OnceLock;
 const SIZE: f32 = 640.0;
 const CENTER: f32 = SIZE / 2.0;
 const RADIUS: f32 = 300.0;
+const MAP_SCALE: f32 = SIZE / 180.0;
 const DEG: f32 = std::f32::consts::PI / 180.0;
 
 #[derive(Deserialize)]
@@ -28,11 +35,33 @@ fn countries() -> &'static [Country] {
     })
 }
 
-/// Native Slint path commands for the three globe layers.
-pub struct GlobePaths {
+#[derive(Clone, Copy)]
+pub struct ViewBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone)]
+pub struct RouteLayer {
+    pub ocean: String,
     pub land: String,
     pub coast: String,
     pub grid: String,
+    pub route: String,
+    /// Absolute coordinates in the 640 x 640 projection space.
+    pub user: (f32, f32),
+    pub endpoint: (f32, f32),
+    pub outbound: Option<(f32, f32)>,
+    pub view: ViewBox,
+}
+
+#[derive(Clone)]
+pub struct RouteLayers {
+    pub globe: RouteLayer,
+    pub map: RouteLayer,
+    pub map_mode: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +88,24 @@ fn project(lat: f32, lon: f32, center_lat: f32, center_lon: f32) -> Projected {
     }
 }
 
+fn project_map(lat: f32, lon: f32, center_lon: f32) -> Projected {
+    Projected {
+        x: CENTER + wrap180(lon - center_lon) * MAP_SCALE,
+        y: (90.0 - lat) * MAP_SCALE,
+        z: 1.0,
+    }
+}
+
+fn wrap180(value: f32) -> f32 {
+    let mut value = value % 360.0;
+    if value > 180.0 {
+        value -= 360.0;
+    } else if value < -180.0 {
+        value += 360.0;
+    }
+    value
+}
+
 fn to_vec(lat: f32, lon: f32) -> (f32, f32, f32) {
     let phi = lat * DEG;
     let lambda = lon * DEG;
@@ -72,8 +119,12 @@ fn to_lat_lon(v: (f32, f32, f32)) -> (f32, f32) {
     (lat, lon)
 }
 
+fn dot(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
+    a.0 * b.0 + a.1 * b.1 + a.2 * b.2
+}
+
 fn slerp(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
-    let dot = (a.0 * b.0 + a.1 * b.1 + a.2 * b.2).clamp(-1.0, 1.0);
+    let dot = dot(a, b).clamp(-1.0, 1.0);
     let omega = dot.acos();
     if omega < 0.0001 {
         return a;
@@ -89,7 +140,7 @@ fn slerp(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
 }
 
 /// Center of the route on the sphere.
-pub fn center(points: &[(f32, f32)]) -> (f32, f32) {
+fn center(points: &[(f32, f32)]) -> (f32, f32) {
     let mut sum = (0.0_f32, 0.0_f32, 0.0_f32);
     for &(lat, lon) in points {
         let v = to_vec(lat, lon);
@@ -104,49 +155,33 @@ pub fn center(points: &[(f32, f32)]) -> (f32, f32) {
     to_lat_lon((sum.0 / length, sum.1 / length, sum.2 / length))
 }
 
-/// Normalized (0..1) screen position of a point, or None when it is on the
-/// far side of the globe.
-pub fn normalized(lat: f32, lon: f32, center_lat: f32, center_lon: f32) -> Option<(f32, f32)> {
-    let p = project(lat, lon, center_lat, center_lon);
-    if p.z < 0.0 {
-        return None;
+fn circular_mean_lon(points: &[(f32, f32)]) -> f32 {
+    let mut sin = 0.0_f32;
+    let mut cos = 0.0_f32;
+    for &(_, lon) in points {
+        let radians = lon.to_radians();
+        sin += radians.sin();
+        cos += radians.cos();
     }
-    Some((p.x / SIZE, p.y / SIZE))
+    if sin.abs() < 1e-5 && cos.abs() < 1e-5 {
+        points.first().map(|point| point.1).unwrap_or(0.0)
+    } else {
+        sin.atan2(cos).to_degrees()
+    }
 }
 
-/// A great-circle route path in the globe's 640x640 view box.
-pub fn route_path(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> String {
-    let mut path = String::new();
-    for pair in points.windows(2) {
-        let (a_lat, a_lon) = pair[0];
-        let (b_lat, b_lon) = pair[1];
-        let a = to_vec(a_lat, a_lon);
-        let b = to_vec(b_lat, b_lon);
-        let mut segment = String::new();
-        let mut visible = true;
-        for step in 0..=36 {
-            let t = step as f32 / 36.0;
-            let (lat, lon) = to_lat_lon(slerp(a, b, t));
-            let p = project(lat, lon, center_lat, center_lon);
-            if p.z < 0.0 {
-                visible = false;
-                break;
-            }
-            if segment.is_empty() {
-                segment.push_str(&format!("M {:.1} {:.1}", p.x, p.y));
-            } else {
-                segment.push_str(&format!(" L {:.1} {:.1}", p.x, p.y));
-            }
-        }
-        if visible {
-            path.push_str(&segment);
+fn max_pairwise_angle(points: &[(f32, f32)]) -> f32 {
+    let vectors: Vec<_> = points
+        .iter()
+        .map(|&(lat, lon)| to_vec(lat, lon))
+        .collect();
+    let mut max = 0.0_f32;
+    for left in 0..vectors.len() {
+        for right in (left + 1)..vectors.len() {
+            max = max.max(dot(vectors[left], vectors[right]).clamp(-1.0, 1.0).acos().to_degrees());
         }
     }
-    path
-}
-
-fn dot(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
-    a.0 * b.0 + a.1 * b.1 + a.2 * b.2
+    max
 }
 
 /// Bisect along the great circle until the point reaches the limb.
@@ -169,9 +204,6 @@ fn limb_crossing(
     slerp(a, b, 0.5 * (lo + hi))
 }
 
-/// Clip a country ring to the visible hemisphere, inserting points on the
-/// limb. Returns the projected boundary in order, or an empty list when the
-/// ring is entirely on the far side.
 fn visible_ring(
     ring: &[[f32; 2]],
     view: (f32, f32, f32),
@@ -208,8 +240,24 @@ fn visible_ring(
     out
 }
 
-/// Append one ring to the fill and outline layers. The fill is closed with a
-/// chord at the limb; the outline stays open so no seam is stroked.
+fn map_ring(ring: &[[f32; 2]], center_lon: f32) -> Vec<Projected> {
+    let mut out = Vec::with_capacity(ring.len());
+    let mut previous: Option<f32> = None;
+    for point in ring {
+        let lon = match previous {
+            Some(previous) => previous + wrap180(point[0] - previous),
+            None => point[0],
+        };
+        previous = Some(lon);
+        out.push(Projected {
+            x: CENTER + (lon - center_lon) * MAP_SCALE,
+            y: (90.0 - point[1]) * MAP_SCALE,
+            z: 1.0,
+        });
+    }
+    out
+}
+
 fn write_ring(points: &[Projected], land: &mut String, coast: &mut String) {
     if points.len() < 3 {
         return;
@@ -228,7 +276,7 @@ fn write_ring(points: &[Projected], land: &mut String, coast: &mut String) {
     land.push_str(" Z ");
 }
 
-pub fn render(center_lat: f32, center_lon: f32) -> GlobePaths {
+fn globe_geometry(center_lat: f32, center_lon: f32) -> (String, String, String) {
     let view = to_vec(center_lat, center_lon);
     let mut land = String::new();
     let mut coast = String::new();
@@ -279,5 +327,289 @@ pub fn render(center_lat: f32, center_lon: f32) -> GlobePaths {
         grid.push_str(&segment);
     }
 
-    GlobePaths { land, coast, grid }
+    (land, coast, grid)
+}
+
+fn globe_route(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> (String, Vec<(f32, f32)>) {
+    let mut path = String::new();
+    let mut samples = Vec::new();
+    for pair in points.windows(2) {
+        let a = to_vec(pair[0].0, pair[0].1);
+        let b = to_vec(pair[1].0, pair[1].1);
+        let mut segment = String::new();
+        let mut visible = true;
+        for step in 0..=36 {
+            let t = step as f32 / 36.0;
+            let (lat, lon) = to_lat_lon(slerp(a, b, t));
+            let p = project(lat, lon, center_lat, center_lon);
+            if p.z < 0.0 {
+                visible = false;
+                break;
+            }
+            samples.push((p.x, p.y));
+            if segment.is_empty() {
+                segment.push_str(&format!("M {:.1} {:.1}", p.x, p.y));
+            } else {
+                segment.push_str(&format!(" L {:.1} {:.1}", p.x, p.y));
+            }
+        }
+        if visible {
+            path.push_str(&segment);
+        }
+    }
+    (path, samples)
+}
+
+fn map_geometry(center_lon: f32, view: ViewBox) -> (String, String) {
+    let pad = 140.0;
+    let min_x = view.x - pad;
+    let max_x = view.x + view.width + pad;
+    let min_y = view.y - pad;
+    let max_y = view.y + view.height + pad;
+    let mut land = String::new();
+    let mut coast = String::new();
+    for country in countries() {
+        for ring in &country.r {
+            let projected = map_ring(ring, center_lon);
+            if projected.len() < 3 {
+                continue;
+            }
+            let mut ring_min_x = f32::INFINITY;
+            let mut ring_max_x = f32::NEG_INFINITY;
+            let mut ring_min_y = f32::INFINITY;
+            let mut ring_max_y = f32::NEG_INFINITY;
+            for point in &projected {
+                ring_min_x = ring_min_x.min(point.x);
+                ring_max_x = ring_max_x.max(point.x);
+                ring_min_y = ring_min_y.min(point.y);
+                ring_max_y = ring_max_y.max(point.y);
+            }
+            if ring_max_x < min_x
+                || ring_min_x > max_x
+                || ring_max_y < min_y
+                || ring_min_y > max_y
+            {
+                continue;
+            }
+            write_ring(&projected, &mut land, &mut coast);
+        }
+    }
+    (land, coast)
+}
+
+fn map_grid() -> String {
+    let mut grid = String::new();
+    let world_left = CENTER - 180.0 * MAP_SCALE;
+    let world_right = CENTER + 180.0 * MAP_SCALE;
+    for lat in [-60.0_f32, -30.0, 0.0, 30.0, 60.0] {
+        let y = (90.0 - lat) * MAP_SCALE;
+        grid.push_str(&format!(
+            "M {world_left:.1} {y:.1} L {world_right:.1} {y:.1} "
+        ));
+    }
+    let mut offset = -180.0;
+    while offset <= 180.0 {
+        let x = CENTER + offset * MAP_SCALE;
+        let top = (90.0 - 85.0) * MAP_SCALE;
+        let bottom = (90.0 + 85.0) * MAP_SCALE;
+        grid.push_str(&format!("M {x:.1} {top:.1} L {x:.1} {bottom:.1} "));
+        offset += 30.0;
+    }
+    grid
+}
+
+fn map_route(points: &[(f32, f32)], center_lon: f32) -> (String, Vec<(f32, f32)>) {
+    let mut path = String::new();
+    let mut samples = Vec::new();
+    let mut previous_x: Option<f32> = None;
+    for pair in points.windows(2) {
+        let a = to_vec(pair[0].0, pair[0].1);
+        let b = to_vec(pair[1].0, pair[1].1);
+        for step in 0..=36 {
+            let t = step as f32 / 36.0;
+            let (lat, lon) = to_lat_lon(slerp(a, b, t));
+            let mut x = CENTER + (lon - center_lon) * MAP_SCALE;
+            if let Some(previous) = previous_x {
+                while x - previous > SIZE {
+                    x -= SIZE * 2.0;
+                }
+                while x - previous < -SIZE {
+                    x += SIZE * 2.0;
+                }
+            }
+            previous_x = Some(x);
+            let y = (90.0 - lat) * MAP_SCALE;
+            samples.push((x, y));
+            if step == 0 {
+                path.push_str(&format!("M {x:.1} {y:.1}"));
+            } else {
+                path.push_str(&format!(" L {x:.1} {y:.1}"));
+            }
+        }
+    }
+    (path, samples)
+}
+
+fn fit_view(points: &[(f32, f32)], min_size: f32, max_size: f32, clamp_globe: bool) -> ViewBox {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &(x, y) in points {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    if !min_x.is_finite() {
+        return ViewBox {
+            x: 0.0,
+            y: 0.0,
+            width: SIZE,
+            height: SIZE,
+        };
+    }
+    let center_x = (min_x + max_x) / 2.0;
+    let center_y = (min_y + max_y) / 2.0;
+    let span = (max_x - min_x).max(max_y - min_y).max(1.0);
+    let size = (span * 1.55).max(min_size).min(max_size);
+    let mut x = center_x - size / 2.0;
+    let mut y = center_y - size / 2.0;
+    if clamp_globe {
+        x = x.clamp(0.0, (SIZE - size).max(0.0));
+        y = y.clamp(0.0, (SIZE - size).max(0.0));
+    }
+    ViewBox {
+        x,
+        y,
+        width: size,
+        height: size,
+    }
+}
+
+fn circle_path(cx: f32, cy: f32, radius: f32) -> String {
+    let steps = 128;
+    let mut path = String::new();
+    for step in 0..=steps {
+        let angle = step as f32 / steps as f32 * std::f32::consts::TAU;
+        let x = cx + radius * angle.cos();
+        let y = cy + radius * angle.sin();
+        if step == 0 {
+            path.push_str(&format!("M {x:.1} {y:.1}"));
+        } else {
+            path.push_str(&format!(" L {x:.1} {y:.1}"));
+        }
+    }
+    path.push_str(" Z");
+    path
+}
+
+pub fn route_layers(
+    user: (f32, f32),
+    endpoint: (f32, f32),
+    outbound: Option<(f32, f32)>,
+) -> RouteLayers {
+    let mut points = vec![user, endpoint];
+    if let Some(outbound) = outbound {
+        points.push(outbound);
+    }
+    let (globe_lat, globe_lon) = center(&points);
+    let map_lon = circular_mean_lon(&points);
+
+    let (land, coast, grid) = globe_geometry(globe_lat, globe_lon);
+    let (route, route_samples) = globe_route(&points, globe_lat, globe_lon);
+    let globe_user = project(user.0, user.1, globe_lat, globe_lon);
+    let globe_endpoint = project(endpoint.0, endpoint.1, globe_lat, globe_lon);
+    let globe_outbound = outbound.map(|point| project(point.0, point.1, globe_lat, globe_lon));
+    let mut globe_points: Vec<(f32, f32)> = route_samples;
+    globe_points.push((globe_user.x, globe_user.y));
+    globe_points.push((globe_endpoint.x, globe_endpoint.y));
+    if let Some(point) = globe_outbound {
+        globe_points.push((point.x, point.y));
+    }
+    let globe_view = fit_view(&globe_points, 190.0, SIZE, true);
+
+    let (map_route, map_samples) = map_route(&points, map_lon);
+    let map_user = project_map(user.0, user.1, map_lon);
+    let map_endpoint = project_map(endpoint.0, endpoint.1, map_lon);
+    let map_outbound = outbound.map(|point| project_map(point.0, point.1, map_lon));
+    let mut map_points = map_samples;
+    map_points.push((map_user.x, map_user.y));
+    map_points.push((map_endpoint.x, map_endpoint.y));
+    if let Some(point) = map_outbound {
+        map_points.push((point.x, point.y));
+    }
+    let map_view = fit_view(&map_points, 120.0, 760.0, false);
+    let (map_land, map_coast) = map_geometry(map_lon, map_view);
+
+    let far_side = points.iter().any(|&(lat, lon)| {
+        project(lat, lon, globe_lat, globe_lon).z < 0.0
+    });
+    let map_mode = far_side || max_pairwise_angle(&points) > 85.0;
+
+    RouteLayers {
+        globe: RouteLayer {
+            ocean: circle_path(CENTER, CENTER, RADIUS),
+            land,
+            coast,
+            grid,
+            route,
+            user: (globe_user.x, globe_user.y),
+            endpoint: (globe_endpoint.x, globe_endpoint.y),
+            outbound: globe_outbound.map(|point| (point.x, point.y)),
+            view: globe_view,
+        },
+        map: RouteLayer {
+            ocean: String::new(),
+            land: map_land,
+            coast: map_coast,
+            grid: map_grid(),
+            route: map_route,
+            user: (map_user.x, map_user.y),
+            endpoint: (map_endpoint.x, map_endpoint.y),
+            outbound: map_outbound.map(|point| (point.x, point.y)),
+            view: map_view,
+        },
+        map_mode,
+    }
+}
+
+pub fn idle_layers() -> RouteLayers {
+    static IDLE: OnceLock<RouteLayers> = OnceLock::new();
+    IDLE.get_or_init(|| {
+        let (land, coast, grid) = globe_geometry(20.0, 10.0);
+        let full = ViewBox {
+            x: 0.0,
+            y: 0.0,
+            width: SIZE,
+            height: SIZE,
+        };
+        let empty_map = RouteLayer {
+            ocean: String::new(),
+            land: String::new(),
+            coast: String::new(),
+            grid: String::new(),
+            route: String::new(),
+            user: (CENTER, CENTER),
+            endpoint: (CENTER, CENTER),
+            outbound: None,
+            view: full,
+        };
+        RouteLayers {
+            globe: RouteLayer {
+                ocean: circle_path(CENTER, CENTER, RADIUS),
+                land,
+                coast,
+                grid,
+                route: String::new(),
+                user: (CENTER, CENTER),
+                endpoint: (CENTER, CENTER),
+                outbound: None,
+                view: full,
+            },
+            map: empty_map,
+            map_mode: false,
+        }
+    })
+    .clone()
 }
