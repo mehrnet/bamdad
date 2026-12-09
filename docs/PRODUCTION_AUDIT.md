@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.3
+
+- **Zoomed hop map.** The map crops around the route with a minimum geographic
+  span, so short routes stay readable. The route Path uses `fit: fill` and the
+  point markers share the crop transform.
+- **One-hop and two-hop routes.** Endpoint and exit IPs are compared directly:
+  equal addresses draw User → Server; different addresses draw User → Server →
+  Exit. The Inspector hides the exit column for a one-hop route.
+- **Resolved endpoints.** Xray/sing-box endpoint hostnames (including custom
+  config outbounds) are resolved to their real IP asynchronously and cached.
+  The Inspector and map use the resolved endpoint, not the inbound domain.
+- **Action icon layout.** SVG action icons are centered at 16 px with the label.
+- **Full-width traffic graph.** The two-line graph stretches to the card width
+  and maps samples onto a fixed 48-sample time axis from left (oldest) to right
+  (newest), with no separate background panel.
+
 ## v1.7.2
 
 - **World-map hop route.** The 3-hop path is drawn on an equirectangular world

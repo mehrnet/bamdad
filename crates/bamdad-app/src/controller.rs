@@ -1898,9 +1898,18 @@ fn set_endpoint_location(
 }
 
 fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
-    let address = profile.address.trim().to_string();
-    let port = profile.port;
-    let fallback = profile.endpoint();
+    let (address, port) = if !profile.address.trim().is_empty() && profile.port != 0 {
+        (profile.address.trim().to_string(), profile.port)
+    } else if let Some((address, port)) = profile.probe_endpoint() {
+        (address, port)
+    } else {
+        (String::new(), profile.port)
+    };
+    let fallback = if address.is_empty() {
+        profile.endpoint()
+    } else {
+        endpoint_text(&address, port)
+    };
     if address.is_empty() || address.eq_ignore_ascii_case("custom config") {
         set_endpoint_location(ui, None, fallback, port);
         return;

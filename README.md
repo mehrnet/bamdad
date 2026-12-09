@@ -58,12 +58,14 @@ Breakpoints are derived from `root.width`:
 | `≥ 1024 px`    | Desktop: three-pane workspace with the left rail, Profiles, and the right Inspector. The profiles pane has no connection card and profile rows drop their per-row `…` menus; actions live in the Inspector. |
 
 The rail opens Profiles, Network, Appearance, Logs, Backup, and About. On
-desktop the right Inspector shows the connection state, a 3-hop route path
-(User IP → Endpoint IP → Outbound IP) drawn on an equirectangular world map,
-a two-line upload/download sparkline, totals and uptime, protocol/core details,
-and direct Edit config, Rename, Share / QR, and Delete actions with icons.
-Share / QR renders the profile payload as a scannable QR code. Route points use
-the country capital (Natural Earth fallback) until exact IP geolocation lands.
+desktop the right Inspector shows the connection state, a route path drawn on a
+zoomed equirectangular world map, a two-line upload/download sparkline, totals
+and uptime, protocol/core details, and direct Edit config, Rename, Share / QR,
+and Delete actions with icons. The route is User → Server when the endpoint and
+exit IP are the same, and User → Server → Exit when they differ. Endpoint
+hostnames are resolved to their actual IP; the map uses country-capital
+coordinates (Natural Earth fallback) until exact IP geolocation lands. Share /
+QR renders the profile payload as a scannable QR code.
 
 The three-pane workspace is capped at **1440 px** and centered on ultrawide
 displays. Within that cap the middle list stays comfortable (360–480 px) and
