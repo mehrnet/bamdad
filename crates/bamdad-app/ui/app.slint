@@ -1845,7 +1845,7 @@ component RoutePath inherits Rectangle {
     in property <bool> exit-located: false;
     in property <RouteLayerData> globe-layer;
     in property <RouteLayerData> map-layer;
-    in property <float> map-blend: 0.0;
+    in-out property <float> map-blend: 0.0;
     animate map-blend { duration: 500ms; easing: ease-in-out; }
 
     height: self.map-height + 82px;

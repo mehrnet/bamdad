@@ -46,7 +46,29 @@ for width in 1920 1280 900 420; do
     echo "captured $OUT/bamdad-$width.png"
 done
 
-# A second launch opens Appearance so the CSD/system-frame toggle is visible.
+# A second launch exits through Brazil, which is far enough from the German
+# endpoint to exercise the zoomed flat-map mode.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+BAMDAD_PREVIEW_COUNTRY=BR "$BIN" >"$OUT/map.log" 2>&1 &
+app=$!
+win=""
+for _ in $(seq 1 100); do
+    win="$(xdotool search --name "^Bamdad$" 2>/dev/null | head -1 || true)"
+    [ -n "$win" ] && break
+    sleep 0.2
+done
+if [ -z "$win" ]; then
+    echo "desktop-ui-map-window-missing" >&2
+    cat "$OUT/map.log" >&2 || true
+    exit 1
+fi
+xdotool windowsize "$win" 1280 800
+sleep 1.5
+import -window "$win" "$OUT/bamdad-map.png"
+echo "captured $OUT/bamdad-map.png"
+
+# A third launch opens Appearance so the CSD/system-frame toggle is visible.
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
 BAMDAD_PREVIEW_PAGE=2 "$BIN" >"$OUT/appearance.log" 2>&1 &
