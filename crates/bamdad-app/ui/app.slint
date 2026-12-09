@@ -1702,73 +1702,74 @@ component RouteHopCard inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
 
-    VerticalLayout {
+    Rectangle {
+        x: (parent.width - 36px) / 2;
+        y: 7px;
+        width: 36px;
+        height: 36px;
+        border-radius: 18px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            colorize: root.accent;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+
+    Text {
+        x: 0px;
+        y: 47px;
         width: 100%;
-        height: 100%;
-        padding: 7px;
-        spacing: 2px;
-        cross-axis-alignment: center;
+        height: 12px;
+        text: root.label;
+        color: Theme.muted;
+        font-size: 9px;
+        font-weight: 700;
+        horizontal-alignment: center;
+    }
 
-        Rectangle {
-            width: 36px;
-            height: 36px;
-            border-radius: 18px;
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border;
+    Text {
+        x: 0px;
+        y: 60px;
+        width: 100%;
+        height: 13px;
+        text: root.flag + "  " + root.code;
+        color: Theme.text-2;
+        font-size: 10px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
 
-            Image {
-                source: root.icon;
-                width: 18px;
-                height: 18px;
-                colorize: root.accent;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-            }
-        }
+    Text {
+        x: 6px;
+        y: 75px;
+        width: parent.width - 12px;
+        height: 14px;
+        text: root.value;
+        color: Theme.text;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
 
-        Text {
-            text: root.label;
-            color: Theme.muted;
-            font-size: 9px;
-            font-weight: 700;
-            horizontal-alignment: center;
-        }
-
-        HorizontalLayout {
-            spacing: 4px;
-            alignment: center;
-
-            Text {
-                text: root.flag;
-                font-size: 13px;
-            }
-            Text {
-                text: root.code;
-                color: Theme.text-2;
-                font-size: 10px;
-                font-weight: 700;
-            }
-        }
-
-        Text {
-            text: root.value;
-            color: Theme.text;
-            font-size: 11px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            width: 100%;
-            overflow: elide;
-        }
-
-        Text {
-            text: root.detail;
-            color: Theme.muted;
-            font-size: 9px;
-            horizontal-alignment: center;
-            width: 100%;
-            overflow: elide;
-        }
+    Text {
+        x: 6px;
+        y: 89px;
+        width: parent.width - 12px;
+        height: 11px;
+        text: root.detail;
+        color: Theme.muted;
+        font-size: 9px;
+        horizontal-alignment: center;
+        overflow: elide;
     }
 }
 
@@ -1982,43 +1983,47 @@ component RoutePath inherits Rectangle {
         }
     }
 
-    HorizontalLayout {
+    private property <length> hop-width: (self.width - 14px)
+        / (root.route-two-hop ? 3 : 2);
+
+    RouteHopCard {
         x: 0px;
         y: root.map-height + 8px;
-        width: 100%;
+        width: root.hop-width;
         height: 104px;
-        spacing: 7px;
-
-        RouteHopCard {
-            horizontal-stretch: 1;
-            icon: @image-url("icons/avatar.svg");
-            accent: Theme.text;
-            flag: root.user-flag;
-            code: root.user-code;
-            label: "USER IP";
-            value: root.user-value;
-            detail: root.user-detail;
-        }
-        RouteHopCard {
-            horizontal-stretch: 1;
-            icon: @image-url("icons/server.svg");
-            accent: Theme.accent;
-            flag: root.endpoint-flag;
-            code: root.endpoint-code;
-            label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP";
-            value: root.endpoint-value;
-            detail: root.endpoint-detail;
-        }
-        if root.route-two-hop : RouteHopCard {
-            horizontal-stretch: 1;
-            icon: @image-url("icons/exit.svg");
-            accent: Theme.success;
-            flag: root.outbound-flag;
-            code: root.outbound-code;
-            label: "OUTBOUND IP";
-            value: root.outbound-value;
-            detail: root.outbound-detail;
-        }
+        icon: @image-url("icons/avatar.svg");
+        accent: Theme.text;
+        flag: root.user-flag;
+        code: root.user-code;
+        label: "USER IP";
+        value: root.user-value;
+        detail: root.user-detail;
+    }
+    RouteHopCard {
+        x: root.hop-width + 7px;
+        y: root.map-height + 8px;
+        width: root.hop-width;
+        height: 104px;
+        icon: @image-url("icons/server.svg");
+        accent: Theme.accent;
+        flag: root.endpoint-flag;
+        code: root.endpoint-code;
+        label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP";
+        value: root.endpoint-value;
+        detail: root.endpoint-detail;
+    }
+    if root.route-two-hop : RouteHopCard {
+        x: (root.hop-width + 7px) * 2;
+        y: root.map-height + 8px;
+        width: root.hop-width;
+        height: 104px;
+        icon: @image-url("icons/exit.svg");
+        accent: Theme.success;
+        flag: root.outbound-flag;
+        code: root.outbound-code;
+        label: "OUTBOUND IP";
+        value: root.outbound-value;
+        detail: root.outbound-detail;
     }
 }
 
