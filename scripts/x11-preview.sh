@@ -63,7 +63,7 @@ if [ -z "$win" ]; then
     cat "$OUT/map.log" >&2 || true
     exit 1
 fi
-xdotool windowsize "$win" 1280 800
+xdotool windowsize "$win" 1280 1000
 sleep 1.5
 import -window "$win" "$OUT/bamdad-map.png"
 echo "captured $OUT/bamdad-map.png"

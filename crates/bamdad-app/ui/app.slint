@@ -1701,8 +1701,8 @@ component ProjectionLayer inherits Rectangle {
 
     private property <float> vb-x: root.data.vb-x;
     private property <float> vb-y: root.data.vb-y;
-    private property <float> vb-width: Math.max(1.0, root.data.vb-width);
-    private property <float> vb-height: Math.max(1.0, root.data.vb-height);
+    private property <float> vb-width: root.data.vb-width > 0 ? root.data.vb-width : 640.0;
+    private property <float> vb-height: root.data.vb-height > 0 ? root.data.vb-height : 640.0;
     animate vb-x { duration: 550ms; easing: ease-out; }
     animate vb-y { duration: 550ms; easing: ease-out; }
     animate vb-width { duration: 550ms; easing: ease-out; }

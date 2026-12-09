@@ -527,7 +527,7 @@ pub fn route_layers(
     if let Some(point) = globe_outbound {
         globe_points.push((point.x, point.y));
     }
-    let globe_view = fit_view(&globe_points, 190.0, SIZE, true);
+    let globe_view = fit_view(&globe_points, 420.0, SIZE, true);
 
     let (map_route, map_samples) = map_route(&points, map_lon);
     let map_user = project_map(user.0, user.1, map_lon);
