@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::ToSocketAddrs;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -33,6 +34,8 @@ static LAST_USER_IPV4: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
+static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+static ENDPOINT_RESOLVING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
 #[derive(Default)]
@@ -1763,6 +1766,7 @@ fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
         .unwrap_or((0.0, 0.0));
     ui.set_outbound_lat(lat);
     ui.set_outbound_lon(lon);
+    recompute_route(ui);
 }
 
 fn set_user_location(ui: &AppWindow, code: Option<&str>) {
@@ -1777,6 +1781,191 @@ fn set_user_location(ui: &AppWindow, code: Option<&str>) {
         .unwrap_or((0.0, 0.0));
     ui.set_user_lat(lat);
     ui.set_user_lon(lon);
+    recompute_route(ui);
+}
+
+fn map_point(lat: f32, lon: f32) -> (f32, f32) {
+    ((lon + 180.0) * 2.0, (70.0 - lat) * 2.0)
+}
+
+/// Recompute the cropped map window, the two-hop polyline, and normalized
+/// point positions from the current country coordinates.
+fn recompute_route(ui: &AppWindow) {
+    if ui.get_user_country_code().is_empty() || ui.get_endpoint_country_code().is_empty() {
+        ui.set_route_visible(false);
+        ui.set_route_commands(Default::default());
+        return;
+    }
+    let (ux, uy) = map_point(ui.get_user_lat(), ui.get_user_lon());
+    let (ex, ey) = map_point(ui.get_endpoint_lat(), ui.get_endpoint_lon());
+    let endpoint_ip = ui.get_endpoint_ip();
+    let outbound_ip = if ui.get_ipv4_text().is_empty() {
+        ui.get_ipv6_text()
+    } else {
+        ui.get_ipv4_text()
+    };
+    let two_hop = !endpoint_ip.is_empty()
+        && !outbound_ip.is_empty()
+        && endpoint_ip != outbound_ip
+        && !ui.get_outbound_country_code().is_empty();
+    let (ox, oy) = if two_hop {
+        map_point(ui.get_outbound_lat(), ui.get_outbound_lon())
+    } else {
+        (ex, ey)
+    };
+
+    let min_x = ux.min(ex).min(ox);
+    let max_x = ux.max(ex).max(ox);
+    let min_y = uy.min(ey).min(oy);
+    let max_y = uy.max(ey).max(oy);
+    let width = (max_x - min_x + 120.0).max(180.0).min(720.0);
+    let height = (max_y - min_y + 100.0).max(100.0).min(260.0);
+    let center_x = (min_x + max_x) / 2.0;
+    let center_y = (min_y + max_y) / 2.0;
+    let x0 = (center_x - width / 2.0).clamp(0.0, 720.0 - width);
+    let y0 = (center_y - height / 2.0).clamp(0.0, 260.0 - height);
+
+    let c1x = (ux + ex) / 2.0;
+    let c1y = (uy.min(ey) - 40.0).max(0.0);
+    let mut commands = format!(
+        "M {:.1} {:.1} Q {:.1} {:.1} {:.1} {:.1}",
+        ux - x0,
+        uy - y0,
+        c1x - x0,
+        c1y - y0,
+        ex - x0,
+        ey - y0
+    );
+    if two_hop {
+        let c2x = (ex + ox) / 2.0;
+        let c2y = (ey.min(oy) - 40.0).max(0.0);
+        commands.push_str(&format!(
+            " Q {:.1} {:.1} {:.1} {:.1}",
+            c2x - x0,
+            c2y - y0,
+            ox - x0,
+            oy - y0
+        ));
+    }
+    let norm_x = |x: f32| (x - x0) / width;
+    let norm_y = |y: f32| (y - y0) / height;
+    ui.set_map_crop_x(x0.round() as i32);
+    ui.set_map_crop_y(y0.round() as i32);
+    ui.set_map_crop_w(width.round() as i32);
+    ui.set_map_crop_h(height.round() as i32);
+    ui.set_route_commands(commands.into());
+    ui.set_route_user_x(norm_x(ux));
+    ui.set_route_user_y(norm_y(uy));
+    ui.set_route_endpoint_x(norm_x(ex));
+    ui.set_route_endpoint_y(norm_y(ey));
+    ui.set_route_outbound_x(norm_x(ox));
+    ui.set_route_outbound_y(norm_y(oy));
+    ui.set_route_two_hop(two_hop);
+    ui.set_route_visible(true);
+}
+
+fn endpoint_text(ip: &str, port: u16) -> String {
+    if port == 0 {
+        ip.to_string()
+    } else {
+        format!("{ip}:{port}")
+    }
+}
+
+fn set_endpoint_location(
+    ui: &AppWindow,
+    ip: Option<std::net::IpAddr>,
+    fallback: String,
+    port: u16,
+) {
+    let code = ip.and_then(crate::country::lookup).unwrap_or_default();
+    let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
+    ui.set_endpoint_ip(ip.map(|ip| ip.to_string()).unwrap_or_default().into());
+    ui.set_resolved_endpoint(
+        ip.map(|ip| endpoint_text(&ip.to_string(), port))
+            .unwrap_or(fallback)
+            .into(),
+    );
+    ui.set_endpoint_country(
+        crate::country_names::short_name(code)
+            .map(slint::SharedString::from)
+            .unwrap_or_default(),
+    );
+    ui.set_endpoint_country_code(code.into());
+    ui.set_endpoint_lat(lat);
+    ui.set_endpoint_lon(lon);
+    recompute_route(ui);
+}
+
+fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
+    let address = profile.address.trim().to_string();
+    let port = profile.port;
+    let fallback = profile.endpoint();
+    if address.is_empty() || address.eq_ignore_ascii_case("custom config") {
+        set_endpoint_location(ui, None, fallback, port);
+        return;
+    }
+    if let Ok(ip) = address.parse::<std::net::IpAddr>() {
+        set_endpoint_location(ui, Some(ip), fallback, port);
+        return;
+    }
+    let cached = ENDPOINT_DNS_CACHE
+        .lock()
+        .ok()
+        .and_then(|cache| cache.as_ref()?.get(&address).cloned());
+    if let Some(cached) = cached {
+        let ip = cached.and_then(|value| value.parse::<std::net::IpAddr>().ok());
+        set_endpoint_location(ui, ip, fallback, port);
+        return;
+    }
+    // Keep the domain visible while DNS is in flight.
+    set_endpoint_location(ui, None, fallback.clone(), port);
+    {
+        let mut resolving = ENDPOINT_RESOLVING.lock().unwrap();
+        if !resolving
+            .get_or_insert_with(HashSet::new)
+            .insert(address.clone())
+        {
+            return;
+        }
+    }
+    let weak = ui.as_weak();
+    let profile_id = profile.id.clone();
+    std::thread::spawn(move || {
+        let ip = (address.as_str(), port.max(1))
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut addresses| {
+                let mut v6 = None;
+                for address in addresses.by_ref() {
+                    if address.is_ipv4() {
+                        return Some(address.ip());
+                    }
+                    if v6.is_none() {
+                        v6 = Some(address.ip());
+                    }
+                }
+                v6
+            });
+        let cached_value = ip.map(|ip| ip.to_string());
+        if let Ok(mut cache) = ENDPOINT_DNS_CACHE.lock() {
+            cache
+                .get_or_insert_with(HashMap::new)
+                .insert(address.clone(), cached_value.clone());
+        }
+        if let Ok(mut resolving) = ENDPOINT_RESOLVING.lock() {
+            if let Some(set) = resolving.as_mut() {
+                set.remove(&address);
+            }
+        }
+        if let Some(ui) = weak.upgrade() {
+            if ui.get_selected_id().as_str() != profile_id {
+                return;
+            }
+            let ip = cached_value.and_then(|value| value.parse::<std::net::IpAddr>().ok());
+            set_endpoint_location(&ui, ip, fallback, port);
+        }
+    });
 }
 
 fn country_flag(code: &str) -> slint::SharedString {
@@ -1838,6 +2027,7 @@ fn set_network_text(ui: &AppWindow, ipv4: &str, ipv6: &str) {
     ui.set_ipv6_text(ipv6.into());
     ui.set_ipv4_mask(mask_ipv4(ipv4).into());
     ui.set_ipv6_mask(mask_ipv6(ipv6).into());
+    recompute_route(ui);
 }
 
 fn normalize_theme(mode: &str) -> &'static str {
@@ -2854,18 +3044,12 @@ thread_local! {
 fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     let built = group_model(store, pings);
     ui.set_groups(built.model.clone());
-    if let Some(row) = &built.selected {
-        let code = row.country_code.as_str();
-        ui.set_endpoint_country_code(code.into());
-        let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
-        ui.set_endpoint_lat(lat);
-        ui.set_endpoint_lon(lon);
-    } else {
-        ui.set_endpoint_country_code(Default::default());
-        ui.set_endpoint_lat(0.0);
-        ui.set_endpoint_lon(0.0);
-    }
     ui.set_selected_profile(built.selected.clone().unwrap_or_else(empty_profile_row));
+    if let Some(profile) = store.selected_profile().cloned() {
+        resolve_endpoint_async(ui, &profile);
+    } else {
+        set_endpoint_location(ui, None, String::new(), 0);
+    }
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
 }
 
@@ -7345,18 +7529,15 @@ fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
     ui.set_sparkline_up_path(up_path.into());
 }
 
-fn sparkline_path(samples: &VecDeque<f64>, max: f64) -> String {
+fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize) -> String {
     if samples.is_empty() {
         return "M 0 20 L 300 20".to_string();
     }
     let count = samples.len();
+    let capacity = capacity.max(count).max(2);
     let mut path = String::new();
     for (index, sample) in samples.iter().enumerate() {
-        let x = if count <= 1 {
-            0.0
-        } else {
-            index as f64 / (count - 1) as f64 * 300.0
-        };
+        let x = (index + capacity - count) as f64 / (capacity - 1) as f64 * 300.0;
         let y = 38.0 - (sample / max).sqrt() * 32.0;
         if index == 0 {
             path.push_str(&format!("M {x:.1} {y:.1}"));
@@ -7412,8 +7593,8 @@ fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
         .fold(0.0_f64, f64::max)
         .max(1.0);
     (
-        sparkline_path(&history.down_samples, max),
-        sparkline_path(&history.up_samples, max),
+        sparkline_path(&history.down_samples, max, 48),
+        sparkline_path(&history.up_samples, max, 48),
     )
 }
 

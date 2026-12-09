@@ -1692,15 +1692,19 @@ component RoutePath inherits Rectangle {
     in property <string> endpoint-detail;
     in property <string> outbound-value;
     in property <string> outbound-detail;
-    in property <string> user-code;
-    in property <string> endpoint-code;
-    in property <string> outbound-code;
-    in property <float> user-lat: 0.0;
-    in property <float> user-lon: 0.0;
-    in property <float> endpoint-lat: 0.0;
-    in property <float> endpoint-lon: 0.0;
-    in property <float> outbound-lat: 0.0;
-    in property <float> outbound-lon: 0.0;
+    in property <bool> route-visible: false;
+    in property <bool> route-two-hop: false;
+    in property <string> route-commands;
+    in property <int> map-crop-x: 0;
+    in property <int> map-crop-y: 0;
+    in property <int> map-crop-w: 720;
+    in property <int> map-crop-h: 260;
+    in property <float> route-user-x: 0.0;
+    in property <float> route-user-y: 0.0;
+    in property <float> route-endpoint-x: 0.0;
+    in property <float> route-endpoint-y: 0.0;
+    in property <float> route-outbound-x: 0.0;
+    in property <float> route-outbound-y: 0.0;
 
     height: self.map-height + 82px;
     border-radius: 10px;
@@ -1708,20 +1712,8 @@ component RoutePath inherits Rectangle {
     clip: true;
 
     private property <length> map-height: Math.min(self.width * 0.3612, 220px);
-    private property <length> hop-width: (self.width - 12px) / 3;
-    private property <float> ux: (root.user-lon + 180.0) * 2.0;
-    private property <float> uy: (70.0 - root.user-lat) * 2.0;
-    private property <float> ex: (root.endpoint-lon + 180.0) * 2.0;
-    private property <float> ey: (70.0 - root.endpoint-lat) * 2.0;
-    private property <float> ox: (root.outbound-lon + 180.0) * 2.0;
-    private property <float> oy: (70.0 - root.outbound-lat) * 2.0;
-    private property <float> c1x: (root.ux + root.ex) / 2.0;
-    private property <float> c1y: Math.max(0.0, Math.min(root.uy, root.ey) - 42.0);
-    private property <float> c2x: (root.ex + root.ox) / 2.0;
-    private property <float> c2y: Math.max(0.0, Math.min(root.ey, root.oy) - 42.0);
-    private property <bool> show-route: root.user-code != ""
-        && root.endpoint-code != "" && root.outbound-code != "";
-    private property <string> route-commands: "M \{root.ux.to-string-unlocalized()} \{root.uy.to-string-unlocalized()} Q \{root.c1x.to-string-unlocalized()} \{root.c1y.to-string-unlocalized()} \{root.ex.to-string-unlocalized()} \{root.ey.to-string-unlocalized()} Q \{root.c2x.to-string-unlocalized()} \{root.c2y.to-string-unlocalized()} \{root.ox.to-string-unlocalized()} \{root.oy.to-string-unlocalized()}";
+    private property <length> hop-width: root.route-two-hop
+        ? (self.width - 12px) / 3 : (self.width - 12px) / 2;
 
     Rectangle {
         width: 100%;
@@ -1731,6 +1723,10 @@ component RoutePath inherits Rectangle {
 
         Image {
             source: @image-url("icons/world-map.svg");
+            source-clip-x: root.map-crop-x;
+            source-clip-y: root.map-crop-y;
+            source-clip-width: root.map-crop-w;
+            source-clip-height: root.map-crop-h;
             width: 100%;
             height: 100%;
             image-fit: fill;
@@ -1738,22 +1734,22 @@ component RoutePath inherits Rectangle {
             opacity: 0.20;
         }
 
-        if root.show-route : Path {
+        if root.route-visible : Path {
             x: 0px;
             y: 0px;
             width: 100%;
             height: 100%;
-            viewbox-width: 720;
-            viewbox-height: 260;
+            viewbox-width: root.map-crop-w;
+            viewbox-height: root.map-crop-h;
             commands: root.route-commands;
             stroke: Theme.accent;
             stroke-width: 1.8px;
             fill: transparent;
         }
 
-        if root.user-code != "" : Rectangle {
-            x: parent.width * (root.ux / 720.0) - 4px;
-            y: parent.height * (root.uy / 260.0) - 4px;
+        if root.route-visible : Rectangle {
+            x: parent.width * root.route-user-x - 4px;
+            y: parent.height * root.route-user-y - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1761,9 +1757,9 @@ component RoutePath inherits Rectangle {
             border-width: 2px;
             border-color: Theme.bg;
         }
-        if root.endpoint-code != "" : Rectangle {
-            x: parent.width * (root.ex / 720.0) - 4px;
-            y: parent.height * (root.ey / 260.0) - 4px;
+        if root.route-visible : Rectangle {
+            x: parent.width * root.route-endpoint-x - 4px;
+            y: parent.height * root.route-endpoint-y - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1771,9 +1767,9 @@ component RoutePath inherits Rectangle {
             border-width: 2px;
             border-color: Theme.bg;
         }
-        if root.outbound-code != "" : Rectangle {
-            x: parent.width * (root.ox / 720.0) - 4px;
-            y: parent.height * (root.oy / 260.0) - 4px;
+        if root.route-visible && root.route-two-hop : Rectangle {
+            x: parent.width * root.route-outbound-x - 4px;
+            y: parent.height * root.route-outbound-y - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1797,11 +1793,11 @@ component RoutePath inherits Rectangle {
         y: root.map-height + 6px;
         width: root.hop-width;
         height: 70px;
-        label: "ENDPOINT IP";
+        label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP";
         value: root.endpoint-value;
         detail: root.endpoint-detail;
     }
-    RouteNode {
+    if root.route-two-hop : RouteNode {
         x: 6px + root.hop-width * 2;
         y: root.map-height + 6px;
         width: root.hop-width;
@@ -1850,7 +1846,23 @@ component ProfileInspector inherits Rectangle {
     in property <string> user-country;
     in property <string> user-country-code;
     in property <string> endpoint-country-code;
+    in property <string> endpoint-country;
+    in property <string> endpoint-ip;
+    in property <string> resolved-endpoint;
     in property <string> outbound-country-code;
+    in property <int> map-crop-x;
+    in property <int> map-crop-y;
+    in property <int> map-crop-w;
+    in property <int> map-crop-h;
+    in property <string> route-commands;
+    in property <float> route-user-x;
+    in property <float> route-user-y;
+    in property <float> route-endpoint-x;
+    in property <float> route-endpoint-y;
+    in property <float> route-outbound-x;
+    in property <float> route-outbound-y;
+    in property <bool> route-two-hop;
+    in property <bool> route-visible;
     in property <float> user-lat;
     in property <float> user-lon;
     in property <float> endpoint-lat;
@@ -1985,19 +1997,24 @@ component ProfileInspector inherits Rectangle {
                         user-value: root.user-ipv4 != "" ? root.user-ipv4
                             : root.user-ipv6 != "" ? root.user-ipv6 : "Local";
                         user-detail: root.user-country == "" ? "This device" : root.user-country;
-                        endpoint-value: root.profile.address == "" ? "Remote" : root.profile.address;
-                        endpoint-detail: root.profile.country == "" ? "Tunnel server" : root.profile.country;
+                        endpoint-value: root.resolved-endpoint != "" ? root.resolved-endpoint
+                            : root.profile.endpoint;
+                        endpoint-detail: root.endpoint-country == "" ? "Tunnel server" : root.endpoint-country;
                         outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
                         outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
-                        user-code: root.user-country-code;
-                        endpoint-code: root.endpoint-country-code;
-                        outbound-code: root.outbound-country-code;
-                        user-lat: root.user-lat;
-                        user-lon: root.user-lon;
-                        endpoint-lat: root.endpoint-lat;
-                        endpoint-lon: root.endpoint-lon;
-                        outbound-lat: root.outbound-lat;
-                        outbound-lon: root.outbound-lon;
+                        route-visible: root.route-visible;
+                        route-two-hop: root.route-two-hop;
+                        route-commands: root.route-commands;
+                        map-crop-x: root.map-crop-x;
+                        map-crop-y: root.map-crop-y;
+                        map-crop-w: root.map-crop-w;
+                        map-crop-h: root.map-crop-h;
+                        route-user-x: root.route-user-x;
+                        route-user-y: root.route-user-y;
+                        route-endpoint-x: root.route-endpoint-x;
+                        route-endpoint-y: root.route-endpoint-y;
+                        route-outbound-x: root.route-outbound-x;
+                        route-outbound-y: root.route-outbound-y;
                     }
                 }
             }
@@ -2027,9 +2044,9 @@ component ProfileInspector inherits Rectangle {
                     }
 
                     Rectangle {
+                        width: 100%;
                         height: 38px;
-                        border-radius: 8px;
-                        background: Theme.bg;
+                        background: transparent;
 
                         Path {
                             x: 6px;
@@ -2072,7 +2089,11 @@ component ProfileInspector inherits Rectangle {
                             horizontal-stretch: 1;
                             spacing: 10px;
                             InspectorField { label: "PROTOCOL"; value: root.profile.protocol; }
-                            InspectorField { label: "ENDPOINT"; value: root.profile.endpoint; }
+                            InspectorField {
+                                label: "ENDPOINT";
+                                value: root.resolved-endpoint != "" ? root.resolved-endpoint
+                                    : root.profile.endpoint;
+                            }
                             InspectorField { label: "LOCAL IPV4"; value: root.user-ipv4; }
                         }
                         VerticalLayout {
@@ -2273,7 +2294,23 @@ export component AppWindow inherits Window {
     in-out property <string> user-country: "";
     in-out property <string> user-country-code: "";
     in-out property <string> endpoint-country-code: "";
+    in-out property <string> endpoint-country: "";
+    in-out property <string> endpoint-ip: "";
+    in-out property <string> resolved-endpoint: "";
     in-out property <string> outbound-country-code: "";
+    in-out property <int> map-crop-x: 0;
+    in-out property <int> map-crop-y: 0;
+    in-out property <int> map-crop-w: 720;
+    in-out property <int> map-crop-h: 260;
+    in-out property <string> route-commands: "";
+    in-out property <float> route-user-x: 0.0;
+    in-out property <float> route-user-y: 0.0;
+    in-out property <float> route-endpoint-x: 0.0;
+    in-out property <float> route-endpoint-y: 0.0;
+    in-out property <float> route-outbound-x: 0.0;
+    in-out property <float> route-outbound-y: 0.0;
+    in-out property <bool> route-two-hop: false;
+    in-out property <bool> route-visible: false;
     in-out property <float> user-lat: 0.0;
     in-out property <float> user-lon: 0.0;
     in-out property <float> endpoint-lat: 0.0;
@@ -2690,7 +2727,23 @@ export component AppWindow inherits Window {
                             user-country: root.user-country;
                             user-country-code: root.user-country-code;
                             endpoint-country-code: root.endpoint-country-code;
+                            endpoint-country: root.endpoint-country;
+                            endpoint-ip: root.endpoint-ip;
+                            resolved-endpoint: root.resolved-endpoint;
                             outbound-country-code: root.outbound-country-code;
+                            map-crop-x: root.map-crop-x;
+                            map-crop-y: root.map-crop-y;
+                            map-crop-w: root.map-crop-w;
+                            map-crop-h: root.map-crop-h;
+                            route-commands: root.route-commands;
+                            route-user-x: root.route-user-x;
+                            route-user-y: root.route-user-y;
+                            route-endpoint-x: root.route-endpoint-x;
+                            route-endpoint-y: root.route-endpoint-y;
+                            route-outbound-x: root.route-outbound-x;
+                            route-outbound-y: root.route-outbound-y;
+                            route-two-hop: root.route-two-hop;
+                            route-visible: root.route-visible;
                             user-lat: root.user-lat;
                             user-lon: root.user-lon;
                             endpoint-lat: root.endpoint-lat;
