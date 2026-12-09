@@ -1785,12 +1785,8 @@ fn set_user_location(ui: &AppWindow, code: Option<&str>) {
     recompute_route(ui);
 }
 
-fn map_point(lat: f32, lon: f32) -> (f32, f32) {
-    ((lon + 180.0) * 2.0, (70.0 - lat) * 2.0)
-}
-
-/// Recompute the cropped map window, the two-hop polyline, and normalized
-/// point positions from the current country coordinates.
+/// Recompute the globe center, the great-circle route, and normalized point
+/// positions from the current country coordinates.
 fn recompute_route(ui: &AppWindow) {
     let has_route = !ui.get_user_country_code().is_empty()
         && !ui.get_endpoint_country_code().is_empty();
@@ -1802,7 +1798,8 @@ fn recompute_route(ui: &AppWindow) {
     } else {
         ui.get_ipv4_text()
     };
-    let two_hop = !endpoint_ip.is_empty()
+    let two_hop = ui.get_connected()
+        && !endpoint_ip.is_empty()
         && !outbound_ip.is_empty()
         && endpoint_ip != outbound_ip
         && !ui.get_outbound_country_code().is_empty();
@@ -1816,23 +1813,21 @@ fn recompute_route(ui: &AppWindow) {
         points.push(outbound);
     }
     let (center_lat, center_lon) = crate::globe::center(&points);
-    if !cfg!(target_os = "android") {
-        let key = (center_lat.round() as i32, center_lon.round() as i32);
-        let changed = {
-            let mut last = LAST_GLOBE_CENTER.lock().unwrap();
-            if *last == Some(key) {
-                false
-            } else {
-                *last = Some(key);
-                true
-            }
-        };
-        if changed {
-            let svg = crate::globe::render(center_lat, center_lon);
-            if let Ok(image) = slint::Image::load_from_svg_data(svg.as_bytes()) {
-                ui.set_globe_image(image);
-            }
+    let key = (center_lat.round() as i32, center_lon.round() as i32);
+    let changed = {
+        let mut last = LAST_GLOBE_CENTER.lock().unwrap();
+        if *last == Some(key) {
+            false
+        } else {
+            *last = Some(key);
+            true
         }
+    };
+    if changed {
+        let globe = crate::globe::render(center_lat, center_lon);
+        ui.set_globe_land(globe.land.into());
+        ui.set_globe_coast(globe.coast.into());
+        ui.set_globe_grid(globe.grid.into());
     }
     if !has_route {
         ui.set_route_visible(false);
@@ -3292,7 +3287,14 @@ fn has_probe_outbound(profile: &config::Profile) -> bool {
 }
 
 fn initial_ping(profile: &config::Profile) -> String {
-    if ping_mode(profile, false, None, native_pings_supported()) == PingMode::Skip {
+    if ping_mode(
+        profile,
+        false,
+        None,
+        native_pings_supported(),
+        openvpn_pings_supported(),
+    ) == PingMode::Skip
+    {
         "—".to_string()
     } else {
         "Ping".to_string()
@@ -5645,11 +5647,16 @@ fn native_pings_supported() -> bool {
     cfg!(target_os = "android") || bamdad_core::binary::resolve_desktop_wg().is_some()
 }
 
+fn openvpn_pings_supported() -> bool {
+    cfg!(target_os = "android")
+}
+
 fn ping_mode(
     profile: &config::Profile,
     connected: bool,
     selected_id: Option<&str>,
     native_supported: bool,
+    openvpn_supported: bool,
 ) -> PingMode {
     // WireGuard/AmneziaWG can be exercised end to end in a userspace netstack.
     // OpenVPN/IPSec still need the single VpnService slot, so their rows stay
@@ -5669,7 +5676,9 @@ fn ping_mode(
     let openvpn = profile.transport == bamdad_core::Transport::OpenVpn
         && profile.raw_config.is_some();
     if openvpn {
-        return if native_supported {
+        // Desktop OpenVPN probing still needs the packet-socketpair backend,
+        // which only exists on Android today.
+        return if openvpn_supported {
             PingMode::OpenVpn
         } else {
             PingMode::Skip
@@ -5886,6 +5895,7 @@ fn begin_ping_batch(
                 connected,
                 selected_id.as_deref(),
                 native_supported,
+                openvpn_pings_supported(),
             )
         };
 
@@ -8199,7 +8209,7 @@ mod tests {
             Some(("185.143.233.64".to_string(), 443))
         );
         assert_eq!(
-            super::ping_mode(&custom, false, None, true),
+            super::ping_mode(&custom, false, None, true, true),
             super::PingMode::Proxy
         );
 
@@ -8242,7 +8252,7 @@ mod tests {
             "outbounds": [{"protocol": "shadowsocks", "tag": "proxy"}]
         });
         assert_eq!(
-            super::ping_mode(&custom, false, None, true),
+            super::ping_mode(&custom, false, None, true, true),
             super::PingMode::Proxy
         );
 
@@ -8255,11 +8265,11 @@ mod tests {
         // A stored proxy runs its real config so DNS/transport failures show
         // up instead of a misleading endpoint TCP handshake.
         assert_eq!(
-            super::ping_mode(&normal, false, None, true),
+            super::ping_mode(&normal, false, None, true, true),
             super::PingMode::Proxy
         );
         assert_eq!(
-            super::ping_mode(&normal, true, Some(normal.id.as_str()), true),
+            super::ping_mode(&normal, true, Some(normal.id.as_str()), true, true),
             super::PingMode::ActiveProxy
         );
 
@@ -8271,19 +8281,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            super::ping_mode(&wireguard, false, None, true),
+            super::ping_mode(&wireguard, false, None, true, true),
             super::PingMode::Native
         );
         // Desktop has no native runtime for these profiles.
         assert_eq!(
-            super::ping_mode(&wireguard, false, None, false),
+            super::ping_mode(&wireguard, false, None, false, false),
             super::PingMode::Skip
         );
 
         let mut amnezia = wireguard.clone();
         amnezia.transport = bamdad_core::Transport::AmneziaWg;
         assert_eq!(
-            super::ping_mode(&amnezia, false, None, true),
+            super::ping_mode(&amnezia, false, None, true, true),
             super::PingMode::Native
         );
 
@@ -8291,11 +8301,11 @@ mod tests {
         let mut openvpn = wireguard.clone();
         openvpn.transport = bamdad_core::Transport::OpenVpn;
         assert_eq!(
-            super::ping_mode(&openvpn, false, None, true),
+            super::ping_mode(&openvpn, false, None, true, true),
             super::PingMode::OpenVpn
         );
         assert_eq!(
-            super::ping_mode(&openvpn, false, None, false),
+            super::ping_mode(&openvpn, false, None, false, false),
             super::PingMode::Skip
         );
 
@@ -8303,7 +8313,7 @@ mod tests {
         let mut ipsec = wireguard.clone();
         ipsec.transport = bamdad_core::Transport::IpSec;
         assert_eq!(
-            super::ping_mode(&ipsec, false, None, true),
+            super::ping_mode(&ipsec, false, None, true, true),
             super::PingMode::Skip
         );
     }

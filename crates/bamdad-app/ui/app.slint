@@ -1696,7 +1696,9 @@ component RoutePath inherits Rectangle {
     in property <string> outbound-detail;
     in property <bool> route-visible: false;
     in property <bool> route-two-hop: false;
-    in property <image> globe-image;
+    in property <string> globe-land;
+    in property <string> globe-coast;
+    in property <string> globe-grid;
     in property <string> globe-path;
     in property <float> route-user-x: 0.0;
     in property <float> route-user-y: 0.0;
@@ -1723,11 +1725,58 @@ component RoutePath inherits Rectangle {
         clip: true;
         background: Theme.bg;
 
-        Image {
-            source: root.globe-image;
-            width: 100%;
-            height: 100%;
-            image-fit: contain;
+        Rectangle {
+            x: root.globe-x;
+            y: root.globe-y;
+            width: root.globe-size;
+            height: root.globe-size;
+            border-radius: root.globe-size / 2;
+            background: #0d1b28;
+            border-width: 1px;
+            border-color: #36506a;
+        }
+
+        Path {
+            x: root.globe-x;
+            y: root.globe-y;
+            width: root.globe-size;
+            height: root.globe-size;
+            viewbox-width: 640;
+            viewbox-height: 640;
+            commands: root.globe-grid;
+            fit: contain;
+            stroke: #38546e;
+            stroke-width: 0.7px;
+            fill: transparent;
+        }
+
+        Path {
+            x: root.globe-x;
+            y: root.globe-y;
+            width: root.globe-size;
+            height: root.globe-size;
+            viewbox-width: 640;
+            viewbox-height: 640;
+            commands: root.globe-land;
+            fit: contain;
+            fill: #a7bccf33;
+            fill-rule: evenodd;
+            stroke: #dbe7f34d;
+            stroke-width: 0.6px;
+        }
+
+        Path {
+            x: root.globe-x;
+            y: root.globe-y;
+            width: root.globe-size;
+            height: root.globe-size;
+            viewbox-width: 640;
+            viewbox-height: 640;
+            commands: root.globe-coast;
+            fit: contain;
+            stroke: #dbe7f359;
+            stroke-width: 0.6px;
+            fill: transparent;
         }
 
         if root.route-visible : Path {
@@ -1847,7 +1896,9 @@ component ProfileInspector inherits Rectangle {
     in property <string> endpoint-ip;
     in property <string> resolved-endpoint;
     in property <string> outbound-country-code;
-    in property <image> globe-image;
+    in property <string> globe-land;
+    in property <string> globe-coast;
+    in property <string> globe-grid;
     in property <string> globe-path;
     in property <float> route-user-x;
     in property <float> route-user-y;
@@ -1981,7 +2032,7 @@ component ProfileInspector inherits Rectangle {
                     spacing: 8px;
 
                     Text {
-                        text: "3-HOP ROUTE PATH";
+                        text: "ROUTE PATH";
                         color: Theme.muted;
                         font-size: 10px;
                         font-weight: 700;
@@ -1998,7 +2049,9 @@ component ProfileInspector inherits Rectangle {
                         outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
                         route-visible: root.route-visible;
                         route-two-hop: root.route-two-hop;
-                        globe-image: root.globe-image;
+                        globe-land: root.globe-land;
+                        globe-coast: root.globe-coast;
+                        globe-grid: root.globe-grid;
                         globe-path: root.globe-path;
                         route-user-x: root.route-user-x;
                         route-user-y: root.route-user-y;
@@ -2279,7 +2332,9 @@ export component AppWindow inherits Window {
     in-out property <string> endpoint-ip: "";
     in-out property <string> resolved-endpoint: "";
     in-out property <string> outbound-country-code: "";
-    in-out property <image> globe-image;
+    in-out property <string> globe-land: "";
+    in-out property <string> globe-coast: "";
+    in-out property <string> globe-grid: "";
     in-out property <string> globe-path: "";
     in-out property <float> route-user-x: 0.0;
     in-out property <float> route-user-y: 0.0;
@@ -2710,7 +2765,9 @@ export component AppWindow inherits Window {
                             endpoint-ip: root.endpoint-ip;
                             resolved-endpoint: root.resolved-endpoint;
                             outbound-country-code: root.outbound-country-code;
-                            globe-image: root.globe-image;
+                            globe-land: root.globe-land;
+                            globe-coast: root.globe-coast;
+                            globe-grid: root.globe-grid;
                             globe-path: root.globe-path;
                             route-user-x: root.route-user-x;
                             route-user-y: root.route-user-y;

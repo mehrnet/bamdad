@@ -1,8 +1,9 @@
 //! Orthographic globe renderer for the Inspector route map.
 //!
-//! Country outlines come from a compact Natural Earth 1:50m dataset. The globe
-//! is re-rendered as SVG whenever the route center changes; Slint rasterizes
-//! the SVG and draws the route points on top.
+//! Country outlines come from a compact Natural Earth 1:50m dataset. The
+//! projection is re-computed whenever the route center changes and handed to
+//! Slint as native `Path` commands, so the globe stays crisp at any size
+//! without rasterizing an intermediate bitmap.
 
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -25,6 +26,13 @@ fn countries() -> &'static [Country] {
     COUNTRIES.get_or_init(|| {
         serde_json::from_str(include_str!("../assets/world-polygons.json")).unwrap_or_default()
     })
+}
+
+/// Native Slint path commands for the three globe layers.
+pub struct GlobePaths {
+    pub land: String,
+    pub coast: String,
+    pub grid: String,
 }
 
 #[derive(Clone, Copy)]
@@ -137,47 +145,97 @@ pub fn route_path(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> St
     path
 }
 
-fn append_segments(points: &[Projected], path: &mut String, close: bool) {
-    let mut segment = String::new();
-    for p in points {
-        if p.z >= 0.0 {
-            if segment.is_empty() {
-                segment.push_str(&format!("M {:.1} {:.1}", p.x, p.y));
-            } else {
-                segment.push_str(&format!(" L {:.1} {:.1}", p.x, p.y));
-            }
-        } else {
-            if close && !segment.is_empty() {
-                segment.push_str(" Z");
-            }
-            path.push_str(&segment);
-            segment.clear();
-        }
-    }
-    if close && !segment.is_empty() {
-        segment.push_str(" Z");
-    }
-    path.push_str(&segment);
+fn dot(a: (f32, f32, f32), b: (f32, f32, f32)) -> f32 {
+    a.0 * b.0 + a.1 * b.1 + a.2 * b.2
 }
 
-pub fn render(center_lat: f32, center_lon: f32) -> String {
+/// Bisect along the great circle until the point reaches the limb.
+fn limb_crossing(
+    a: (f32, f32, f32),
+    b: (f32, f32, f32),
+    view: (f32, f32, f32),
+) -> (f32, f32, f32) {
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        let point = slerp(a, b, mid);
+        if dot(point, view) >= 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    slerp(a, b, 0.5 * (lo + hi))
+}
+
+/// Clip a country ring to the visible hemisphere, inserting points on the
+/// limb. Returns the projected boundary in order, or an empty list when the
+/// ring is entirely on the far side.
+fn visible_ring(
+    ring: &[[f32; 2]],
+    view: (f32, f32, f32),
+    center_lat: f32,
+    center_lon: f32,
+) -> Vec<Projected> {
+    let vertices: Vec<(f32, f32, f32)> = ring
+        .iter()
+        .map(|point| to_vec(point[1], point[0]))
+        .collect();
+    if vertices.len() < 3 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for index in 0..vertices.len() {
+        let a = vertices[index];
+        let b = vertices[(index + 1) % vertices.len()];
+        let a_visible = dot(a, view) >= 0.0;
+        let b_visible = dot(b, view) >= 0.0;
+        if a_visible {
+            let (lat, lon) = to_lat_lon(a);
+            out.push(project(lat, lon, center_lat, center_lon));
+        }
+        if a_visible != b_visible {
+            let crossing = if a_visible {
+                limb_crossing(a, b, view)
+            } else {
+                limb_crossing(b, a, view)
+            };
+            let (lat, lon) = to_lat_lon(crossing);
+            out.push(project(lat, lon, center_lat, center_lon));
+        }
+    }
+    out
+}
+
+/// Append one ring to the fill and outline layers. The fill is closed with a
+/// chord at the limb; the outline stays open so no seam is stroked.
+fn write_ring(points: &[Projected], land: &mut String, coast: &mut String) {
+    if points.len() < 3 {
+        return;
+    }
+    let mut commands = String::new();
+    for (index, point) in points.iter().enumerate() {
+        if index == 0 {
+            commands.push_str(&format!("M {:.1} {:.1}", point.x, point.y));
+        } else {
+            commands.push_str(&format!(" L {:.1} {:.1}", point.x, point.y));
+        }
+    }
+    coast.push_str(&commands);
+    coast.push(' ');
+    land.push_str(&commands);
+    land.push_str(" Z ");
+}
+
+pub fn render(center_lat: f32, center_lon: f32) -> GlobePaths {
+    let view = to_vec(center_lat, center_lon);
     let mut land = String::new();
     let mut coast = String::new();
     for country in countries() {
         for ring in &country.r {
-            let projected: Vec<Projected> = ring
-                .iter()
-                .map(|point| project(point[1], point[0], center_lat, center_lon))
-                .collect();
-            if projected.len() < 3 {
-                continue;
-            }
-            let all_visible = projected.iter().all(|point| point.z >= 0.0);
-            if all_visible {
-                append_segments(&projected, &mut land, true);
-            } else {
-                append_segments(&projected, &mut coast, false);
-            }
+            let projected = visible_ring(ring, view, center_lat, center_lon);
+            write_ring(&projected, &mut land, &mut coast);
         }
     }
 
@@ -221,28 +279,5 @@ pub fn render(center_lat: f32, center_lon: f32) -> String {
         grid.push_str(&segment);
     }
 
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
-  <defs>
-    <radialGradient id="ocean" cx="35%" cy="28%" r="78%">
-      <stop offset="0%" stop-color="#1b3044"/>
-      <stop offset="60%" stop-color="#0c1a27"/>
-      <stop offset="100%" stop-color="#04080d"/>
-    </radialGradient>
-    <radialGradient id="shade" cx="48%" cy="42%" r="62%">
-      <stop offset="55%" stop-color="#000000" stop-opacity="0"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.55"/>
-    </radialGradient>
-    <clipPath id="globe"><circle cx="320" cy="320" r="300"/></clipPath>
-  </defs>
-  <circle cx="320" cy="320" r="300" fill="url(#ocean)" stroke="#36506a" stroke-width="1.6"/>
-  <g clip-path="url(#globe)">
-    <path d="{grid}" fill="none" stroke="#38546e" stroke-width="0.6" stroke-opacity="0.55"/>
-    <path d="{land}" fill="#a7bccf" fill-opacity="0.20" fill-rule="evenodd" stroke="#dbe7f3" stroke-opacity="0.30" stroke-width="0.55"/>
-    <path d="{coast}" fill="none" stroke="#dbe7f3" stroke-opacity="0.35" stroke-width="0.55"/>
-  </g>
-  <circle cx="320" cy="320" r="300" fill="url(#shade)" pointer-events="none"/>
-  <circle cx="320" cy="320" r="300" fill="none" stroke="#45617c" stroke-width="1.4"/>
-</svg>"#
-    )
+    GlobePaths { land, coast, grid }
 }

@@ -40,7 +40,6 @@ slint = { version = "1.18", default-features = false, features = [
     "renderer-femtovg",
     "renderer-software",
     "accessibility",
-    "svg",
     "unstable-fontique-011",
 ] }
 
@@ -52,7 +51,6 @@ slint = { version = "1.18", default-features = false, features = [
     "backend-android-activity-06",
     "renderer-skia-opengl",
     "accessibility",
-    "svg",
     "unstable-fontique-011",
 ] }
 
