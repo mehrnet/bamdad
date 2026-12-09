@@ -1754,7 +1754,9 @@ fn clear_last_network() {
 }
 
 fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
-    ui.set_country_flag(code.map(country_flag).unwrap_or_default());
+    let flag = code.map(country_flag).unwrap_or_default();
+    ui.set_country_flag(flag.clone());
+    ui.set_outbound_flag(flag);
     ui.set_outbound_country(
         code.and_then(crate::country_names::short_name)
             .map(slint::SharedString::from)
@@ -1770,6 +1772,7 @@ fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
 }
 
 fn set_user_location(ui: &AppWindow, code: Option<&str>) {
+    ui.set_user_flag(code.map(country_flag).unwrap_or_default());
     ui.set_user_country_code(code.unwrap_or_default().into());
     ui.set_user_country(
         code.and_then(crate::country_names::short_name)
@@ -1888,6 +1891,7 @@ fn set_endpoint_location(
     let code = ip.and_then(crate::country::lookup).unwrap_or_default();
     let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
     ui.set_endpoint_resolving(false);
+    ui.set_endpoint_flag(country_flag(code));
     ui.set_endpoint_ip(ip.map(|ip| ip.to_string()).unwrap_or_default().into());
     ui.set_resolved_endpoint(
         ip.map(|ip| endpoint_text(&ip.to_string(), port))

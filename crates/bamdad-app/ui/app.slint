@@ -1687,6 +1687,89 @@ component RouteNode inherits Rectangle {
     }
 }
 
+component RouteHopCard inherits Rectangle {
+    in property <image> icon;
+    in property <color> accent: Theme.accent;
+    in property <string> flag;
+    in property <string> code;
+    in property <string> label;
+    in property <string> value;
+    in property <string> detail;
+
+    height: 104px;
+    border-radius: 10px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    VerticalLayout {
+        padding: 7px;
+        spacing: 2px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            Image {
+                source: root.icon;
+                width: 18px;
+                height: 18px;
+                colorize: root.accent;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.muted;
+            font-size: 9px;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: center;
+
+            Text {
+                text: root.flag;
+                font-size: 13px;
+            }
+            Text {
+                text: root.code;
+                color: Theme.text-2;
+                font-size: 10px;
+                font-weight: 700;
+            }
+        }
+
+        Text {
+            text: root.value;
+            color: Theme.text;
+            font-size: 11px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            width: 100%;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.detail;
+            color: Theme.muted;
+            font-size: 9px;
+            horizontal-alignment: center;
+            width: 100%;
+            overflow: elide;
+        }
+    }
+}
+
 component ProjectionLayer inherits Rectangle {
     in property <RouteLayerData> data;
     in property <bool> route-visible: false;
@@ -1836,10 +1919,16 @@ component ProjectionLayer inherits Rectangle {
 component RoutePath inherits Rectangle {
     in property <string> user-value;
     in property <string> user-detail;
+    in property <string> user-flag;
+    in property <string> user-code;
     in property <string> endpoint-value;
     in property <string> endpoint-detail;
+    in property <string> endpoint-flag;
+    in property <string> endpoint-code;
     in property <string> outbound-value;
     in property <string> outbound-detail;
+    in property <string> outbound-flag;
+    in property <string> outbound-code;
     in property <bool> route-visible: false;
     in property <bool> route-two-hop: false;
     in property <bool> exit-located: false;
@@ -1848,17 +1937,15 @@ component RoutePath inherits Rectangle {
     in-out property <float> map-blend: 0.0;
     animate map-blend { duration: 500ms; easing: ease-in-out; }
 
-    height: self.map-height + 82px;
+    height: self.map-height + 118px;
     border-radius: 10px;
     background: Theme.bg;
     clip: true;
 
-    private property <length> map-height: Math.min(self.width * 0.72, 400px);
+    private property <length> map-height: self.width / 1.7;
     private property <length> globe-size: Math.min(self.width, root.map-height);
     private property <length> globe-x: (self.width - root.globe-size) / 2;
     private property <length> globe-y: (root.map-height - root.globe-size) / 2;
-    private property <length> hop-width: root.route-two-hop
-        ? (self.width - 12px) / 3 : (self.width - 12px) / 2;
 
     Rectangle {
         width: 100%;
@@ -1867,10 +1954,10 @@ component RoutePath inherits Rectangle {
         background: Theme.bg;
 
         ProjectionLayer {
-            x: root.globe-x;
-            y: root.globe-y;
-            width: root.globe-size;
-            height: root.globe-size;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: root.map-height;
             data: root.map-layer;
             route-visible: root.route-visible;
             two-hop: root.route-two-hop;
@@ -1893,32 +1980,43 @@ component RoutePath inherits Rectangle {
         }
     }
 
-    RouteNode {
-        x: 6px;
-        y: root.map-height + 6px;
-        width: root.hop-width;
-        height: 70px;
-        label: "USER IP";
-        value: root.user-value;
-        detail: root.user-detail;
-    }
-    RouteNode {
-        x: 6px + root.hop-width;
-        y: root.map-height + 6px;
-        width: root.hop-width;
-        height: 70px;
-        label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP";
-        value: root.endpoint-value;
-        detail: root.endpoint-detail;
-    }
-    if root.route-two-hop : RouteNode {
-        x: 6px + root.hop-width * 2;
-        y: root.map-height + 6px;
-        width: root.hop-width;
-        height: 70px;
-        label: "OUTBOUND IP";
-        value: root.outbound-value;
-        detail: root.outbound-detail;
+    HorizontalLayout {
+        x: 0px;
+        y: root.map-height + 8px;
+        width: 100%;
+        height: 104px;
+        spacing: 7px;
+
+        RouteHopCard {
+            horizontal-stretch: 1;
+            icon: @image-url("icons/avatar.svg");
+            accent: Theme.text;
+            flag: root.user-flag;
+            code: root.user-code;
+            label: "USER IP";
+            value: root.user-value;
+            detail: root.user-detail;
+        }
+        RouteHopCard {
+            horizontal-stretch: 1;
+            icon: @image-url("icons/server.svg");
+            accent: Theme.accent;
+            flag: root.endpoint-flag;
+            code: root.endpoint-code;
+            label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP";
+            value: root.endpoint-value;
+            detail: root.endpoint-detail;
+        }
+        if root.route-two-hop : RouteHopCard {
+            horizontal-stretch: 1;
+            icon: @image-url("icons/exit.svg");
+            accent: Theme.success;
+            flag: root.outbound-flag;
+            code: root.outbound-code;
+            label: "OUTBOUND IP";
+            value: root.outbound-value;
+            detail: root.outbound-detail;
+        }
     }
 }
 
@@ -1959,12 +2057,15 @@ component ProfileInspector inherits Rectangle {
     in property <string> user-ipv6;
     in property <string> user-country;
     in property <string> user-country-code;
+    in property <string> user-flag;
     in property <string> endpoint-country-code;
     in property <string> endpoint-country;
+    in property <string> endpoint-flag;
     in property <string> endpoint-ip;
     in property <string> resolved-endpoint;
     in property <bool> endpoint-resolving;
     in property <string> outbound-country-code;
+    in property <string> outbound-flag;
     in property <RouteLayerData> globe-layer;
     in property <RouteLayerData> map-layer;
     in property <float> map-blend;
@@ -2110,14 +2211,20 @@ component ProfileInspector inherits Rectangle {
                         user-value: root.user-ipv4 != "" ? root.user-ipv4
                             : root.user-ipv6 != "" ? root.user-ipv6 : "Local";
                         user-detail: root.user-country == "" ? "This device" : root.user-country;
+                        user-flag: root.user-flag;
+                        user-code: root.user-country-code;
                         endpoint-value: root.endpoint-resolving ? "Resolving…"
                             : root.endpoint-ip != "" ? root.resolved-endpoint : "Unresolved";
                         endpoint-detail: root.endpoint-resolving ? "Looking up endpoint"
                             : root.endpoint-country != "" ? root.endpoint-country
                             : root.endpoint-ip != "" ? "Server location unknown"
                             : root.profile.endpoint;
+                        endpoint-flag: root.endpoint-flag;
+                        endpoint-code: root.endpoint-country-code;
                         outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
                         outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
+                        outbound-flag: root.outbound-flag;
+                        outbound-code: root.outbound-country-code;
                         route-visible: root.route-visible;
                         route-two-hop: root.route-two-hop;
                         exit-located: root.exit-located;
@@ -2399,12 +2506,15 @@ export component AppWindow inherits Window {
     in-out property <string> user-ipv6: "";
     in-out property <string> user-country: "";
     in-out property <string> user-country-code: "";
+    in-out property <string> user-flag: "";
     in-out property <string> endpoint-country-code: "";
     in-out property <string> endpoint-country: "";
+    in-out property <string> endpoint-flag: "";
     in-out property <string> endpoint-ip: "";
     in-out property <string> resolved-endpoint: "";
     in-out property <bool> endpoint-resolving: false;
     in-out property <string> outbound-country-code: "";
+    in-out property <string> outbound-flag: "";
     in-out property <RouteLayerData> globe-layer;
     in-out property <RouteLayerData> map-layer;
     in-out property <float> map-blend: 0.0;
@@ -2827,12 +2937,15 @@ export component AppWindow inherits Window {
                             user-ipv6: root.user-ipv6;
                             user-country: root.user-country;
                             user-country-code: root.user-country-code;
+                            user-flag: root.user-flag;
                             endpoint-country-code: root.endpoint-country-code;
                             endpoint-country: root.endpoint-country;
+                            endpoint-flag: root.endpoint-flag;
                             endpoint-ip: root.endpoint-ip;
                             resolved-endpoint: root.resolved-endpoint;
                             endpoint-resolving: root.endpoint-resolving;
                             outbound-country-code: root.outbound-country-code;
+                            outbound-flag: root.outbound-flag;
                             globe-layer: root.globe-layer;
                             map-layer: root.map-layer;
                             map-blend: root.map-blend;

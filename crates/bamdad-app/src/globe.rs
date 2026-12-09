@@ -18,6 +18,7 @@ const SIZE: f32 = 640.0;
 const CENTER: f32 = SIZE / 2.0;
 const RADIUS: f32 = 300.0;
 const MAP_SCALE: f32 = SIZE / 180.0;
+const MAP_ASPECT: f32 = 1.7;
 const DEG: f32 = std::f32::consts::PI / 180.0;
 
 #[derive(Deserialize)]
@@ -487,6 +488,50 @@ fn fit_view(points: &[(f32, f32)], min_size: f32, max_size: f32, clamp_globe: bo
     }
 }
 
+fn fit_map_view(points: &[(f32, f32)]) -> ViewBox {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &(x, y) in points {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    if !min_x.is_finite() {
+        return ViewBox {
+            x: CENTER - 460.0,
+            y: CENTER - 270.0,
+            width: 920.0,
+            height: 540.0,
+        };
+    }
+    let center_x = (min_x + max_x) / 2.0;
+    let route_y = (min_y + max_y) / 2.0;
+    let span_x = (max_x - min_x).max(1.0);
+    // Keep most of the inhabited world vertically so continents are not cut
+    // at the top and bottom. Polar routes center on the route instead.
+    let center_y = if route_y < 110.0 || route_y > 530.0 {
+        route_y
+    } else {
+        CENTER
+    };
+    let height = (max_y - min_y).max(540.0);
+    let mut width = height * MAP_ASPECT;
+    if width < span_x * 1.3 {
+        width = span_x * 1.3;
+    }
+    width = width.min(1100.0);
+    let height = width / MAP_ASPECT;
+    ViewBox {
+        x: center_x - width / 2.0,
+        y: center_y - height / 2.0,
+        width,
+        height,
+    }
+}
+
 fn circle_path(cx: f32, cy: f32, radius: f32) -> String {
     let steps = 128;
     let mut path = String::new();
@@ -539,7 +584,7 @@ pub fn route_layers(
     if let Some(point) = map_outbound {
         map_points.push((point.x, point.y));
     }
-    let map_view = fit_view(&map_points, 120.0, 760.0, false);
+    let map_view = fit_map_view(&map_points);
     let (map_land, map_coast) = map_geometry(map_lon, map_view);
 
     let far_side = points.iter().any(|&(lat, lon)| {
