@@ -331,9 +331,8 @@ fn globe_geometry(center_lat: f32, center_lon: f32) -> (String, String, String) 
     (land, coast, grid)
 }
 
-fn globe_route(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> (String, Vec<(f32, f32)>) {
+fn globe_route(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> String {
     let mut path = String::new();
-    let mut samples = Vec::new();
     for pair in points.windows(2) {
         let a = to_vec(pair[0].0, pair[0].1);
         let b = to_vec(pair[1].0, pair[1].1);
@@ -347,7 +346,6 @@ fn globe_route(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> (Stri
                 visible = false;
                 break;
             }
-            samples.push((p.x, p.y));
             if segment.is_empty() {
                 segment.push_str(&format!("M {:.1} {:.1}", p.x, p.y));
             } else {
@@ -358,7 +356,7 @@ fn globe_route(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> (Stri
             path.push_str(&segment);
         }
     }
-    (path, samples)
+    path
 }
 
 fn map_geometry(center_lon: f32, view: ViewBox) -> (String, String) {
@@ -451,43 +449,6 @@ fn map_route(points: &[(f32, f32)], center_lon: f32) -> (String, Vec<(f32, f32)>
     (path, samples)
 }
 
-fn fit_view(points: &[(f32, f32)], min_size: f32, max_size: f32, clamp_globe: bool) -> ViewBox {
-    let mut min_x = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut min_y = f32::INFINITY;
-    let mut max_y = f32::NEG_INFINITY;
-    for &(x, y) in points {
-        min_x = min_x.min(x);
-        max_x = max_x.max(x);
-        min_y = min_y.min(y);
-        max_y = max_y.max(y);
-    }
-    if !min_x.is_finite() {
-        return ViewBox {
-            x: 0.0,
-            y: 0.0,
-            width: SIZE,
-            height: SIZE,
-        };
-    }
-    let center_x = (min_x + max_x) / 2.0;
-    let center_y = (min_y + max_y) / 2.0;
-    let span = (max_x - min_x).max(max_y - min_y).max(1.0);
-    let size = (span * 1.55).max(min_size).min(max_size);
-    let mut x = center_x - size / 2.0;
-    let mut y = center_y - size / 2.0;
-    if clamp_globe {
-        x = x.clamp(0.0, (SIZE - size).max(0.0));
-        y = y.clamp(0.0, (SIZE - size).max(0.0));
-    }
-    ViewBox {
-        x,
-        y,
-        width: size,
-        height: size,
-    }
-}
-
 fn fit_map_view(points: &[(f32, f32)]) -> ViewBox {
     let mut min_x = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
@@ -562,17 +523,16 @@ pub fn route_layers(
     let map_lon = circular_mean_lon(&points);
 
     let (land, coast, grid) = globe_geometry(globe_lat, globe_lon);
-    let (route, route_samples) = globe_route(&points, globe_lat, globe_lon);
+    let route = globe_route(&points, globe_lat, globe_lon);
     let globe_user = project(user.0, user.1, globe_lat, globe_lon);
     let globe_endpoint = project(endpoint.0, endpoint.1, globe_lat, globe_lon);
     let globe_outbound = outbound.map(|point| project(point.0, point.1, globe_lat, globe_lon));
-    let mut globe_points: Vec<(f32, f32)> = route_samples;
-    globe_points.push((globe_user.x, globe_user.y));
-    globe_points.push((globe_endpoint.x, globe_endpoint.y));
-    if let Some(point) = globe_outbound {
-        globe_points.push((point.x, point.y));
-    }
-    let globe_view = fit_view(&globe_points, 420.0, SIZE, true);
+    let globe_view = ViewBox {
+        x: 0.0,
+        y: 0.0,
+        width: SIZE,
+        height: SIZE,
+    };
 
     let (map_route, map_samples) = map_route(&points, map_lon);
     let map_user = project_map(user.0, user.1, map_lon);
