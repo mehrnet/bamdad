@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.6
+
+- **Uncut route map.** Local routes keep the full orthographic globe instead of
+  a cropped square. Wide routes use a wide, world-centered flat map view box
+  sized to the route, so continents are no longer cut at the top and bottom.
+  The map area uses the same 1.7:1 aspect as its view box.
+- **Hop cards.** The three plain hop columns are replaced by cards: a stock
+  avatar for the user, a server icon for the endpoint, and an exit icon for the
+  outbound hop, each with the country flag, country code, full IP (and server
+  port), and country name. The cards distribute across the full Inspector width
+  and the IPs are no longer truncated.
+- **Wide-route screenshot.** The desktop preview now captures the flat-map mode
+  with a Brazil exit at full window height.
+
 ## v1.7.5
 
 - **Filtered endpoint DNS.** Endpoint hostnames are resolved with the system
