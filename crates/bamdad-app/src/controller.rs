@@ -1761,6 +1761,8 @@ fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
     let (lat, lon) = code
         .and_then(crate::country_coords::capital)
         .unwrap_or((0.0, 0.0));
+    #[cfg(debug_assertions)]
+    eprintln!("map outbound code={code:?} lat={lat} lon={lon}");
     ui.set_outbound_lat(lat);
     ui.set_outbound_lon(lon);
 }
@@ -1775,6 +1777,8 @@ fn set_user_location(ui: &AppWindow, code: Option<&str>) {
     let (lat, lon) = code
         .and_then(crate::country_coords::capital)
         .unwrap_or((0.0, 0.0));
+    #[cfg(debug_assertions)]
+    eprintln!("map user code={code:?} lat={lat} lon={lon}");
     ui.set_user_lat(lat);
     ui.set_user_lon(lon);
 }
@@ -2858,6 +2862,8 @@ fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
         let code = row.country_code.as_str();
         ui.set_endpoint_country_code(code.into());
         let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
+        #[cfg(debug_assertions)]
+        eprintln!("map endpoint code={code:?} lat={lat} lon={lon}");
         ui.set_endpoint_lat(lat);
         ui.set_endpoint_lon(lon);
     } else {

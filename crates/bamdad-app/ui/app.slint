@@ -1762,7 +1762,7 @@ component RoutePath inherits Rectangle {
 
         if root.user-code != "" : Rectangle {
             x: parent.width * (root.ux / 720.0) - 4px;
-            y: root.uy / 260.0 * parent.height - 4px;
+            y: parent.height * (root.uy / 260.0) - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1772,7 +1772,7 @@ component RoutePath inherits Rectangle {
         }
         if root.endpoint-code != "" : Rectangle {
             x: parent.width * (root.ex / 720.0) - 4px;
-            y: root.ey / 260.0 * parent.height - 4px;
+            y: parent.height * (root.ey / 260.0) - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1782,7 +1782,7 @@ component RoutePath inherits Rectangle {
         }
         if root.outbound-code != "" : Rectangle {
             x: parent.width * (root.ox / 720.0) - 4px;
-            y: root.oy / 260.0 * parent.height - 4px;
+            y: parent.height * (root.oy / 260.0) - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
