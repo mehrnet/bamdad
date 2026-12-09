@@ -22,6 +22,24 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.4
+
+- **Orthographic globe.** The Inspector route map is now a vector globe drawn
+  from Natural Earth 1:50m country outlines instead of an equirectangular crop.
+  Rings are clipped to the visible hemisphere at runtime, the globe centers on
+  the route, and the great-circle path plus hop markers stay aligned with it at
+  every window size.
+- **Smaller time-based graph.** The traffic graph is 26 px tall, full width, and
+  maps 90 samples onto a fixed left-to-right time axis with quadratic smoothing.
+  Upload and download share the same axis and no longer sit in a separate panel.
+- **Uptime in the disconnect controls.** Both the Inspector button and the
+  compact connect square show the live connection time, so uptime no longer
+  takes a row from the traffic card.
+- **Desktop WireGuard/AmneziaWG probes.** `.conf` profiles start the bundled
+  `bamdad-wg` userspace sidecar on a temporary SOCKS port, measure HTTP TTFB
+  with the same strict prober used elsewhere, and tear it down. Desktop
+  OpenVPN still shows `—` until it has a data-plane backend.
+
 ## v1.7.3
 
 - **Zoomed hop map.** The map crops around the route with a minimum geographic
