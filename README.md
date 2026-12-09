@@ -59,9 +59,11 @@ Breakpoints are derived from `root.width`:
 
 The rail opens Profiles, Network, Appearance, Logs, Backup, and About. On
 desktop the right Inspector shows the connection state, a 3-hop route path
-(User IP → Endpoint IP → Outbound IP), a live traffic sparkline, totals and
-uptime, protocol/core details, and direct Edit, Rename, Share / QR, and Delete
-actions. Share / QR renders the profile payload as a scannable QR code.
+(User IP → Endpoint IP → Outbound IP) drawn on an equirectangular world map,
+a two-line upload/download sparkline, totals and uptime, protocol/core details,
+and direct Edit config, Rename, Share / QR, and Delete actions with icons.
+Share / QR renders the profile payload as a scannable QR code. Route points use
+the country capital (Natural Earth fallback) until exact IP geolocation lands.
 
 The three-pane workspace is capped at **1440 px** and centered on ultrawide
 displays. Within that cap the middle list stays comfortable (360–480 px) and
@@ -75,7 +77,7 @@ parallel and both are shown in the Inspector. The result is refreshed at
 startup and after a disconnect.
 
 The left rail and both content panes are floating cards. Desktop builds default
-to custom client-side decorations: the `—`, `□`, and `×` controls sit in the
+to custom client-side decorations: a single `×` close button sits in the
 top-right of the right pane, and the window can be moved from the rail or
 Inspector header and resized from its edges. Appearance → Window frame switches
 back to the system frame at any time.

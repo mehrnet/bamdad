@@ -22,6 +22,18 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.2
+
+- **World-map hop route.** The 3-hop path is drawn on an equirectangular world
+  map. User, endpoint, and outbound points use the country capital from a
+  generated Natural Earth table; exact IP geolocation will replace it later.
+- **Inspector action polish.** Edit config, Rename, Share / QR, and Delete use
+  SVG icons; the pencil next to the profile name now opens Rename.
+- **Single close control.** Custom CSD keeps one `×` button in the top-right of
+  the right pane; double-clicking the move strip still toggles maximize.
+- **Two-line traffic graph.** Upload and download rates are tracked together
+  and rendered in the Inspector with matching colors.
+
 ## v1.7.1
 
 - **Ultrawide workspace cap.** The three-pane workspace is capped at 1440 px
