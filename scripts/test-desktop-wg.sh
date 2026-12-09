@@ -16,7 +16,7 @@ WORK=$(mktemp -d)
 LOG="$WORK/sidecar.log"
 DESKTOP_CONF="$WORK/client.conf"
 sed -e 's/^Endpoint = 10\.0\.2\.2:/Endpoint = 127.0.0.1:/' "$CONF" > "$DESKTOP_CONF"
-trap 'rm -rf "$WORK"; kill "$PID" 2>/dev/null || true' EXIT
+trap 'rm -rf "$WORK"; kill "$PID" ${ECHO_PID:-} 2>/dev/null || true' EXIT
 
 "$BIN" --config "$DESKTOP_CONF" --socks-port 0 --stats-port 0 > "$LOG" 2>&1 &
 PID=$!
@@ -52,5 +52,57 @@ curl -fsS --max-time 5 "http://127.0.0.1:$STATS/traffic" | grep -q '"up"' || {
     echo 'desktop-wg-stats-failed' >&2
     exit 1
 }
+
+# A UDP echo server on the test server's tunnel address proves SOCKS5 UDP
+# ASSOCIATE works through the userspace netstack without depending on internet
+# UDP being reachable from the runner.
+python3 - <<'PY' &
+import socket
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.bind(("0.0.0.0", 9999))
+while True:
+    data, addr = sock.recvfrom(2048)
+    sock.sendto(data, addr)
+PY
+ECHO_PID=$!
+sleep 0.2
+
+python3 - "$SOCKS" <<'PY'
+import socket
+import struct
+import sys
+
+port = int(sys.argv[1])
+tcp = socket.create_connection(("127.0.0.1", port), timeout=10)
+tcp.sendall(b"\x05\x01\x00")
+assert tcp.recv(2) == b"\x05\x00"
+tcp.sendall(b"\x05\x03\x00\x01\x00\x00\x00\x00\x00\x00")
+reply = tcp.recv(22)
+assert reply[0:2] == b"\x05\x00", reply
+atyp = reply[3]
+if atyp == 1:
+    host = socket.inet_ntoa(reply[4:8])
+    relay = struct.unpack("!H", reply[8:10])[0]
+elif atyp == 4:
+    host = socket.inet_ntop(socket.AF_INET6, reply[4:20])
+    relay = struct.unpack("!H", reply[20:22])[0]
+else:
+    raise SystemExit(f"unexpected atyp {atyp}")
+
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+udp.settimeout(10)
+payload = b"bamdad-udp"
+packet = b"\x00\x00\x00\x01" + socket.inet_aton("10.66.66.1") + struct.pack("!H", 9999) + payload
+udp.sendto(packet, (host, relay))
+data, _ = udp.recvfrom(2048)
+if data[0:3] != b"\x00\x00\x00" or data[3] != 1:
+    raise SystemExit("bad UDP reply header")
+if data[10:] != payload:
+    raise SystemExit("UDP payload mismatch")
+print("desktop-wg-udp-ok")
+tcp.close()
+PY
+
+kill "$ECHO_PID" 2>/dev/null || true
 
 echo "desktop-wg-ok socks=$SOCKS stats=$STATS http=$CODE"

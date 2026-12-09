@@ -380,7 +380,7 @@ func handleSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
 		return
 	}
 	var head [4]byte
-	if _, err := io.ReadFull(client, head[:]); err != nil || head[0] != 5 || head[1] != 1 {
+	if _, err := io.ReadFull(client, head[:]); err != nil || head[0] != 5 {
 		return
 	}
 	host, ok := readSocksHost(client, head[3])
@@ -393,27 +393,240 @@ func handleSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
 	}
 	port := binary.BigEndian.Uint16(portBytes[:])
 	_ = client.SetDeadline(time.Time{})
-	dialCtx, cancel := context.WithTimeout(ctx, socksTimeout)
-	defer cancel()
-	remote, err := tnet.DialContext(dialCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	switch head[1] {
+	case 1:
+		dialCtx, cancel := context.WithTimeout(ctx, socksTimeout)
+		defer cancel()
+		remote, err := tnet.DialContext(dialCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+		if err != nil {
+			writeSocksReply(client, 5, nil)
+			return
+		}
+		defer remote.Close()
+		writeSocksReply(client, 0, nil)
+		done := make(chan struct{}, 2)
+		go func() {
+			_, _ = io.Copy(remote, client)
+			done <- struct{}{}
+		}()
+		go func() {
+			_, _ = io.Copy(client, remote)
+			done <- struct{}{}
+		}()
+		<-done
+	case 3:
+		serveSocksUDP(ctx, tnet, client)
+	default:
+		writeSocksReply(client, 7, nil)
+	}
+}
+
+func writeSocksReply(client net.Conn, rep byte, bound *net.UDPAddr) {
+	host := net.IPv4zero
+	port := uint16(0)
+	if bound != nil {
+		host = bound.IP
+		port = uint16(bound.Port)
+	}
+	reply := []byte{5, rep, 0}
+	if ip4 := host.To4(); ip4 != nil {
+		reply = append(reply, 1)
+		reply = append(reply, ip4...)
+	} else {
+		reply = append(reply, 4)
+		reply = append(reply, host.To16()...)
+	}
+	var encoded [2]byte
+	binary.BigEndian.PutUint16(encoded[:], port)
+	reply = append(reply, encoded[:]...)
+	_, _ = client.Write(reply)
+}
+
+type udpFlow struct {
+	conn       net.Conn
+	clientAddr *net.UDPAddr
+	sourceHost string
+	sourcePort uint16
+}
+
+type udpAssociation struct {
+	listener *net.UDPConn
+	flows    map[string]*udpFlow
+	mu       sync.Mutex
+}
+
+func serveSocksUDP(ctx context.Context, tnet *netstack.Net, client net.Conn) {
+	listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
-		_, _ = client.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+		writeSocksReply(client, 1, nil)
 		return
 	}
-	defer remote.Close()
-	if _, err := client.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+	bound, _ := listener.LocalAddr().(*net.UDPAddr)
+	writeSocksReply(client, 0, bound)
+	assoc := &udpAssociation{listener: listener, flows: map[string]*udpFlow{}}
+	defer func() {
+		_ = listener.Close()
+		assoc.closeFlows()
+	}()
+	// RFC 1928: the association ends when the TCP control connection closes.
+	go func() {
+		var scratch [1]byte
+		_, _ = client.Read(scratch[:])
+		_ = listener.Close()
+	}()
+	go func() {
+		<-ctx.Done()
+		_ = listener.Close()
+	}()
+
+	buffer := make([]byte, 65535)
+	for {
+		n, from, err := listener.ReadFromUDP(buffer)
+		if err != nil {
+			return
+		}
+		assoc.handleDatagram(ctx, tnet, buffer[:n], from)
+	}
+}
+
+func (a *udpAssociation) handleDatagram(
+	ctx context.Context,
+	tnet *netstack.Net,
+	packet []byte,
+	clientAddr *net.UDPAddr,
+) {
+	if len(packet) < 4 || packet[0] != 0 || packet[1] != 0 || packet[2] != 0 {
 		return
 	}
-	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(remote, client)
-		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(client, remote)
-		done <- struct{}{}
-	}()
-	<-done
+	host, port, headerLength, ok := parseSocksUDPAddress(packet[3:])
+	if !ok {
+		return
+	}
+	payload := packet[3+headerLength:]
+	if len(payload) == 0 {
+		return
+	}
+	key := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	a.mu.Lock()
+	flow := a.flows[key]
+	if flow == nil {
+		dialCtx, cancel := context.WithTimeout(ctx, socksTimeout)
+		remote, err := tnet.DialContext(dialCtx, "udp", key)
+		cancel()
+		if err != nil {
+			a.mu.Unlock()
+			return
+		}
+		sourceHost := host
+		sourcePort := port
+		if address, ok := remote.RemoteAddr().(*net.UDPAddr); ok {
+			sourceHost = address.IP.String()
+			sourcePort = uint16(address.Port)
+		}
+		flow = &udpFlow{
+			conn:       remote,
+			sourceHost: sourceHost,
+			sourcePort: sourcePort,
+		}
+		a.flows[key] = flow
+		go a.readFlow(flow)
+	}
+	flow.clientAddr = clientAddr
+	a.mu.Unlock()
+	_, _ = flow.conn.Write(payload)
+}
+
+func (a *udpAssociation) readFlow(flow *udpFlow) {
+	buffer := make([]byte, 65535)
+	for {
+		n, err := flow.conn.Read(buffer)
+		if err != nil {
+			a.mu.Lock()
+			for key, candidate := range a.flows {
+				if candidate == flow {
+					delete(a.flows, key)
+					break
+				}
+			}
+			a.mu.Unlock()
+			_ = flow.conn.Close()
+			return
+		}
+		a.mu.Lock()
+		clientAddr := flow.clientAddr
+		a.mu.Unlock()
+		if clientAddr == nil {
+			continue
+		}
+		response := encodeSocksUDP(flow.sourceHost, flow.sourcePort, buffer[:n])
+		if response != nil {
+			_, _ = a.listener.WriteToUDP(response, clientAddr)
+		}
+	}
+}
+
+func (a *udpAssociation) closeFlows() {
+	a.mu.Lock()
+	flows := make([]*udpFlow, 0, len(a.flows))
+	for _, flow := range a.flows {
+		flows = append(flows, flow)
+	}
+	a.flows = map[string]*udpFlow{}
+	a.mu.Unlock()
+	for _, flow := range flows {
+		_ = flow.conn.Close()
+	}
+}
+
+func parseSocksUDPAddress(data []byte) (string, uint16, int, bool) {
+	if len(data) < 1 {
+		return "", 0, 0, false
+	}
+	switch data[0] {
+	case 1:
+		if len(data) < 7 {
+			return "", 0, 0, false
+		}
+		return net.IP(data[1:5]).String(), binary.BigEndian.Uint16(data[5:7]), 7, true
+	case 3:
+		if len(data) < 2 {
+			return "", 0, 0, false
+		}
+		length := int(data[1])
+		if len(data) < 2+length+2 {
+			return "", 0, 0, false
+		}
+		return string(data[2 : 2+length]),
+			binary.BigEndian.Uint16(data[2+length : 2+length+2]),
+			2 + length + 2,
+			true
+	case 4:
+		if len(data) < 19 {
+			return "", 0, 0, false
+		}
+		return net.IP(data[1:17]).String(), binary.BigEndian.Uint16(data[17:19]), 19, true
+	default:
+		return "", 0, 0, false
+	}
+}
+
+func encodeSocksUDP(host string, port uint16, payload []byte) []byte {
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return nil
+	}
+	packet := []byte{0, 0, 0}
+	if ip4 := ip.To4(); ip4 != nil {
+		packet = append(packet, 1)
+		packet = append(packet, ip4...)
+	} else {
+		packet = append(packet, 4)
+		packet = append(packet, ip.To16()...)
+	}
+	var encoded [2]byte
+	binary.BigEndian.PutUint16(encoded[:], port)
+	packet = append(packet, encoded[:]...)
+	return append(packet, payload...)
 }
 
 func readSocksHost(client net.Conn, atyp byte) (string, bool) {
