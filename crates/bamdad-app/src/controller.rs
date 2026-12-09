@@ -8321,11 +8321,13 @@ mod tests {
     #[test]
     fn desktop_native_probe_uses_the_sidecar() {
         let Some(config) = std::env::var_os("BAMDAD_WG_PROBE_CONFIG") else {
+            eprintln!("desktop WireGuard probe skipped: BAMDAD_WG_PROBE_CONFIG is not set");
             return;
         };
         let raw = std::fs::read_to_string(config).expect("read probe config");
         let latency = super::probe_native(&raw, std::time::Duration::from_secs(10))
             .expect("desktop WireGuard probe");
+        eprintln!("desktop WireGuard probe: {latency} ms");
         assert!(latency > 0);
     }
 
