@@ -89,6 +89,7 @@ component ConnectionBar inherits Rectangle {
     in property <string> country;
     in property <bool> revealed;
     in property <string> status;
+    in property <string> uptime;
     callback toggle-connect();
     callback toggle-ip();
 
@@ -150,6 +151,7 @@ component ConnectionBar inherits Rectangle {
             button-size: root.phone ? 54px : 48px;
             connected: root.connected;
             busy: root.busy;
+            time: root.connected ? root.uptime : "";
             clicked => { root.toggle-connect(); }
         }
     }
@@ -1694,11 +1696,8 @@ component RoutePath inherits Rectangle {
     in property <string> outbound-detail;
     in property <bool> route-visible: false;
     in property <bool> route-two-hop: false;
-    in property <string> route-commands;
-    in property <int> map-crop-x: 0;
-    in property <int> map-crop-y: 0;
-    in property <int> map-crop-w: 720;
-    in property <int> map-crop-h: 260;
+    in property <image> globe-image;
+    in property <string> globe-path;
     in property <float> route-user-x: 0.0;
     in property <float> route-user-y: 0.0;
     in property <float> route-endpoint-x: 0.0;
@@ -1711,7 +1710,10 @@ component RoutePath inherits Rectangle {
     background: Theme.bg;
     clip: true;
 
-    private property <length> map-height: Math.min(self.width * 0.3612, 220px);
+    private property <length> map-height: Math.min(self.width * 0.65, 320px);
+    private property <length> globe-size: Math.min(self.width, root.map-height);
+    private property <length> globe-x: (self.width - root.globe-size) / 2;
+    private property <length> globe-y: (root.map-height - root.globe-size) / 2;
     private property <length> hop-width: root.route-two-hop
         ? (self.width - 12px) / 3 : (self.width - 12px) / 2;
 
@@ -1722,16 +1724,10 @@ component RoutePath inherits Rectangle {
         background: Theme.bg;
 
         Image {
-            source: @image-url("icons/world-map.svg");
-            source-clip-x: root.map-crop-x;
-            source-clip-y: root.map-crop-y;
-            source-clip-width: root.map-crop-w;
-            source-clip-height: root.map-crop-h;
+            source: root.globe-image;
             width: 100%;
             height: 100%;
-            image-fit: fill;
-            colorize: Theme.text-2;
-            opacity: 0.20;
+            image-fit: contain;
         }
 
         if root.route-visible : Path {
@@ -1739,18 +1735,18 @@ component RoutePath inherits Rectangle {
             y: 0px;
             width: 100%;
             height: 100%;
-            viewbox-width: root.map-crop-w;
-            viewbox-height: root.map-crop-h;
-            commands: root.route-commands;
-            fit: fill;
+            viewbox-width: 640;
+            viewbox-height: 640;
+            commands: root.globe-path;
+            fit: contain;
             stroke: Theme.accent;
             stroke-width: 1.8px;
             fill: transparent;
         }
 
         if root.route-visible : Rectangle {
-            x: parent.width * root.route-user-x - 4px;
-            y: parent.height * root.route-user-y - 4px;
+            x: root.globe-x + root.globe-size * root.route-user-x - 4px;
+            y: root.globe-y + root.globe-size * root.route-user-y - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1759,8 +1755,8 @@ component RoutePath inherits Rectangle {
             border-color: Theme.bg;
         }
         if root.route-visible : Rectangle {
-            x: parent.width * root.route-endpoint-x - 4px;
-            y: parent.height * root.route-endpoint-y - 4px;
+            x: root.globe-x + root.globe-size * root.route-endpoint-x - 4px;
+            y: root.globe-y + root.globe-size * root.route-endpoint-y - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1769,8 +1765,8 @@ component RoutePath inherits Rectangle {
             border-color: Theme.bg;
         }
         if root.route-visible && root.route-two-hop : Rectangle {
-            x: parent.width * root.route-outbound-x - 4px;
-            y: parent.height * root.route-outbound-y - 4px;
+            x: root.globe-x + root.globe-size * root.route-outbound-x - 4px;
+            y: root.globe-y + root.globe-size * root.route-outbound-y - 4px;
             width: 8px;
             height: 8px;
             border-radius: 4px;
@@ -1851,11 +1847,8 @@ component ProfileInspector inherits Rectangle {
     in property <string> endpoint-ip;
     in property <string> resolved-endpoint;
     in property <string> outbound-country-code;
-    in property <int> map-crop-x;
-    in property <int> map-crop-y;
-    in property <int> map-crop-w;
-    in property <int> map-crop-h;
-    in property <string> route-commands;
+    in property <image> globe-image;
+    in property <string> globe-path;
     in property <float> route-user-x;
     in property <float> route-user-y;
     in property <float> route-endpoint-x;
@@ -1963,7 +1956,7 @@ component ProfileInspector inherits Rectangle {
                             : root.busy ? Theme.warn : Theme.accent;
 
                         Text {
-                            text: root.connected ? "DISCONNECT"
+                            text: root.connected ? "DISCONNECT · " + root.uptime
                                 : root.busy ? "CANCEL" : "CONNECT";
                             color: #08111b;
                             font-size: 14px;
@@ -2005,11 +1998,8 @@ component ProfileInspector inherits Rectangle {
                         outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
                         route-visible: root.route-visible;
                         route-two-hop: root.route-two-hop;
-                        route-commands: root.route-commands;
-                        map-crop-x: root.map-crop-x;
-                        map-crop-y: root.map-crop-y;
-                        map-crop-w: root.map-crop-w;
-                        map-crop-h: root.map-crop-h;
+                        globe-image: root.globe-image;
+                        globe-path: root.globe-path;
                         route-user-x: root.route-user-x;
                         route-user-y: root.route-user-y;
                         route-endpoint-x: root.route-endpoint-x;
@@ -2026,53 +2016,41 @@ component ProfileInspector inherits Rectangle {
                     padding: 14px;
                     spacing: 8px;
 
-                    HorizontalLayout {
-                        spacing: 12px;
-                        cross-axis-alignment: center;
-                        TransferRow {
-                            horizontal-stretch: 1;
-                            down: root.down;
-                            up: root.up;
-                        }
-                        Text {
-                            text: root.connected ? "Uptime " + root.uptime : root.status-text;
-                            color: Theme.muted;
-                            font-size: 11px;
-                            width: 112px;
-                            horizontal-alignment: right;
-                            vertical-alignment: center;
-                        }
+                    TransferRow {
+                        width: 100%;
+                        down: root.down;
+                        up: root.up;
                     }
 
                     Rectangle {
                         width: 100%;
-                        height: 38px;
+                        height: 26px;
                         background: transparent;
 
                         Path {
                             x: 6px;
-                            y: 3px;
+                            y: 4px;
                             width: parent.width - 12px;
-                            height: 32px;
+                            height: 18px;
                             viewbox-width: 300;
                             viewbox-height: 40;
                             commands: root.sparkline-down-path;
                             fit: fill;
                             stroke: Theme.success;
-                            stroke-width: 2px;
+                            stroke-width: 1.5px;
                             fill: transparent;
                         }
                         Path {
                             x: 6px;
-                            y: 3px;
+                            y: 4px;
                             width: parent.width - 12px;
-                            height: 32px;
+                            height: 18px;
                             viewbox-width: 300;
                             viewbox-height: 40;
                             commands: root.sparkline-up-path;
                             fit: fill;
                             stroke: Theme.accent;
-                            stroke-width: 1.6px;
+                            stroke-width: 1.2px;
                             fill: transparent;
                         }
                     }
@@ -2301,11 +2279,8 @@ export component AppWindow inherits Window {
     in-out property <string> endpoint-ip: "";
     in-out property <string> resolved-endpoint: "";
     in-out property <string> outbound-country-code: "";
-    in-out property <int> map-crop-x: 0;
-    in-out property <int> map-crop-y: 0;
-    in-out property <int> map-crop-w: 720;
-    in-out property <int> map-crop-h: 260;
-    in-out property <string> route-commands: "";
+    in-out property <image> globe-image;
+    in-out property <string> globe-path: "";
     in-out property <float> route-user-x: 0.0;
     in-out property <float> route-user-y: 0.0;
     in-out property <float> route-endpoint-x: 0.0;
@@ -2705,6 +2680,7 @@ export component AppWindow inherits Window {
                                 country: root.country-flag;
                                 revealed: root.show-ip;
                                 status: root.status-text;
+                                uptime: root.uptime_text();
                                 toggle-connect => { root.toggle-connect(); }
                                 toggle-ip => { root.toggle-ip(); }
                             }
@@ -2734,11 +2710,8 @@ export component AppWindow inherits Window {
                             endpoint-ip: root.endpoint-ip;
                             resolved-endpoint: root.resolved-endpoint;
                             outbound-country-code: root.outbound-country-code;
-                            map-crop-x: root.map-crop-x;
-                            map-crop-y: root.map-crop-y;
-                            map-crop-w: root.map-crop-w;
-                            map-crop-h: root.map-crop-h;
-                            route-commands: root.route-commands;
+                            globe-image: root.globe-image;
+                            globe-path: root.globe-path;
                             route-user-x: root.route-user-x;
                             route-user-y: root.route-user-y;
                             route-endpoint-x: root.route-endpoint-x;

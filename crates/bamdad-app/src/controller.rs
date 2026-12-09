@@ -36,6 +36,7 @@ static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 static ENDPOINT_RESOLVING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+static LAST_GLOBE_CENTER: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
 #[derive(Default)]
@@ -1791,13 +1792,10 @@ fn map_point(lat: f32, lon: f32) -> (f32, f32) {
 /// Recompute the cropped map window, the two-hop polyline, and normalized
 /// point positions from the current country coordinates.
 fn recompute_route(ui: &AppWindow) {
-    if ui.get_user_country_code().is_empty() || ui.get_endpoint_country_code().is_empty() {
-        ui.set_route_visible(false);
-        ui.set_route_commands(Default::default());
-        return;
-    }
-    let (ux, uy) = map_point(ui.get_user_lat(), ui.get_user_lon());
-    let (ex, ey) = map_point(ui.get_endpoint_lat(), ui.get_endpoint_lon());
+    let has_route = !ui.get_user_country_code().is_empty()
+        && !ui.get_endpoint_country_code().is_empty();
+    let user = (ui.get_user_lat(), ui.get_user_lon());
+    let endpoint = (ui.get_endpoint_lat(), ui.get_endpoint_lon());
     let endpoint_ip = ui.get_endpoint_ip();
     let outbound_ip = if ui.get_ipv4_text().is_empty() {
         ui.get_ipv6_text()
@@ -1808,58 +1806,56 @@ fn recompute_route(ui: &AppWindow) {
         && !outbound_ip.is_empty()
         && endpoint_ip != outbound_ip
         && !ui.get_outbound_country_code().is_empty();
-    let (ox, oy) = if two_hop {
-        map_point(ui.get_outbound_lat(), ui.get_outbound_lon())
+    let outbound = if two_hop {
+        (ui.get_outbound_lat(), ui.get_outbound_lon())
     } else {
-        (ex, ey)
+        endpoint
     };
-
-    let min_x = ux.min(ex).min(ox);
-    let max_x = ux.max(ex).max(ox);
-    let min_y = uy.min(ey).min(oy);
-    let max_y = uy.max(ey).max(oy);
-    let width = (max_x - min_x + 120.0).max(180.0).min(720.0);
-    let height = (max_y - min_y + 100.0).max(100.0).min(260.0);
-    let center_x = (min_x + max_x) / 2.0;
-    let center_y = (min_y + max_y) / 2.0;
-    let x0 = (center_x - width / 2.0).clamp(0.0, 720.0 - width);
-    let y0 = (center_y - height / 2.0).clamp(0.0, 260.0 - height);
-
-    let c1x = (ux + ex) / 2.0;
-    let c1y = (uy.min(ey) - 40.0).max(0.0);
-    let mut commands = format!(
-        "M {:.1} {:.1} Q {:.1} {:.1} {:.1} {:.1}",
-        ux - x0,
-        uy - y0,
-        c1x - x0,
-        c1y - y0,
-        ex - x0,
-        ey - y0
-    );
+    let mut points = vec![user, endpoint];
     if two_hop {
-        let c2x = (ex + ox) / 2.0;
-        let c2y = (ey.min(oy) - 40.0).max(0.0);
-        commands.push_str(&format!(
-            " Q {:.1} {:.1} {:.1} {:.1}",
-            c2x - x0,
-            c2y - y0,
-            ox - x0,
-            oy - y0
-        ));
+        points.push(outbound);
     }
-    let norm_x = |x: f32| (x - x0) / width;
-    let norm_y = |y: f32| (y - y0) / height;
-    ui.set_map_crop_x(x0.round() as i32);
-    ui.set_map_crop_y(y0.round() as i32);
-    ui.set_map_crop_w(width.round() as i32);
-    ui.set_map_crop_h(height.round() as i32);
-    ui.set_route_commands(commands.into());
-    ui.set_route_user_x(norm_x(ux));
-    ui.set_route_user_y(norm_y(uy));
-    ui.set_route_endpoint_x(norm_x(ex));
-    ui.set_route_endpoint_y(norm_y(ey));
-    ui.set_route_outbound_x(norm_x(ox));
-    ui.set_route_outbound_y(norm_y(oy));
+    let (center_lat, center_lon) = crate::globe::center(&points);
+    if !cfg!(target_os = "android") {
+        let key = (center_lat.round() as i32, center_lon.round() as i32);
+        let changed = {
+            let mut last = LAST_GLOBE_CENTER.lock().unwrap();
+            if *last == Some(key) {
+                false
+            } else {
+                *last = Some(key);
+                true
+            }
+        };
+        if changed {
+            let svg = crate::globe::render(center_lat, center_lon);
+            if let Ok(image) = slint::Image::load_from_svg_data(svg.as_bytes()) {
+                ui.set_globe_image(image);
+            }
+        }
+    }
+    if !has_route {
+        ui.set_route_visible(false);
+        ui.set_globe_path(Default::default());
+        return;
+    }
+    let user_point = crate::globe::normalized(user.0, user.1, center_lat, center_lon);
+    let endpoint_point = crate::globe::normalized(endpoint.0, endpoint.1, center_lat, center_lon);
+    let outbound_point = crate::globe::normalized(outbound.0, outbound.1, center_lat, center_lon);
+    let (Some((ux, uy)), Some((ex, ey)), Some((ox, oy))) =
+        (user_point, endpoint_point, outbound_point)
+    else {
+        ui.set_route_visible(false);
+        ui.set_globe_path(Default::default());
+        return;
+    };
+    ui.set_globe_path(crate::globe::route_path(&points, center_lat, center_lon).into());
+    ui.set_route_user_x(ux);
+    ui.set_route_user_y(uy);
+    ui.set_route_endpoint_x(ex);
+    ui.set_route_endpoint_y(ey);
+    ui.set_route_outbound_x(ox);
+    ui.set_route_outbound_y(oy);
     ui.set_route_two_hop(two_hop);
     ui.set_route_visible(true);
 }
@@ -3296,7 +3292,7 @@ fn has_probe_outbound(profile: &config::Profile) -> bool {
 }
 
 fn initial_ping(profile: &config::Profile) -> String {
-    if ping_mode(profile, false, None, cfg!(target_os = "android")) == PingMode::Skip {
+    if ping_mode(profile, false, None, native_pings_supported()) == PingMode::Skip {
         "—".to_string()
     } else {
         "Ping".to_string()
@@ -5645,6 +5641,10 @@ enum PingMode {
     OpenVpn,
 }
 
+fn native_pings_supported() -> bool {
+    cfg!(target_os = "android") || bamdad_core::binary::resolve_desktop_wg().is_some()
+}
+
 fn ping_mode(
     profile: &config::Profile,
     connected: bool,
@@ -5723,6 +5723,85 @@ impl Drop for NativeProbeGuard {
     }
 }
 
+/// Desktop WireGuard/AmneziaWG probe: run the bundled userspace sidecar on a
+/// temporary loopback SOCKS port, measure HTTP TTFB, then tear it down.
+#[cfg(not(target_os = "android"))]
+fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+
+    let binary = bamdad_core::binary::resolve_desktop_wg().ok_or_else(|| {
+        CoreError::Spawn("WireGuard sidecar not found (bamdad-wg)".to_string())
+    })?;
+    paths::ensure_layout().map_err(|error| {
+        CoreError::Spawn(format!("could not create data directory: {error}"))
+    })?;
+    let config_path = paths::run_dir().join(format!("probe-wg-{}.conf", config::new_id()));
+    std::fs::write(&config_path, raw)
+        .map_err(|error| CoreError::Spawn(format!("write probe config: {error}")))?;
+    let mut child = Command::new(&binary)
+        .arg("--config")
+        .arg(&config_path)
+        .arg("--socks-port")
+        .arg("0")
+        .arg("--stats-port")
+        .arg("0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| CoreError::Spawn(format!("start WireGuard sidecar: {error}")))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| CoreError::Spawn("sidecar has no stdout".to_string()))?;
+    let _guard = DesktopNativeProbe { child, config: config_path };
+    let (sender, receiver) = mpsc::channel::<Option<u16>>();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some(port) = line
+                .strip_prefix("READY ")
+                .and_then(|value| value.trim().parse::<u16>().ok())
+            {
+                let _ = sender.send(Some(port));
+                return;
+            }
+        }
+        let _ = sender.send(None);
+    });
+    let port = match receiver.recv_timeout(Duration::from_secs(12)) {
+        Ok(Some(port)) => port,
+        Ok(None) => {
+            return Err(CoreError::Spawn(
+                "WireGuard sidecar exited before becoming ready".to_string(),
+            ))
+        }
+        Err(_) => {
+            return Err(CoreError::Spawn(
+                "WireGuard sidecar did not become ready".to_string(),
+            ))
+        }
+    };
+    httpprobe::measure(httpprobe::Route::Socks(port), timeout)
+}
+
+#[cfg(not(target_os = "android"))]
+struct DesktopNativeProbe {
+    child: std::process::Child,
+    config: std::path::PathBuf,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Drop for DesktopNativeProbe {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.config);
+    }
+}
+
 /// Run OpenVPN 3 in userspace (packet socketpair + gVisor netstack), then
 /// measure HTTP TTFB through its loopback SOCKS listener. The connection setup
 /// is excluded from the timed samples.
@@ -5791,7 +5870,7 @@ fn begin_ping_batch(
     // probe started now would follow the live tunnel. Every probe must use the
     // physical/direct path instead of reporting a tunneled number.
     let native_active = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst);
-    let native_supported = cfg!(target_os = "android");
+    let native_supported = native_pings_supported();
     let mut plan: Vec<(config::Profile, PingMode)> = Vec::new();
     let mut waiting = Vec::new();
     let mut dashes = Vec::new();
@@ -5851,7 +5930,6 @@ fn begin_ping_batch(
         let full_limit = Arc::new(tokio::sync::Semaphore::new(4));
         // Each native probe owns a userspace WireGuard device and netstack.
         // Keep only a couple alive so a "ping all" cannot exhaust memory.
-        #[cfg(target_os = "android")]
         let native_limit = Arc::new(tokio::sync::Semaphore::new(2));
         #[cfg(target_os = "android")]
         let openvpn_limit = Arc::new(tokio::sync::Semaphore::new(1));
@@ -5908,7 +5986,6 @@ fn begin_ping_batch(
                     }));
                 }
                 PingMode::Native => {
-                    #[cfg(target_os = "android")]
                     if let Some(raw) = profile.raw_config {
                         let permit = native_limit.clone();
                         let id = profile.id;
@@ -7544,16 +7621,28 @@ fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize) -> String 
     }
     let count = samples.len();
     let capacity = capacity.max(count).max(2);
-    let mut path = String::new();
-    for (index, sample) in samples.iter().enumerate() {
-        let x = (index + capacity - count) as f64 / (capacity - 1) as f64 * 300.0;
-        let y = 38.0 - (sample / max).sqrt() * 32.0;
-        if index == 0 {
-            path.push_str(&format!("M {x:.1} {y:.1}"));
-        } else {
-            path.push_str(&format!(" L {x:.1} {y:.1}"));
-        }
+    let points: Vec<(f64, f64)> = samples
+        .iter()
+        .enumerate()
+        .map(|(index, sample)| {
+            let x = (index + capacity - count) as f64 / (capacity - 1) as f64 * 300.0;
+            let y = 38.0 - (sample / max).sqrt() * 32.0;
+            (x, y)
+        })
+        .collect();
+    if points.len() == 1 {
+        return format!("M {:.1} {:.1}", points[0].0, points[0].1);
     }
+    let mut path = format!("M {:.1} {:.1}", points[0].0, points[0].1);
+    for index in 1..points.len() - 1 {
+        let (x, y) = points[index];
+        let (next_x, next_y) = points[index + 1];
+        let mid_x = (x + next_x) / 2.0;
+        let mid_y = (y + next_y) / 2.0;
+        path.push_str(&format!(" Q {x:.1} {y:.1} {mid_x:.1} {mid_y:.1}"));
+    }
+    let last = points[points.len() - 1];
+    path.push_str(&format!(" L {:.1} {:.1}", last.0, last.1));
     path
 }
 
@@ -7583,10 +7672,10 @@ fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
             history
                 .up_samples
                 .push_back(up.saturating_sub(history.up) as f64 / elapsed);
-            while history.down_samples.len() > 48 {
+            while history.down_samples.len() > 90 {
                 history.down_samples.pop_front();
             }
-            while history.up_samples.len() > 48 {
+            while history.up_samples.len() > 90 {
                 history.up_samples.pop_front();
             }
         }
@@ -7602,8 +7691,8 @@ fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
         .fold(0.0_f64, f64::max)
         .max(1.0);
     (
-        sparkline_path(&history.down_samples, max, 48),
-        sparkline_path(&history.up_samples, max, 48),
+        sparkline_path(&history.down_samples, max, 90),
+        sparkline_path(&history.up_samples, max, 90),
     )
 }
 
