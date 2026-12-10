@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.8.2
+
+- **Adaptive Inspector.** Edit, rename, share/QR, and delete moved to header
+  icon buttons. Protocol/core details and the traffic graph are two side-by-side
+  cards, and the graph totals stack vertically in the narrow card. The bottom
+  sheet content now fits on a 420 px phone without scrolling.
+- **Map navigation.** The route map accepts drag-to-pan, wheel/trackpad scroll
+  to move the view, and pinch or Ctrl/⌘+scroll to zoom. A top-right
+  `− / 100% / +` bar shows the zoom and a reset arrow restores the default
+  position and zoom.
+- **Adaptive sheet map.** The sheet caps the map height at 400 px and centers a
+  1.4:1 map inside wider sheets, while the desktop Inspector keeps the
+  full-width map.
+
 ## v1.8.1
 
 - **Full-width route map.** The globe projection now uses the same rectangular
