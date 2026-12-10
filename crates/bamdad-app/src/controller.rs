@@ -4743,7 +4743,7 @@ fn setup_callbacks(
 
     {
         let weak = ui.as_weak();
-        ui.on_close(move || {
+        ui.on_request_close(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.set_close_open(true);
             }
