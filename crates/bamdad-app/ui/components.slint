@@ -460,9 +460,12 @@ export component CodeView inherits Rectangle {
 
         code := VerticalLayout {
             spacing: 0;
+            alignment: start;
             padding-top: 6px;
             padding-bottom: 6px;
             for line in root.lines : HorizontalLayout {
+                height: 18px;
+                vertical-stretch: 0;
                 spacing: 0;
                 alignment: start;
                 Rectangle {
