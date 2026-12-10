@@ -61,12 +61,7 @@ else
   wget -O "$tmp/$asset" "$url"
 fi
 
-mkdir -p "$tmp/xray"
-if command -v unzip >/dev/null 2>&1; then
-  unzip -q "$tmp/$asset" -d "$tmp/xray"
-else
-  tar -xf "$tmp/$asset" -C "$tmp/xray"
-fi
+"$(dirname "$0")/unzip-archive.sh" "$tmp/$asset" "$tmp/xray"
 
 core_root="${BAMDAD_CORE_DIR:-$data_dir}"
 mkdir -p "$core_root/bin" "$core_root/assets"

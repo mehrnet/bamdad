@@ -74,11 +74,7 @@ mkdir -p "$tmp/extract"
 case "$archive_ext" in
   tar.gz) tar -xzf "$tmp/$asset" -C "$tmp/extract" ;;
   zip)
-    if command -v unzip >/dev/null 2>&1; then
-      unzip -q "$tmp/$asset" -d "$tmp/extract"
-    else
-      tar -xf "$tmp/$asset" -C "$tmp/extract"
-    fi
+    "$(dirname "$0")/unzip-archive.sh" "$tmp/$asset" "$tmp/extract"
     ;;
 esac
 
