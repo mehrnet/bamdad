@@ -18,7 +18,7 @@ env:
 jobs:
   macos:
     name: Desktop (macos-aarch64)
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
