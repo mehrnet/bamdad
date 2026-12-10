@@ -1266,6 +1266,56 @@ export component TransferRow inherits Rectangle {
     }
 }
 
+/// Compact down/up totals for the narrow Inspector traffic card.
+export component TransferStack inherits Rectangle {
+    in property <string> down;
+    in property <string> up;
+
+    height: 44px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 5px;
+            cross-axis-alignment: center;
+            ColoredIcon {
+                source: @image-url("icons/download.svg");
+                icon-size: 13px;
+            }
+            Text {
+                text: root.down;
+                color: Theme.text;
+                font-size: 11px;
+                font-family: "monospace";
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        HorizontalLayout {
+            spacing: 5px;
+            cross-axis-alignment: center;
+            ColoredIcon {
+                source: @image-url("icons/upload.svg");
+                icon-size: 13px;
+            }
+            Text {
+                text: root.up;
+                color: Theme.text;
+                font-size: 11px;
+                font-family: "monospace";
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 export component IpRow inherits Rectangle {
     in property <string> ipv4;
     in property <string> ipv6;

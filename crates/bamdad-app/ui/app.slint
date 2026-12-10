@@ -20,6 +20,7 @@ import {
     TextArea,
     TextField,
     TransferRow,
+    TransferStack,
 } from "components.slint";
 import { ProfilesPage, SettingsPage } from "pages.slint";
 
@@ -2546,7 +2547,7 @@ component ProfileInspector inherits Rectangle {
                             font-weight: 700;
                         }
 
-                        TransferRow {
+                        TransferStack {
                             width: 100%;
                             down: root.down;
                             up: root.up;
