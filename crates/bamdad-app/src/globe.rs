@@ -18,7 +18,7 @@ const SIZE: f32 = 640.0;
 const CENTER: f32 = SIZE / 2.0;
 const RADIUS: f32 = 300.0;
 const MAP_SCALE: f32 = SIZE / 180.0;
-const MAP_ASPECT: f32 = 1.7;
+const MAP_ASPECT: f32 = 1.4;
 const DEG: f32 = std::f32::consts::PI / 180.0;
 
 #[derive(Deserialize)]

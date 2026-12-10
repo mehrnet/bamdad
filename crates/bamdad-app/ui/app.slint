@@ -1696,26 +1696,26 @@ component RouteHopCard inherits Rectangle {
     in property <string> value;
     in property <string> detail;
 
-    height: 104px;
+    height: 88px;
     border-radius: 10px;
-    background: Theme.surface-2;
+    background: #101d2ae6;
     border-width: 1px;
     border-color: Theme.border;
 
     Rectangle {
-        x: (parent.width - 36px) / 2;
-        y: 7px;
-        width: 36px;
-        height: 36px;
-        border-radius: 18px;
+        x: (parent.width - 28px) / 2;
+        y: 5px;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.border;
 
         Image {
             source: root.icon;
-            width: 18px;
-            height: 18px;
+            width: 15px;
+            height: 15px;
             colorize: root.accent;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -1724,23 +1724,36 @@ component RouteHopCard inherits Rectangle {
 
     Text {
         x: 0px;
-        y: 47px;
+        y: 35px;
         width: 100%;
-        height: 12px;
+        height: 10px;
         text: root.label;
         color: Theme.muted;
-        font-size: 9px;
+        font-size: 8px;
         font-weight: 700;
         horizontal-alignment: center;
     }
 
     Text {
         x: 0px;
-        y: 60px;
+        y: 45px;
         width: 100%;
-        height: 13px;
+        height: 11px;
         text: root.flag + "  " + root.code;
         color: Theme.text-2;
+        font-size: 9px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    Text {
+        x: 6px;
+        y: 56px;
+        width: parent.width - 12px;
+        height: 12px;
+        text: root.value;
+        color: Theme.text;
         font-size: 10px;
         font-weight: 700;
         horizontal-alignment: center;
@@ -1749,25 +1762,12 @@ component RouteHopCard inherits Rectangle {
 
     Text {
         x: 6px;
-        y: 75px;
+        y: 68px;
         width: parent.width - 12px;
-        height: 14px;
-        text: root.value;
-        color: Theme.text;
-        font-size: 11px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        overflow: elide;
-    }
-
-    Text {
-        x: 6px;
-        y: 89px;
-        width: parent.width - 12px;
-        height: 11px;
+        height: 10px;
         text: root.detail;
         color: Theme.muted;
-        font-size: 9px;
+        font-size: 8px;
         horizontal-alignment: center;
         overflow: elide;
     }
@@ -1940,15 +1940,15 @@ component RoutePath inherits Rectangle {
     in-out property <float> map-blend: 0.0;
     animate map-blend { duration: 500ms; easing: ease-in-out; }
 
-    height: self.map-height + 118px;
+    height: self.map-height;
     border-radius: 10px;
     background: Theme.bg;
     clip: true;
 
-    private property <length> map-height: self.width / 1.7;
-    private property <length> globe-size: Math.min(self.width, root.map-height);
+    private property <length> map-height: self.width / 1.4;
+    private property <length> globe-size: Math.min(self.width, root.map-height - 104px);
     private property <length> globe-x: (self.width - root.globe-size) / 2;
-    private property <length> globe-y: (root.map-height - root.globe-size) / 2;
+    private property <length> globe-y: 8px;
 
     Rectangle {
         width: 100%;
@@ -1983,14 +1983,23 @@ component RoutePath inherits Rectangle {
         }
     }
 
-    private property <length> hop-width: (self.width - 14px)
-        / (root.route-two-hop ? 3 : 2);
+    private property <length> hop-width: (self.width - 16px
+        - (root.route-two-hop ? 14px : 7px)) / (root.route-two-hop ? 3 : 2);
+
+    Rectangle {
+        x: 0px;
+        y: root.map-height - 96px;
+        width: 100%;
+        height: 108px;
+        border-radius: 12px;
+        background: #0b1520e6;
+    }
 
     RouteHopCard {
-        x: 0px;
-        y: root.map-height + 8px;
+        x: 8px;
+        y: root.map-height - 92px;
         width: root.hop-width;
-        height: 104px;
+        height: 88px;
         icon: @image-url("icons/avatar.svg");
         accent: Theme.text;
         flag: root.user-flag;
@@ -2000,10 +2009,10 @@ component RoutePath inherits Rectangle {
         detail: root.user-detail;
     }
     RouteHopCard {
-        x: root.hop-width + 7px;
-        y: root.map-height + 8px;
+        x: root.hop-width + 15px;
+        y: root.map-height - 92px;
         width: root.hop-width;
-        height: 104px;
+        height: 88px;
         icon: @image-url("icons/server.svg");
         accent: Theme.accent;
         flag: root.endpoint-flag;
@@ -2013,10 +2022,10 @@ component RoutePath inherits Rectangle {
         detail: root.endpoint-detail;
     }
     if root.route-two-hop : RouteHopCard {
-        x: (root.hop-width + 7px) * 2;
-        y: root.map-height + 8px;
+        x: (root.hop-width + 7px) * 2 + 8px;
+        y: root.map-height - 92px;
         width: root.hop-width;
-        height: 104px;
+        height: 88px;
         icon: @image-url("icons/exit.svg");
         accent: Theme.success;
         flag: root.outbound-flag;
