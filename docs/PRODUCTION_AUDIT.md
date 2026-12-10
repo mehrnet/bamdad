@@ -22,6 +22,21 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.8.6
+
+- **Inspector map layout.** The traffic card moved above the map, and the map
+  card now fills the remaining pane/sheet height to the bottom. The flat map
+  covers its card while keeping hop cards and route points aligned; the globe
+  is cover-fitted as well.
+- **Device-local backup settings.** Importing a backup keeps the current
+  machine's split-tunneling mode/apps, kill switch, desktop tunnel mode/routes,
+  window layout/frame, system-proxy state, and warning acknowledgements.
+- **Single editor.** The desktop config editor no longer shows a separate
+  highlighted preview; it is one full-width text pane with the live problems
+  panel.
+- **Modal stacking.** The Inspector sheet is now below every dialog, so Rename,
+  Share/QR, Edit config, and credentials render above it.
+
 ## v1.8.5
 
 - **Close confirmation.** Every close path (custom button, window manager,

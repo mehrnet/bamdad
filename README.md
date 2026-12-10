@@ -75,8 +75,8 @@ Clicking a card opens a details dialog with masked IPv4/IPv6 values, a reveal
 toggle, and a copy control that copies the real address without unmasking it.
 IPs are masked in the cards and the connection bar;
 the eye control reveals them. The cards are colour-coded: white for the user,
-cyan for the server, and green for the exit. The map fills the width of the
-panel instead of using a square crop; its edges fade into the panel. The mouse
+cyan for the server, and green for the exit. The traffic card sits above the map, and the map fills the remaining panel or
+sheet height to the bottom; its edges fade into the panel. The mouse
 wheel zooms, Shift+wheel pans, drag pans, and pinch zooms. A top-right
 `− / 100% / +` control shows the zoom level, and the reset arrow restores the
 default position and zoom. While disconnected the map shows only the server
@@ -156,10 +156,13 @@ leading flags stay on the right; long names wrap to two lines with `...`.
 
 Settings → **Backup** exports a versioned JSON file containing every profile,
 subscription URL, custom name, group order and preference. Importing it
-replaces the current store after a confirmation dialog. The file contains
-credentials and subscription tokens in plain text, so it should be treated like
-a password vault. The Android picker uses the system document UI; desktop uses
-the native save/open dialog.
+replaces the current store after a confirmation dialog. Device-local settings
+stay on the current machine: Android split tunneling and the kill switch,
+desktop tunnel mode/routes, window layout/frame, system-proxy state, and warning
+acknowledgements are not overwritten by a backup from another device. The file
+contains credentials and subscription tokens in plain text, so it should be
+treated like a password vault. The Android picker uses the system document UI;
+desktop uses the native save/open dialog.
 
 ## Multi-core profiles
 
@@ -209,12 +212,12 @@ Editing accepts a share link, a native `.conf`/`.ovpn`/`.sswan` body, or a full
 Xray/sing-box JSON object. On Android a native editor highlights JSON,
 key/value configs and share links as you type, with soft wrapping, a fixed
 line-number gutter, and native scrolling. The save icon next to the close X
-saves; there is no separate bottom button row. On desktop the editor sits next to a live
-highlighted preview with wrapping and line numbers, plus a problems panel. The
-linter validates the body against its detected format and the profile’s
-core/protocol: JSON shape and required outbounds for Xray/sing-box, inline tag
-balance and required directives for OpenVPN, section/key checks for WireGuard,
-and the real share-link parser for URLs. There is no separate Highlight mode.
+saves; there is no separate bottom button row. On desktop the editor is a single full-width
+text pane with wrapping and a problems panel. The linter validates the body
+against its detected format and the profile’s core/protocol: JSON shape and
+required outbounds for Xray/sing-box, inline tag balance and required directives
+for OpenVPN, section/key checks for WireGuard, and the real share-link parser
+for URLs. There is no separate Highlight mode.
 Editing a subscription profile keeps it in its subscription group. The edit is
 local until the next refresh; reconnect to apply it to a live session.
 **Share config** sends the config text itself — Android uses the normal share
