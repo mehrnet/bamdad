@@ -111,6 +111,38 @@ sleep 1.5
 import -window "$win" "$OUT/bamdad-merged.png"
 echo "captured $OUT/bamdad-merged.png"
 
+# Capture one short-lived launch with a preview flag. The default exported
+# BAMDAD_PREVIEW_TUNNEL makes the route/cards and traffic data available.
+capture_window() {
+    name="$1"
+    width="$2"
+    shift 2
+    kill "$app" 2>/dev/null || true
+    wait "$app" 2>/dev/null || true
+    env "$@" "$BIN" >"$OUT/$name.log" 2>&1 &
+    app=$!
+    win=""
+    for _ in $(seq 1 100); do
+        win="$(xdotool search --name "^Bamdad$" 2>/dev/null | head -1 || true)"
+        [ -n "$win" ] && break
+        sleep 0.2
+    done
+    if [ -z "$win" ]; then
+        echo "desktop-ui-$name-window-missing" >&2
+        cat "$OUT/$name.log" >&2 || true
+        exit 1
+    fi
+    xdotool windowsize "$win" "$width" 1000
+    sleep 1.5
+    import -window "$win" "$OUT/bamdad-$name.png"
+    echo "captured $OUT/bamdad-$name.png"
+}
+
+capture_window close 1280 BAMDAD_PREVIEW_CLOSE=1
+capture_window github 1280 BAMDAD_PREVIEW_GITHUB=1
+capture_window hop 1280 BAMDAD_PREVIEW_HOP=1
+capture_window editor 1280 BAMDAD_PREVIEW_EDITOR=1
+
 # A fourth launch opens the Inspector bottom sheet on the phone layout.
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true

@@ -2185,6 +2185,27 @@ pub fn init(
     if std::env::var("BAMDAD_PREVIEW_SHEET").is_ok() {
         ui.set_inspector_sheet(true);
     }
+    if std::env::var("BAMDAD_PREVIEW_CLOSE").is_ok() {
+        ui.set_close_open(true);
+    }
+    if std::env::var("BAMDAD_PREVIEW_GITHUB").is_ok() {
+        ui.set_github_open(true);
+    }
+    if std::env::var("BAMDAD_PREVIEW_HOP").is_ok() {
+        ui.set_hop_dialog_role(1);
+        ui.set_hop_dialog_open(true);
+    }
+    if std::env::var("BAMDAD_PREVIEW_EDITOR").is_ok() {
+        let core = "Xray";
+        let protocol = "vless";
+        let body = "{\n  \"outbounds\": [\n    { \"protocol\": \"vless\", \"settings\": {} }\n  ]\n";
+        ui.set_edit_config_name("lab-ss · Germany · Frankfurt".into());
+        ui.set_edit_config_core(core.into());
+        ui.set_edit_config_protocol(protocol.into());
+        ui.set_edit_config_text(body.into());
+        apply_editor_preview(&ui, body, core, protocol);
+        ui.set_edit_config_open(true);
+    }
     if let Ok(tunnel) = std::env::var("BAMDAD_PREVIEW_TUNNEL") {
         ui.set_connected(true);
         ui.set_busy(false);
