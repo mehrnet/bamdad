@@ -22,6 +22,28 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.8.3
+
+- **Wheel zoom.** Plain mouse-wheel scrolling now zooms the route map; Shift+wheel
+  pans. Drag and pinch keep working, and the reset arrow clears pan and zoom.
+- **Disconnected map state.** A selected but disconnected profile shows only the
+  resolved server location. After connecting, the user card, server card, and
+  (when the exit IP differs) the exit card and route legs appear.
+- **Route reveal animation.** Each route generation fades/tilts the map content
+  while the view box animates into place, so the line and cards no longer snap.
+- **Colour-coded cards.** User cards are white, server cards cyan, and exit cards
+  green, with a matching accent bar and label. The exit card only exists when the
+  exit IP differs from the server.
+- **Compact Inspector.** Removed the CONNECTED/DISCONNECTED badge and the details
+  card. Protocol/core/endpoint sit under the profile name, the connect button has
+  the same power/stop icon as the compact bar, and the traffic card spans the full
+  width.
+- **Close at every desktop width.** The close control appears in the phone top
+  bar, the tablet rail, and the three-pane right pane. The rail logo moved next to
+  the version text.
+- **Map presentation.** Removed the sheet map-height cap and added an edge fade
+  so the map fills the panel; the zoom control is larger and higher contrast.
+
 ## v1.8.2
 
 - **Adaptive Inspector.** Edit, rename, share/QR, and delete moved to header

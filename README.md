@@ -70,10 +70,13 @@ known. The view zooms to the route, the legs are drawn as visibly arched
 great-circle paths, and each hop is a compact two-line card placed beside its
 actual point on the map: a role icon and `USER`/`SERVER`/`EXIT`, then the
 country flag and the IP. IPs are masked in the cards and the connection bar;
-the eye control reveals them. The map fills the width of the panel instead of
-using a square crop. It can be panned by dragging or scrolling; Ctrl/⌘+scroll
-or a pinch zooms. A top-right `− / 100% / +` control shows the zoom level, and
-the reset arrow restores the default position and zoom. Endpoint hostnames are resolved to their actual IP, with
+the eye control reveals them. The cards are colour-coded: white for the user,
+cyan for the server, and green for the exit. The map fills the width of the
+panel instead of using a square crop; its edges fade into the panel. The mouse
+wheel zooms, Shift+wheel pans, drag pans, and pinch zooms. A top-right
+`− / 100% / +` control shows the zoom level, and the reset arrow restores the
+default position and zoom. While disconnected the map shows only the server
+location; the user and exit cards and the route lines appear after connecting. Endpoint hostnames are resolved to their actual IP, with
 DNS-over-HTTPS as a fallback when the system resolver is filtered. The map uses
 country-capital coordinates (Natural Earth fallback) until exact IP geolocation
 lands. Share / QR renders the profile payload as a scannable QR code.
@@ -92,10 +95,13 @@ startup and after a disconnect.
 On phones and tablets the connection bar is tappable: it opens the Inspector as
 a bottom sheet with a round close control. The eye button on the bar toggles
 IP masking; tapping the bar itself no longer hides or reveals addresses. The
-Inspector header carries edit, rename, share/QR, and delete icons, and the
-protocol/core details sit beside the traffic graph in a two-card row, so the
-sheet fits without scrolling. The traffic graph scrolls continuously from
-right to left as new samples arrive.
+Inspector header carries protocol/core under the name plus edit, rename,
+share/QR, and delete icons. The separate details card is gone and the traffic
+card spans the width, so the sheet fits without scrolling. The close control is
+available at every desktop width: the top bar on the narrow layout, the rail
+close on tablet, and the right-pane close on the three-pane layout. The rail
+places the logo next to the version. The traffic graph scrolls continuously
+from right to left as new samples arrive.
 
 The left rail and both content panes are floating cards. Desktop builds default
 to custom client-side decorations: a single `×` close button sits in the
