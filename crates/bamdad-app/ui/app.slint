@@ -2070,48 +2070,6 @@ component LeftRail inherits FloatingPane {
     }
 }
 
-component RouteNode inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-    in property <string> detail;
-
-    horizontal-stretch: 1;
-    background: transparent;
-
-    VerticalLayout {
-        width: 100%;
-        alignment: center;
-        spacing: 3px;
-
-        Text {
-            text: root.label;
-            color: Theme.text-2;
-            font-size: 11px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            width: 100%;
-            overflow: elide;
-        }
-        Text {
-            text: root.value;
-            color: Theme.text;
-            font-size: 12px;
-            font-weight: 600;
-            horizontal-alignment: center;
-            width: 100%;
-            overflow: elide;
-        }
-        Text {
-            text: root.detail;
-            color: Theme.muted;
-            font-size: 10px;
-            horizontal-alignment: center;
-            width: 100%;
-            overflow: elide;
-        }
-    }
-}
-
 component HopRow inherits Rectangle {
     in property <HopInfo> hop;
     callback clicked(int);
@@ -2332,7 +2290,7 @@ component ProjectionLayer inherits Rectangle {
     private property <float> base-aspect:
         root.base-vb-width / Math.max(1.0, root.base-vb-height);
     private property <float> container-aspect:
-        self.width / Math.max(1.0, self.height);
+        (self.width / 1px) / Math.max(1.0, self.height / 1px);
     private property <bool> crop-width: root.cover && root.container-aspect < root.base-aspect;
     private property <bool> crop-height: root.cover && root.container-aspect > root.base-aspect;
     private property <float> cover-width: root.crop-width
@@ -2856,29 +2814,6 @@ component RoutePath inherits Rectangle {
                 }
             }
         }
-    }
-}
-
-component InspectorField inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-
-    spacing: 2px;
-
-    Text {
-        text: root.label;
-        color: Theme.muted;
-        font-size: 10px;
-        font-weight: 700;
-    }
-    Text {
-        text: root.value == "" ? "—" : root.value;
-        color: Theme.text;
-        font-size: 12px;
-        font-weight: 600;
-        wrap: word-wrap;
-        max-lines: 2;
-        overflow: elide;
     }
 }
 
