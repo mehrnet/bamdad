@@ -22,6 +22,16 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.7
+
+- **Hop cards inside the map.** The user/server/exit cards no longer sit in a
+  separate row below the map. They float over the bottom of the globe or flat
+  map with a translucent background and shadow, so the map continues behind
+  them and the route view reads as one piece. The globe now fills the map area
+  behind the cards, and the map area uses a 1.4:1 aspect for the dock.
+- **Map screenshots.** The desktop preview keeps the wide-route flat map and
+  the local-route globe captures with the overlaid cards.
+
 ## v1.7.6
 
 - **Uncut route map.** Local routes keep the full orthographic globe instead of
