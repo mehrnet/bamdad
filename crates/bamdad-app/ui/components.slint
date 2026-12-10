@@ -1272,7 +1272,6 @@ export component IpRow inherits Rectangle {
     in property <string> ipv6-mask;
     in property <string> country;
     in property <bool> revealed;
-    callback toggle();
 
     property <int> dot-count: 0;
     Timer {
@@ -1352,10 +1351,6 @@ export component IpRow inherits Rectangle {
         }
     }
 
-    TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.toggle(); }
-    }
 }
 
 /// A settings value with an explicit edit/save cycle: the pencil opens the

@@ -92,6 +92,7 @@ component ConnectionBar inherits Rectangle {
     in property <string> uptime;
     callback toggle-connect();
     callback toggle-ip();
+    callback open-sheet();
 
     height: root.phone ? 64px : 62px;
     border-radius: 14px;
@@ -110,22 +111,53 @@ component ConnectionBar inherits Rectangle {
         spacing: 10px;
         cross-axis-alignment: center;
 
-        VerticalLayout {
+        Rectangle {
             horizontal-stretch: 1;
             visible: root.connected;
-            spacing: 3px;
-            TransferRow {
-                down: root.down;
-                up: root.up;
+            background: transparent;
+
+            VerticalLayout {
+                padding-right: 26px;
+                spacing: 3px;
+                TransferRow {
+                    down: root.down;
+                    up: root.up;
+                }
+                IpRow {
+                    ipv4: root.ipv4;
+                    ipv6: root.ipv6;
+                    ipv4-mask: root.ipv4-mask;
+                    ipv6-mask: root.ipv6-mask;
+                    country: root.country;
+                    revealed: root.revealed;
+                }
             }
-            IpRow {
-                ipv4: root.ipv4;
-                ipv6: root.ipv6;
-                ipv4-mask: root.ipv4-mask;
-                ipv6-mask: root.ipv6-mask;
-                country: root.country;
-                revealed: root.revealed;
-                toggle => { root.toggle-ip(); }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-sheet(); }
+            }
+            Rectangle {
+                x: parent.width - 24px;
+                y: (parent.height - 22px) / 2;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: transparent;
+
+                Image {
+                    x: 2px;
+                    y: 2px;
+                    width: 16px;
+                    height: 16px;
+                    source: root.revealed
+                        ? @image-url("icons/eye-off.svg")
+                        : @image-url("icons/eye.svg");
+                    colorize: Theme.muted;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-ip(); }
+                }
             }
         }
         if !root.connected && !root.busy : Rectangle {
@@ -1521,13 +1553,14 @@ component WindowControlButton inherits Rectangle {
     in property <string> glyph;
     in property <string> label;
     in property <bool> danger: false;
+    in property <bool> round: false;
     callback clicked();
 
     accessible-role: button;
     accessible-label: root.label;
-    width: 34px;
-    height: 28px;
-    border-radius: 7px;
+    width: root.round ? 30px : 34px;
+    height: root.round ? 30px : 28px;
+    border-radius: root.round ? 15px : 7px;
     background: touch.has-hover
         ? (root.danger ? #e81123 : Theme.surface-2)
         : transparent;
@@ -1556,6 +1589,7 @@ component WindowControls inherits HorizontalLayout {
         glyph: "×";
         label: "Close";
         danger: true;
+        round: true;
         clicked => { root.close(); }
     }
 
@@ -1696,8 +1730,8 @@ component HopCallout inherits Rectangle {
     in property <string> value;
     in property <string> detail;
 
-    width: 132px;
-    height: 68px;
+    width: 140px;
+    height: 46px;
     border-radius: 9px;
     background: #0b1622eb;
     border-width: 1px;
@@ -1706,73 +1740,47 @@ component HopCallout inherits Rectangle {
     drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000099;
 
-    Rectangle {
-        x: (parent.width - 22px) / 2;
-        y: 4px;
-        width: 22px;
-        height: 22px;
-        border-radius: 11px;
-        background: Theme.surface;
-        border-width: 1px;
-        border-color: Theme.border;
-
-        Image {
-            source: root.icon;
-            width: 12px;
-            height: 12px;
-            colorize: root.accent;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-        }
+    Image {
+        x: 8px;
+        y: 7px;
+        width: 14px;
+        height: 14px;
+        source: root.icon;
+        colorize: root.accent;
     }
-
     Text {
-        x: 0px;
-        y: 27px;
-        width: 100%;
-        height: 9px;
+        x: 27px;
+        y: 5px;
+        width: parent.width - 34px;
+        height: 16px;
         text: root.label;
-        color: Theme.muted;
-        font-size: 7px;
-        font-weight: 700;
-        horizontal-alignment: center;
-    }
-
-    Text {
-        x: 0px;
-        y: 37px;
-        width: 100%;
-        height: 10px;
-        text: root.flag + "  " + root.code;
         color: Theme.text-2;
-        font-size: 8px;
+        font-size: 10px;
         font-weight: 700;
-        horizontal-alignment: center;
+        vertical-alignment: center;
         overflow: elide;
     }
 
     Text {
-        x: 5px;
-        y: 48px;
-        width: parent.width - 10px;
-        height: 11px;
+        x: 8px;
+        y: 25px;
+        width: 16px;
+        height: 16px;
+        text: root.flag;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 26px;
+        y: 25px;
+        width: parent.width - 33px;
+        height: 16px;
         text: root.value;
         color: Theme.text;
-        font-size: 9px;
+        font-size: 11px;
         font-weight: 700;
-        horizontal-alignment: center;
-        overflow: elide;
-    }
-
-    Text {
-        x: 5px;
-        y: 59px;
-        width: parent.width - 10px;
-        height: 8px;
-        text: root.detail;
-        color: Theme.muted;
-        font-size: 7px;
-        horizontal-alignment: center;
+        vertical-alignment: center;
         overflow: elide;
     }
 }
@@ -1947,11 +1955,11 @@ component ProjectionLayer inherits Rectangle {
         label: root.user-hop.label;
         value: root.user-hop.value;
         detail: root.user-hop.detail;
-        x: Math.max(4px, Math.min(parent.width - 136px,
+        x: Math.max(4px, Math.min(parent.width - 144px,
             root.user-dot-x <= root.endpoint-dot-x
-                ? root.user-dot-x - 146px
+                ? root.user-dot-x - 154px
                 : root.user-dot-x + 14px));
-        y: Math.max(4px, Math.min(parent.height - 72px, root.user-dot-y - 34px));
+        y: Math.max(4px, Math.min(parent.height - 50px, root.user-dot-y - 23px));
     }
     HopCallout {
         visible: root.route-visible;
@@ -1962,11 +1970,11 @@ component ProjectionLayer inherits Rectangle {
         label: root.endpoint-hop.label;
         value: root.endpoint-hop.value;
         detail: root.endpoint-hop.detail;
-        x: Math.max(4px, Math.min(parent.width - 136px,
+        x: Math.max(4px, Math.min(parent.width - 144px,
             root.user-dot-x <= root.endpoint-dot-x
                 ? root.endpoint-dot-x + 14px
-                : root.endpoint-dot-x - 146px));
-        y: Math.max(4px, Math.min(parent.height - 72px, root.endpoint-dot-y - 34px));
+                : root.endpoint-dot-x - 154px));
+        y: Math.max(4px, Math.min(parent.height - 50px, root.endpoint-dot-y - 23px));
     }
     if root.route-visible && root.two-hop && root.exit-located : HopCallout {
         icon: root.outbound-hop.icon;
@@ -1976,11 +1984,11 @@ component ProjectionLayer inherits Rectangle {
         label: root.outbound-hop.label;
         value: root.outbound-hop.value;
         detail: root.outbound-hop.detail;
-        x: Math.max(4px, Math.min(parent.width - 136px, root.outbound-dot-x - 66px));
-        y: Math.max(4px, Math.min(parent.height - 72px,
+        x: Math.max(4px, Math.min(parent.width - 144px, root.outbound-dot-x - 70px));
+        y: Math.max(4px, Math.min(parent.height - 50px,
             root.outbound-dot-y > parent.height / 2
-                ? root.outbound-dot-y - 110px
-                : root.outbound-dot-y + 42px));
+                ? root.outbound-dot-y - 76px
+                : root.outbound-dot-y + 30px));
     }
 }
 
@@ -2002,9 +2010,6 @@ component RoutePath inherits Rectangle {
     clip: true;
 
     private property <length> map-height: self.width / 1.4;
-    private property <length> globe-size: Math.min(self.width, root.map-height);
-    private property <length> globe-x: (self.width - root.globe-size) / 2;
-    private property <length> globe-y: 0px;
 
     Rectangle {
         width: 100%;
@@ -2029,10 +2034,10 @@ component RoutePath inherits Rectangle {
         }
 
         ProjectionLayer {
-            x: root.globe-x;
-            y: root.globe-y;
-            width: root.globe-size;
-            height: root.globe-size;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: root.map-height;
             data: root.globe-layer;
             route-visible: root.route-visible;
             two-hop: root.route-two-hop;
@@ -2081,6 +2086,8 @@ component ProfileInspector inherits Rectangle {
     in property <string> sparkline-up-path;
     in property <string> user-ipv4;
     in property <string> user-ipv6;
+    in property <string> user-ipv4-mask;
+    in property <string> user-ipv6-mask;
     in property <string> user-country;
     in property <string> user-country-code;
     in property <string> user-flag;
@@ -2088,6 +2095,10 @@ component ProfileInspector inherits Rectangle {
     in property <string> endpoint-country;
     in property <string> endpoint-flag;
     in property <string> endpoint-ip;
+    in property <string> endpoint-mask;
+    in property <string> ipv4-mask;
+    in property <string> ipv6-mask;
+    in property <bool> show-ip;
     in property <string> resolved-endpoint;
     in property <bool> endpoint-resolving;
     in property <string> outbound-country-code;
@@ -2239,9 +2250,12 @@ component ProfileInspector inherits Rectangle {
                             accent: Theme.text,
                             flag: root.user-flag,
                             code: root.user-country-code,
-                            label: "USER IP",
-                            value: root.user-ipv4 != "" ? root.user-ipv4
-                                : root.user-ipv6 != "" ? root.user-ipv6 : "Local",
+                            label: "USER",
+                            value: root.show-ip
+                                ? (root.user-ipv4 != "" ? root.user-ipv4
+                                    : root.user-ipv6 != "" ? root.user-ipv6 : "Local")
+                                : (root.user-ipv4 != "" ? root.user-ipv4-mask
+                                    : root.user-ipv6 != "" ? root.user-ipv6-mask : "Local"),
                             detail: root.user-country == "" ? "This device" : root.user-country,
                         };
                         endpoint-hop: {
@@ -2249,9 +2263,11 @@ component ProfileInspector inherits Rectangle {
                             accent: Theme.accent,
                             flag: root.endpoint-flag,
                             code: root.endpoint-country-code,
-                            label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP",
+                            label: "SERVER",
                             value: root.endpoint-resolving ? "Resolving…"
-                                : root.endpoint-ip != "" ? root.resolved-endpoint : "Unresolved",
+                                : root.endpoint-ip != ""
+                                    ? (root.show-ip ? root.resolved-endpoint : root.endpoint-mask)
+                                    : "Unresolved",
                             detail: root.endpoint-resolving ? "Looking up endpoint"
                                 : root.endpoint-country != "" ? root.endpoint-country
                                 : root.endpoint-ip != "" ? "Server location unknown"
@@ -2262,8 +2278,11 @@ component ProfileInspector inherits Rectangle {
                             accent: Theme.success,
                             flag: root.outbound-flag,
                             code: root.outbound-country-code,
-                            label: "OUTBOUND IP",
-                            value: root.outbound-ip == "" ? "—" : root.outbound-ip,
+                            label: "EXIT",
+                            value: root.show-ip
+                                ? (root.outbound-ip == "" ? "—" : root.outbound-ip)
+                                : (root.ipv4-mask != "" ? root.ipv4-mask
+                                    : root.ipv6-mask != "" ? root.ipv6-mask : "—"),
                             detail: root.outbound-country == "" ? "Exit" : root.outbound-country,
                         };
                         route-visible: root.route-visible;
@@ -2291,6 +2310,7 @@ component ProfileInspector inherits Rectangle {
                     Rectangle {
                         width: 100%;
                         height: 26px;
+                        clip: true;
                         background: transparent;
 
                         Path {
@@ -2508,6 +2528,7 @@ export component AppWindow inherits Window {
     in-out property <string> active-profile: "";
     in-out property <string> country-flag: "";
     in-out property <bool> show-ip: false;
+    in-out property <bool> inspector-sheet: false;
     in-out property <bool> kill-switch: false;
     in-out property <bool> tunnel-mode: false;
     in-out property <bool> allow-lan: false;
@@ -2545,6 +2566,8 @@ export component AppWindow inherits Window {
     in-out property <string> outbound-country: "";
     in-out property <string> user-ipv4: "";
     in-out property <string> user-ipv6: "";
+    in-out property <string> user-ipv4-mask: "";
+    in-out property <string> user-ipv6-mask: "";
     in-out property <string> user-country: "";
     in-out property <string> user-country-code: "";
     in-out property <string> user-flag: "";
@@ -2552,6 +2575,7 @@ export component AppWindow inherits Window {
     in-out property <string> endpoint-country: "";
     in-out property <string> endpoint-flag: "";
     in-out property <string> endpoint-ip: "";
+    in-out property <string> endpoint-mask: "";
     in-out property <string> resolved-endpoint: "";
     in-out property <bool> endpoint-resolving: false;
     in-out property <string> outbound-country-code: "";
@@ -2956,6 +2980,7 @@ export component AppWindow inherits Window {
                                 uptime: root.uptime_text();
                                 toggle-connect => { root.toggle-connect(); }
                                 toggle-ip => { root.toggle-ip(); }
+                                open-sheet => { root.inspector-sheet = true; }
                             }
                         }
                     }
@@ -2976,6 +3001,8 @@ export component AppWindow inherits Window {
                             sparkline-up-path: root.sparkline-up-path;
                             user-ipv4: root.user-ipv4;
                             user-ipv6: root.user-ipv6;
+                            user-ipv4-mask: root.user-ipv4-mask;
+                            user-ipv6-mask: root.user-ipv6-mask;
                             user-country: root.user-country;
                             user-country-code: root.user-country-code;
                             user-flag: root.user-flag;
@@ -2983,6 +3010,10 @@ export component AppWindow inherits Window {
                             endpoint-country: root.endpoint-country;
                             endpoint-flag: root.endpoint-flag;
                             endpoint-ip: root.endpoint-ip;
+                            endpoint-mask: root.endpoint-mask;
+                            ipv4-mask: root.ipv4-mask;
+                            ipv6-mask: root.ipv6-mask;
+                            show-ip: root.show-ip;
                             resolved-endpoint: root.resolved-endpoint;
                             endpoint-resolving: root.endpoint-resolving;
                             outbound-country-code: root.outbound-country-code;
@@ -3238,6 +3269,131 @@ export component AppWindow inherits Window {
                 root.qr-open = false;
             }
             close => { root.qr-open = false; }
+        }
+
+        if root.inspector-sheet && !root.desktop : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #00000088;
+
+            TouchArea {
+                clicked => { root.inspector-sheet = false; }
+            }
+
+            Rectangle {
+                ModalBlocker {}
+                x: 0px;
+                y: Math.max(0px, parent.height - Math.min(parent.height * 0.86, 760px));
+                width: 100%;
+                height: Math.min(parent.height * 0.86, 760px);
+                border-radius: 18px;
+                background: Theme.bg-raised;
+                clip: true;
+
+                ProfileInspector {
+                    profile: root.selected-profile;
+                    connected: root.connected;
+                    busy: root.busy;
+                    status-text: root.status-text;
+                    down: root.total-down-text;
+                    up: root.total-up-text;
+                    uptime: root.uptime_text();
+                    sparkline-down-path: root.sparkline-down-path;
+                    sparkline-up-path: root.sparkline-up-path;
+                    user-ipv4: root.user-ipv4;
+                    user-ipv6: root.user-ipv6;
+                    user-ipv4-mask: root.user-ipv4-mask;
+                    user-ipv6-mask: root.user-ipv6-mask;
+                    user-country: root.user-country;
+                    user-country-code: root.user-country-code;
+                    user-flag: root.user-flag;
+                    endpoint-country-code: root.endpoint-country-code;
+                    endpoint-country: root.endpoint-country;
+                    endpoint-flag: root.endpoint-flag;
+                    endpoint-ip: root.endpoint-ip;
+                    endpoint-mask: root.endpoint-mask;
+                    ipv4-mask: root.ipv4-mask;
+                    ipv6-mask: root.ipv6-mask;
+                    show-ip: root.show-ip;
+                    resolved-endpoint: root.resolved-endpoint;
+                    endpoint-resolving: root.endpoint-resolving;
+                    outbound-country-code: root.outbound-country-code;
+                    outbound-flag: root.outbound-flag;
+                    globe-layer: root.globe-layer;
+                    map-layer: root.map-layer;
+                    map-blend: root.map-blend;
+                    route-two-hop: root.route-two-hop;
+                    exit-located: root.exit-located;
+                    route-visible: root.route-visible;
+                    user-lat: root.user-lat;
+                    user-lon: root.user-lon;
+                    endpoint-lat: root.endpoint-lat;
+                    endpoint-lon: root.endpoint-lon;
+                    outbound-lat: root.outbound-lat;
+                    outbound-lon: root.outbound-lon;
+                    outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
+                    outbound-country: root.outbound-country;
+                    top-inset: 52px;
+                    connect => { root.toggle-connect(); }
+                    edit => {
+                        if (root.selected-profile.id != "") {
+                            root.edit-config(root.selected-profile.id);
+                        }
+                    }
+                    rename => {
+                        if (root.selected-profile.id != "") {
+                            root.request-rename(
+                                root.selected-profile.id,
+                                "Rename profile",
+                                root.selected-profile.name,
+                            );
+                        }
+                    }
+                    share => {
+                        if (root.selected-profile.id != "") {
+                            root.show-qr(root.selected-profile.id);
+                        }
+                    }
+                    delete => {
+                        if (root.selected-profile.id != "") {
+                            root.delete-config(root.selected-profile.id);
+                        }
+                    }
+                }
+
+                Rectangle {
+                    x: (parent.width - 40px) / 2;
+                    y: 8px;
+                    width: 40px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.border;
+                }
+
+                Rectangle {
+                    x: parent.width - 48px;
+                    y: 8px;
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: Theme.surface-2;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    Image {
+                        source: @image-url("icons/close.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: Theme.text;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.inspector-sheet = false; }
+                    }
+                }
+            }
         }
 
         if root.logs-full : LogFullscreen {

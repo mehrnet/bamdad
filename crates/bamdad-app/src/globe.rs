@@ -514,13 +514,20 @@ fn fit_globe_view(points: &[(f32, f32)]) -> ViewBox {
     }
     let center_x = (min_x + max_x) / 2.0;
     let center_y = (min_y + max_y) / 2.0;
-    let span = (max_x - min_x).max(max_y - min_y).max(1.0);
-    let size = (span * 2.1).max(220.0).min(SIZE);
+    let span_x = (max_x - min_x).max(1.0);
+    let span_y = (max_y - min_y).max(1.0);
+    let height = (span_y * 2.1).max(250.0);
+    let mut width = height * MAP_ASPECT;
+    if width < span_x * 1.6 {
+        width = span_x * 1.6;
+    }
+    width = width.min(SIZE);
+    let height = width / MAP_ASPECT;
     ViewBox {
-        x: (center_x - size / 2.0).clamp(0.0, (SIZE - size).max(0.0)),
-        y: (center_y - size / 2.0).clamp(0.0, (SIZE - size).max(0.0)),
-        width: size,
-        height: size,
+        x: (center_x - width / 2.0).clamp(0.0, (SIZE - width).max(0.0)),
+        y: (center_y - height / 2.0).clamp(0.0, (SIZE - height).max(0.0)),
+        width,
+        height,
     }
 }
 

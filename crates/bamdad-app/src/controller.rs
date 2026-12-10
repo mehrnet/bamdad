@@ -34,6 +34,7 @@ static LAST_USER_IPV4: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
+static SPARK_ANIM_RUNNING: AtomicBool = AtomicBool::new(false);
 static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 static LAST_ROUTE_KEY: Mutex<Option<Vec<(i32, i32)>>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
@@ -41,6 +42,9 @@ static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 #[derive(Default)]
 struct TrafficHistory {
     last: Option<Instant>,
+    last_append: Option<Instant>,
+    interval: f64,
+    max: f64,
     down: u64,
     up: u64,
     down_samples: VecDeque<f64>,
@@ -1893,6 +1897,16 @@ fn set_endpoint_location(
     ui.set_endpoint_resolving(false);
     ui.set_endpoint_flag(country_flag(code));
     ui.set_endpoint_ip(ip.map(|ip| ip.to_string()).unwrap_or_default().into());
+    let masked = ip.map(|ip| match ip {
+        std::net::IpAddr::V4(v4) => mask_ipv4(&v4.to_string()),
+        std::net::IpAddr::V6(v6) => mask_ipv6(&v6.to_string()),
+    });
+    ui.set_endpoint_mask(
+        masked
+            .map(|masked| endpoint_text(&masked, port))
+            .unwrap_or_default()
+            .into(),
+    );
     ui.set_resolved_endpoint(
         ip.map(|ip| endpoint_text(&ip.to_string(), port))
             .unwrap_or(fallback)
@@ -2407,6 +2421,8 @@ fn seed_last_user_ip(ui: &AppWindow) {
     let country = LAST_USER_COUNTRY_CODE.lock().unwrap().clone();
     ui.set_user_ipv4(v4.into());
     ui.set_user_ipv6(v6.into());
+    ui.set_user_ipv4_mask(mask_ipv4(&v4).into());
+    ui.set_user_ipv6_mask(mask_ipv6(&v6).into());
     set_user_location(
         ui,
         if country.is_empty() {
@@ -2454,9 +2470,11 @@ fn refresh_user_ip_async(weak: Weak<AppWindow>) {
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if let Some(value) = v4 {
+                ui.set_user_ipv4_mask(mask_ipv4(&value).into());
                 ui.set_user_ipv4(value.into());
             }
             if let Some(value) = v6 {
+                ui.set_user_ipv6_mask(mask_ipv6(&value).into());
                 ui.set_user_ipv6(value.into());
             }
             set_user_location(&ui, country.as_deref());
@@ -2469,8 +2487,10 @@ fn refresh_user_ip_async(weak: Weak<AppWindow>) {
 fn start_user_ip_watch(ui: &AppWindow) {
     seed_last_user_ip(ui);
     if let Ok(v4) = std::env::var("BAMDAD_PREVIEW_USER_IP") {
+        ui.set_user_ipv4_mask(mask_ipv4(&v4).into());
         ui.set_user_ipv4(v4.into());
         if let Ok(v6) = std::env::var("BAMDAD_PREVIEW_USER_IP6") {
+            ui.set_user_ipv6_mask(mask_ipv6(&v6).into());
             ui.set_user_ipv6(v6.into());
         }
         if let Ok(code) = std::env::var("BAMDAD_PREVIEW_USER_COUNTRY") {
@@ -6860,6 +6880,7 @@ fn stop_connection(
     *BUSY_SINCE.lock().unwrap() = None;
     SWITCHING.store(false, Ordering::SeqCst);
     STARTING.store(false, Ordering::SeqCst);
+    stop_spark_animation();
     if NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst) {
         crate::stop_native_tunnel();
     }
@@ -7035,6 +7056,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 ui.set_connected(true);
                 ui.set_status_text("Connected".into());
                 set_traffic_totals(ui, 0, 0);
+                start_spark_animation(ui.as_weak());
                 *BUSY_SINCE.lock().unwrap() = None;
                 // Keep the yellow "connecting" state visible for a moment even
                 // when the core starts very quickly. The session check keeps a
@@ -7725,7 +7747,60 @@ fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
     ui.set_sparkline_up_path(up_path.into());
 }
 
-fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize) -> String {
+/// Redraw the traffic graph with a sub-sample scroll offset. The 1 s traffic
+/// events append a sample; this runs at 20 fps so the newest point enters from
+/// the right and the line moves left instead of jumping one slot per update.
+fn animate_sparklines(ui: &AppWindow) {
+    let guard = TRAFFIC_HISTORY.lock().unwrap();
+    let Some(history) = guard.as_ref() else {
+        return;
+    };
+    if history.down_samples.is_empty() && history.up_samples.is_empty() {
+        return;
+    }
+    let elapsed = history
+        .last_append
+        .map(|last| last.elapsed().as_secs_f64())
+        .unwrap_or(0.0);
+    let interval = history.interval.max(0.2);
+    let phase = (elapsed / interval).clamp(0.0, 1.0);
+    let shift = phase * 300.0 / 89.0;
+    let max = history.max.max(1.0);
+    ui.set_sparkline_down_path(sparkline_path(&history.down_samples, max, 90, shift).into());
+    ui.set_sparkline_up_path(sparkline_path(&history.up_samples, max, 90, shift).into());
+}
+
+fn start_spark_animation(weak: Weak<AppWindow>) {
+    if SPARK_ANIM_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        while SPARK_ANIM_RUNNING.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(50));
+            if !SPARK_ANIM_RUNNING.load(Ordering::SeqCst) {
+                break;
+            }
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                if !ui.get_connected() {
+                    SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);
+                    return;
+                }
+                animate_sparklines(&ui);
+            });
+        }
+        SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);
+    });
+}
+
+fn stop_spark_animation() {
+    SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);
+}
+
+fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize, shift: f64) -> String {
     if samples.is_empty() {
         return "M 0 20 L 300 20".to_string();
     }
@@ -7735,7 +7810,7 @@ fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize) -> String 
         .iter()
         .enumerate()
         .map(|(index, sample)| {
-            let x = (index + capacity - count) as f64 / (capacity - 1) as f64 * 300.0;
+            let x = (index + capacity - count) as f64 / (capacity - 1) as f64 * 300.0 - shift;
             let y = 38.0 - (sample / max).sqrt() * 32.0;
             (x, y)
         })
@@ -7782,6 +7857,17 @@ fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
             history
                 .up_samples
                 .push_back(up.saturating_sub(history.up) as f64 / elapsed);
+            if let Some(previous) = history.last_append {
+                let gap = now.duration_since(previous).as_secs_f64();
+                if gap > 0.05 {
+                    history.interval = if history.interval > 0.0 {
+                        history.interval * 0.7 + gap * 0.3
+                    } else {
+                        gap
+                    };
+                }
+            }
+            history.last_append = Some(now);
             while history.down_samples.len() > 90 {
                 history.down_samples.pop_front();
             }
@@ -7800,9 +7886,10 @@ fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
         .copied()
         .fold(0.0_f64, f64::max)
         .max(1.0);
+    history.max = max;
     (
-        sparkline_path(&history.down_samples, max, 90),
-        sparkline_path(&history.up_samples, max, 90),
+        sparkline_path(&history.down_samples, max, 90, 0.0),
+        sparkline_path(&history.up_samples, max, 90, 0.0),
     )
 }
 
