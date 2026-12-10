@@ -69,7 +69,9 @@ Exit when they differ; the exit hop is shown even when its country is not yet
 known. The view zooms to the route, the legs are drawn as visibly arched
 great-circle paths, and each hop is a compact two-line card placed beside its
 actual point on the map: a role icon and `USER`/`SERVER`/`EXIT`, then the
-country flag and the IP. IPs are masked in the cards and the connection bar;
+country flag and the IP. When two or more hops resolve to the same country they
+share one card, separated by rules, so all three can appear in a single card.
+IPs are masked in the cards and the connection bar;
 the eye control reveals them. The cards are colour-coded: white for the user,
 cyan for the server, and green for the exit. The map fills the width of the
 panel instead of using a square crop; its edges fade into the panel. The mouse
@@ -97,17 +99,19 @@ a bottom sheet with a round close control. The eye button on the bar toggles
 IP masking; tapping the bar itself no longer hides or reveals addresses. The
 Inspector header carries protocol/core under the name plus edit, rename,
 share/QR, and delete icons. The separate details card is gone and the traffic
-card spans the width, so the sheet fits without scrolling. The close control is
-available at every desktop width: the top bar on the narrow layout, the rail
-close on tablet, and the right-pane close on the three-pane layout. The rail
-places the logo next to the version. The traffic graph scrolls continuously
-from right to left as new samples arrive.
+card spans the width, so the sheet fits without scrolling. Download and upload
+totals sit in two equal columns on one row, and the graph lines are filled with
+a translucent version of their colours. The close control always lives on the
+rightmost visible pane: the right pane in the three-pane layout, and the
+Profiles page header when only one or two panes are visible. The rail places the
+logo next to the version. The traffic graph scrolls continuously from right to
+left as new samples arrive.
 
 The left rail and both content panes are floating cards. Desktop builds default
 to custom client-side decorations: a single `×` close button sits in the
-top-right of the right pane, and the window can be moved from the rail or
-Inspector header and resized from its edges. Appearance → Window frame switches
-back to the system frame at any time.
+top-right of the rightmost visible pane, and the window can be moved from the
+rail or Inspector header and resized from its edges. Appearance → Window frame
+switches back to the system frame at any time.
 
 The layout applies `safe-area-insets`, so phones with notches and gesture bars
 are handled correctly, including the full-screen Logs and Open-source licenses

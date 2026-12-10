@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.8.4
+
+- **Merged country cards.** Hops that resolve to the same country share one card
+  with a separator per row, so user/server/exit can be a single three-row card.
+- **Filled traffic graph.** The download and upload lines now sit on a
+  translucent fill in their own colour, and the totals use two equal-width
+  columns on one row. The redundant ROUTE PATH and TRAFFIC labels are gone.
+- **Close on the rightmost pane.** The close control is the right pane in the
+  three-pane layout and the Profiles page header when one or two panes are
+  visible; the rail close was removed.
+- **Windows archive extraction.** Xray and sing-box zips use the shared
+  `scripts/unzip-archive.sh` helper, which falls back to Python/bsdtar when Git
+  Bash has no `unzip`.
+
 ## v1.8.3
 
 - **Wheel zoom.** Plain mouse-wheel scrolling now zooms the route map; Shift+wheel
