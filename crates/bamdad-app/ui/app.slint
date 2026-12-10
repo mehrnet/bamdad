@@ -1106,7 +1106,6 @@ component ConfigEditorDialog inherits Rectangle {
     in property <string> core;
     in property <string> protocol;
     in-out property <string> text;
-    in property <[HighlightLine]> highlight-lines;
     in property <[LintLine]> lint-lines;
     in property <int> lint-errors;
     in property <int> lint-warnings;
@@ -1114,10 +1113,6 @@ component ConfigEditorDialog inherits Rectangle {
     callback close();
     callback save(string) -> bool;
     callback highlight-text(string);
-
-    // Desktop gets a live editor + highlighted preview side by side. Narrow
-    // windows stack them; Android uses the native editor instead of this dialog.
-    private property <bool> wide: !root.phone && root.width >= 900px;
 
     width: 100%;
     height: 100%;
@@ -1180,67 +1175,31 @@ component ConfigEditorDialog inherits Rectangle {
                 }
             }
             Text {
-                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Live checks run against " + root.core + " · " + root.protocol + "; syntax colors, wrapping, line numbers, and problems update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
+                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Live checks run against " + root.core + " · " + root.protocol + "; problems update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
                 color: Theme.muted;
                 font-size: 12px;
                 wrap: word-wrap;
                 vertical-stretch: 0;
             }
 
-            if root.wide : HorizontalLayout {
-                spacing: 10px;
+            VerticalLayout {
+                spacing: 4px;
                 vertical-stretch: 1;
 
-                VerticalLayout {
-                    spacing: 4px;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: "EDIT";
-                        color: Theme.muted;
-                        font-size: 10px;
-                        font-weight: 700;
-                        letter-spacing: 1px;
-                        vertical-stretch: 0;
-                    }
-                    TextArea {
-                        wrap: true;
-                        vertical-stretch: 1;
-                        text <=> root.text;
-                        placeholder: "vless://...\n\n[Interface]\nPrivateKey = ...\n\n{ \"outbounds\": [ ... ] }";
-                        edited => { root.highlight-text(root.text); }
-                    }
+                Text {
+                    text: "EDIT";
+                    color: Theme.muted;
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    vertical-stretch: 0;
                 }
-                VerticalLayout {
-                    spacing: 4px;
-                    horizontal-stretch: 1;
-                    Text {
-                        text: "HIGHLIGHTED";
-                        color: Theme.muted;
-                        font-size: 10px;
-                        font-weight: 700;
-                        letter-spacing: 1px;
-                        vertical-stretch: 0;
-                    }
-                    CodeView {
-                        vertical-stretch: 1;
-                        lines: root.highlight-lines;
-                    }
-                }
-            }
-
-            if !root.wide : VerticalLayout {
-                spacing: 8px;
-                vertical-stretch: 1;
                 TextArea {
                     wrap: true;
                     vertical-stretch: 1;
                     text <=> root.text;
                     placeholder: "vless://...\n\n[Interface]\nPrivateKey = ...\n\n{ \"outbounds\": [ ... ] }";
                     edited => { root.highlight-text(root.text); }
-                }
-                CodeView {
-                    vertical-stretch: 1;
-                    lines: root.highlight-lines;
                 }
             }
 
@@ -2648,16 +2607,29 @@ component RoutePath inherits Rectangle {
     in-out property <bool> map-dragging: false;
     in-out property <length> drag-last-x: 0px;
     in-out property <length> drag-last-y: 0px;
-    height: self.map-height;
+    min-height: 170px;
     border-radius: 10px;
     background: Theme.bg;
     clip: true;
 
-    private property <length> map-height: self.width / 1.4;
+    private property <float> globe-aspect:
+        root.globe-layer.vb-width > 0 && root.globe-layer.vb-height > 0
+            ? root.globe-layer.vb-width / root.globe-layer.vb-height
+            : 1.0;
+    private property <float> map-aspect:
+        root.map-layer.vb-width > 0 && root.map-layer.vb-height > 0
+            ? root.map-layer.vb-width / root.map-layer.vb-height
+            : 1.4;
+    private property <length> globe-width:
+        Math.min(self.width, self.height * root.globe-aspect);
+    private property <length> globe-height: root.globe-width / root.globe-aspect;
+    private property <length> flat-width:
+        Math.min(self.width, self.height * root.map-aspect);
+    private property <length> flat-height: root.flat-width / root.map-aspect;
 
     Rectangle {
         width: 100%;
-        height: root.map-height;
+        height: 100%;
         clip: true;
         background: Theme.bg;
 
@@ -2706,10 +2678,10 @@ component RoutePath inherits Rectangle {
         }
 
         ProjectionLayer {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: root.map-height;
+            x: (parent.width - root.flat-width) / 2;
+            y: (parent.height - root.flat-height) / 2;
+            width: root.flat-width;
+            height: root.flat-height;
             data: root.map-layer;
             route-visible: root.route-visible;
             user-visible: root.user-visible;
@@ -2730,10 +2702,10 @@ component RoutePath inherits Rectangle {
         }
 
         ProjectionLayer {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: root.map-height;
+            x: (parent.width - root.globe-width) / 2;
+            y: (parent.height - root.globe-height) / 2;
+            width: root.globe-width;
+            height: root.globe-height;
             data: root.globe-layer;
             route-visible: root.route-visible;
             user-visible: root.user-visible;
@@ -2967,18 +2939,12 @@ component ProfileInspector inherits Rectangle {
         width: 100%;
         height: 100%;
 
-        ScrollView {
-            vertical-stretch: 1;
-            content-width: self.visible-width;
-            horizontal-scrollbar-policy: always-off;
-            mouse-drag-pan-enabled: false;
-
-            VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: root.top-inset;
-                padding-bottom: 8px;
-                spacing: 12px;
+        VerticalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            padding-top: root.top-inset;
+            padding-bottom: 14px;
+            spacing: 12px;
 
             if root.profile.placeholder : Text {
                 text: "Select a profile to inspect its route.";
@@ -3117,71 +3083,6 @@ component ProfileInspector inherits Rectangle {
             if !root.profile.placeholder : Card {
                 vertical-stretch: 0;
                 VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
-
-                    RoutePath {
-                        user-hop: {
-                            icon: @image-url("icons/avatar.svg"),
-                            accent: Theme.text,
-                            flag: root.user-flag,
-                            code: root.user-country-code,
-                            label: "USER",
-                            value: root.show-ip
-                                ? (root.user-ipv4 != "" ? root.user-ipv4
-                                    : root.user-ipv6 != "" ? root.user-ipv6 : "Local")
-                                : (root.user-ipv4 != "" ? root.user-ipv4-mask
-                                    : root.user-ipv6 != "" ? root.user-ipv6-mask : "Local"),
-                            detail: root.user-country == "" ? "This device" : root.user-country,
-                            role: 0,
-                        };
-                        endpoint-hop: {
-                            icon: @image-url("icons/server.svg"),
-                            accent: Theme.accent,
-                            flag: root.endpoint-flag,
-                            code: root.endpoint-country-code,
-                            label: "SERVER",
-                            value: root.endpoint-resolving ? "Resolving…"
-                                : root.endpoint-ip != ""
-                                    ? (root.show-ip ? root.endpoint-ip : root.endpoint-mask)
-                                    : "Unresolved",
-                            detail: root.endpoint-resolving ? "Looking up endpoint"
-                                : root.endpoint-country != "" ? root.endpoint-country
-                                : root.endpoint-ip != "" ? "Server location unknown"
-                                : root.profile.endpoint,
-                            role: 1,
-                        };
-                        outbound-hop: {
-                            icon: @image-url("icons/exit.svg"),
-                            accent: Theme.success,
-                            flag: root.outbound-flag,
-                            code: root.outbound-country-code,
-                            label: "EXIT",
-                            value: root.show-ip
-                                ? (root.outbound-ip == "" ? "—" : root.outbound-ip)
-                                : (root.ipv4-mask != "" ? root.ipv4-mask
-                                    : root.ipv6-mask != "" ? root.ipv6-mask : "—"),
-                            detail: root.outbound-country == "" ? "Exit" : root.outbound-country,
-                            role: 2,
-                        };
-                        route-visible: root.route-visible;
-                        user-visible: root.user-visible;
-                        endpoint-visible: root.endpoint-visible;
-                        outbound-visible: root.outbound-visible;
-                        route-generation: root.route-generation;
-                        route-two-hop: root.route-two-hop;
-                        exit-located: root.exit-located;
-                        globe-layer: root.globe-layer;
-                        map-layer: root.map-layer;
-                        map-blend: root.map-blend;
-                        hop-clicked(role) => { root.hop-clicked(role); }
-                    }
-                }
-            }
-
-            if !root.profile.placeholder : Card {
-                vertical-stretch: 0;
-                VerticalLayout {
                     padding: 12px;
                     spacing: 7px;
 
@@ -3252,8 +3153,74 @@ component ProfileInspector inherits Rectangle {
                 }
             }
 
-                Rectangle { vertical-stretch: 1; background: transparent; }
+            if !root.profile.placeholder : Card {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 0px;
+
+                    RoutePath {
+                        vertical-stretch: 1;
+                        user-hop: {
+                            icon: @image-url("icons/avatar.svg"),
+                            accent: Theme.text,
+                            flag: root.user-flag,
+                            code: root.user-country-code,
+                            label: "USER",
+                            value: root.show-ip
+                                ? (root.user-ipv4 != "" ? root.user-ipv4
+                                    : root.user-ipv6 != "" ? root.user-ipv6 : "Local")
+                                : (root.user-ipv4 != "" ? root.user-ipv4-mask
+                                    : root.user-ipv6 != "" ? root.user-ipv6-mask : "Local"),
+                            detail: root.user-country == "" ? "This device" : root.user-country,
+                            role: 0,
+                        };
+                        endpoint-hop: {
+                            icon: @image-url("icons/server.svg"),
+                            accent: Theme.accent,
+                            flag: root.endpoint-flag,
+                            code: root.endpoint-country-code,
+                            label: "SERVER",
+                            value: root.endpoint-resolving ? "Resolving…"
+                                : root.endpoint-ip != ""
+                                    ? (root.show-ip ? root.endpoint-ip : root.endpoint-mask)
+                                    : "Unresolved",
+                            detail: root.endpoint-resolving ? "Looking up endpoint"
+                                : root.endpoint-country != "" ? root.endpoint-country
+                                : root.endpoint-ip != "" ? "Server location unknown"
+                                : root.profile.endpoint,
+                            role: 1,
+                        };
+                        outbound-hop: {
+                            icon: @image-url("icons/exit.svg"),
+                            accent: Theme.success,
+                            flag: root.outbound-flag,
+                            code: root.outbound-country-code,
+                            label: "EXIT",
+                            value: root.show-ip
+                                ? (root.outbound-ip == "" ? "—" : root.outbound-ip)
+                                : (root.ipv4-mask != "" ? root.ipv4-mask
+                                    : root.ipv6-mask != "" ? root.ipv6-mask : "—"),
+                            detail: root.outbound-country == "" ? "Exit" : root.outbound-country,
+                            role: 2,
+                        };
+                        route-visible: root.route-visible;
+                        user-visible: root.user-visible;
+                        endpoint-visible: root.endpoint-visible;
+                        outbound-visible: root.outbound-visible;
+                        route-generation: root.route-generation;
+                        route-two-hop: root.route-two-hop;
+                        exit-located: root.exit-located;
+                        globe-layer: root.globe-layer;
+                        map-layer: root.map-layer;
+                        map-blend: root.map-blend;
+                        hop-clicked(role) => { root.hop-clicked(role); }
+                    }
+                }
             }
+
+
+
         }
 
     }
@@ -3988,170 +3955,6 @@ export component AppWindow inherits Window {
             manual => { root.add-manual(); }
         }
 
-        if root.import-open : ImportDialog {
-            phone: root.phone;
-            link-input <=> root.link-input;
-            close => { root.close-import(); }
-            import(link) => {
-                root.add-url(link);
-                root.import-open = false;
-            }
-        }
-
-        if root.manual-open : CreateManualDialog {
-            phone: root.phone;
-            compact-layout: root.compact-layout;
-            close => { root.manual-open = false; }
-            create(draft) => {
-                if (root.create-manual(draft)) {
-                    root.manual-open = false;
-                    return true;
-                }
-                return false;
-            }
-        }
-
-        if root.subscription-open : SubscriptionDialog {
-            phone: root.phone;
-            url <=> root.subscription-url;
-            close => { root.close-subscription(); }
-            add(url) => { root.add-subscription-url(url); }
-        }
-
-        if root.edit-open : EditGroupDialog {
-            phone: root.phone;
-            group-id: root.edit-group-id;
-            name <=> root.edit-name;
-            url <=> root.edit-url;
-            close => { root.close-edit(); }
-            save(id, name, url) => { root.save-group(id, name, url); }
-        }
-
-        if root.group-menu-open : TouchArea {
-            width: 100%;
-            height: 100%;
-            clicked => { root.close-group-menu(); }
-        }
-        if root.group-menu-open : GroupActionsMenu {
-            x: Math.max(8px, Math.min(root.group-menu-x + 28px - 270px, root.width - 278px));
-            y: Math.min(root.group-menu-y + 32px, root.height - 240px);
-            name: root.group-menu-name;
-            subscription: !root.group-menu-default;
-            rename => {
-                if root.group-menu-default {
-                    root.request-rename("group:default", "Rename profile", root.group-menu-name);
-                } else {
-                    root.edit-group(root.group-menu-id);
-                }
-                root.close-group-menu();
-            }
-            refresh => {
-                root.refresh-group(root.group-menu-id);
-                root.close-group-menu();
-            }
-            delete => {
-                root.delete-group(root.group-menu-id);
-                root.close-group-menu();
-            }
-            clear => {
-                root.clear-group(root.group-menu-id);
-                root.close-group-menu();
-            }
-            sort-latency => {
-                root.sort-group-latency(root.group-menu-id);
-                root.close-group-menu();
-            }
-            original-order => {
-                root.reset-config-order(root.group-menu-id);
-                root.close-group-menu();
-            }
-        }
-
-        if root.config-menu-open : TouchArea {
-            width: 100%;
-            height: 100%;
-            clicked => { root.config-menu-open = false; }
-        }
-        if root.config-menu-open : ConfigActionsMenu {
-            x: Math.max(8px, Math.min(root.config-menu-x + 28px - 250px, root.width - 258px));
-            y: Math.min(root.config-menu-y + 32px, root.height - 240px);
-            name: root.config-menu-name;
-            credentials-able: root.config-menu-credentials;
-            credentials => {
-                root.open-credentials(root.config-menu-id);
-                root.config-menu-open = false;
-            }
-            edit-config => {
-                root.edit-config(root.config-menu-id);
-                root.config-menu-open = false;
-            }
-            share-config => {
-                root.share-config(root.config-menu-id);
-                root.config-menu-open = false;
-            }
-            rename => {
-                root.request-rename(
-                    "config:" + root.config-menu-id,
-                    "Rename config",
-                    root.config-menu-name,
-                );
-                root.config-menu-open = false;
-            }
-            delete => {
-                root.delete-config(root.config-menu-id);
-                root.config-menu-open = false;
-            }
-        }
-
-        if root.edit-config-open : ConfigEditorDialog {
-            phone: root.phone;
-            name: root.edit-config-name;
-            core: root.edit-config-core;
-            protocol: root.edit-config-protocol;
-            text <=> root.edit-config-text;
-            highlight-lines: root.highlight-lines;
-            lint-lines: root.edit-lint-lines;
-            lint-errors: root.edit-lint-errors;
-            lint-warnings: root.edit-lint-warnings;
-            lint-summary: root.edit-lint-summary;
-            highlight-text(text) => { root.highlight-config(text); }
-            close => { root.edit-config-open = false; }
-            save(text) => {
-                if (root.save-edit-config(root.edit-config-id, text)) {
-                    root.edit-config-open = false;
-                    return true;
-                }
-                return false;
-            }
-        }
-
-        if root.credentials-open : CredentialsDialog {
-            phone: root.phone;
-            name: root.credentials-name;
-            username: root.credentials-user;
-            password: root.credentials-pass;
-            close => { root.close-credentials(); }
-            save(user, pass) => { root.save-credentials(user, pass); }
-        }
-
-        if root.rename-open : RenameDialog {
-            phone: root.phone;
-            title: root.rename-title;
-            name <=> root.rename-name;
-            close => { root.close-rename(); }
-            save(name) => { root.save-rename(root.rename-target, name); }
-        }
-
-        if root.qr-open : QrDialog {
-            code: root.qr-image;
-            name: root.qr-name;
-            share => {
-                root.share-config(root.qr-id);
-                root.qr-open = false;
-            }
-            close => { root.qr-open = false; }
-        }
-
         if root.inspector-sheet && !root.desktop : Rectangle {
             width: 100%;
             height: 100%;
@@ -4282,6 +4085,169 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+        }
+
+        if root.import-open : ImportDialog {
+            phone: root.phone;
+            link-input <=> root.link-input;
+            close => { root.close-import(); }
+            import(link) => {
+                root.add-url(link);
+                root.import-open = false;
+            }
+        }
+
+        if root.manual-open : CreateManualDialog {
+            phone: root.phone;
+            compact-layout: root.compact-layout;
+            close => { root.manual-open = false; }
+            create(draft) => {
+                if (root.create-manual(draft)) {
+                    root.manual-open = false;
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        if root.subscription-open : SubscriptionDialog {
+            phone: root.phone;
+            url <=> root.subscription-url;
+            close => { root.close-subscription(); }
+            add(url) => { root.add-subscription-url(url); }
+        }
+
+        if root.edit-open : EditGroupDialog {
+            phone: root.phone;
+            group-id: root.edit-group-id;
+            name <=> root.edit-name;
+            url <=> root.edit-url;
+            close => { root.close-edit(); }
+            save(id, name, url) => { root.save-group(id, name, url); }
+        }
+
+        if root.group-menu-open : TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { root.close-group-menu(); }
+        }
+        if root.group-menu-open : GroupActionsMenu {
+            x: Math.max(8px, Math.min(root.group-menu-x + 28px - 270px, root.width - 278px));
+            y: Math.min(root.group-menu-y + 32px, root.height - 240px);
+            name: root.group-menu-name;
+            subscription: !root.group-menu-default;
+            rename => {
+                if root.group-menu-default {
+                    root.request-rename("group:default", "Rename profile", root.group-menu-name);
+                } else {
+                    root.edit-group(root.group-menu-id);
+                }
+                root.close-group-menu();
+            }
+            refresh => {
+                root.refresh-group(root.group-menu-id);
+                root.close-group-menu();
+            }
+            delete => {
+                root.delete-group(root.group-menu-id);
+                root.close-group-menu();
+            }
+            clear => {
+                root.clear-group(root.group-menu-id);
+                root.close-group-menu();
+            }
+            sort-latency => {
+                root.sort-group-latency(root.group-menu-id);
+                root.close-group-menu();
+            }
+            original-order => {
+                root.reset-config-order(root.group-menu-id);
+                root.close-group-menu();
+            }
+        }
+
+        if root.config-menu-open : TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { root.config-menu-open = false; }
+        }
+        if root.config-menu-open : ConfigActionsMenu {
+            x: Math.max(8px, Math.min(root.config-menu-x + 28px - 250px, root.width - 258px));
+            y: Math.min(root.config-menu-y + 32px, root.height - 240px);
+            name: root.config-menu-name;
+            credentials-able: root.config-menu-credentials;
+            credentials => {
+                root.open-credentials(root.config-menu-id);
+                root.config-menu-open = false;
+            }
+            edit-config => {
+                root.edit-config(root.config-menu-id);
+                root.config-menu-open = false;
+            }
+            share-config => {
+                root.share-config(root.config-menu-id);
+                root.config-menu-open = false;
+            }
+            rename => {
+                root.request-rename(
+                    "config:" + root.config-menu-id,
+                    "Rename config",
+                    root.config-menu-name,
+                );
+                root.config-menu-open = false;
+            }
+            delete => {
+                root.delete-config(root.config-menu-id);
+                root.config-menu-open = false;
+            }
+        }
+
+        if root.edit-config-open : ConfigEditorDialog {
+            phone: root.phone;
+            name: root.edit-config-name;
+            core: root.edit-config-core;
+            protocol: root.edit-config-protocol;
+            text <=> root.edit-config-text;
+            lint-lines: root.edit-lint-lines;
+            lint-errors: root.edit-lint-errors;
+            lint-warnings: root.edit-lint-warnings;
+            lint-summary: root.edit-lint-summary;
+            highlight-text(text) => { root.highlight-config(text); }
+            close => { root.edit-config-open = false; }
+            save(text) => {
+                if (root.save-edit-config(root.edit-config-id, text)) {
+                    root.edit-config-open = false;
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        if root.credentials-open : CredentialsDialog {
+            phone: root.phone;
+            name: root.credentials-name;
+            username: root.credentials-user;
+            password: root.credentials-pass;
+            close => { root.close-credentials(); }
+            save(user, pass) => { root.save-credentials(user, pass); }
+        }
+
+        if root.rename-open : RenameDialog {
+            phone: root.phone;
+            title: root.rename-title;
+            name <=> root.rename-name;
+            close => { root.close-rename(); }
+            save(name) => { root.save-rename(root.rename-target, name); }
+        }
+
+        if root.qr-open : QrDialog {
+            code: root.qr-image;
+            name: root.qr-name;
+            share => {
+                root.share-config(root.qr-id);
+                root.qr-open = false;
+            }
+            close => { root.qr-open = false; }
         }
 
         if root.logs-full : LogFullscreen {

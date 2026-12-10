@@ -8150,7 +8150,7 @@ fn request_backup_import(
     logs: &LogBuffer,
     text: String,
 ) {
-    let imported = match crate::backup::parse(&text) {
+    let mut imported = match crate::backup::parse(&text) {
         Ok(store) => store,
         Err(error) => {
             push_log(ui, logs, format!("backup import: {error}"));
@@ -8163,7 +8163,10 @@ fn request_backup_import(
         ui.set_status_text("Disconnect first".into());
         return;
     }
-    let _ = (store, pings);
+    if let Ok(current) = store.lock() {
+        crate::backup::keep_device_local(&mut imported, &current);
+    }
+    let _ = pings;
     open_warning_with(
         ui,
         PendingWarning::BackupImport(imported),

@@ -30,6 +30,26 @@ pub fn serialize(store: &Store) -> Result<String, String> {
     serde_json::to_string_pretty(&file).map_err(|error| format!("could not encode backup: {error}"))
 }
 
+/// Settings that describe this device rather than the account. Restoring them
+/// from another device would silently change how this host behaves: Android
+/// package ids do not exist on desktop, the kill switch/VpnService and the
+/// privileged desktop tunnel are platform-specific, and window/warning choices
+/// belong to the current screen and user.
+pub fn keep_device_local(imported: &mut Store, current: &Store) {
+    let target = &mut imported.settings;
+    let local = &current.settings;
+    target.split_mode = local.split_mode.clone();
+    target.split_apps = local.split_apps.clone();
+    target.kill_switch = local.kill_switch;
+    target.tunnel_mode = local.tunnel_mode;
+    target.tunnel_routes = local.tunnel_routes.clone();
+    target.compact_layout = local.compact_layout;
+    target.custom_csd = local.custom_csd;
+    target.raw_logs_warning = local.raw_logs_warning;
+    target.http_warning = local.http_warning;
+    target.system_proxy = local.system_proxy;
+}
+
 pub fn parse(text: &str) -> Result<Store, String> {
     let file: BackupFile =
         serde_json::from_str(text).map_err(|error| format!("not a Bamdad backup: {error}"))?;
@@ -58,6 +78,34 @@ mod tests {
         let restored = parse(&text).unwrap();
         assert_eq!(restored.settings.custom_dns, "1.1.1.1");
         assert_eq!(restored.selected.as_deref(), Some("node"));
+    }
+
+    #[test]
+    fn import_keeps_device_local_settings() {
+        let mut current = Store::default();
+        current.settings.split_mode = "include".into();
+        current.settings.split_apps = vec!["com.example.app".into()];
+        current.settings.kill_switch = true;
+        current.settings.tunnel_mode = true;
+        current.settings.compact_layout = true;
+        current.settings.custom_csd = false;
+
+        let mut backup = Store::default();
+        backup.settings.split_mode = "exclude".into();
+        backup.settings.split_apps = vec!["com.other.app".into()];
+        backup.settings.kill_switch = false;
+        backup.settings.tunnel_mode = false;
+        backup.settings.compact_layout = false;
+        backup.settings.custom_csd = true;
+
+        let mut imported = parse(&serialize(&backup).unwrap()).unwrap();
+        keep_device_local(&mut imported, &current);
+        assert_eq!(imported.settings.split_mode, "include");
+        assert_eq!(imported.settings.split_apps, vec!["com.example.app"]);
+        assert!(imported.settings.kill_switch);
+        assert!(imported.settings.tunnel_mode);
+        assert!(imported.settings.compact_layout);
+        assert!(!imported.settings.custom_csd);
     }
 
     #[test]
