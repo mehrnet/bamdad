@@ -142,6 +142,7 @@ capture_window close 1280 BAMDAD_PREVIEW_CLOSE=1
 capture_window github 1280 BAMDAD_PREVIEW_GITHUB=1
 capture_window hop 1280 BAMDAD_PREVIEW_HOP=1
 capture_window editor 1280 BAMDAD_PREVIEW_EDITOR=1
+capture_window sheet-rename 420 BAMDAD_PREVIEW_SHEET=1 BAMDAD_PREVIEW_RENAME=1
 
 # A fourth launch opens the Inspector bottom sheet on the phone layout.
 kill "$app" 2>/dev/null || true

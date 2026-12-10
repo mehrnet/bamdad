@@ -2191,6 +2191,12 @@ pub fn init(
     if std::env::var("BAMDAD_PREVIEW_GITHUB").is_ok() {
         ui.set_github_open(true);
     }
+    if std::env::var("BAMDAD_PREVIEW_RENAME").is_ok() {
+        ui.set_rename_target("config:preview-ss".into());
+        ui.set_rename_title("Rename profile".into());
+        ui.set_rename_name("lab-ss · Germany · Frankfurt".into());
+        ui.set_rename_open(true);
+    }
     if std::env::var("BAMDAD_PREVIEW_HOP").is_ok() {
         ui.set_hop_dialog_role(1);
         ui.set_hop_dialog_open(true);

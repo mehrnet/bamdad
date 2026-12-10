@@ -101,7 +101,7 @@ mod tests {
         let mut imported = parse(&serialize(&backup).unwrap()).unwrap();
         keep_device_local(&mut imported, &current);
         assert_eq!(imported.settings.split_mode, "include");
-        assert_eq!(imported.settings.split_apps, vec!["com.example.app"]);
+        assert_eq!(imported.settings.split_apps, vec!["com.example.app".to_string()]);
         assert!(imported.settings.kill_switch);
         assert!(imported.settings.tunnel_mode);
         assert!(imported.settings.compact_layout);
