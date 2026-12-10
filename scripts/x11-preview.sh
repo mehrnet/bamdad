@@ -68,7 +68,28 @@ sleep 1.5
 import -window "$win" "$OUT/bamdad-map.png"
 echo "captured $OUT/bamdad-map.png"
 
-# A third launch opens Appearance so the CSD/system-frame toggle is visible.
+# A third launch opens the Inspector bottom sheet on the phone layout.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+BAMDAD_PREVIEW_SHEET=1 "$BIN" >"$OUT/sheet.log" 2>&1 &
+app=$!
+win=""
+for _ in $(seq 1 100); do
+    win="$(xdotool search --name "^Bamdad$" 2>/dev/null | head -1 || true)"
+    [ -n "$win" ] && break
+    sleep 0.2
+done
+if [ -z "$win" ]; then
+    echo "desktop-ui-sheet-window-missing" >&2
+    cat "$OUT/sheet.log" >&2 || true
+    exit 1
+fi
+xdotool windowsize "$win" 420 1000
+sleep 1.5
+import -window "$win" "$OUT/bamdad-sheet.png"
+echo "captured $OUT/bamdad-sheet.png"
+
+# A fourth launch opens Appearance so the CSD/system-frame toggle is visible.
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
 BAMDAD_PREVIEW_PAGE=2 "$BIN" >"$OUT/appearance.log" 2>&1 &

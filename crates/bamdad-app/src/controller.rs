@@ -1577,6 +1577,9 @@ pub fn init(
         ui.set_total_down_text("0 B".into());
         ui.set_total_up_text("0 B".into());
     }
+    if std::env::var("BAMDAD_PREVIEW_SHEET").is_ok() {
+        ui.set_inspector_sheet(true);
+    }
     if let Ok(tunnel) = std::env::var("BAMDAD_PREVIEW_TUNNEL") {
         ui.set_connected(true);
         ui.set_busy(false);
@@ -1901,12 +1904,7 @@ fn set_endpoint_location(
         std::net::IpAddr::V4(v4) => mask_ipv4(&v4.to_string()),
         std::net::IpAddr::V6(v6) => mask_ipv6(&v6.to_string()),
     });
-    ui.set_endpoint_mask(
-        masked
-            .map(|masked| endpoint_text(&masked, port))
-            .unwrap_or_default()
-            .into(),
-    );
+    ui.set_endpoint_mask(masked.unwrap_or_default().into());
     ui.set_resolved_endpoint(
         ip.map(|ip| endpoint_text(&ip.to_string(), port))
             .unwrap_or(fallback)

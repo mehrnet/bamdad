@@ -2266,7 +2266,7 @@ component ProfileInspector inherits Rectangle {
                             label: "SERVER",
                             value: root.endpoint-resolving ? "Resolving…"
                                 : root.endpoint-ip != ""
-                                    ? (root.show-ip ? root.resolved-endpoint : root.endpoint-mask)
+                                    ? (root.show-ip ? root.endpoint-ip : root.endpoint-mask)
                                     : "Unresolved",
                             detail: root.endpoint-resolving ? "Looking up endpoint"
                                 : root.endpoint-country != "" ? root.endpoint-country
