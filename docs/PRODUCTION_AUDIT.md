@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.8.0
+
+- **Hop cards follow their points.** The user/server/exit cards are no longer
+  in fixed corners. Each card is placed beside its actual projected point: the
+  user and endpoint take opposite sides of their dots, and the exit card sits
+  above or below its dot with enough separation to avoid the other cards.
+- **Arched route legs.** Every projected great-circle leg gets a small
+  perpendicular bow away from the equator, so Iran → Germany reads as an arc
+  rather than a straight chord. The bow is applied before the map view box is
+  computed, so the arc stays inside the zoomed view.
+- **Zoomed view.** The globe and flat map view boxes fit the route with a
+  tighter margin, keeping the hop cards near their points without showing the
+  whole world.
+
 ## v1.7.9
 
 - **Windows packaging fallback.** The Wintun fetch script now extracts the

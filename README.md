@@ -66,9 +66,10 @@ an orthographic globe centered on the route for local routes, and a zoomed flat
 map for routes that span too much of the world to read on a globe. The route is
 User → Server when the endpoint and exit IP are the same, and User → Server →
 Exit when they differ; the exit hop is shown even when its country is not yet
-known. The view zooms to the route, and each hop is a card floating in a corner
-of the map itself, with an avatar or role icon, the country flag and code, the
-full IP (including the server port), and the country name. Endpoint hostnames are resolved to their actual IP, with DNS-over-HTTPS as
+known. The view zooms to the route, the legs are drawn as visibly arched
+great-circle paths, and each hop is a card placed beside its actual point on the
+map with an avatar or role icon, the country flag and code, the full IP
+(including the server port), and the country name. Endpoint hostnames are resolved to their actual IP, with DNS-over-HTTPS as
 a fallback when the system resolver is filtered. The map uses country-capital
 coordinates (Natural Earth fallback) until exact IP geolocation lands. Share /
 QR renders the profile payload as a scannable QR code.
