@@ -1246,6 +1246,7 @@ export component TransferRow inherits Rectangle {
             background: transparent;
             HorizontalLayout {
                 spacing: 5px;
+                alignment: end;
                 cross-axis-alignment: center;
                 ColoredIcon {
                     source: @image-url("icons/upload.svg");
@@ -1258,7 +1259,6 @@ export component TransferRow inherits Rectangle {
                     font-family: "monospace";
                     font-weight: 600;
                     vertical-alignment: center;
-                    horizontal-stretch: 1;
                     overflow: elide;
                 }
             }

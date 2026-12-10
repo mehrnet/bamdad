@@ -1596,6 +1596,14 @@ pub fn init(
             "M 0 34 L 30 32 L 60 33 L 90 30 L 120 31 L 150 27 L 180 30 L 210 25 L 240 28 L 270 22 L 300 26"
                 .into(),
         );
+        ui.set_sparkline_down_fill(
+            "M 0 40 L 0 30 L 30 28 L 60 30 L 90 22 L 120 25 L 150 16 L 180 24 L 210 12 L 240 20 L 270 8 L 300 14 L 300 40 Z"
+                .into(),
+        );
+        ui.set_sparkline_up_fill(
+            "M 0 40 L 0 34 L 30 32 L 60 33 L 90 30 L 120 31 L 150 27 L 180 30 L 210 25 L 240 28 L 270 22 L 300 26 L 300 40 Z"
+                .into(),
+        );
     }
     if let Ok(code) = std::env::var("BAMDAD_PREVIEW_COUNTRY") {
         set_outbound_location(ui, Some(&code));
