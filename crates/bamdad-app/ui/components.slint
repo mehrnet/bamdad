@@ -1082,9 +1082,9 @@ export component GroupCard inherits Rectangle {
     accessible-expanded: root.group-data.expanded;
     height: 58px + (root.group-data.expanded ? root.group-data.nodes.length * (Theme.row-height + Theme.row-gap) : 0px);
     border-radius: Theme.radius-sm;
-    background: Theme.bg-raised;
+    background: root.group-data.contains-selected ? Theme.surface : Theme.bg-raised;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: root.group-data.contains-selected ? Theme.accent : Theme.border;
 
     private property <length> update-bar: Math.max(48px, root.width * 0.30);
     private property <length> update-sweep: -root.update-bar;
@@ -1246,7 +1246,6 @@ export component TransferRow inherits Rectangle {
             background: transparent;
             HorizontalLayout {
                 spacing: 5px;
-                alignment: end;
                 cross-axis-alignment: center;
                 ColoredIcon {
                     source: @image-url("icons/upload.svg");

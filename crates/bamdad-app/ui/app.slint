@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, HighlightLine, HopInfo, LicenseRow, ManualDraft, ProfileRow, RouteLayerData, SplitApp } from "models.slint";
+import { GroupRow, HighlightLine, HopInfo, LicenseRow, LintLine, ManualDraft, ProfileRow, RouteLayerData, SplitApp } from "models.slint";
 import {
     Badge,
     Card,
@@ -1060,11 +1060,57 @@ component ConfigActionsMenu inherits Rectangle {
     }
 }
 
+component LintRow inherits Rectangle {
+    in property <LintLine> problem;
+
+    height: 20px;
+    background: transparent;
+
+    Text {
+        x: 0px;
+        width: 34px;
+        height: 20px;
+        text: root.problem.line == "" ? "·" : root.problem.line;
+        color: Theme.muted;
+        font-size: 10px;
+        font-family: "monospace";
+        horizontal-alignment: end;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        x: 42px;
+        y: (parent.height - 6px) / 2;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.problem.severity == 2 ? Theme.danger
+            : root.problem.severity == 1 ? Theme.warn : Theme.muted;
+    }
+    Text {
+        x: 56px;
+        width: parent.width - 56px;
+        height: 20px;
+        text: root.problem.message;
+        color: root.problem.severity == 2 ? Theme.danger
+            : root.problem.severity == 1 ? Theme.warn : Theme.text-2;
+        font-size: 10px;
+        font-family: "monospace";
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
 component ConfigEditorDialog inherits Rectangle {
     in property <bool> phone;
     in property <string> name;
+    in property <string> core;
+    in property <string> protocol;
     in-out property <string> text;
     in property <[HighlightLine]> highlight-lines;
+    in property <[LintLine]> lint-lines;
+    in property <int> lint-errors;
+    in property <int> lint-warnings;
+    in property <string> lint-summary;
     callback close();
     callback save(string) -> bool;
     callback highlight-text(string);
@@ -1082,7 +1128,7 @@ component ConfigEditorDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 16px : Math.min(parent.width - 48px, 920px);
-        height: root.phone ? parent.height - 100px : Math.min(parent.height - 80px, 660px);
+        height: root.phone ? parent.height - 80px : Math.min(parent.height - 48px, 780px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
@@ -1103,6 +1149,25 @@ component ConfigEditorDialog inherits Rectangle {
                     horizontal-stretch: 1;
                     vertical-alignment: center;
                 }
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: root.lint-errors > 0 ? Theme.danger-soft
+                        : root.lint-warnings > 0 ? Theme.warn-soft : Theme.success-soft;
+                    width: 122px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: root.lint-summary;
+                        color: root.lint-errors > 0 ? Theme.danger
+                            : root.lint-warnings > 0 ? Theme.warn : Theme.success;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
                 HeaderButton {
                     icon: @image-url("icons/check.svg");
                     label: "Save";
@@ -1115,7 +1180,7 @@ component ConfigEditorDialog inherits Rectangle {
                 }
             }
             Text {
-                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Syntax colors, wrapping and line numbers update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
+                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Live checks run against " + root.core + " · " + root.protocol + "; syntax colors, wrapping, line numbers, and problems update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
                 color: Theme.muted;
                 font-size: 12px;
                 wrap: word-wrap;
@@ -1176,6 +1241,61 @@ component ConfigEditorDialog inherits Rectangle {
                 CodeView {
                     vertical-stretch: 1;
                     lines: root.highlight-lines;
+                }
+            }
+
+            HorizontalLayout {
+                height: 18px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "PROBLEMS";
+                    color: Theme.muted;
+                    font-size: 10px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.lint-summary;
+                    color: root.lint-errors > 0 ? Theme.danger
+                        : root.lint-warnings > 0 ? Theme.warn : Theme.success;
+                    font-size: 10px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: root.core + " · " + root.protocol;
+                    color: Theme.text-2;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                height: 92px;
+                border-radius: 8px;
+                background: Theme.surface-2;
+                border-width: 1px;
+                border-color: Theme.border;
+                clip: true;
+
+                if root.lint-lines.length == 0 : Text {
+                    x: 12px;
+                    y: 0px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    text: "No syntax problems detected in this config.";
+                    color: Theme.success;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                if root.lint-lines.length > 0 : lint-view := ListView {
+                    vertical-scrollbar-policy: always-off;
+                    for item in root.lint-lines : LintRow {
+                        problem: item;
+                        width: lint-view.visible-width - 16px;
+                    }
                 }
             }
 
@@ -1386,7 +1506,301 @@ component WarningDialog inherits Rectangle {
     }
 }
 
-component LogFullscreen inherits Rectangle {
+component CloseDialog inherits Rectangle {
+    in property <bool> phone;
+    callback close();
+    callback confirm();
+
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Card {
+        ModalBlocker {}
+        width: root.phone ? parent.width - 32px : 430px;
+        height: 244px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            Text {
+                text: "Close Bamdad?";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            Text {
+                text: "Are you sure you want to close this app? The active connection will be disconnected and the system proxy will be restored.";
+                color: Theme.text-2;
+                font-size: 13px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            HorizontalLayout {
+                spacing: 7px;
+                Rectangle { horizontal-stretch: 1; }
+                SecondaryButton {
+                    width: 92px;
+                    text: "Cancel";
+                    clicked => { root.close(); }
+                }
+                PrimaryButton {
+                    width: 116px;
+                    text: "Close app";
+                    clicked => { root.confirm(); }
+                }
+            }
+        }
+    }
+}
+
+component HopIpRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> display;
+    callback copy(string);
+
+    height: 54px;
+    border-radius: 9px;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    Text {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 60px;
+        height: 14px;
+        text: root.label;
+        color: Theme.muted;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 1px;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 12px;
+        y: 24px;
+        width: parent.width - 66px;
+        height: 22px;
+        text: root.value == "" ? "Not available" : root.display;
+        color: root.value == "" ? Theme.muted : Theme.text;
+        font-size: 13px;
+        font-family: "monospace";
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.value != "" : HeaderButton {
+        x: parent.width - 46px;
+        y: (parent.height - 32px) / 2;
+        icon: @image-url("icons/clipboard.svg");
+        label: "Copy " + root.label;
+        button-size: 32px;
+        clicked => { root.copy(root.value); }
+    }
+}
+
+component HopDetailsDialog inherits Rectangle {
+    in property <bool> phone;
+    in property <int> role: 0;
+    in property <string> label;
+    in property <string> flag;
+    in property <string> country;
+    in property <string> ipv4;
+    in property <string> ipv6;
+    in property <string> ipv4-mask;
+    in property <string> ipv6-mask;
+    in property <color> accent: Theme.accent;
+    in property <image> icon;
+    callback close();
+    callback copy(string);
+    in-out property <bool> reveal: false;
+
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Card {
+        ModalBlocker {}
+        width: root.phone ? parent.width - 24px : 440px;
+        height: 360px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 9px;
+
+            HorizontalLayout {
+                spacing: 9px;
+                cross-axis-alignment: center;
+                Image {
+                    source: root.icon;
+                    width: 20px;
+                    height: 20px;
+                    colorize: root.accent;
+                }
+                Text {
+                    text: root.label + " details";
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                HeaderButton {
+                    icon: @image-url("icons/close.svg");
+                    label: "Close";
+                    clicked => { root.close(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 7px;
+                cross-axis-alignment: center;
+                Text {
+                    text: root.flag;
+                    font-size: 16px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.country == "" ? "Location unknown" : root.country;
+                    color: Theme.text-2;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+            }
+
+            Text {
+                text: root.reveal
+                    ? "Addresses are visible. Copy still works without revealing them."
+                    : "Addresses are masked. Reveal them with the eye, or copy without exposing them.";
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            HopIpRow {
+                label: "IPV4";
+                value: root.ipv4;
+                display: root.reveal ? root.ipv4 : root.ipv4-mask;
+                copy(value) => { root.copy(value); }
+            }
+            HopIpRow {
+                label: "IPV6";
+                value: root.ipv6;
+                display: root.reveal ? root.ipv6 : root.ipv6-mask;
+                copy(value) => { root.copy(value); }
+            }
+
+            HorizontalLayout {
+                spacing: 7px;
+                Rectangle { horizontal-stretch: 1; }
+                SecondaryButton {
+                    width: 172px;
+                    text: root.reveal ? "Hide addresses" : "Reveal addresses";
+                    show-icon: true;
+                    icon: root.reveal
+                        ? @image-url("icons/eye-off.svg")
+                        : @image-url("icons/eye.svg");
+                    clicked => { root.reveal = !root.reveal; }
+                }
+            }
+        }
+    }
+}
+
+component GithubDialog inherits Rectangle {
+    in property <bool> phone;
+    in property <string> url;
+    callback close();
+    callback copy(string);
+    callback open(string);
+
+    width: 100%;
+    height: 100%;
+    background: Theme.scrim;
+
+    TouchArea { clicked => { root.close(); } }
+
+    Card {
+        ModalBlocker {}
+        width: root.phone ? parent.width - 32px : 470px;
+        height: 252px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+
+            HorizontalLayout {
+                spacing: 9px;
+                cross-axis-alignment: center;
+                Image {
+                    source: @image-url("icons/github.svg");
+                    width: 22px;
+                    height: 22px;
+                    colorize: Theme.text;
+                }
+                Text {
+                    text: "Open the Bamdad GitHub?";
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+            }
+            Text {
+                text: "Do you want to open this project's GitHub in your browser? You can also copy the address instead.";
+                color: Theme.text-2;
+                font-size: 13px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            Text {
+                text: root.url;
+                color: Theme.accent;
+                font-size: 12px;
+                font-family: "monospace";
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 7px;
+                Rectangle { horizontal-stretch: 1; }
+                SecondaryButton {
+                    width: 88px;
+                    text: "Cancel";
+                    clicked => { root.close(); }
+                }
+                SecondaryButton {
+                    width: 104px;
+                    text: "Copy URL";
+                    clicked => { root.copy(root.url); }
+                }
+                PrimaryButton {
+                    width: 156px;
+                    text: "Open in browser";
+                    clicked => { root.open(root.url); }
+                }
+            }
+        }
+    }
+}
+
+
     in property <bool> phone;
     in property <length> inset-top: 0px;
     in property <length> inset-bottom: 0px;
@@ -1609,6 +2023,7 @@ component LeftRail inherits FloatingPane {
     in property <int> page;
     in property <string> version;
     callback navigate(int);
+    callback open-github();
 
     width: 202px;
     height: 100%;
@@ -1659,17 +2074,38 @@ component LeftRail inherits FloatingPane {
         Rectangle { vertical-stretch: 1; background: transparent; }
 
         HorizontalLayout {
-            height: 24px;
+            height: 28px;
             padding-left: 6px;
+            padding-right: 2px;
             spacing: 6px;
             cross-axis-alignment: center;
 
             LogoMark { mark-size: 15px; }
             Text {
-                text: root.version;
+                text: "Bamdad " + root.version;
                 color: Theme.muted;
                 font-size: 11px;
                 vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; background: transparent; }
+            github := Rectangle {
+                width: 26px;
+                height: 26px;
+                border-radius: 8px;
+                background: github-touch.pressed ? Theme.surface-2 : transparent;
+
+                Image {
+                    source: @image-url("icons/github.svg");
+                    width: 15px;
+                    height: 15px;
+                    colorize: Theme.muted;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                github-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-github(); }
+                }
             }
         }
     }
@@ -1719,8 +2155,14 @@ component RouteNode inherits Rectangle {
 
 component HopRow inherits Rectangle {
     in property <HopInfo> hop;
+    callback clicked(int);
     height: 40px;
     background: transparent;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(root.hop.role); }
+    }
 
     Rectangle {
         x: 0px;
@@ -1779,6 +2221,7 @@ component HopGroup inherits Rectangle {
     in property <HopInfo> second;
     in property <HopInfo> third;
     in property <int> count: 2;
+    callback hop-clicked(int);
 
     width: 140px;
     height: root.count == 3 ? 122px : 81px;
@@ -1794,11 +2237,11 @@ component HopGroup inherits Rectangle {
         width: 100%;
         height: 100%;
 
-        HopRow { hop: root.first; }
+        HopRow { hop: root.first; clicked(role) => { root.hop-clicked(role); } }
         if root.count >= 2 : Rectangle { height: 1px; background: Theme.border; }
-        if root.count >= 2 : HopRow { hop: root.second; }
+        if root.count >= 2 : HopRow { hop: root.second; clicked(role) => { root.hop-clicked(role); } }
         if root.count >= 3 : Rectangle { height: 1px; background: Theme.border; }
-        if root.count >= 3 : HopRow { hop: root.third; }
+        if root.count >= 3 : HopRow { hop: root.third; clicked(role) => { root.hop-clicked(role); } }
     }
 }
 
@@ -1810,6 +2253,8 @@ component HopCallout inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <string> detail;
+    in property <int> role: 0;
+    callback clicked(int);
 
     width: 140px;
     height: 46px;
@@ -1820,6 +2265,11 @@ component HopCallout inherits Rectangle {
     drop-shadow-blur: 14px;
     drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000099;
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(root.role); }
+    }
 
     Rectangle {
         x: 0px;
@@ -1892,6 +2342,7 @@ component ProjectionLayer inherits Rectangle {
     in property <HopInfo> user-hop;
     in property <HopInfo> endpoint-hop;
     in property <HopInfo> outbound-hop;
+    callback hop-clicked(int);
 
     clip: true;
     opacity: root.layer-opacity * root.reveal;
@@ -2081,6 +2532,7 @@ component ProjectionLayer inherits Rectangle {
         second: root.endpoint-hop;
         third: root.outbound-hop;
         count: 3;
+        hop-clicked(role) => { root.hop-clicked(role); }
         x: Math.max(4px, Math.min(parent.width - 144px,
             root.user-dot-x <= root.endpoint-dot-x
                 ? root.user-dot-x - 154px
@@ -2091,6 +2543,7 @@ component ProjectionLayer inherits Rectangle {
         first: root.user-hop;
         second: root.endpoint-hop;
         count: 2;
+        hop-clicked(role) => { root.hop-clicked(role); }
         x: Math.max(4px, Math.min(parent.width - 144px,
             root.user-dot-x <= root.endpoint-dot-x
                 ? root.user-dot-x - 154px
@@ -2101,6 +2554,7 @@ component ProjectionLayer inherits Rectangle {
         first: root.endpoint-hop;
         second: root.outbound-hop;
         count: 2;
+        hop-clicked(role) => { root.hop-clicked(role); }
         x: Math.max(4px, Math.min(parent.width - 144px,
             root.user-dot-x <= root.endpoint-dot-x
                 ? root.endpoint-dot-x + 14px
@@ -2111,6 +2565,7 @@ component ProjectionLayer inherits Rectangle {
         first: root.user-hop;
         second: root.outbound-hop;
         count: 2;
+        hop-clicked(role) => { root.hop-clicked(role); }
         x: Math.max(4px, Math.min(parent.width - 144px,
             root.user-dot-x <= root.endpoint-dot-x
                 ? root.user-dot-x - 154px
@@ -2119,6 +2574,8 @@ component ProjectionLayer inherits Rectangle {
     }
 
     if root.user-visible && !root.group-all && !root.group-user-server && !root.group-user-exit : HopCallout {
+        role: 0;
+        clicked(role) => { root.hop-clicked(role); }
         icon: root.user-hop.icon;
         accent: root.user-hop.accent;
         flag: root.user-hop.flag;
@@ -2133,6 +2590,8 @@ component ProjectionLayer inherits Rectangle {
         y: Math.max(4px, Math.min(parent.height - 50px, root.user-dot-y - 23px));
     }
     if root.endpoint-visible && !root.group-all && !root.group-user-server && !root.group-server-exit : HopCallout {
+        role: 1;
+        clicked(role) => { root.hop-clicked(role); }
         icon: root.endpoint-hop.icon;
         accent: root.endpoint-hop.accent;
         flag: root.endpoint-hop.flag;
@@ -2147,6 +2606,8 @@ component ProjectionLayer inherits Rectangle {
         y: Math.max(4px, Math.min(parent.height - 50px, root.endpoint-dot-y - 23px));
     }
     if root.outbound-visible && !root.group-all && !root.group-server-exit && !root.group-user-exit : HopCallout {
+        role: 2;
+        clicked(role) => { root.hop-clicked(role); }
         icon: root.outbound-hop.icon;
         accent: root.outbound-hop.accent;
         flag: root.outbound-hop.flag;
@@ -2166,6 +2627,7 @@ component RoutePath inherits Rectangle {
     in property <HopInfo> user-hop;
     in property <HopInfo> endpoint-hop;
     in property <HopInfo> outbound-hop;
+    callback hop-clicked(int);
     in property <bool> route-visible: false;
     in property <bool> user-visible: false;
     in property <bool> endpoint-visible: false;
@@ -2177,9 +2639,11 @@ component RoutePath inherits Rectangle {
     in property <RouteLayerData> map-layer;
     in-out property <float> map-blend: 0.0;
     animate map-blend { duration: 500ms; easing: ease-in-out; }
-    in-out property <float> map-zoom: 1.0;
+    in-out property <float> map-zoom: root.map-zoom-target;
+    in-out property <float> map-zoom-target: 1.0;
     in-out property <float> map-pan-x: 0.0;
     in-out property <float> map-pan-y: 0.0;
+    animate map-zoom { duration: 260ms; easing: ease-out; }
     in-out property <float> pinch-start-zoom: 1.0;
     in-out property <bool> map-dragging: false;
     in-out property <length> drag-last-x: 0px;
@@ -2196,6 +2660,50 @@ component RoutePath inherits Rectangle {
         height: root.map-height;
         clip: true;
         background: Theme.bg;
+
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+
+            scroll-event(event) => {
+                if (event.modifiers.shift) {
+                    root.map-pan-x = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-x - event.delta-x / 1px / (self.width / 1px)));
+                    root.map-pan-y = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-y - event.delta-y / 1px / (self.height / 1px)));
+                } else {
+                    root.map-zoom-target = Math.max(0.5, Math.min(4.0,
+                        root.map-zoom-target * (1.0 + event.delta-y / 1px / 300.0)));
+                }
+                return accept;
+            }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.map-dragging = true;
+                    root.drag-last-x = self.mouse-x;
+                    root.drag-last-y = self.mouse-y;
+                } else if (event.kind == PointerEventKind.move && root.map-dragging) {
+                    root.map-pan-x = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-x - ((self.mouse-x - root.drag-last-x) / 1px) / (self.width / 1px)));
+                    root.map-pan-y = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-y - ((self.mouse-y - root.drag-last-y) / 1px) / (self.height / 1px)));
+                    root.drag-last-x = self.mouse-x;
+                    root.drag-last-y = self.mouse-y;
+                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    root.map-dragging = false;
+                }
+            }
+        }
+
+        pinch := ScaleRotateGestureHandler {
+            started => { root.pinch-start-zoom = root.map-zoom-target; }
+            updated => {
+                root.map-zoom-target = Math.max(0.5, Math.min(4.0,
+                    root.pinch-start-zoom * self.scale));
+            }
+        }
 
         ProjectionLayer {
             x: 0px;
@@ -2218,6 +2726,7 @@ component RoutePath inherits Rectangle {
             user-hop: root.user-hop;
             endpoint-hop: root.endpoint-hop;
             outbound-hop: root.outbound-hop;
+            hop-clicked(role) => { root.hop-clicked(role); }
         }
 
         ProjectionLayer {
@@ -2241,6 +2750,7 @@ component RoutePath inherits Rectangle {
             user-hop: root.user-hop;
             endpoint-hop: root.endpoint-hop;
             outbound-hop: root.outbound-hop;
+            hop-clicked(role) => { root.hop-clicked(role); }
         }
 
         Rectangle {
@@ -2270,50 +2780,6 @@ component RoutePath inherits Rectangle {
             width: 26px;
             height: 100%;
             background: @linear-gradient(270deg, #0d1b28d9 0%, #0d1b2800 100%);
-        }
-
-        TouchArea {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 100%;
-
-            scroll-event(event) => {
-                if (event.modifiers.shift) {
-                    root.map-pan-x = Math.max(-1.0, Math.min(1.0,
-                        root.map-pan-x - event.delta-x / 1px / (self.width / 1px)));
-                    root.map-pan-y = Math.max(-1.0, Math.min(1.0,
-                        root.map-pan-y - event.delta-y / 1px / (self.height / 1px)));
-                } else {
-                    root.map-zoom = Math.max(0.5, Math.min(4.0,
-                        root.map-zoom * (1.0 - event.delta-y / 1px / 300.0)));
-                }
-                return accept;
-            }
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
-                    root.map-dragging = true;
-                    root.drag-last-x = self.mouse-x;
-                    root.drag-last-y = self.mouse-y;
-                } else if (event.kind == PointerEventKind.move && root.map-dragging) {
-                    root.map-pan-x = Math.max(-1.0, Math.min(1.0,
-                        root.map-pan-x - ((self.mouse-x - root.drag-last-x) / 1px) / (self.width / 1px)));
-                    root.map-pan-y = Math.max(-1.0, Math.min(1.0,
-                        root.map-pan-y - ((self.mouse-y - root.drag-last-y) / 1px) / (self.height / 1px)));
-                    root.drag-last-x = self.mouse-x;
-                    root.drag-last-y = self.mouse-y;
-                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
-                    root.map-dragging = false;
-                }
-            }
-        }
-
-        pinch := ScaleRotateGestureHandler {
-            started => { root.pinch-start-zoom = root.map-zoom; }
-            updated => {
-                root.map-zoom = Math.max(0.5, Math.min(4.0,
-                    root.pinch-start-zoom * self.scale));
-            }
         }
 
         Rectangle {
@@ -2386,7 +2852,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 mouse-cursor: pointer;
                 clicked => {
-                    root.map-zoom = Math.max(0.5, root.map-zoom / 1.25);
+                    root.map-zoom-target = Math.max(0.5, root.map-zoom-target / 1.25);
                 }
             }
             zoom-in := TouchArea {
@@ -2396,7 +2862,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 mouse-cursor: pointer;
                 clicked => {
-                    root.map-zoom = Math.min(4.0, root.map-zoom * 1.25);
+                    root.map-zoom-target = Math.min(4.0, root.map-zoom-target * 1.25);
                 }
             }
             reset := TouchArea {
@@ -2406,7 +2872,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 mouse-cursor: pointer;
                 clicked => {
-                    root.map-zoom = 1.0;
+                    root.map-zoom-target = 1.0;
                     root.map-pan-x = 0.0;
                     root.map-pan-y = 0.0;
                 }
@@ -2493,6 +2959,7 @@ component ProfileInspector inherits Rectangle {
     callback rename();
     callback share();
     callback delete();
+    callback hop-clicked(int);
 
     background: transparent;
 
@@ -2666,6 +3133,7 @@ component ProfileInspector inherits Rectangle {
                                 : (root.user-ipv4 != "" ? root.user-ipv4-mask
                                     : root.user-ipv6 != "" ? root.user-ipv6-mask : "Local"),
                             detail: root.user-country == "" ? "This device" : root.user-country,
+                            role: 0,
                         };
                         endpoint-hop: {
                             icon: @image-url("icons/server.svg"),
@@ -2681,6 +3149,7 @@ component ProfileInspector inherits Rectangle {
                                 : root.endpoint-country != "" ? root.endpoint-country
                                 : root.endpoint-ip != "" ? "Server location unknown"
                                 : root.profile.endpoint,
+                            role: 1,
                         };
                         outbound-hop: {
                             icon: @image-url("icons/exit.svg"),
@@ -2693,6 +3162,7 @@ component ProfileInspector inherits Rectangle {
                                 : (root.ipv4-mask != "" ? root.ipv4-mask
                                     : root.ipv6-mask != "" ? root.ipv6-mask : "—"),
                             detail: root.outbound-country == "" ? "Exit" : root.outbound-country,
+                            role: 2,
                         };
                         route-visible: root.route-visible;
                         user-visible: root.user-visible;
@@ -2704,6 +3174,7 @@ component ProfileInspector inherits Rectangle {
                         globe-layer: root.globe-layer;
                         map-layer: root.map-layer;
                         map-blend: root.map-blend;
+                        hop-clicked(role) => { root.hop-clicked(role); }
                     }
                 }
             }
@@ -2941,6 +3412,8 @@ export component AppWindow inherits Window {
     in-out property <string> endpoint-country: "";
     in-out property <string> endpoint-flag: "";
     in-out property <string> endpoint-ip: "";
+    in-out property <string> endpoint-ipv4: "";
+    in-out property <string> endpoint-ipv6: "";
     in-out property <string> endpoint-mask: "";
     in-out property <string> resolved-endpoint: "";
     in-out property <bool> endpoint-resolving: false;
@@ -2995,7 +3468,13 @@ export component AppWindow inherits Window {
     in-out property <string> edit-config-id: "";
     in-out property <string> edit-config-name: "";
     in-out property <string> edit-config-text: "";
+    in-out property <string> edit-config-core: "";
+    in-out property <string> edit-config-protocol: "";
     in-out property <[HighlightLine]> highlight-lines;
+    in-out property <[LintLine]> edit-lint-lines;
+    in-out property <int> edit-lint-errors: 0;
+    in-out property <int> edit-lint-warnings: 0;
+    in-out property <string> edit-lint-summary: "";
     in-out property <bool> credentials-open: false;
     in-out property <string> credentials-name: "";
     in-out property <string> credentials-user: "";
@@ -3015,6 +3494,10 @@ export component AppWindow inherits Window {
     in-out property <int> toast-tone: 0;
     in-out property <float> toast-progress: 1.0;
     in-out property <bool> toast-open: false;
+    in-out property <bool> close-open: false;
+    in-out property <bool> github-open: false;
+    in-out property <bool> hop-dialog-open: false;
+    in-out property <int> hop-dialog-role: 0;
     in-out property <bool> warn-open: false;
     in-out property <string> warn-title: "";
     in-out property <string> warn-body: "";
@@ -3022,8 +3505,17 @@ export component AppWindow inherits Window {
     in-out property <bool> warn-dont-show: false;
     in-out property <bool> warn-allow-dont-show: true;
     private property <color> toast-accent: root.toast-tone == 2 ? Theme.success : Theme.danger;
+    private property <string> project-url: "https://github.com/mehrnet/bamdad";
+
+    public function open-hop(role: int) {
+        root.hop-dialog-role = role;
+        root.hop-dialog-open = true;
+    }
 
     callback toggle-connect();
+    callback confirm-close();
+    callback copy-text(string);
+    callback open-url(string);
     callback select-profile(string);
     callback import-link(string);
     callback add-url(string);
@@ -3223,6 +3715,7 @@ export component AppWindow inherits Window {
                         page: root.page;
                         version: root.app-version;
                         navigate(id) => { root.page = id; }
+                        open-github => { root.github-open = true; }
                     }
 
                     VerticalLayout {
@@ -3414,6 +3907,7 @@ export component AppWindow inherits Window {
                             outbound-country: root.outbound-country;
                             top-inset: root.custom-csd ? 46px : 16px;
                             connect => { root.toggle-connect(); }
+                            hop-clicked(role) => { root.open-hop(role); }
                             edit => {
                                 if (root.selected-profile.id != "") {
                                     root.edit-config(root.selected-profile.id);
@@ -3611,8 +4105,14 @@ export component AppWindow inherits Window {
         if root.edit-config-open : ConfigEditorDialog {
             phone: root.phone;
             name: root.edit-config-name;
+            core: root.edit-config-core;
+            protocol: root.edit-config-protocol;
             text <=> root.edit-config-text;
             highlight-lines: root.highlight-lines;
+            lint-lines: root.edit-lint-lines;
+            lint-errors: root.edit-lint-errors;
+            lint-warnings: root.edit-lint-warnings;
+            lint-summary: root.edit-lint-summary;
             highlight-text(text) => { root.highlight-config(text); }
             close => { root.edit-config-open = false; }
             save(text) => {
@@ -3721,6 +4221,7 @@ export component AppWindow inherits Window {
                     outbound-country: root.outbound-country;
                     top-inset: 52px;
                     connect => { root.toggle-connect(); }
+                    hop-clicked(role) => { root.open-hop(role); }
                     edit => {
                         if (root.selected-profile.id != "") {
                             root.edit-config(root.selected-profile.id);
@@ -3800,6 +4301,53 @@ export component AppWindow inherits Window {
             inset-right: root.inset-right;
             licenses: root.licenses;
             close => { root.licenses-open = false; }
+        }
+
+        if root.close-open : CloseDialog {
+            phone: root.phone;
+            close => { root.close-open = false; }
+            confirm => { root.confirm-close(); }
+        }
+
+        if root.github-open : GithubDialog {
+            phone: root.phone;
+            url: root.project-url;
+            close => { root.github-open = false; }
+            copy(url) => { root.copy-text(url); }
+            open(url) => {
+                root.github-open = false;
+                root.open-url(url);
+            }
+        }
+
+        if root.hop-dialog-open : HopDetailsDialog {
+            phone: root.phone;
+            role: root.hop-dialog-role;
+            label: root.hop-dialog-role == 0 ? "USER"
+                : root.hop-dialog-role == 1 ? "SERVER" : "EXIT";
+            flag: root.hop-dialog-role == 0 ? root.user-flag
+                : root.hop-dialog-role == 1 ? root.endpoint-flag : root.outbound-flag;
+            country: root.hop-dialog-role == 0 ? root.user-country
+                : root.hop-dialog-role == 1 ? root.endpoint-country : root.outbound-country;
+            ipv4: root.hop-dialog-role == 0 ? root.user-ipv4
+                : root.hop-dialog-role == 1 ? root.endpoint-ipv4 : root.ipv4-text;
+            ipv6: root.hop-dialog-role == 0 ? root.user-ipv6
+                : root.hop-dialog-role == 1 ? root.endpoint-ipv6 : root.ipv6-text;
+            ipv4-mask: root.hop-dialog-role == 0 ? root.user-ipv4-mask
+                : root.hop-dialog-role == 1
+                    ? (root.endpoint-ipv4 == "" ? "" : root.endpoint-mask)
+                    : root.ipv4-mask;
+            ipv6-mask: root.hop-dialog-role == 0 ? root.user-ipv6-mask
+                : root.hop-dialog-role == 1
+                    ? (root.endpoint-ipv6 == "" ? "" : root.endpoint-mask)
+                    : root.ipv6-mask;
+            accent: root.hop-dialog-role == 0 ? Theme.text
+                : root.hop-dialog-role == 1 ? Theme.accent : Theme.success;
+            icon: root.hop-dialog-role == 0 ? @image-url("icons/avatar.svg")
+                : root.hop-dialog-role == 1 ? @image-url("icons/server.svg")
+                : @image-url("icons/exit.svg");
+            close => { root.hop-dialog-open = false; }
+            copy(value) => { root.copy-text(value); }
         }
 
         if root.warn-open : WarningDialog {

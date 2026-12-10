@@ -6,6 +6,7 @@ export struct HopInfo {
     label: string,
     value: string,
     detail: string,
+    role: int,
 }
 
 export struct RouteLayerData {
@@ -125,6 +126,16 @@ export struct GroupRow {
     loading: bool,
     failed: bool,
     update-state: int,
+    contains-selected: bool,
+}
+
+/// One configuration problem reported by the editor linter. `severity` is
+/// 0 for info, 1 for a warning, and 2 for an error; `line` is 1-based and
+/// empty for whole-file problems.
+export struct LintLine {
+    line: string,
+    message: string,
+    severity: int,
 }
 
 export struct LicenseRow {

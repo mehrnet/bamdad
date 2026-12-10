@@ -18,7 +18,7 @@ use bamdad_core::httpprobe;
 use bamdad_core::system_proxy::{self, ProxySettings};
 use bamdad_core::{binary, link, paths, probe, CoreKind};
 
-use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, ProfileRow};
+use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, LintLine, ProfileRow};
 
 pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
@@ -37,6 +37,7 @@ static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static SPARK_ANIM_RUNNING: AtomicBool = AtomicBool::new(false);
 static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 static LAST_ROUTE_KEY: Mutex<Option<(bool, Vec<(i32, i32)>)>> = Mutex::new(None);
+static EDITOR_CONTEXT: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
 #[derive(Default)]
@@ -1182,6 +1183,599 @@ fn highlight_model(text: &str) -> ModelRc<HighlightLine> {
     )))
 }
 
+const LINT_ERROR: i32 = 2;
+const LINT_WARNING: i32 = 1;
+
+fn lint_line(line: Option<usize>, message: impl Into<String>, severity: i32) -> LintLine {
+    LintLine {
+        line: line.map(|line| line.to_string()).unwrap_or_default().into(),
+        message: message.into().into(),
+        severity,
+    }
+}
+
+fn lint_json_config(text: &str, core: &str) -> Vec<LintLine> {
+    let mut out = Vec::new();
+    let value: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(error) => {
+            out.push(lint_line(
+                Some(error.line()),
+                format!("Invalid JSON at column {}: {error}", error.column()),
+                LINT_ERROR,
+            ));
+            return out;
+        }
+    };
+    let Some(object) = value.as_object() else {
+        out.push(lint_line(None, "The document must be a JSON object", LINT_ERROR));
+        return out;
+    };
+    if object.is_empty() {
+        out.push(lint_line(None, "The document is an empty object", LINT_WARNING));
+    }
+    let is_singbox = core.to_ascii_lowercase().contains("sing")
+        || object
+            .get("outbounds")
+            .and_then(serde_json::Value::as_array)
+            .and_then(|outbounds| outbounds.first())
+            .and_then(|outbound| outbound.get("type"))
+            .is_some();
+    match object.get("outbounds") {
+        None => out.push(lint_line(
+            None,
+            "Client configs need an `outbounds` array",
+            LINT_ERROR,
+        )),
+        Some(serde_json::Value::Array(outbounds)) if outbounds.is_empty() => out.push(lint_line(
+            None,
+            "`outbounds` is empty, so the core has no route",
+            LINT_ERROR,
+        )),
+        Some(serde_json::Value::Array(outbounds)) => {
+            for (index, outbound) in outbounds.iter().enumerate() {
+                let number = index + 1;
+                let Some(outbound) = outbound.as_object() else {
+                    out.push(lint_line(
+                        None,
+                        format!("Outbound {number} is not an object"),
+                        LINT_ERROR,
+                    ));
+                    continue;
+                };
+                if is_singbox {
+                    let Some(kind) = outbound.get("type").and_then(serde_json::Value::as_str)
+                    else {
+                        out.push(lint_line(
+                            None,
+                            format!("Outbound {number} has no `type` string"),
+                            LINT_ERROR,
+                        ));
+                        continue;
+                    };
+                    let known = [
+                        "direct",
+                        "block",
+                        "dns",
+                        "socks",
+                        "http",
+                        "shadowsocks",
+                        "vmess",
+                        "vless",
+                        "trojan",
+                        "wireguard",
+                        "hysteria",
+                        "hysteria2",
+                        "tuic",
+                        "shadowtls",
+                        "anytls",
+                        "tor",
+                        "ssh",
+                        "selector",
+                        "urltest",
+                    ];
+                    if !known.contains(&kind) {
+                        out.push(lint_line(
+                            None,
+                            format!("Outbound {number} uses unknown sing-box type `{kind}`"),
+                            LINT_WARNING,
+                        ));
+                    }
+                    let remote = !matches!(
+                        kind,
+                        "direct" | "block" | "dns" | "selector" | "urltest"
+                    );
+                    if remote {
+                        if outbound
+                            .get("server")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or_default()
+                            .is_empty()
+                        {
+                            out.push(lint_line(
+                                None,
+                                format!("Outbound {number} (`{kind}`) is missing `server`"),
+                                LINT_ERROR,
+                            ));
+                        }
+                        if outbound
+                            .get("server_port")
+                            .and_then(serde_json::Value::as_u64)
+                            .is_none()
+                        {
+                            out.push(lint_line(
+                                None,
+                                format!("Outbound {number} (`{kind}`) is missing `server_port`"),
+                                LINT_ERROR,
+                            ));
+                        }
+                    }
+                } else {
+                    let Some(kind) = outbound
+                        .get("protocol")
+                        .and_then(serde_json::Value::as_str)
+                    else {
+                        let hint = if outbound.get("type").is_some() {
+                            " (found `type`; Xray expects `protocol` keyed outbounds)"
+                        } else {
+                            ""
+                        };
+                        out.push(lint_line(
+                            None,
+                            format!("Outbound {number} has no `protocol` string{hint}"),
+                            LINT_ERROR,
+                        ));
+                        continue;
+                    };
+                    let known = [
+                        "vless",
+                        "vmess",
+                        "trojan",
+                        "shadowsocks",
+                        "socks",
+                        "http",
+                        "freedom",
+                        "blackhole",
+                        "dns",
+                        "wireguard",
+                        "loopback",
+                    ];
+                    if !known.contains(&kind) {
+                        out.push(lint_line(
+                            None,
+                            format!("Outbound {number} uses unknown Xray protocol `{kind}`"),
+                            LINT_WARNING,
+                        ));
+                    }
+                    let remote = matches!(
+                        kind,
+                        "vless" | "vmess" | "trojan" | "shadowsocks" | "socks" | "http" | "wireguard"
+                    );
+                    if remote {
+                        match outbound.get("settings") {
+                            None => out.push(lint_line(
+                                None,
+                                format!("Outbound {number} (`{kind}`) has no `settings` object"),
+                                LINT_ERROR,
+                            )),
+                            Some(serde_json::Value::Object(settings)) => {
+                                if matches!(kind, "vless" | "vmess") {
+                                    let missing = settings
+                                        .get("vnext")
+                                        .and_then(serde_json::Value::as_array)
+                                        .map(|vnext| vnext.is_empty())
+                                        .unwrap_or(true);
+                                    if missing {
+                                        out.push(lint_line(
+                                            None,
+                                            format!(
+                                                "Outbound {number} (`{kind}`) needs a non-empty `settings.vnext` array"
+                                            ),
+                                            LINT_ERROR,
+                                        ));
+                                    }
+                                } else if matches!(kind, "trojan" | "shadowsocks") {
+                                    let missing = settings
+                                        .get("servers")
+                                        .and_then(serde_json::Value::as_array)
+                                        .map(|servers| servers.is_empty())
+                                        .unwrap_or(true);
+                                    if missing {
+                                        out.push(lint_line(
+                                            None,
+                                            format!(
+                                                "Outbound {number} (`{kind}`) needs a non-empty `settings.servers` array"
+                                            ),
+                                            LINT_ERROR,
+                                        ));
+                                    }
+                                }
+                            }
+                            Some(_) => out.push(lint_line(
+                                None,
+                                format!("Outbound {number} `settings` must be an object"),
+                                LINT_ERROR,
+                            )),
+                        }
+                    }
+                }
+            }
+        }
+        Some(_) => out.push(lint_line(
+            None,
+            "`outbounds` must be an array",
+            LINT_ERROR,
+        )),
+    }
+    if let Some(inbounds) = object.get("inbounds") {
+        if !inbounds.is_array() {
+            out.push(lint_line(None, "`inbounds` must be an array", LINT_ERROR));
+        }
+    }
+    if let Some(routing) = object.get("routing") {
+        if !routing.is_object() {
+            out.push(lint_line(None, "`routing` must be an object", LINT_ERROR));
+        }
+    }
+    out
+}
+
+fn lint_openvpn(text: &str) -> Vec<LintLine> {
+    let mut out = Vec::new();
+    let mut stack: Vec<(String, usize)> = Vec::new();
+    let mut has_client = false;
+    let mut has_remote = false;
+    let mut has_proto = false;
+    let mut has_dev = false;
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        let number = index + 1;
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('<') {
+            if let Some(tag) = line.strip_prefix("</") {
+                let tag = tag.trim_end_matches('>').trim();
+                match stack.pop() {
+                    Some((open, opened_at)) if open == tag => {}
+                    Some((open, opened_at)) => out.push(lint_line(
+                        Some(number),
+                        format!("`</{tag}>` does not match `<{open}>` from line {opened_at}"),
+                        LINT_ERROR,
+                    )),
+                    None => out.push(lint_line(
+                        Some(number),
+                        format!("Unexpected closing tag `</{tag}>`"),
+                        LINT_ERROR,
+                    )),
+                }
+            } else if let Some(tag) = line.strip_prefix('<') {
+                let tag = tag.split('>').next().unwrap_or("").trim();
+                if !tag.is_empty() {
+                    stack.push((tag.to_string(), number));
+                }
+            }
+            continue;
+        }
+        if !stack.is_empty() {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let keyword = parts.next().unwrap_or("");
+        match keyword {
+            "client" | "tls-client" => has_client = true,
+            "remote" => {
+                has_remote = true;
+                let args: Vec<&str> = parts.collect();
+                if args.is_empty() {
+                    out.push(lint_line(
+                        Some(number),
+                        "`remote` needs a host name",
+                        LINT_ERROR,
+                    ));
+                } else if args.len() > 3 {
+                    out.push(lint_line(
+                        Some(number),
+                        "`remote` takes at most host, port, and protocol",
+                        LINT_WARNING,
+                    ));
+                } else if args.len() == 2 && args[1].parse::<u16>().is_err() {
+                    out.push(lint_line(
+                        Some(number),
+                        format!("`remote` port `{}` is not a number", args[1]),
+                        LINT_WARNING,
+                    ));
+                }
+            }
+            "proto" => has_proto = true,
+            "dev" | "dev-type" => has_dev = true,
+            _ => {}
+        }
+    }
+    for (tag, opened_at) in stack {
+        out.push(lint_line(
+            Some(opened_at),
+            format!("Inline `<{tag}>` block is never closed"),
+            LINT_ERROR,
+        ));
+    }
+    if !has_client {
+        out.push(lint_line(
+            None,
+            "No `client` or `tls-client` directive; this may not be a client profile",
+            LINT_WARNING,
+        ));
+    }
+    if !has_remote {
+        out.push(lint_line(
+            None,
+            "No `remote` directive; the server address is missing",
+            LINT_ERROR,
+        ));
+    }
+    if !has_proto {
+        out.push(lint_line(
+            None,
+            "No `proto` directive; OpenVPN falls back to udp",
+            LINT_WARNING,
+        ));
+    }
+    if !has_dev {
+        out.push(lint_line(
+            None,
+            "No `dev` directive; OpenVPN uses the default tun device",
+            LINT_WARNING,
+        ));
+    }
+    out
+}
+
+fn valid_wireguard_key(value: &str) -> bool {
+    base64::engine::general_purpose::STANDARD
+        .decode(value.trim())
+        .map(|bytes| bytes.len() == 32)
+        .unwrap_or(false)
+}
+
+fn valid_wireguard_cidr(value: &str) -> bool {
+    let body = value.trim().trim_end_matches(',');
+    body.rsplit_once('/')
+        .map(|(_, prefix)| prefix.parse::<u8>().is_ok())
+        .unwrap_or(false)
+}
+
+fn lint_wireguard(text: &str) -> Vec<LintLine> {
+    let mut out = Vec::new();
+    let mut section = String::new();
+    let mut sections: Vec<(String, usize)> = Vec::new();
+    let mut entries: Vec<(String, String, String, usize)> = Vec::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        let number = index + 1;
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') {
+            let Some(end) = line.find(']') else {
+                out.push(lint_line(
+                    Some(number),
+                    "Section header is missing `]`",
+                    LINT_ERROR,
+                ));
+                continue;
+            };
+            let name = line[1..end].trim().to_ascii_lowercase();
+            if !matches!(name.as_str(), "interface" | "peer") {
+                out.push(lint_line(
+                    Some(number),
+                    format!("Unknown section `[{name}]`"),
+                    LINT_WARNING,
+                ));
+            }
+            if !section.is_empty() && name == "interface" {
+                out.push(lint_line(
+                    Some(number),
+                    "Duplicate `[Interface]` section",
+                    LINT_WARNING,
+                ));
+            }
+            section = name.clone();
+            sections.push((name, number));
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            out.push(lint_line(
+                Some(number),
+                "Expected `Key = value` inside a section",
+                LINT_ERROR,
+            ));
+            continue;
+        };
+        if section.is_empty() {
+            out.push(lint_line(
+                Some(number),
+                "`Key = value` appears before any section header",
+                LINT_ERROR,
+            ));
+            continue;
+        }
+        entries.push((
+            section.clone(),
+            key.trim().to_ascii_lowercase(),
+            value.trim().to_string(),
+            number,
+        ));
+    }
+    let interface_count = sections
+        .iter()
+        .filter(|(name, _)| name == "interface")
+        .count();
+    let peer_count = sections.iter().filter(|(name, _)| name == "peer").count();
+    if interface_count == 0 {
+        out.push(lint_line(
+            None,
+            "No `[Interface]` section found",
+            LINT_ERROR,
+        ));
+    }
+    if peer_count == 0 {
+        out.push(lint_line(None, "No `[Peer]` section found", LINT_ERROR));
+    }
+    for (section, key, value, number) in &entries {
+        let is_key = matches!(
+            key.as_str(),
+            "privatekey" | "publickey" | "presharedkey"
+        );
+        if is_key && !valid_wireguard_key(value) {
+            out.push(lint_line(
+                Some(*number),
+                format!("`{key}` must be a base64 32-byte key"),
+                LINT_ERROR,
+            ));
+        }
+        if key == "address" && !valid_wireguard_cidr(value) {
+            out.push(lint_line(
+                Some(*number),
+                "`Address` should include a prefix, for example `10.0.0.2/32`",
+                LINT_WARNING,
+            ));
+        }
+        if key == "allowedips" {
+            for cidr in value.split(',') {
+                if !cidr.trim().is_empty() && !valid_wireguard_cidr(cidr) {
+                    out.push(lint_line(
+                        Some(*number),
+                        format!("`AllowedIPs` entry `{}` has no valid prefix", cidr.trim()),
+                        LINT_WARNING,
+                    ));
+                }
+            }
+        }
+        if key == "endpoint" {
+            let endpoint = value.trim();
+            let port = endpoint
+                .rsplit_once(':')
+                .map(|(_, port)| port.trim().trim_end_matches(']'))
+                .filter(|port| port.parse::<u16>().is_ok());
+            if port.is_none() {
+                out.push(lint_line(
+                    Some(*number),
+                    "`Endpoint` should be `host:port`",
+                    LINT_WARNING,
+                ));
+            }
+        }
+        if section.as_str() == "interface"
+            && matches!(key.as_str(), "privatekey" | "address")
+            && value.is_empty()
+        {
+            out.push(lint_line(
+                Some(*number),
+                format!("`{key}` is empty"),
+                LINT_ERROR,
+            ));
+        }
+        if section.as_str() == "peer"
+            && matches!(key.as_str(), "publickey" | "allowedips")
+            && value.is_empty()
+        {
+            out.push(lint_line(
+                Some(*number),
+                format!("`{key}` is empty"),
+                LINT_ERROR,
+            ));
+        }
+    }
+    out
+}
+
+fn lint_share_link(text: &str) -> Vec<LintLine> {
+    let mut out = Vec::new();
+    let mut found = false;
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        found = true;
+        if !line.contains("://") {
+            out.push(lint_line(
+                Some(index + 1),
+                "Expected a share link such as `vless://…`",
+                LINT_ERROR,
+            ));
+            continue;
+        }
+        if let Err(error) = bamdad_core::link::parse(None, line) {
+            out.push(lint_line(Some(index + 1), error.to_string(), LINT_ERROR));
+        }
+    }
+    if !found {
+        out.push(lint_line(None, "No share link found", LINT_WARNING));
+    }
+    out
+}
+
+fn lint_edited_config(text: &str, core: &str, protocol: &str) -> Vec<LintLine> {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        return lint_json_config(text, core);
+    }
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("[interface]") || lower.contains("[peer]") {
+        return lint_wireguard(text);
+    }
+    if lower.contains("<ca>")
+        || lower.contains("<cert>")
+        || lower.contains("tls-client")
+        || lower.lines().any(|line| line.trim_start().starts_with("remote "))
+        || protocol.eq_ignore_ascii_case("openvpn")
+        || core.eq_ignore_ascii_case("openvpn")
+    {
+        return lint_openvpn(text);
+    }
+    if text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .map(|line| line.contains("://"))
+        .unwrap_or(false)
+    {
+        return lint_share_link(text);
+    }
+    Vec::new()
+}
+
+fn apply_editor_preview(ui: &AppWindow, text: &str, core: &str, protocol: &str) {
+    let problems = lint_edited_config(text, core, protocol);
+    let errors = problems
+        .iter()
+        .filter(|problem| problem.severity == LINT_ERROR)
+        .count();
+    let warnings = problems
+        .iter()
+        .filter(|problem| problem.severity == LINT_WARNING)
+        .count();
+    ui.set_edit_lint_lines(ModelRc::new(VecModel::from(problems)));
+    ui.set_edit_lint_errors(errors as i32);
+    ui.set_edit_lint_warnings(warnings as i32);
+    ui.set_edit_lint_summary(
+        match (errors, warnings) {
+            (0, 0) => "No syntax problems".to_string(),
+            (0, 1) => "1 warning".to_string(),
+            (0, warnings) => format!("{warnings} warnings"),
+            (1, 0) => "1 error".to_string(),
+            (errors, 0) => format!("{errors} errors"),
+            (1, 1) => "1 error · 1 warning".to_string(),
+            (1, warnings) => format!("1 error · {warnings} warnings"),
+            (errors, 1) => format!("{errors} errors · 1 warning"),
+            (errors, warnings) => format!("{errors} errors · {warnings} warnings"),
+        }
+        .into(),
+    );
+    ui.set_highlight_lines(highlight_model(text));
+}
+
 /// Apply an edited config body to the stored profile. Returns false and logs
 /// when the text is not a supported link/native/JSON config.
 fn apply_edited_config(
@@ -1428,6 +2022,17 @@ pub fn init(
             "UI attached (Bamdad {})",
             env!("CARGO_PKG_VERSION")
         ));
+    }
+    {
+        // Window-manager close (title-bar button, Alt+F4, compositor shortcut)
+        // goes through the same confirmation as the in-app close control.
+        let weak = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_close_open(true);
+            }
+            slint::CloseRequestResponse::KeepWindowShown
+        });
     }
     setup_callbacks(
         ui,
@@ -1913,7 +2518,14 @@ fn set_endpoint_location(
     let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
     ui.set_endpoint_resolving(false);
     ui.set_endpoint_flag(country_flag(code));
+    let (endpoint_v4, endpoint_v6) = match ip {
+        Some(std::net::IpAddr::V4(v4)) => (v4.to_string(), String::new()),
+        Some(std::net::IpAddr::V6(v6)) => (String::new(), v6.to_string()),
+        None => (String::new(), String::new()),
+    };
     ui.set_endpoint_ip(ip.map(|ip| ip.to_string()).unwrap_or_default().into());
+    ui.set_endpoint_ipv4(endpoint_v4.clone().into());
+    ui.set_endpoint_ipv6(endpoint_v6.clone().into());
     let masked = ip.map(|ip| match ip {
         std::net::IpAddr::V4(v4) => mask_ipv4(&v4.to_string()),
         std::net::IpAddr::V6(v6) => mask_ipv6(&v6.to_string()),
@@ -3219,6 +3831,30 @@ fn begin_group_update(ui: &AppWindow, store: &Store, pings: &PingState, id: &str
     generation
 }
 
+#[cfg(not(target_os = "android"))]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("cmd");
+        command.args(["/C", "start", "", url]);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command.spawn().map(|_| ())
+}
+
 fn show_toast(ui: &AppWindow, text: String, tone: i32) {
     let generation = TOAST_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     ui.set_toast_text(text.into());
@@ -3376,6 +4012,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             .ok()
             .and_then(|updates| updates.get(&key).map(|update| update.state))
             .unwrap_or(0);
+        let contains_selected = node_rows.iter().any(|row| row.selected);
         let row_model: ModelRc<ProfileRow> = ModelRc::new(VecModel::from(node_rows));
         row_models.push(row_model.clone());
         rows.push(GroupRow {
@@ -3391,6 +4028,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             loading,
             failed,
             update_state,
+            contains_selected,
         });
     }
 
@@ -4100,6 +4738,72 @@ fn setup_callbacks(
             let Some(ui) = weak.upgrade() else { return };
             let text = diagnostics_text(&ui, &store, &logs);
             save_diagnostics_file(&ui, &logs, &text);
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_close(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_close_open(true);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_confirm_close(move || {
+            let _ = weak.upgrade().map(|ui| ui.window().hide());
+            slint::quit_event_loop().ok();
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let logs = logs.clone();
+        ui.on_copy_text(move |text| {
+            let Some(ui) = weak.upgrade() else { return };
+            if text.trim().is_empty() {
+                return;
+            }
+            #[cfg(target_os = "android")]
+            {
+                crate::copy_logs(text.as_str());
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                match arboard::Clipboard::new()
+                    .and_then(|mut clipboard| clipboard.set_text(text.to_string()))
+                {
+                    Ok(()) => show_toast(&ui, "Copied to the clipboard".into(), 2),
+                    Err(error) => {
+                        push_log(&ui, &logs, format!("could not copy: {error}"));
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let logs = logs.clone();
+        ui.on_open_url(move |url| {
+            let Some(ui) = weak.upgrade() else { return };
+            let url = url.to_string();
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return;
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                if let Err(error) = open_in_browser(&url) {
+                    push_log(&ui, &logs, format!("could not open browser: {error}"));
+                }
+            }
+            #[cfg(target_os = "android")]
+            {
+                let _ = (&ui, url);
+                push_log(&ui, &logs, "opening links is desktop-only".to_string());
+            }
         });
     }
 
@@ -4978,11 +5682,16 @@ fn setup_callbacks(
             let Some(ui) = weak.upgrade() else { return };
             let info = {
                 let guard = store.lock().unwrap();
-                guard
-                    .profile_by_id(id.as_str())
-                    .map(|profile| (profile.name.clone(), profile_config_text(profile)))
+                guard.profile_by_id(id.as_str()).map(|profile| {
+                    (
+                        profile.name.clone(),
+                        profile_config_text(profile),
+                        profile.core.label().to_string(),
+                        profile.protocol.clone(),
+                    )
+                })
             };
-            let Some((name, text)) = info else { return };
+            let Some((name, text, core, protocol)) = info else { return };
             if text.trim().is_empty() {
                 push_log(&ui, &logs, "this config has no editable body".to_string());
                 return;
@@ -5007,7 +5716,10 @@ fn setup_callbacks(
             }
             #[cfg(not(target_os = "android"))]
             {
-                ui.set_highlight_lines(highlight_model(&text));
+                *EDITOR_CONTEXT.lock().unwrap() = (core.clone(), protocol.clone());
+                ui.set_edit_config_core(core.into());
+                ui.set_edit_config_protocol(protocol.into());
+                apply_editor_preview(&ui, &text, &core, &protocol);
                 ui.set_edit_config_id(id.clone());
                 ui.set_edit_config_name(name.into());
                 ui.set_edit_config_text(text.into());
@@ -5084,7 +5796,8 @@ fn setup_callbacks(
         let weak = ui.as_weak();
         ui.on_highlight_config(move |text| {
             if let Some(ui) = weak.upgrade() {
-                ui.set_highlight_lines(highlight_model(text.as_str()));
+                let (core, protocol) = EDITOR_CONTEXT.lock().unwrap().clone();
+                apply_editor_preview(&ui, text.as_str(), &core, &protocol);
             }
         });
     }
