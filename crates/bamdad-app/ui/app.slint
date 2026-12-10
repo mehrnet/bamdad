@@ -1698,7 +1698,7 @@ component RouteHopCard inherits Rectangle {
 
     height: 88px;
     border-radius: 10px;
-    background: #101d2ae6;
+    background: #101d2ad9;
     border-width: 1px;
     border-color: Theme.border;
 
@@ -1946,9 +1946,9 @@ component RoutePath inherits Rectangle {
     clip: true;
 
     private property <length> map-height: self.width / 1.4;
-    private property <length> globe-size: Math.min(self.width, root.map-height - 104px);
+    private property <length> globe-size: Math.min(self.width, root.map-height);
     private property <length> globe-x: (self.width - root.globe-size) / 2;
-    private property <length> globe-y: 8px;
+    private property <length> globe-y: 0px;
 
     Rectangle {
         width: 100%;
@@ -1992,7 +1992,7 @@ component RoutePath inherits Rectangle {
         width: 100%;
         height: 108px;
         border-radius: 12px;
-        background: #0b1520e6;
+        background: #0b1520c9;
     }
 
     RouteHopCard {
