@@ -1976,14 +1976,11 @@ component ProjectionLayer inherits Rectangle {
         label: root.outbound-hop.label;
         value: root.outbound-hop.value;
         detail: root.outbound-hop.detail;
-        x: Math.max(4px, Math.min(parent.width - 136px,
-            root.outbound-dot-x > parent.width / 2
-                ? root.outbound-dot-x - 146px
-                : root.outbound-dot-x + 14px));
+        x: Math.max(4px, Math.min(parent.width - 136px, root.outbound-dot-x - 66px));
         y: Math.max(4px, Math.min(parent.height - 72px,
             root.outbound-dot-y > parent.height / 2
-                ? root.outbound-dot-y - 82px
-                : root.outbound-dot-y + 14px));
+                ? root.outbound-dot-y - 110px
+                : root.outbound-dot-y + 42px));
     }
 }
 
