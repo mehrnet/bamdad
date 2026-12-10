@@ -2326,14 +2326,33 @@ component ProjectionLayer inherits Rectangle {
     animate base-vb-width { duration: 550ms; easing: ease-out; }
     animate base-vb-height { duration: 550ms; easing: ease-out; }
 
-    private property <float> eff-width: root.base-vb-width / Math.max(0.1, root.user-zoom);
-    private property <float> eff-height: root.base-vb-height / Math.max(0.1, root.user-zoom);
+    // Fill the card with the flat map by cropping its wider dimension; the
+    // globe stays circular and is only letterboxed by a few pixels.
+    in property <bool> cover: false;
+    private property <float> base-aspect:
+        root.base-vb-width / Math.max(1.0, root.base-vb-height);
+    private property <float> container-aspect:
+        self.width / Math.max(1.0, self.height);
+    private property <bool> crop-width: root.cover && root.container-aspect < root.base-aspect;
+    private property <bool> crop-height: root.cover && root.container-aspect > root.base-aspect;
+    private property <float> cover-width: root.crop-width
+        ? root.base-vb-height * root.container-aspect
+        : root.base-vb-width;
+    private property <float> cover-height: root.crop-height
+        ? root.base-vb-width / root.container-aspect
+        : root.base-vb-height;
+    private property <float> cover-x:
+        root.base-vb-x + (root.base-vb-width - root.cover-width) / 2.0;
+    private property <float> cover-y:
+        root.base-vb-y + (root.base-vb-height - root.cover-height) / 2.0;
+    private property <float> eff-width: root.cover-width / Math.max(0.1, root.user-zoom);
+    private property <float> eff-height: root.cover-height / Math.max(0.1, root.user-zoom);
     private property <float> eff-x:
-        root.base-vb-x + (root.base-vb-width - root.eff-width) / 2.0
-        + root.user-pan-x * root.base-vb-width;
+        root.cover-x + (root.cover-width - root.eff-width) / 2.0
+        + root.user-pan-x * root.cover-width;
     private property <float> eff-y:
-        root.base-vb-y + (root.base-vb-height - root.eff-height) / 2.0
-        + root.user-pan-y * root.base-vb-height;
+        root.cover-y + (root.cover-height - root.eff-height) / 2.0
+        + root.user-pan-y * root.cover-height;
 
     private property <length> user-dot-x:
         (root.data.user-x - root.eff-x) / root.eff-width * self.width;
@@ -2612,21 +2631,6 @@ component RoutePath inherits Rectangle {
     background: Theme.bg;
     clip: true;
 
-    private property <float> globe-aspect:
-        root.globe-layer.vb-width > 0 && root.globe-layer.vb-height > 0
-            ? root.globe-layer.vb-width / root.globe-layer.vb-height
-            : 1.0;
-    private property <float> map-aspect:
-        root.map-layer.vb-width > 0 && root.map-layer.vb-height > 0
-            ? root.map-layer.vb-width / root.map-layer.vb-height
-            : 1.4;
-    private property <length> globe-width:
-        Math.min(self.width, self.height * root.globe-aspect);
-    private property <length> globe-height: root.globe-width / root.globe-aspect;
-    private property <length> flat-width:
-        Math.min(self.width, self.height * root.map-aspect);
-    private property <length> flat-height: root.flat-width / root.map-aspect;
-
     Rectangle {
         width: 100%;
         height: 100%;
@@ -2678,10 +2682,11 @@ component RoutePath inherits Rectangle {
         }
 
         ProjectionLayer {
-            x: (parent.width - root.flat-width) / 2;
-            y: (parent.height - root.flat-height) / 2;
-            width: root.flat-width;
-            height: root.flat-height;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            cover: true;
             data: root.map-layer;
             route-visible: root.route-visible;
             user-visible: root.user-visible;
@@ -2702,10 +2707,11 @@ component RoutePath inherits Rectangle {
         }
 
         ProjectionLayer {
-            x: (parent.width - root.globe-width) / 2;
-            y: (parent.height - root.globe-height) / 2;
-            width: root.globe-width;
-            height: root.globe-height;
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            cover: true;
             data: root.globe-layer;
             route-visible: root.route-visible;
             user-visible: root.user-visible;
