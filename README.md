@@ -67,12 +67,14 @@ map for routes that span too much of the world to read on a globe. The route is
 User → Server when the endpoint and exit IP are the same, and User → Server →
 Exit when they differ; the exit hop is shown even when its country is not yet
 known. The view zooms to the route, the legs are drawn as visibly arched
-great-circle paths, and each hop is a card placed beside its actual point on the
-map with an avatar or role icon, the country flag and code, the full IP
-(including the server port), and the country name. Endpoint hostnames are resolved to their actual IP, with DNS-over-HTTPS as
-a fallback when the system resolver is filtered. The map uses country-capital
-coordinates (Natural Earth fallback) until exact IP geolocation lands. Share /
-QR renders the profile payload as a scannable QR code.
+great-circle paths, and each hop is a compact two-line card placed beside its
+actual point on the map: a role icon and `USER`/`SERVER`/`EXIT`, then the
+country flag and the IP. IPs are masked in the cards and the connection bar;
+the eye control reveals them. The map fills the width of the panel instead of
+using a square crop. Endpoint hostnames are resolved to their actual IP, with
+DNS-over-HTTPS as a fallback when the system resolver is filtered. The map uses
+country-capital coordinates (Natural Earth fallback) until exact IP geolocation
+lands. Share / QR renders the profile payload as a scannable QR code.
 
 The three-pane workspace is capped at **1440 px** and centered on ultrawide
 displays. Within that cap the middle list stays comfortable (360–480 px) and
@@ -84,6 +86,11 @@ tunnel. The probe tries global endpoints first, then Iranian, Russian, and
 Chinese fallbacks, with retries and a second pass; IPv4 and IPv6 are probed in
 parallel and both are shown in the Inspector. The result is refreshed at
 startup and after a disconnect.
+
+On phones and tablets the connection bar is tappable: it opens the Inspector as
+a bottom sheet with a round close control. The eye button on the bar toggles
+IP masking; tapping the bar itself no longer hides or reveals addresses. The
+traffic graph scrolls continuously from right to left as new samples arrive.
 
 The left rail and both content panes are floating cards. Desktop builds default
 to custom client-side decorations: a single `×` close button sits in the

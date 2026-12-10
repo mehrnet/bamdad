@@ -22,6 +22,25 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.8.1
+
+- **Full-width route map.** The globe projection now uses the same rectangular
+  view box and panel aspect as the flat map, so the map fills the card instead
+  of leaving square side gutters. The cards float over the filled map.
+- **Compact two-line hop cards.** Each card is now a short two-line chip:
+  `{role icon} USER` / `{flag} {IP}`. The IP is masked and elides only at very
+  narrow widths; the old code/country-name lines are gone.
+- **Masked addresses everywhere.** User, endpoint, and exit IPs use the same
+  redaction as the connection bar. The eye control on the bar (or the global
+  show-IP state) reveals the full addresses in both the bar and the cards.
+- **Animated traffic graph.** The 1 s traffic samples are redrawn at 20 fps with
+  a sub-sample scroll offset, so the graph moves left-to-right continuously
+  instead of jumping one slot per update.
+- **Connection bar opens the Inspector.** Tapping the connection bar text/rows
+  opens the Inspector as a bottom sheet on phone/tablet; the eye button is the
+  only IP reveal control. The sheet and the desktop right pane use a round
+  close button.
+
 ## v1.8.0
 
 - **Hop cards follow their points.** The user/server/exit cards are no longer
