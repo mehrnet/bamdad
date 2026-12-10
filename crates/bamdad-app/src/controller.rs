@@ -2419,10 +2419,10 @@ fn seed_last_user_ip(ui: &AppWindow) {
     let v4 = LAST_USER_IPV4.lock().unwrap().clone();
     let v6 = LAST_USER_IPV6.lock().unwrap().clone();
     let country = LAST_USER_COUNTRY_CODE.lock().unwrap().clone();
-    ui.set_user_ipv4(v4.into());
-    ui.set_user_ipv6(v6.into());
     ui.set_user_ipv4_mask(mask_ipv4(&v4).into());
     ui.set_user_ipv6_mask(mask_ipv6(&v6).into());
+    ui.set_user_ipv4(v4.into());
+    ui.set_user_ipv6(v6.into());
     set_user_location(
         ui,
         if country.is_empty() {
