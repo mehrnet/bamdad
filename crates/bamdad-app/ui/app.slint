@@ -27,9 +27,11 @@ import { ProfilesPage, SettingsPage } from "pages.slint";
 component TopBar inherits Rectangle {
     accessible-role: banner;
     in property <bool> settings;
+    in property <bool> show-close: false;
     callback add(length, length);
     callback open-settings();
     callback close-settings();
+    callback close();
 
     height: 56px;
     background: Theme.bg-raised;
@@ -66,6 +68,12 @@ component TopBar inherits Rectangle {
             icon: @image-url("icons/settings.svg");
             label: "Settings";
             clicked => { root.open-settings(); }
+        }
+        if root.show-close : HeaderButton {
+            icon: @image-url("icons/close.svg");
+            label: "Close";
+            tint: #ff6470;
+            clicked => { root.close(); }
         }
     }
 
@@ -3061,6 +3069,7 @@ export component AppWindow inherits Window {
 
             if root.phone : TopBar {
                 settings: root.page != 0;
+                show-close: !root.mobile;
                 add(x, y) => {
                     root.menu-x = x;
                     root.menu-y = y;
@@ -3068,6 +3077,7 @@ export component AppWindow inherits Window {
                 }
                 open-settings => { root.page = 1; }
                 close-settings => { root.page = 0; }
+                close => { root.close(); }
             }
 
             Rectangle {

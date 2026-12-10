@@ -68,7 +68,28 @@ sleep 1.5
 import -window "$win" "$OUT/bamdad-map.png"
 echo "captured $OUT/bamdad-map.png"
 
-# A third launch opens the Inspector bottom sheet on the phone layout.
+# A third launch stays disconnected so only the server location is drawn.
+kill "$app" 2>/dev/null || true
+wait "$app" 2>/dev/null || true
+env -u BAMDAD_PREVIEW_TUNNEL "$BIN" >"$OUT/idle.log" 2>&1 &
+app=$!
+win=""
+for _ in $(seq 1 100); do
+    win="$(xdotool search --name "^Bamdad$" 2>/dev/null | head -1 || true)"
+    [ -n "$win" ] && break
+    sleep 0.2
+done
+if [ -z "$win" ]; then
+    echo "desktop-ui-idle-window-missing" >&2
+    cat "$OUT/idle.log" >&2 || true
+    exit 1
+fi
+xdotool windowsize "$win" 1280 1000
+sleep 1.5
+import -window "$win" "$OUT/bamdad-idle.png"
+echo "captured $OUT/bamdad-idle.png"
+
+# A fourth launch opens the Inspector bottom sheet on the phone layout.
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
 BAMDAD_PREVIEW_SHEET=1 "$BIN" >"$OUT/sheet.log" 2>&1 &
