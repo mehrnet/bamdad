@@ -22,6 +22,19 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.8
+
+- **Zoomed route view.** The globe view box now fits the route with a modest
+  margin instead of showing the whole globe, and the flat map view box is
+  tighter vertically and horizontally. The route is readable at a glance.
+- **Corner hop cards.** The user/server/exit cards no longer sit in a bottom row
+  or collide over close dots. They float in fixed corners of the map (user
+  bottom-left, endpoint bottom-right, exit top-right), stay inside the globe or
+  map panel, and keep their avatar/role icon, flag, code, full IP, and country.
+- **Live callout removal.** The previous dot-anchored callouts overlapped when
+  the user and endpoint were in the same country; the corner layout removes
+  that collision.
+
 ## v1.7.7
 
 - **Hop cards inside the map.** The user/server/exit cards no longer sit in a
