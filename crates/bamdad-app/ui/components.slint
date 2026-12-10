@@ -740,6 +740,7 @@ export component FormField inherits VerticalLayout {
 export component HeaderButton inherits Rectangle {
     in property <image> icon;
     in property <string> label: "Button";
+    in property <color> tint: Theme.text-2;
     in property <length> button-size: 38px;
     callback clicked();
 
@@ -754,7 +755,7 @@ export component HeaderButton inherits Rectangle {
 
     Icon {
         source: root.icon;
-        tint: Theme.text-2;
+        tint: root.tint;
         icon-size: 17px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;

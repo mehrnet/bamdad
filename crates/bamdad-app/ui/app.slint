@@ -1792,6 +1792,9 @@ component ProjectionLayer inherits Rectangle {
     in property <bool> exit-located: false;
     in property <float> layer-opacity: 1.0;
     in property <bool> show-backdrop: false;
+    in property <float> user-zoom: 1.0;
+    in property <float> user-pan-x: 0.0;
+    in property <float> user-pan-y: 0.0;
     in property <HopInfo> user-hop;
     in property <HopInfo> endpoint-hop;
     in property <HopInfo> outbound-hop;
@@ -1800,27 +1803,36 @@ component ProjectionLayer inherits Rectangle {
     opacity: root.layer-opacity;
     visible: root.layer-opacity > 0.001;
 
-    private property <float> vb-x: root.data.vb-x;
-    private property <float> vb-y: root.data.vb-y;
-    private property <float> vb-width: root.data.vb-width > 0 ? root.data.vb-width : 640.0;
-    private property <float> vb-height: root.data.vb-height > 0 ? root.data.vb-height : 640.0;
-    animate vb-x { duration: 550ms; easing: ease-out; }
-    animate vb-y { duration: 550ms; easing: ease-out; }
-    animate vb-width { duration: 550ms; easing: ease-out; }
-    animate vb-height { duration: 550ms; easing: ease-out; }
+    private property <float> base-vb-x: root.data.vb-x;
+    private property <float> base-vb-y: root.data.vb-y;
+    private property <float> base-vb-width: root.data.vb-width > 0 ? root.data.vb-width : 640.0;
+    private property <float> base-vb-height: root.data.vb-height > 0 ? root.data.vb-height : 640.0;
+    animate base-vb-x { duration: 550ms; easing: ease-out; }
+    animate base-vb-y { duration: 550ms; easing: ease-out; }
+    animate base-vb-width { duration: 550ms; easing: ease-out; }
+    animate base-vb-height { duration: 550ms; easing: ease-out; }
+
+    private property <float> eff-width: root.base-vb-width / Math.max(0.1, root.user-zoom);
+    private property <float> eff-height: root.base-vb-height / Math.max(0.1, root.user-zoom);
+    private property <float> eff-x:
+        root.base-vb-x + (root.base-vb-width - root.eff-width) / 2.0
+        + root.user-pan-x * root.base-vb-width;
+    private property <float> eff-y:
+        root.base-vb-y + (root.base-vb-height - root.eff-height) / 2.0
+        + root.user-pan-y * root.base-vb-height;
 
     private property <length> user-dot-x:
-        (root.data.user-x - root.vb-x) / root.vb-width * self.width;
+        (root.data.user-x - root.eff-x) / root.eff-width * self.width;
     private property <length> user-dot-y:
-        (root.data.user-y - root.vb-y) / root.vb-height * self.height;
+        (root.data.user-y - root.eff-y) / root.eff-height * self.height;
     private property <length> endpoint-dot-x:
-        (root.data.endpoint-x - root.vb-x) / root.vb-width * self.width;
+        (root.data.endpoint-x - root.eff-x) / root.eff-width * self.width;
     private property <length> endpoint-dot-y:
-        (root.data.endpoint-y - root.vb-y) / root.vb-height * self.height;
+        (root.data.endpoint-y - root.eff-y) / root.eff-height * self.height;
     private property <length> outbound-dot-x:
-        (root.data.outbound-x - root.vb-x) / root.vb-width * self.width;
+        (root.data.outbound-x - root.eff-x) / root.eff-width * self.width;
     private property <length> outbound-dot-y:
-        (root.data.outbound-y - root.vb-y) / root.vb-height * self.height;
+        (root.data.outbound-y - root.eff-y) / root.eff-height * self.height;
 
     Rectangle {
         visible: root.show-backdrop;
@@ -1839,10 +1851,10 @@ component ProjectionLayer inherits Rectangle {
         y: 0px;
         width: 100%;
         height: 100%;
-        viewbox-x: root.vb-x;
-        viewbox-y: root.vb-y;
-        viewbox-width: root.vb-width;
-        viewbox-height: root.vb-height;
+        viewbox-x: root.eff-x;
+        viewbox-y: root.eff-y;
+        viewbox-width: root.eff-width;
+        viewbox-height: root.eff-height;
         commands: root.data.ocean;
         fit: contain;
         fill: #0d1b28;
@@ -1855,10 +1867,10 @@ component ProjectionLayer inherits Rectangle {
         y: 0px;
         width: 100%;
         height: 100%;
-        viewbox-x: root.vb-x;
-        viewbox-y: root.vb-y;
-        viewbox-width: root.vb-width;
-        viewbox-height: root.vb-height;
+        viewbox-x: root.eff-x;
+        viewbox-y: root.eff-y;
+        viewbox-width: root.eff-width;
+        viewbox-height: root.eff-height;
         commands: root.data.grid;
         fit: contain;
         stroke: #38546e;
@@ -1871,10 +1883,10 @@ component ProjectionLayer inherits Rectangle {
         y: 0px;
         width: 100%;
         height: 100%;
-        viewbox-x: root.vb-x;
-        viewbox-y: root.vb-y;
-        viewbox-width: root.vb-width;
-        viewbox-height: root.vb-height;
+        viewbox-x: root.eff-x;
+        viewbox-y: root.eff-y;
+        viewbox-width: root.eff-width;
+        viewbox-height: root.eff-height;
         commands: root.data.land;
         fit: contain;
         fill: #b7cadb44;
@@ -1888,10 +1900,10 @@ component ProjectionLayer inherits Rectangle {
         y: 0px;
         width: 100%;
         height: 100%;
-        viewbox-x: root.vb-x;
-        viewbox-y: root.vb-y;
-        viewbox-width: root.vb-width;
-        viewbox-height: root.vb-height;
+        viewbox-x: root.eff-x;
+        viewbox-y: root.eff-y;
+        viewbox-width: root.eff-width;
+        viewbox-height: root.eff-height;
         commands: root.data.coast;
         fit: contain;
         stroke: #eaf3fb5c;
@@ -1904,10 +1916,10 @@ component ProjectionLayer inherits Rectangle {
         y: 0px;
         width: 100%;
         height: 100%;
-        viewbox-x: root.vb-x;
-        viewbox-y: root.vb-y;
-        viewbox-width: root.vb-width;
-        viewbox-height: root.vb-height;
+        viewbox-x: root.eff-x;
+        viewbox-y: root.eff-y;
+        viewbox-width: root.eff-width;
+        viewbox-height: root.eff-height;
         commands: root.data.route;
         fit: contain;
         stroke: Theme.accent;
@@ -1916,8 +1928,8 @@ component ProjectionLayer inherits Rectangle {
     }
 
     if root.route-visible : Rectangle {
-        x: (root.data.user-x - root.vb-x) / root.vb-width * parent.width - 4.5px;
-        y: (root.data.user-y - root.vb-y) / root.vb-height * parent.height - 4.5px;
+        x: (root.data.user-x - root.eff-x) / root.eff-width * parent.width - 4.5px;
+        y: (root.data.user-y - root.eff-y) / root.eff-height * parent.height - 4.5px;
         width: 9px;
         height: 9px;
         border-radius: 4.5px;
@@ -1926,8 +1938,8 @@ component ProjectionLayer inherits Rectangle {
         border-color: Theme.bg;
     }
     if root.route-visible : Rectangle {
-        x: (root.data.endpoint-x - root.vb-x) / root.vb-width * parent.width - 4.5px;
-        y: (root.data.endpoint-y - root.vb-y) / root.vb-height * parent.height - 4.5px;
+        x: (root.data.endpoint-x - root.eff-x) / root.eff-width * parent.width - 4.5px;
+        y: (root.data.endpoint-y - root.eff-y) / root.eff-height * parent.height - 4.5px;
         width: 9px;
         height: 9px;
         border-radius: 4.5px;
@@ -1936,8 +1948,8 @@ component ProjectionLayer inherits Rectangle {
         border-color: Theme.bg;
     }
     if root.route-visible && root.two-hop && root.exit-located : Rectangle {
-        x: (root.data.outbound-x - root.vb-x) / root.vb-width * parent.width - 4.5px;
-        y: (root.data.outbound-y - root.vb-y) / root.vb-height * parent.height - 4.5px;
+        x: (root.data.outbound-x - root.eff-x) / root.eff-width * parent.width - 4.5px;
+        y: (root.data.outbound-y - root.eff-y) / root.eff-height * parent.height - 4.5px;
         width: 9px;
         height: 9px;
         border-radius: 4.5px;
@@ -2003,13 +2015,23 @@ component RoutePath inherits Rectangle {
     in property <RouteLayerData> map-layer;
     in-out property <float> map-blend: 0.0;
     animate map-blend { duration: 500ms; easing: ease-in-out; }
+    in-out property <float> map-zoom: 1.0;
+    in-out property <float> map-pan-x: 0.0;
+    in-out property <float> map-pan-y: 0.0;
+    in-out property <float> pinch-start-zoom: 1.0;
+    in-out property <bool> map-dragging: false;
+    in-out property <length> drag-last-x: 0px;
+    in-out property <length> drag-last-y: 0px;
+    in property <length> max-map-height: 10000px;
 
     height: self.map-height;
     border-radius: 10px;
     background: Theme.bg;
     clip: true;
 
-    private property <length> map-height: self.width / 1.4;
+    private property <length> map-height: Math.min(self.width / 1.4, root.max-map-height);
+    private property <length> map-width: Math.min(self.width, root.map-height * 1.4);
+    private property <length> map-x: (self.width - root.map-width) / 2;
 
     Rectangle {
         width: 100%;
@@ -2018,9 +2040,9 @@ component RoutePath inherits Rectangle {
         background: Theme.bg;
 
         ProjectionLayer {
-            x: 0px;
+            x: root.map-x;
             y: 0px;
-            width: 100%;
+            width: root.map-width;
             height: root.map-height;
             data: root.map-layer;
             route-visible: root.route-visible;
@@ -2028,15 +2050,18 @@ component RoutePath inherits Rectangle {
             exit-located: root.exit-located;
             layer-opacity: root.map-blend;
             show-backdrop: true;
+            user-zoom: root.map-zoom;
+            user-pan-x: root.map-pan-x;
+            user-pan-y: root.map-pan-y;
             user-hop: root.user-hop;
             endpoint-hop: root.endpoint-hop;
             outbound-hop: root.outbound-hop;
         }
 
         ProjectionLayer {
-            x: 0px;
+            x: root.map-x;
             y: 0px;
-            width: 100%;
+            width: root.map-width;
             height: root.map-height;
             data: root.globe-layer;
             route-visible: root.route-visible;
@@ -2044,9 +2069,157 @@ component RoutePath inherits Rectangle {
             exit-located: root.exit-located;
             layer-opacity: 1.0 - root.map-blend;
             show-backdrop: false;
+            user-zoom: root.map-zoom;
+            user-pan-x: root.map-pan-x;
+            user-pan-y: root.map-pan-y;
             user-hop: root.user-hop;
             endpoint-hop: root.endpoint-hop;
             outbound-hop: root.outbound-hop;
+        }
+
+        TouchArea {
+            x: root.map-x;
+            y: 0px;
+            width: root.map-width;
+            height: root.map-height;
+
+            scroll-event(event) => {
+                if (event.modifiers.control || event.modifiers.meta) {
+                    root.map-zoom = Math.max(0.5, Math.min(4.0,
+                        root.map-zoom * (1.0 - event.delta-y / 1px / 300.0)));
+                } else {
+                    root.map-pan-x = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-x - event.delta-x / 1px / (self.width / 1px)));
+                    root.map-pan-y = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-y - event.delta-y / 1px / (self.height / 1px)));
+                }
+                return accept;
+            }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                    root.map-dragging = true;
+                    root.drag-last-x = self.mouse-x;
+                    root.drag-last-y = self.mouse-y;
+                } else if (event.kind == PointerEventKind.move && root.map-dragging) {
+                    root.map-pan-x = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-x - ((self.mouse-x - root.drag-last-x) / 1px) / (self.width / 1px)));
+                    root.map-pan-y = Math.max(-1.0, Math.min(1.0,
+                        root.map-pan-y - ((self.mouse-y - root.drag-last-y) / 1px) / (self.height / 1px)));
+                    root.drag-last-x = self.mouse-x;
+                    root.drag-last-y = self.mouse-y;
+                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    root.map-dragging = false;
+                }
+            }
+        }
+
+        pinch := ScaleRotateGestureHandler {
+            x: root.map-x;
+            y: 0px;
+            width: root.map-width;
+            height: root.map-height;
+            started => { root.pinch-start-zoom = root.map-zoom; }
+            updated => {
+                root.map-zoom = Math.max(0.5, Math.min(4.0,
+                    root.pinch-start-zoom * self.scale));
+            }
+        }
+
+        Rectangle {
+            x: root.map-x + root.map-width - 158px;
+            y: 8px;
+            width: 150px;
+            height: 30px;
+            border-radius: 8px;
+            background: #0b1622e6;
+            border-width: 1px;
+            border-color: #2a4055;
+            clip: true;
+
+            Text {
+                x: 4px;
+                y: 4px;
+                width: 22px;
+                height: 22px;
+                text: "−";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 26px;
+                y: 4px;
+                width: 62px;
+                height: 22px;
+                text: Math.round(root.map-zoom * 100) + "%";
+                color: Theme.text-2;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 88px;
+                y: 4px;
+                width: 22px;
+                height: 22px;
+                text: "+";
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                x: 114px;
+                y: 6px;
+                width: 1px;
+                height: 18px;
+                background: #2a4055;
+            }
+            Image {
+                x: 123px;
+                y: 8px;
+                width: 14px;
+                height: 14px;
+                source: @image-url("icons/reset.svg");
+                colorize: Theme.text-2;
+            }
+
+            zoom-out := TouchArea {
+                x: 4px;
+                y: 4px;
+                width: 22px;
+                height: 22px;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.map-zoom = Math.max(0.5, root.map-zoom / 1.25);
+                }
+            }
+            zoom-in := TouchArea {
+                x: 88px;
+                y: 4px;
+                width: 22px;
+                height: 22px;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.map-zoom = Math.min(4.0, root.map-zoom * 1.25);
+                }
+            }
+            reset := TouchArea {
+                x: 118px;
+                y: 4px;
+                width: 26px;
+                height: 22px;
+                mouse-cursor: pointer;
+                clicked => {
+                    root.map-zoom = 1.0;
+                    root.map-pan-x = 0.0;
+                    root.map-pan-y = 0.0;
+                }
+            }
         }
     }
 }
@@ -2117,6 +2290,7 @@ component ProfileInspector inherits Rectangle {
     in property <float> outbound-lon;
     in property <string> outbound-ip;
     in property <string> outbound-country;
+    in property <bool> sheet: false;
     in property <length> top-inset: 14px;
     callback connect();
     callback edit();
@@ -2192,10 +2366,30 @@ component ProfileInspector inherits Rectangle {
                             overflow: elide;
                         }
                         HeaderButton {
+                            icon: @image-url("icons/wrench.svg");
+                            label: "Edit config";
+                            button-size: 30px;
+                            clicked => { root.edit(); }
+                        }
+                        HeaderButton {
                             icon: @image-url("icons/pencil.svg");
                             label: "Rename profile";
-                            button-size: 32px;
+                            button-size: 30px;
                             clicked => { root.rename(); }
+                        }
+                        HeaderButton {
+                            icon: @image-url("icons/qr.svg");
+                            label: "Share / QR";
+                            tint: #5aa9ff;
+                            button-size: 30px;
+                            clicked => { root.share(); }
+                        }
+                        HeaderButton {
+                            icon: @image-url("icons/trash.svg");
+                            label: "Delete profile";
+                            tint: #ff6470;
+                            button-size: 30px;
+                            clicked => { root.delete(); }
                         }
                     }
 
@@ -2291,88 +2485,108 @@ component ProfileInspector inherits Rectangle {
                         globe-layer: root.globe-layer;
                         map-layer: root.map-layer;
                         map-blend: root.map-blend;
+                        max-map-height: root.sheet ? 400px : 10000px;
                     }
                 }
             }
 
-            if !root.profile.placeholder : Card {
-                vertical-stretch: 0;
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
+            if !root.profile.placeholder : HorizontalLayout {
+                spacing: 10px;
 
-                    TransferRow {
-                        width: 100%;
-                        down: root.down;
-                        up: root.up;
-                    }
+                Card {
+                    horizontal-stretch: 1.35;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 7px;
 
-                    Rectangle {
-                        width: 100%;
-                        height: 26px;
-                        clip: true;
-                        background: transparent;
-
-                        Path {
-                            x: 6px;
-                            y: 4px;
-                            width: parent.width - 12px;
-                            height: 18px;
-                            viewbox-width: 300;
-                            viewbox-height: 40;
-                            commands: root.sparkline-down-path;
-                            fit: fill;
-                            stroke: Theme.success;
-                            stroke-width: 1.5px;
-                            fill: transparent;
+                        Text {
+                            text: "DETAILS";
+                            color: Theme.muted;
+                            font-size: 9px;
+                            font-weight: 700;
                         }
-                        Path {
-                            x: 6px;
-                            y: 4px;
-                            width: parent.width - 12px;
-                            height: 18px;
-                            viewbox-width: 300;
-                            viewbox-height: 40;
-                            commands: root.sparkline-up-path;
-                            fit: fill;
-                            stroke: Theme.accent;
-                            stroke-width: 1.2px;
-                            fill: transparent;
+
+                        GridLayout {
+                            spacing-horizontal: 10px;
+                            spacing-vertical: 7px;
+
+                            Row {
+                                InspectorField { label: "PROTOCOL"; value: root.profile.protocol; }
+                                InspectorField { label: "CORE"; value: root.profile.core; }
+                            }
+                            Row {
+                                InspectorField {
+                                    label: "ENDPOINT";
+                                    value: root.resolved-endpoint != "" ? root.resolved-endpoint
+                                        : root.profile.endpoint;
+                                }
+                                InspectorField {
+                                    label: "OUTBOUND";
+                                    value: root.outbound-ip == "" ? "" : root.outbound-ip;
+                                }
+                            }
+                            Row {
+                                InspectorField { label: "LOCAL IPV4"; value: root.user-ipv4; }
+                                InspectorField { label: "LOCAL IPV6"; value: root.user-ipv6; }
+                            }
                         }
                     }
                 }
-            }
 
-            if !root.profile.placeholder : Card {
-                vertical-stretch: 0;
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 9px;
+                Card {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 7px;
 
-                    HorizontalLayout {
-                        spacing: 12px;
-
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 10px;
-                            InspectorField { label: "PROTOCOL"; value: root.profile.protocol; }
-                            InspectorField {
-                                label: "ENDPOINT";
-                                value: root.resolved-endpoint != "" ? root.resolved-endpoint
-                                    : root.profile.endpoint;
-                            }
-                            InspectorField { label: "LOCAL IPV4"; value: root.user-ipv4; }
+                        Text {
+                            text: "TRAFFIC";
+                            color: Theme.muted;
+                            font-size: 9px;
+                            font-weight: 700;
                         }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            spacing: 10px;
-                            InspectorField { label: "CORE"; value: root.profile.core; }
-                            InspectorField {
-                                label: "OUTBOUND";
-                                value: root.outbound-ip == "" ? "" : root.outbound-ip;
-                            }
-                            InspectorField { label: "LOCAL IPV6"; value: root.user-ipv6; }
+
+                        TransferRow {
+                            width: 100%;
+                            down: root.down;
+                            up: root.up;
                         }
+
+                        Rectangle {
+                            width: 100%;
+                            height: 34px;
+                            clip: true;
+                            background: transparent;
+
+                            Path {
+                                x: 4px;
+                                y: 5px;
+                                width: parent.width - 8px;
+                                height: 24px;
+                                viewbox-width: 300;
+                                viewbox-height: 40;
+                                commands: root.sparkline-down-path;
+                                fit: fill;
+                                stroke: Theme.success;
+                                stroke-width: 1.5px;
+                                fill: transparent;
+                            }
+                            Path {
+                                x: 4px;
+                                y: 5px;
+                                width: parent.width - 8px;
+                                height: 24px;
+                                viewbox-width: 300;
+                                viewbox-height: 40;
+                                commands: root.sparkline-up-path;
+                                fit: fill;
+                                stroke: Theme.accent;
+                                stroke-width: 1.2px;
+                                fill: transparent;
+                            }
+                        }
+
+                        Rectangle { vertical-stretch: 1; background: transparent; }
                     }
                 }
             }
@@ -2381,46 +2595,6 @@ component ProfileInspector inherits Rectangle {
             }
         }
 
-        if !root.profile.placeholder : VerticalLayout {
-            padding: 14px;
-            padding-top: 8px;
-            spacing: 8px;
-
-            HorizontalLayout {
-                spacing: 8px;
-                SecondaryButton {
-                    text: "Edit config";
-                    show-icon: true;
-                    icon: @image-url("icons/wrench.svg");
-                    horizontal-stretch: 1;
-                    clicked => { root.edit(); }
-                }
-                SecondaryButton {
-                    text: "Rename";
-                    show-icon: true;
-                    icon: @image-url("icons/pencil.svg");
-                    horizontal-stretch: 1;
-                    clicked => { root.rename(); }
-                }
-            }
-            HorizontalLayout {
-                spacing: 8px;
-                SecondaryButton {
-                    text: "Share / QR";
-                    show-icon: true;
-                    icon: @image-url("icons/qr.svg");
-                    horizontal-stretch: 1;
-                    clicked => { root.share(); }
-                }
-                SecondaryButton {
-                    text: "Delete";
-                    show-icon: true;
-                    icon: @image-url("icons/trash.svg");
-                    horizontal-stretch: 1;
-                    clicked => { root.delete(); }
-                }
-            }
-        }
     }
 }
 
@@ -3333,6 +3507,7 @@ export component AppWindow inherits Window {
                     outbound-lon: root.outbound-lon;
                     outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
                     outbound-country: root.outbound-country;
+                    sheet: true;
                     top-inset: 52px;
                     connect => { root.toggle-connect(); }
                     edit => {
