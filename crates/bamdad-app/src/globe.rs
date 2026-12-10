@@ -331,12 +331,47 @@ fn globe_geometry(center_lat: f32, center_lon: f32) -> (String, String, String) 
     (land, coast, grid)
 }
 
+/// Lift the middle of a route segment away from the equator so the line reads
+/// as a great-circle arc rather than a straight chord.
+fn apply_bow(samples: &mut [(f32, f32)], mid_lat: f32, factor: f32) {
+    if samples.len() < 3 {
+        return;
+    }
+    let (x0, y0) = samples[0];
+    let (x1, y1) = samples[samples.len() - 1];
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1.0 {
+        return;
+    }
+    let mut px = -dy / length;
+    let mut py = dx / length;
+    if mid_lat >= 0.0 {
+        if py > 0.0 {
+            px = -px;
+            py = -py;
+        }
+    } else if py < 0.0 {
+        px = -px;
+        py = -py;
+    }
+    let bow = length * factor;
+    let last = (samples.len() - 1) as f32;
+    for (index, sample) in samples.iter_mut().enumerate() {
+        let t = index as f32 / last;
+        let amount = bow * (std::f32::consts::PI * t).sin();
+        sample.0 += px * amount;
+        sample.1 += py * amount;
+    }
+}
+
 fn globe_route(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> String {
     let mut path = String::new();
     for pair in points.windows(2) {
         let a = to_vec(pair[0].0, pair[0].1);
         let b = to_vec(pair[1].0, pair[1].1);
-        let mut segment = String::new();
+        let mut samples = Vec::new();
         let mut visible = true;
         for step in 0..=36 {
             let t = step as f32 / 36.0;
@@ -346,14 +381,18 @@ fn globe_route(points: &[(f32, f32)], center_lat: f32, center_lon: f32) -> Strin
                 visible = false;
                 break;
             }
-            if segment.is_empty() {
-                segment.push_str(&format!("M {:.1} {:.1}", p.x, p.y));
-            } else {
-                segment.push_str(&format!(" L {:.1} {:.1}", p.x, p.y));
-            }
+            samples.push((p.x, p.y));
         }
-        if visible {
-            path.push_str(&segment);
+        if visible && samples.len() >= 2 {
+            let mid_lat = (pair[0].0 + pair[1].0) / 2.0;
+            apply_bow(&mut samples, mid_lat, 0.10);
+            for (index, (x, y)) in samples.iter().enumerate() {
+                if index == 0 {
+                    path.push_str(&format!("M {x:.1} {y:.1}"));
+                } else {
+                    path.push_str(&format!(" L {x:.1} {y:.1}"));
+                }
+            }
         }
     }
     path
@@ -424,6 +463,7 @@ fn map_route(points: &[(f32, f32)], center_lon: f32) -> (String, Vec<(f32, f32)>
     for pair in points.windows(2) {
         let a = to_vec(pair[0].0, pair[0].1);
         let b = to_vec(pair[1].0, pair[1].1);
+        let mut segment = Vec::new();
         for step in 0..=36 {
             let t = step as f32 / 36.0;
             let (lat, lon) = to_lat_lon(slerp(a, b, t));
@@ -437,13 +477,17 @@ fn map_route(points: &[(f32, f32)], center_lon: f32) -> (String, Vec<(f32, f32)>
                 }
             }
             previous_x = Some(x);
-            let y = (90.0 - lat) * MAP_SCALE;
-            samples.push((x, y));
-            if step == 0 {
+            segment.push((x, (90.0 - lat) * MAP_SCALE));
+        }
+        let mid_lat = (pair[0].0 + pair[1].0) / 2.0;
+        apply_bow(&mut segment, mid_lat, 0.05);
+        for (index, (x, y)) in segment.iter().enumerate() {
+            if index == 0 {
                 path.push_str(&format!("M {x:.1} {y:.1}"));
             } else {
                 path.push_str(&format!(" L {x:.1} {y:.1}"));
             }
+            samples.push((*x, *y));
         }
     }
     (path, samples)

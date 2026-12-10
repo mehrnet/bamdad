@@ -1947,8 +1947,11 @@ component ProjectionLayer inherits Rectangle {
         label: root.user-hop.label;
         value: root.user-hop.value;
         detail: root.user-hop.detail;
-        x: 8px;
-        y: parent.height - 76px;
+        x: Math.max(4px, Math.min(parent.width - 136px,
+            root.user-dot-x <= root.endpoint-dot-x
+                ? root.user-dot-x - 146px
+                : root.user-dot-x + 14px));
+        y: Math.max(4px, Math.min(parent.height - 72px, root.user-dot-y - 34px));
     }
     HopCallout {
         visible: root.route-visible;
@@ -1959,8 +1962,11 @@ component ProjectionLayer inherits Rectangle {
         label: root.endpoint-hop.label;
         value: root.endpoint-hop.value;
         detail: root.endpoint-hop.detail;
-        x: parent.width - 140px;
-        y: parent.height - 76px;
+        x: Math.max(4px, Math.min(parent.width - 136px,
+            root.user-dot-x <= root.endpoint-dot-x
+                ? root.endpoint-dot-x + 14px
+                : root.endpoint-dot-x - 146px));
+        y: Math.max(4px, Math.min(parent.height - 72px, root.endpoint-dot-y - 34px));
     }
     if root.route-visible && root.two-hop && root.exit-located : HopCallout {
         icon: root.outbound-hop.icon;
@@ -1970,8 +1976,14 @@ component ProjectionLayer inherits Rectangle {
         label: root.outbound-hop.label;
         value: root.outbound-hop.value;
         detail: root.outbound-hop.detail;
-        x: parent.width - 140px;
-        y: 8px;
+        x: Math.max(4px, Math.min(parent.width - 136px,
+            root.outbound-dot-x > parent.width / 2
+                ? root.outbound-dot-x - 146px
+                : root.outbound-dot-x + 14px));
+        y: Math.max(4px, Math.min(parent.height - 72px,
+            root.outbound-dot-y > parent.height / 2
+                ? root.outbound-dot-y - 82px
+                : root.outbound-dot-y + 14px));
     }
 }
 
