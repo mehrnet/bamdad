@@ -32,22 +32,37 @@ fi
 
 if command -v unzip >/dev/null 2>&1; then
     unzip -q "$tmp/wintun.zip" -d "$tmp/extract"
+elif command -v python3 >/dev/null 2>&1; then
+    mkdir -p "$tmp/extract"
+    python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+        "$tmp/wintun.zip" "$tmp/extract"
+elif command -v python >/dev/null 2>&1; then
+    mkdir -p "$tmp/extract"
+    python -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+        "$tmp/wintun.zip" "$tmp/extract"
+elif command -v powershell.exe >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
+    mkdir -p "$tmp/extract"
+    zip_win="$(cygpath -w "$tmp/wintun.zip")"
+    dest_win="$(cygpath -w "$tmp/extract")"
+    powershell.exe -NoProfile -Command \
+        "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$dest_win' -Force"
+elif [[ -x /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ]] \
+    && command -v cygpath >/dev/null 2>&1; then
+    mkdir -p "$tmp/extract"
+    zip_win="$(cygpath -w "$tmp/wintun.zip")"
+    dest_win="$(cygpath -w "$tmp/extract")"
+    /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command \
+        "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$dest_win' -Force"
 elif [[ -x /c/Windows/System32/tar.exe ]]; then
     # Windows ships bsdtar here; Git Bash's own tar is GNU tar and cannot read
     # zip archives.
     mkdir -p "$tmp/extract"
     /c/Windows/System32/tar.exe -xf "$tmp/wintun.zip" -C "$tmp/extract"
-elif command -v powershell >/dev/null 2>&1 && command -v cygpath >/dev/null 2>&1; then
-    mkdir -p "$tmp/extract"
-    zip_win="$(cygpath -w "$tmp/wintun.zip")"
-    dest_win="$(cygpath -w "$tmp/extract")"
-    powershell -NoProfile -Command \
-        "Expand-Archive -LiteralPath '$zip_win' -DestinationPath '$dest_win' -Force"
 elif command -v tar >/dev/null 2>&1; then
     mkdir -p "$tmp/extract"
     tar -xf "$tmp/wintun.zip" -C "$tmp/extract"
 else
-    echo 'fetch-wintun: neither unzip, bsdtar, nor powershell is available' >&2
+    echo 'fetch-wintun: neither unzip, python, powershell, nor bsdtar is available' >&2
     exit 1
 fi
 cp "$tmp/extract/wintun/bin/amd64/wintun.dll" "$OUT/wintun.dll"
