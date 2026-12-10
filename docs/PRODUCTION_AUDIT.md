@@ -22,6 +22,29 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.8.5
+
+- **Close confirmation.** Every close path (custom button, window manager,
+  Alt+F4) shows a confirmation dialog before the app exits.
+- **Hop details.** Map cards are clickable and open a dialog with masked IPv4
+  and IPv6 values, a reveal toggle, and copy controls that never unmask the card.
+- **Footer link.** The rail footer reads “Bamdad <version>” with a GitHub icon
+  that offers Open in browser / Copy URL / Cancel.
+- **Editor linter.** The desktop editor reports JSON shape/outbound errors,
+  OpenVPN tag and directive problems, WireGuard section/key errors, and invalid
+  share links in a problems panel with line numbers.
+- **Selected-profile highlight.** A group card highlights when one of its
+  configs is selected.
+- **Map interaction.** Mouse-wheel zoom direction was corrected, programmatic
+  zoom/reset animates, and hop cards receive clicks above the drag surface.
+- **Upload totals.** The upload total now starts at the beginning of the second
+  equal-width column.
+
+**Still open:** desktop OpenVPN connection/probing needs an OpenVPN 3
+userspace data plane (packet-socketpair tun builder + netstack) or a bundled
+external OpenVPN process; the Android OpenVPN 3 backend cannot be reused on
+desktop as-is.
+
 ## v1.8.4
 
 - **Merged country cards.** Hops that resolve to the same country share one card

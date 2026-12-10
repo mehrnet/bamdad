@@ -71,6 +71,8 @@ great-circle paths, and each hop is a compact two-line card placed beside its
 actual point on the map: a role icon and `USER`/`SERVER`/`EXIT`, then the
 country flag and the IP. When two or more hops resolve to the same country they
 share one card, separated by rules, so all three can appear in a single card.
+Clicking a card opens a details dialog with masked IPv4/IPv6 values, a reveal
+toggle, and a copy control that copies the real address without unmasking it.
 IPs are masked in the cards and the connection bar;
 the eye control reveals them. The cards are colour-coded: white for the user,
 cyan for the server, and green for the exit. The map fills the width of the
@@ -103,9 +105,11 @@ card spans the width, so the sheet fits without scrolling. Download and upload
 totals sit in two equal columns on one row, and the graph lines are filled with
 a translucent version of their colours. The close control always lives on the
 rightmost visible pane: the right pane in the three-pane layout, and the
-Profiles page header when only one or two panes are visible. The rail places the
-logo next to the version. The traffic graph scrolls continuously from right to
-left as new samples arrive.
+Profiles page header when only one or two panes are visible. The rail footer
+shows “Bamdad” before the version and a GitHub icon that asks before opening or
+copying the project URL. The window close button opens a confirmation dialog,
+including when the window manager asks to close the window. The traffic graph
+scrolls continuously from right to left as new samples arrive.
 
 The left rail and both content panes are floating cards. Desktop builds default
 to custom client-side decorations: a single `×` close button sits in the
@@ -206,8 +210,11 @@ Xray/sing-box JSON object. On Android a native editor highlights JSON,
 key/value configs and share links as you type, with soft wrapping, a fixed
 line-number gutter, and native scrolling. The save icon next to the close X
 saves; there is no separate bottom button row. On desktop the editor sits next to a live
-highlighted preview with wrapping and line numbers; there is no separate
-Highlight mode.
+highlighted preview with wrapping and line numbers, plus a problems panel. The
+linter validates the body against its detected format and the profile’s
+core/protocol: JSON shape and required outbounds for Xray/sing-box, inline tag
+balance and required directives for OpenVPN, section/key checks for WireGuard,
+and the real share-link parser for URLs. There is no separate Highlight mode.
 Editing a subscription profile keeps it in its subscription group. The edit is
 local until the next refresh; reconnect to apply it to a live session.
 **Share config** sends the config text itself — Android uses the normal share
