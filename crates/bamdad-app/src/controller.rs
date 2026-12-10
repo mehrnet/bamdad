@@ -5717,9 +5717,9 @@ fn setup_callbacks(
             #[cfg(not(target_os = "android"))]
             {
                 *EDITOR_CONTEXT.lock().unwrap() = (core.clone(), protocol.clone());
+                apply_editor_preview(&ui, &text, &core, &protocol);
                 ui.set_edit_config_core(core.into());
                 ui.set_edit_config_protocol(protocol.into());
-                apply_editor_preview(&ui, &text, &core, &protocol);
                 ui.set_edit_config_id(id.clone());
                 ui.set_edit_config_name(name.into());
                 ui.set_edit_config_text(text.into());
