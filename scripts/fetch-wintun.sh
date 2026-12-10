@@ -30,7 +30,19 @@ if [[ "$actual" != "$SHA256" ]]; then
     exit 1
 fi
 
-unzip -q "$tmp/wintun.zip" -d "$tmp/extract"
+if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$tmp/wintun.zip" -d "$tmp/extract"
+elif command -v tar >/dev/null 2>&1; then
+    # Windows runners ship bsdtar, which reads zip archives.
+    mkdir -p "$tmp/extract"
+    tar -xf "$tmp/wintun.zip" -C "$tmp/extract"
+elif command -v powershell >/dev/null 2>&1; then
+    powershell -NoProfile -Command \
+        "Expand-Archive -LiteralPath '$tmp/wintun.zip' -DestinationPath '$tmp/extract' -Force"
+else
+    echo 'fetch-wintun: neither unzip, tar, nor powershell is available' >&2
+    exit 1
+fi
 cp "$tmp/extract/wintun/bin/amd64/wintun.dll" "$OUT/wintun.dll"
 cp "$tmp/extract/wintun/LICENSE.txt" "$OUT/WINTUN-LICENSE.txt"
 ls -lh "$OUT/wintun.dll"

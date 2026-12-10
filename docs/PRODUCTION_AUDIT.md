@@ -22,6 +22,13 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.7.9
+
+- **Windows packaging fallback.** The Wintun fetch script now extracts the
+  release zip with `unzip`, `tar` (bsdtar on Windows runners), or PowerShell
+  `Expand-Archive` when `unzip` is unavailable. This fixes the v1.7.8 Windows
+  release job failing with `unzip: command not found`.
+
 ## v1.7.8
 
 - **Zoomed route view.** The globe view box now fits the route with a modest
@@ -512,3 +519,5 @@ of runner cost and KVM availability.
   helper.
 - Proxy-routed subscription fetches, endpoint-RTT probing, stable subscription
   order, protocol/core labels, and consistent color emoji + math fonts.
+
+
