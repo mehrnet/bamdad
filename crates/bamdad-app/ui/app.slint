@@ -1833,7 +1833,7 @@ component ProjectionLayer inherits Rectangle {
     clip: true;
     opacity: root.layer-opacity * root.reveal;
     visible: root.layer-opacity > 0.001;
-    transform-origin: 50% 50%;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
     transform-rotation: (1.0 - root.reveal) * -2deg;
     in-out property <float> reveal: 1.0;
     animate reveal { duration: 500ms; easing: ease-out; }
