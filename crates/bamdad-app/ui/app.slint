@@ -1600,7 +1600,9 @@ component WindowControls inherits HorizontalLayout {
 component LeftRail inherits FloatingPane {
     in property <int> page;
     in property <string> version;
+    in property <bool> show-close: false;
     callback navigate(int);
+    callback close();
 
     width: 202px;
     height: 100%;
@@ -1610,18 +1612,30 @@ component LeftRail inherits FloatingPane {
         spacing: 4px;
 
         HorizontalLayout {
-            height: 44px;
-            padding-left: 4px;
-            spacing: 9px;
+            height: root.show-close ? 36px : 0px;
+            alignment: end;
             cross-axis-alignment: center;
 
-            LogoMark { mark-size: 28px; }
-            Text {
-                text: "Bamdad";
-                color: Theme.text;
-                font-size: 18px;
-                font-weight: 700;
-                vertical-alignment: center;
+            if root.show-close : Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.surface-2;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                Image {
+                    source: @image-url("icons/close.svg");
+                    width: 14px;
+                    height: 14px;
+                    colorize: Theme.text;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close(); }
+                }
             }
         }
 
@@ -1668,8 +1682,11 @@ component LeftRail inherits FloatingPane {
 
         HorizontalLayout {
             height: 24px;
-            padding-left: 8px;
+            padding-left: 6px;
+            spacing: 6px;
+            cross-axis-alignment: center;
 
+            LogoMark { mark-size: 15px; }
             Text {
                 text: root.version;
                 color: Theme.muted;
@@ -1741,6 +1758,15 @@ component HopCallout inherits Rectangle {
     drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000099;
 
+    Rectangle {
+        x: 0px;
+        y: 6px;
+        width: 3px;
+        height: parent.height - 12px;
+        border-radius: 2px;
+        background: root.accent;
+    }
+
     Image {
         x: 8px;
         y: 7px;
@@ -1755,7 +1781,7 @@ component HopCallout inherits Rectangle {
         width: parent.width - 34px;
         height: 16px;
         text: root.label;
-        color: Theme.text-2;
+        color: root.accent;
         font-size: 10px;
         font-weight: 700;
         vertical-alignment: center;
@@ -1789,6 +1815,10 @@ component HopCallout inherits Rectangle {
 component ProjectionLayer inherits Rectangle {
     in property <RouteLayerData> data;
     in property <bool> route-visible: false;
+    in property <bool> user-visible: false;
+    in property <bool> endpoint-visible: false;
+    in property <bool> outbound-visible: false;
+    in property <int> generation: 0;
     in property <bool> two-hop: false;
     in property <bool> exit-located: false;
     in property <float> layer-opacity: 1.0;
@@ -1801,8 +1831,18 @@ component ProjectionLayer inherits Rectangle {
     in property <HopInfo> outbound-hop;
 
     clip: true;
-    opacity: root.layer-opacity;
+    opacity: root.layer-opacity * root.reveal;
     visible: root.layer-opacity > 0.001;
+    transform-origin: 50% 50%;
+    transform-rotation: (1.0 - root.reveal) * -2deg;
+    in-out property <float> reveal: 1.0;
+    animate reveal { duration: 500ms; easing: ease-out; }
+    changed generation => { root.reveal = 0.2; }
+    Timer {
+        interval: 60ms;
+        running: root.reveal < 0.99;
+        triggered => { root.reveal = 1.0; }
+    }
 
     private property <float> base-vb-x: root.data.vb-x;
     private property <float> base-vb-y: root.data.vb-y;
@@ -1928,7 +1968,7 @@ component ProjectionLayer inherits Rectangle {
         fill: transparent;
     }
 
-    if root.route-visible : Rectangle {
+    if root.user-visible : Rectangle {
         x: (root.data.user-x - root.eff-x) / root.eff-width * parent.width - 4.5px;
         y: (root.data.user-y - root.eff-y) / root.eff-height * parent.height - 4.5px;
         width: 9px;
@@ -1938,7 +1978,7 @@ component ProjectionLayer inherits Rectangle {
         border-width: 2px;
         border-color: Theme.bg;
     }
-    if root.route-visible : Rectangle {
+    if root.endpoint-visible : Rectangle {
         x: (root.data.endpoint-x - root.eff-x) / root.eff-width * parent.width - 4.5px;
         y: (root.data.endpoint-y - root.eff-y) / root.eff-height * parent.height - 4.5px;
         width: 9px;
@@ -1948,7 +1988,7 @@ component ProjectionLayer inherits Rectangle {
         border-width: 2px;
         border-color: Theme.bg;
     }
-    if root.route-visible && root.two-hop && root.exit-located : Rectangle {
+    if root.outbound-visible : Rectangle {
         x: (root.data.outbound-x - root.eff-x) / root.eff-width * parent.width - 4.5px;
         y: (root.data.outbound-y - root.eff-y) / root.eff-height * parent.height - 4.5px;
         width: 9px;
@@ -1960,7 +2000,7 @@ component ProjectionLayer inherits Rectangle {
     }
 
     HopCallout {
-        visible: root.route-visible;
+        visible: root.user-visible;
         icon: root.user-hop.icon;
         accent: root.user-hop.accent;
         flag: root.user-hop.flag;
@@ -1975,7 +2015,7 @@ component ProjectionLayer inherits Rectangle {
         y: Math.max(4px, Math.min(parent.height - 50px, root.user-dot-y - 23px));
     }
     HopCallout {
-        visible: root.route-visible;
+        visible: root.endpoint-visible;
         icon: root.endpoint-hop.icon;
         accent: root.endpoint-hop.accent;
         flag: root.endpoint-hop.flag;
@@ -1989,7 +2029,7 @@ component ProjectionLayer inherits Rectangle {
                 : root.endpoint-dot-x - 154px));
         y: Math.max(4px, Math.min(parent.height - 50px, root.endpoint-dot-y - 23px));
     }
-    if root.route-visible && root.two-hop && root.exit-located : HopCallout {
+    if root.outbound-visible : HopCallout {
         icon: root.outbound-hop.icon;
         accent: root.outbound-hop.accent;
         flag: root.outbound-hop.flag;
@@ -2010,6 +2050,10 @@ component RoutePath inherits Rectangle {
     in property <HopInfo> endpoint-hop;
     in property <HopInfo> outbound-hop;
     in property <bool> route-visible: false;
+    in property <bool> user-visible: false;
+    in property <bool> endpoint-visible: false;
+    in property <bool> outbound-visible: false;
+    in property <int> route-generation: 0;
     in property <bool> route-two-hop: false;
     in property <bool> exit-located: false;
     in property <RouteLayerData> globe-layer;
@@ -2023,16 +2067,12 @@ component RoutePath inherits Rectangle {
     in-out property <bool> map-dragging: false;
     in-out property <length> drag-last-x: 0px;
     in-out property <length> drag-last-y: 0px;
-    in property <length> max-map-height: 10000px;
-
     height: self.map-height;
     border-radius: 10px;
     background: Theme.bg;
     clip: true;
 
-    private property <length> map-height: Math.min(self.width / 1.4, root.max-map-height);
-    private property <length> map-width: Math.min(self.width, root.map-height * 1.4);
-    private property <length> map-x: (self.width - root.map-width) / 2;
+    private property <length> map-height: self.width / 1.4;
 
     Rectangle {
         width: 100%;
@@ -2041,12 +2081,16 @@ component RoutePath inherits Rectangle {
         background: Theme.bg;
 
         ProjectionLayer {
-            x: root.map-x;
+            x: 0px;
             y: 0px;
-            width: root.map-width;
+            width: 100%;
             height: root.map-height;
             data: root.map-layer;
             route-visible: root.route-visible;
+            user-visible: root.user-visible;
+            endpoint-visible: root.endpoint-visible;
+            outbound-visible: root.outbound-visible;
+            generation: root.route-generation;
             two-hop: root.route-two-hop;
             exit-located: root.exit-located;
             layer-opacity: root.map-blend;
@@ -2060,12 +2104,16 @@ component RoutePath inherits Rectangle {
         }
 
         ProjectionLayer {
-            x: root.map-x;
+            x: 0px;
             y: 0px;
-            width: root.map-width;
+            width: 100%;
             height: root.map-height;
             data: root.globe-layer;
             route-visible: root.route-visible;
+            user-visible: root.user-visible;
+            endpoint-visible: root.endpoint-visible;
+            outbound-visible: root.outbound-visible;
+            generation: root.route-generation;
             two-hop: root.route-two-hop;
             exit-located: root.exit-located;
             layer-opacity: 1.0 - root.map-blend;
@@ -2078,21 +2126,50 @@ component RoutePath inherits Rectangle {
             outbound-hop: root.outbound-hop;
         }
 
-        TouchArea {
-            x: root.map-x;
+        Rectangle {
+            x: 0px;
             y: 0px;
-            width: root.map-width;
-            height: root.map-height;
+            width: 100%;
+            height: 26px;
+            background: @linear-gradient(180deg, #0d1b28d9 0%, #0d1b2800 100%);
+        }
+        Rectangle {
+            x: 0px;
+            y: parent.height - 26px;
+            width: 100%;
+            height: 26px;
+            background: @linear-gradient(0deg, #0d1b28d9 0%, #0d1b2800 100%);
+        }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 26px;
+            height: 100%;
+            background: @linear-gradient(90deg, #0d1b28d9 0%, #0d1b2800 100%);
+        }
+        Rectangle {
+            x: parent.width - 26px;
+            y: 0px;
+            width: 26px;
+            height: 100%;
+            background: @linear-gradient(270deg, #0d1b28d9 0%, #0d1b2800 100%);
+        }
+
+        TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
 
             scroll-event(event) => {
-                if (event.modifiers.control || event.modifiers.meta) {
-                    root.map-zoom = Math.max(0.5, Math.min(4.0,
-                        root.map-zoom * (1.0 - event.delta-y / 1px / 300.0)));
-                } else {
+                if (event.modifiers.shift) {
                     root.map-pan-x = Math.max(-1.0, Math.min(1.0,
                         root.map-pan-x - event.delta-x / 1px / (self.width / 1px)));
                     root.map-pan-y = Math.max(-1.0, Math.min(1.0,
                         root.map-pan-y - event.delta-y / 1px / (self.height / 1px)));
+                } else {
+                    root.map-zoom = Math.max(0.5, Math.min(4.0,
+                        root.map-zoom * (1.0 - event.delta-y / 1px / 300.0)));
                 }
                 return accept;
             }
@@ -2115,10 +2192,6 @@ component RoutePath inherits Rectangle {
         }
 
         pinch := ScaleRotateGestureHandler {
-            x: root.map-x;
-            y: 0px;
-            width: root.map-width;
-            height: root.map-height;
             started => { root.pinch-start-zoom = root.map-zoom; }
             updated => {
                 root.map-zoom = Math.max(0.5, Math.min(4.0,
@@ -2127,14 +2200,14 @@ component RoutePath inherits Rectangle {
         }
 
         Rectangle {
-            x: root.map-x + root.map-width - 158px;
+            x: parent.width - 158px;
             y: 8px;
             width: 150px;
             height: 30px;
             border-radius: 8px;
-            background: #0b1622e6;
+            background: #0a1622f5;
             border-width: 1px;
-            border-color: #2a4055;
+            border-color: #3a5570;
             clip: true;
 
             Text {
@@ -2144,7 +2217,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 text: "−";
                 color: Theme.text;
-                font-size: 15px;
+                font-size: 17px;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -2155,8 +2228,8 @@ component RoutePath inherits Rectangle {
                 width: 62px;
                 height: 22px;
                 text: Math.round(root.map-zoom * 100) + "%";
-                color: Theme.text-2;
-                font-size: 10px;
+                color: Theme.text;
+                font-size: 11px;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -2168,7 +2241,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 text: "+";
                 color: Theme.text;
-                font-size: 15px;
+                font-size: 17px;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -2283,6 +2356,10 @@ component ProfileInspector inherits Rectangle {
     in property <bool> route-two-hop;
     in property <bool> exit-located;
     in property <bool> route-visible;
+    in property <bool> user-visible;
+    in property <bool> endpoint-visible;
+    in property <bool> outbound-visible;
+    in property <int> route-generation;
     in property <float> user-lat;
     in property <float> user-lon;
     in property <float> endpoint-lat;
@@ -2291,7 +2368,6 @@ component ProfileInspector inherits Rectangle {
     in property <float> outbound-lon;
     in property <string> outbound-ip;
     in property <string> outbound-country;
-    in property <bool> sheet: false;
     in property <length> top-inset: 14px;
     callback connect();
     callback edit();
@@ -2330,26 +2406,6 @@ component ProfileInspector inherits Rectangle {
                 VerticalLayout {
                     padding: 14px;
                     spacing: 10px;
-
-                    Rectangle {
-                        height: 24px;
-                        width: 112px;
-                        border-radius: 12px;
-                        background: root.connected ? Theme.success
-                            : root.busy ? Theme.warn : Theme.surface-2;
-
-                        Text {
-                            text: root.connected ? "CONNECTED"
-                                : root.busy ? "CONNECTING" : "DISCONNECTED";
-                            color: root.connected || root.busy ? #08111b : Theme.text-2;
-                            font-size: 10px;
-                            font-weight: 800;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                            width: 100%;
-                            height: 100%;
-                        }
-                    }
 
                     HorizontalLayout {
                         spacing: 6px;
@@ -2394,11 +2450,44 @@ component ProfileInspector inherits Rectangle {
                         }
                     }
 
-                    Text {
-                        text: root.profile.endpoint;
-                        color: Theme.muted;
-                        font-size: 12px;
-                        overflow: elide;
+                    HorizontalLayout {
+                        spacing: 5px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: root.profile.protocol;
+                            color: Theme.accent;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "·";
+                            color: Theme.muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.profile.core;
+                            color: Theme.text-2;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "·";
+                            color: Theme.muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.profile.endpoint;
+                            color: Theme.muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
                     }
 
                     Rectangle {
@@ -2407,16 +2496,29 @@ component ProfileInspector inherits Rectangle {
                         background: root.connected ? Theme.success
                             : root.busy ? Theme.warn : Theme.accent;
 
-                        Text {
-                            text: root.connected ? "DISCONNECT · " + root.uptime
-                                : root.busy ? "CANCEL" : "CONNECT";
-                            color: #08111b;
-                            font-size: 14px;
-                            font-weight: 800;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        HorizontalLayout {
                             width: 100%;
                             height: 100%;
+                            alignment: center;
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+
+                            Image {
+                                source: root.connected
+                                    ? @image-url("icons/stop.svg")
+                                    : @image-url("icons/power.svg");
+                                width: 16px;
+                                height: 16px;
+                                colorize: #08111b;
+                            }
+                            Text {
+                                text: root.connected ? "DISCONNECT · " + root.uptime
+                                    : root.busy ? "CANCEL" : "CONNECT";
+                                color: #08111b;
+                                font-size: 14px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
                         }
                         TouchArea {
                             mouse-cursor: pointer;
@@ -2481,113 +2583,70 @@ component ProfileInspector inherits Rectangle {
                             detail: root.outbound-country == "" ? "Exit" : root.outbound-country,
                         };
                         route-visible: root.route-visible;
+                        user-visible: root.user-visible;
+                        endpoint-visible: root.endpoint-visible;
+                        outbound-visible: root.outbound-visible;
+                        route-generation: root.route-generation;
                         route-two-hop: root.route-two-hop;
                         exit-located: root.exit-located;
                         globe-layer: root.globe-layer;
                         map-layer: root.map-layer;
                         map-blend: root.map-blend;
-                        max-map-height: root.sheet ? 400px : 10000px;
                     }
                 }
             }
 
-            if !root.profile.placeholder : HorizontalLayout {
-                spacing: 10px;
+            if !root.profile.placeholder : Card {
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 7px;
 
-                Card {
-                    horizontal-stretch: 1.35;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 7px;
-
-                        Text {
-                            text: "DETAILS";
-                            color: Theme.muted;
-                            font-size: 9px;
-                            font-weight: 700;
-                        }
-
-                        GridLayout {
-                            spacing-horizontal: 10px;
-                            spacing-vertical: 7px;
-
-                            Row {
-                                InspectorField { label: "PROTOCOL"; value: root.profile.protocol; }
-                                InspectorField { label: "CORE"; value: root.profile.core; }
-                            }
-                            Row {
-                                InspectorField {
-                                    label: "ENDPOINT";
-                                    value: root.resolved-endpoint != "" ? root.resolved-endpoint
-                                        : root.profile.endpoint;
-                                }
-                                InspectorField {
-                                    label: "OUTBOUND";
-                                    value: root.outbound-ip == "" ? "" : root.outbound-ip;
-                                }
-                            }
-                            Row {
-                                InspectorField { label: "LOCAL IPV4"; value: root.user-ipv4; }
-                                InspectorField { label: "LOCAL IPV6"; value: root.user-ipv6; }
-                            }
-                        }
+                    Text {
+                        text: "TRAFFIC";
+                        color: Theme.muted;
+                        font-size: 9px;
+                        font-weight: 700;
                     }
-                }
 
-                Card {
-                    horizontal-stretch: 1;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 7px;
+                    TransferStack {
+                        width: 100%;
+                        down: root.down;
+                        up: root.up;
+                    }
 
-                        Text {
-                            text: "TRAFFIC";
-                            color: Theme.muted;
-                            font-size: 9px;
-                            font-weight: 700;
+                    Rectangle {
+                        width: 100%;
+                        height: 34px;
+                        clip: true;
+                        background: transparent;
+
+                        Path {
+                            x: 4px;
+                            y: 5px;
+                            width: parent.width - 8px;
+                            height: 24px;
+                            viewbox-width: 300;
+                            viewbox-height: 40;
+                            commands: root.sparkline-down-path;
+                            fit: fill;
+                            stroke: Theme.success;
+                            stroke-width: 1.5px;
+                            fill: transparent;
                         }
-
-                        TransferStack {
-                            width: 100%;
-                            down: root.down;
-                            up: root.up;
+                        Path {
+                            x: 4px;
+                            y: 5px;
+                            width: parent.width - 8px;
+                            height: 24px;
+                            viewbox-width: 300;
+                            viewbox-height: 40;
+                            commands: root.sparkline-up-path;
+                            fit: fill;
+                            stroke: Theme.accent;
+                            stroke-width: 1.2px;
+                            fill: transparent;
                         }
-
-                        Rectangle {
-                            width: 100%;
-                            height: 34px;
-                            clip: true;
-                            background: transparent;
-
-                            Path {
-                                x: 4px;
-                                y: 5px;
-                                width: parent.width - 8px;
-                                height: 24px;
-                                viewbox-width: 300;
-                                viewbox-height: 40;
-                                commands: root.sparkline-down-path;
-                                fit: fill;
-                                stroke: Theme.success;
-                                stroke-width: 1.5px;
-                                fill: transparent;
-                            }
-                            Path {
-                                x: 4px;
-                                y: 5px;
-                                width: parent.width - 8px;
-                                height: 24px;
-                                viewbox-width: 300;
-                                viewbox-height: 40;
-                                commands: root.sparkline-up-path;
-                                fit: fill;
-                                stroke: Theme.accent;
-                                stroke-width: 1.2px;
-                                fill: transparent;
-                            }
-                        }
-
-                        Rectangle { vertical-stretch: 1; background: transparent; }
                     }
                 }
             }
@@ -2761,6 +2820,10 @@ export component AppWindow inherits Window {
     in-out property <bool> route-two-hop: false;
     in-out property <bool> exit-located: false;
     in-out property <bool> route-visible: false;
+    in-out property <bool> user-visible: false;
+    in-out property <bool> endpoint-visible: false;
+    in-out property <bool> outbound-visible: false;
+    in-out property <int> route-generation: 0;
     in-out property <float> user-lat: 0.0;
     in-out property <float> user-lon: 0.0;
     in-out property <float> endpoint-lat: 0.0;
@@ -3025,7 +3088,9 @@ export component AppWindow inherits Window {
                         width: root.rail-width;
                         page: root.page;
                         version: root.app-version;
+                        show-close: !root.mobile && !root.desktop;
                         navigate(id) => { root.page = id; }
+                        close => { root.close(); }
                     }
 
                     VerticalLayout {
@@ -3199,6 +3264,10 @@ export component AppWindow inherits Window {
                             route-two-hop: root.route-two-hop;
                             exit-located: root.exit-located;
                             route-visible: root.route-visible;
+                            user-visible: root.user-visible;
+                            endpoint-visible: root.endpoint-visible;
+                            outbound-visible: root.outbound-visible;
+                            route-generation: root.route-generation;
                             user-lat: root.user-lat;
                             user-lon: root.user-lon;
                             endpoint-lat: root.endpoint-lat;
@@ -3259,7 +3328,7 @@ export component AppWindow inherits Window {
                 double-clicked => { root.maximized = !root.maximized; }
             }
         }
-        if root.desktop && root.custom-csd : WindowControls {
+        if root.desktop && !root.mobile && root.custom-csd : WindowControls {
             x: root.workspace-x + root.workspace-width - root.workspace-pad - 34px;
             y: root.inset-top + root.workspace-pad;
             width: 34px;
@@ -3500,6 +3569,10 @@ export component AppWindow inherits Window {
                     route-two-hop: root.route-two-hop;
                     exit-located: root.exit-located;
                     route-visible: root.route-visible;
+                    user-visible: root.user-visible;
+                    endpoint-visible: root.endpoint-visible;
+                    outbound-visible: root.outbound-visible;
+                    route-generation: root.route-generation;
                     user-lat: root.user-lat;
                     user-lon: root.user-lon;
                     endpoint-lat: root.endpoint-lat;
@@ -3508,7 +3581,6 @@ export component AppWindow inherits Window {
                     outbound-lon: root.outbound-lon;
                     outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
                     outbound-country: root.outbound-country;
-                    sheet: true;
                     top-inset: 52px;
                     connect => { root.toggle-connect(); }
                     edit => {

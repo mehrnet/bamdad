@@ -36,7 +36,7 @@ static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static SPARK_ANIM_RUNNING: AtomicBool = AtomicBool::new(false);
 static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
-static LAST_ROUTE_KEY: Mutex<Option<Vec<(i32, i32)>>> = Mutex::new(None);
+static LAST_ROUTE_KEY: Mutex<Option<(bool, Vec<(i32, i32)>)>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
 #[derive(Default)]
@@ -1829,8 +1829,10 @@ fn apply_route_layers(ui: &AppWindow, layers: &crate::globe::RouteLayers) {
 
 /// Recompute the globe/map geometry from the current country coordinates.
 fn recompute_route(ui: &AppWindow) {
-    let has_route = !ui.get_user_country_code().is_empty()
-        && !ui.get_endpoint_country_code().is_empty();
+    let connected = ui.get_connected();
+    let has_user = !ui.get_user_country_code().is_empty();
+    let has_endpoint = !ui.get_endpoint_country_code().is_empty();
+    let has_route = connected && has_user && has_endpoint;
     let user = (ui.get_user_lat(), ui.get_user_lon());
     let endpoint = (ui.get_endpoint_lat(), ui.get_endpoint_lon());
     let endpoint_ip = ui.get_endpoint_ip();
@@ -1839,7 +1841,7 @@ fn recompute_route(ui: &AppWindow) {
     } else {
         ui.get_ipv4_text()
     };
-    let two_hop = ui.get_connected()
+    let two_hop = connected
         && !endpoint_ip.is_empty()
         && !outbound_ip.is_empty()
         && endpoint_ip != outbound_ip;
@@ -1851,9 +1853,11 @@ fn recompute_route(ui: &AppWindow) {
         if exit_located {
             key.push(route_key_point(outbound));
         }
-        key
+        (true, key)
+    } else if has_endpoint {
+        (false, vec![route_key_point(endpoint)])
     } else {
-        Vec::new()
+        (false, Vec::new())
     };
     let changed = {
         let mut last = LAST_ROUTE_KEY.lock().unwrap();
@@ -1865,20 +1869,22 @@ fn recompute_route(ui: &AppWindow) {
         }
     };
     if changed {
-        if has_route {
-            let layers = crate::globe::route_layers(
-                user,
-                endpoint,
-                exit_located.then_some(outbound),
-            );
-            apply_route_layers(ui, &layers);
+        let layers = if has_route {
+            crate::globe::route_layers(user, endpoint, exit_located.then_some(outbound))
+        } else if has_endpoint {
+            crate::globe::route_layers(endpoint, endpoint, None)
         } else {
-            apply_route_layers(ui, &crate::globe::idle_layers());
-        }
+            crate::globe::idle_layers()
+        };
+        apply_route_layers(ui, &layers);
+        ui.set_route_generation(ui.get_route_generation() + 1);
     }
     ui.set_route_two_hop(two_hop);
     ui.set_exit_located(exit_located);
     ui.set_route_visible(has_route);
+    ui.set_user_visible(has_route);
+    ui.set_endpoint_visible(has_endpoint);
+    ui.set_outbound_visible(exit_located);
 }
 
 fn endpoint_text(ip: &str, port: u16) -> String {
