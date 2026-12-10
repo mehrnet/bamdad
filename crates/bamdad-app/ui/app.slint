@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, HighlightLine, LicenseRow, ManualDraft, ProfileRow, RouteLayerData, SplitApp } from "models.slint";
+import { GroupRow, HighlightLine, HopInfo, LicenseRow, ManualDraft, ProfileRow, RouteLayerData, SplitApp } from "models.slint";
 import {
     Badge,
     Card,
@@ -1687,7 +1687,7 @@ component RouteNode inherits Rectangle {
     }
 }
 
-component RouteHopCard inherits Rectangle {
+component HopCallout inherits Rectangle {
     in property <image> icon;
     in property <color> accent: Theme.accent;
     in property <string> flag;
@@ -1696,29 +1696,30 @@ component RouteHopCard inherits Rectangle {
     in property <string> value;
     in property <string> detail;
 
-    height: 88px;
-    border-radius: 10px;
-    background: #101d2ae0;
+    width: 132px;
+    height: 68px;
+    border-radius: 9px;
+    background: #0b1622eb;
     border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: 12px;
-    drop-shadow-offset-y: 3px;
-    drop-shadow-color: #00000088;
+    border-color: #2a4055;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000099;
 
     Rectangle {
-        x: (parent.width - 28px) / 2;
-        y: 5px;
-        width: 28px;
-        height: 28px;
-        border-radius: 14px;
+        x: (parent.width - 22px) / 2;
+        y: 4px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.border;
 
         Image {
             source: root.icon;
-            width: 15px;
-            height: 15px;
+            width: 12px;
+            height: 12px;
             colorize: root.accent;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -1727,23 +1728,36 @@ component RouteHopCard inherits Rectangle {
 
     Text {
         x: 0px;
-        y: 35px;
+        y: 27px;
         width: 100%;
-        height: 10px;
+        height: 9px;
         text: root.label;
         color: Theme.muted;
-        font-size: 8px;
+        font-size: 7px;
         font-weight: 700;
         horizontal-alignment: center;
     }
 
     Text {
         x: 0px;
-        y: 45px;
+        y: 37px;
         width: 100%;
-        height: 11px;
+        height: 10px;
         text: root.flag + "  " + root.code;
         color: Theme.text-2;
+        font-size: 8px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    Text {
+        x: 5px;
+        y: 48px;
+        width: parent.width - 10px;
+        height: 11px;
+        text: root.value;
+        color: Theme.text;
         font-size: 9px;
         font-weight: 700;
         horizontal-alignment: center;
@@ -1751,26 +1765,13 @@ component RouteHopCard inherits Rectangle {
     }
 
     Text {
-        x: 6px;
-        y: 56px;
-        width: parent.width - 12px;
-        height: 12px;
-        text: root.value;
-        color: Theme.text;
-        font-size: 10px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        overflow: elide;
-    }
-
-    Text {
-        x: 6px;
-        y: 68px;
-        width: parent.width - 12px;
-        height: 10px;
+        x: 5px;
+        y: 59px;
+        width: parent.width - 10px;
+        height: 8px;
         text: root.detail;
         color: Theme.muted;
-        font-size: 8px;
+        font-size: 7px;
         horizontal-alignment: center;
         overflow: elide;
     }
@@ -1783,6 +1784,9 @@ component ProjectionLayer inherits Rectangle {
     in property <bool> exit-located: false;
     in property <float> layer-opacity: 1.0;
     in property <bool> show-backdrop: false;
+    in property <HopInfo> user-hop;
+    in property <HopInfo> endpoint-hop;
+    in property <HopInfo> outbound-hop;
 
     clip: true;
     opacity: root.layer-opacity;
@@ -1796,6 +1800,19 @@ component ProjectionLayer inherits Rectangle {
     animate vb-y { duration: 550ms; easing: ease-out; }
     animate vb-width { duration: 550ms; easing: ease-out; }
     animate vb-height { duration: 550ms; easing: ease-out; }
+
+    private property <length> user-dot-x:
+        (root.data.user-x - root.vb-x) / root.vb-width * self.width;
+    private property <length> user-dot-y:
+        (root.data.user-y - root.vb-y) / root.vb-height * self.height;
+    private property <length> endpoint-dot-x:
+        (root.data.endpoint-x - root.vb-x) / root.vb-width * self.width;
+    private property <length> endpoint-dot-y:
+        (root.data.endpoint-y - root.vb-y) / root.vb-height * self.height;
+    private property <length> outbound-dot-x:
+        (root.data.outbound-x - root.vb-x) / root.vb-width * self.width;
+    private property <length> outbound-dot-y:
+        (root.data.outbound-y - root.vb-y) / root.vb-height * self.height;
 
     Rectangle {
         visible: root.show-backdrop;
@@ -1920,21 +1937,50 @@ component ProjectionLayer inherits Rectangle {
         border-width: 2px;
         border-color: Theme.bg;
     }
+
+    HopCallout {
+        visible: root.route-visible;
+        icon: root.user-hop.icon;
+        accent: root.user-hop.accent;
+        flag: root.user-hop.flag;
+        code: root.user-hop.code;
+        label: root.user-hop.label;
+        value: root.user-hop.value;
+        detail: root.user-hop.detail;
+        x: Math.max(4px, Math.min(parent.width - 136px, root.user-dot-x - 66px));
+        y: Math.max(4px, Math.min(parent.height - 72px, root.user-dot-y - 82px));
+    }
+    HopCallout {
+        visible: root.route-visible;
+        icon: root.endpoint-hop.icon;
+        accent: root.endpoint-hop.accent;
+        flag: root.endpoint-hop.flag;
+        code: root.endpoint-hop.code;
+        label: root.endpoint-hop.label;
+        value: root.endpoint-hop.value;
+        detail: root.endpoint-hop.detail;
+        x: Math.max(4px, Math.min(parent.width - 136px, root.endpoint-dot-x - 66px));
+        y: Math.max(4px, Math.min(parent.height - 72px, root.endpoint-dot-y + 14px));
+    }
+    if root.route-visible && root.two-hop && root.exit-located : HopCallout {
+        icon: root.outbound-hop.icon;
+        accent: root.outbound-hop.accent;
+        flag: root.outbound-hop.flag;
+        code: root.outbound-hop.code;
+        label: root.outbound-hop.label;
+        value: root.outbound-hop.value;
+        detail: root.outbound-hop.detail;
+        x: root.outbound-dot-x > parent.width - 154px
+            ? Math.max(4px, Math.min(parent.width - 136px, root.outbound-dot-x - 146px))
+            : Math.max(4px, Math.min(parent.width - 136px, root.outbound-dot-x + 14px));
+        y: Math.max(4px, Math.min(parent.height - 72px, root.outbound-dot-y - 34px));
+    }
 }
 
 component RoutePath inherits Rectangle {
-    in property <string> user-value;
-    in property <string> user-detail;
-    in property <string> user-flag;
-    in property <string> user-code;
-    in property <string> endpoint-value;
-    in property <string> endpoint-detail;
-    in property <string> endpoint-flag;
-    in property <string> endpoint-code;
-    in property <string> outbound-value;
-    in property <string> outbound-detail;
-    in property <string> outbound-flag;
-    in property <string> outbound-code;
+    in property <HopInfo> user-hop;
+    in property <HopInfo> endpoint-hop;
+    in property <HopInfo> outbound-hop;
     in property <bool> route-visible: false;
     in property <bool> route-two-hop: false;
     in property <bool> exit-located: false;
@@ -1970,6 +2016,9 @@ component RoutePath inherits Rectangle {
             exit-located: root.exit-located;
             layer-opacity: root.map-blend;
             show-backdrop: true;
+            user-hop: root.user-hop;
+            endpoint-hop: root.endpoint-hop;
+            outbound-hop: root.outbound-hop;
         }
 
         ProjectionLayer {
@@ -1983,50 +2032,10 @@ component RoutePath inherits Rectangle {
             exit-located: root.exit-located;
             layer-opacity: 1.0 - root.map-blend;
             show-backdrop: false;
+            user-hop: root.user-hop;
+            endpoint-hop: root.endpoint-hop;
+            outbound-hop: root.outbound-hop;
         }
-    }
-
-    private property <length> hop-width: (self.width - 16px
-        - (root.route-two-hop ? 14px : 7px)) / (root.route-two-hop ? 3 : 2);
-
-    RouteHopCard {
-        x: 8px;
-        y: root.map-height - 96px;
-        width: root.hop-width;
-        height: 88px;
-        icon: @image-url("icons/avatar.svg");
-        accent: Theme.text;
-        flag: root.user-flag;
-        code: root.user-code;
-        label: "USER IP";
-        value: root.user-value;
-        detail: root.user-detail;
-    }
-    RouteHopCard {
-        x: root.hop-width + 15px;
-        y: root.map-height - 96px;
-        width: root.hop-width;
-        height: 88px;
-        icon: @image-url("icons/server.svg");
-        accent: Theme.accent;
-        flag: root.endpoint-flag;
-        code: root.endpoint-code;
-        label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP";
-        value: root.endpoint-value;
-        detail: root.endpoint-detail;
-    }
-    if root.route-two-hop : RouteHopCard {
-        x: (root.hop-width + 7px) * 2 + 8px;
-        y: root.map-height - 96px;
-        width: root.hop-width;
-        height: 88px;
-        icon: @image-url("icons/exit.svg");
-        accent: Theme.success;
-        flag: root.outbound-flag;
-        code: root.outbound-code;
-        label: "OUTBOUND IP";
-        value: root.outbound-value;
-        detail: root.outbound-detail;
     }
 }
 
@@ -2218,23 +2227,38 @@ component ProfileInspector inherits Rectangle {
                     }
 
                     RoutePath {
-                        user-value: root.user-ipv4 != "" ? root.user-ipv4
-                            : root.user-ipv6 != "" ? root.user-ipv6 : "Local";
-                        user-detail: root.user-country == "" ? "This device" : root.user-country;
-                        user-flag: root.user-flag;
-                        user-code: root.user-country-code;
-                        endpoint-value: root.endpoint-resolving ? "Resolving…"
-                            : root.endpoint-ip != "" ? root.resolved-endpoint : "Unresolved";
-                        endpoint-detail: root.endpoint-resolving ? "Looking up endpoint"
-                            : root.endpoint-country != "" ? root.endpoint-country
-                            : root.endpoint-ip != "" ? "Server location unknown"
-                            : root.profile.endpoint;
-                        endpoint-flag: root.endpoint-flag;
-                        endpoint-code: root.endpoint-country-code;
-                        outbound-value: root.outbound-ip == "" ? "—" : root.outbound-ip;
-                        outbound-detail: root.outbound-country == "" ? "Exit" : root.outbound-country;
-                        outbound-flag: root.outbound-flag;
-                        outbound-code: root.outbound-country-code;
+                        user-hop: {
+                            icon: @image-url("icons/avatar.svg"),
+                            accent: Theme.text,
+                            flag: root.user-flag,
+                            code: root.user-country-code,
+                            label: "USER IP",
+                            value: root.user-ipv4 != "" ? root.user-ipv4
+                                : root.user-ipv6 != "" ? root.user-ipv6 : "Local",
+                            detail: root.user-country == "" ? "This device" : root.user-country,
+                        };
+                        endpoint-hop: {
+                            icon: @image-url("icons/server.svg"),
+                            accent: Theme.accent,
+                            flag: root.endpoint-flag,
+                            code: root.endpoint-country-code,
+                            label: root.route-two-hop ? "ENDPOINT IP" : "SERVER IP",
+                            value: root.endpoint-resolving ? "Resolving…"
+                                : root.endpoint-ip != "" ? root.resolved-endpoint : "Unresolved",
+                            detail: root.endpoint-resolving ? "Looking up endpoint"
+                                : root.endpoint-country != "" ? root.endpoint-country
+                                : root.endpoint-ip != "" ? "Server location unknown"
+                                : root.profile.endpoint,
+                        };
+                        outbound-hop: {
+                            icon: @image-url("icons/exit.svg"),
+                            accent: Theme.success,
+                            flag: root.outbound-flag,
+                            code: root.outbound-country-code,
+                            label: "OUTBOUND IP",
+                            value: root.outbound-ip == "" ? "—" : root.outbound-ip,
+                            detail: root.outbound-country == "" ? "Exit" : root.outbound-country,
+                        };
                         route-visible: root.route-visible;
                         route-two-hop: root.route-two-hop;
                         exit-located: root.exit-located;

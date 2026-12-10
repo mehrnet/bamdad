@@ -449,6 +449,37 @@ fn map_route(points: &[(f32, f32)], center_lon: f32) -> (String, Vec<(f32, f32)>
     (path, samples)
 }
 
+fn fit_globe_view(points: &[(f32, f32)]) -> ViewBox {
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for &(x, y) in points {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    if !min_x.is_finite() {
+        return ViewBox {
+            x: 0.0,
+            y: 0.0,
+            width: SIZE,
+            height: SIZE,
+        };
+    }
+    let center_x = (min_x + max_x) / 2.0;
+    let center_y = (min_y + max_y) / 2.0;
+    let span = (max_x - min_x).max(max_y - min_y).max(1.0);
+    let size = (span * 2.1).max(220.0).min(SIZE);
+    ViewBox {
+        x: (center_x - size / 2.0).clamp(0.0, (SIZE - size).max(0.0)),
+        y: (center_y - size / 2.0).clamp(0.0, (SIZE - size).max(0.0)),
+        width: size,
+        height: size,
+    }
+}
+
 fn fit_map_view(points: &[(f32, f32)]) -> ViewBox {
     let mut min_x = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
@@ -471,19 +502,16 @@ fn fit_map_view(points: &[(f32, f32)]) -> ViewBox {
     let center_x = (min_x + max_x) / 2.0;
     let route_y = (min_y + max_y) / 2.0;
     let span_x = (max_x - min_x).max(1.0);
-    // Keep most of the inhabited world vertically so continents are not cut
-    // at the top and bottom. Polar routes center on the route instead.
-    let center_y = if route_y < 110.0 || route_y > 530.0 {
-        route_y
-    } else {
-        CENTER
-    };
-    let height = (max_y - min_y).max(540.0);
+    let span_y = (max_y - min_y).max(1.0);
+    // Bias the vertical center toward the equator so the route has context
+    // without showing the entire world.
+    let center_y = (route_y + CENTER) / 2.0;
+    let height = (span_y * 1.6).max(380.0);
     let mut width = height * MAP_ASPECT;
     if width < span_x * 1.3 {
         width = span_x * 1.3;
     }
-    width = width.min(1100.0);
+    width = width.min(1000.0);
     let height = width / MAP_ASPECT;
     ViewBox {
         x: center_x - width / 2.0,
@@ -527,12 +555,11 @@ pub fn route_layers(
     let globe_user = project(user.0, user.1, globe_lat, globe_lon);
     let globe_endpoint = project(endpoint.0, endpoint.1, globe_lat, globe_lon);
     let globe_outbound = outbound.map(|point| project(point.0, point.1, globe_lat, globe_lon));
-    let globe_view = ViewBox {
-        x: 0.0,
-        y: 0.0,
-        width: SIZE,
-        height: SIZE,
-    };
+    let mut globe_points = vec![(globe_user.x, globe_user.y), (globe_endpoint.x, globe_endpoint.y)];
+    if let Some(point) = globe_outbound {
+        globe_points.push((point.x, point.y));
+    }
+    let globe_view = fit_globe_view(&globe_points);
 
     let (map_route, map_samples) = map_route(&points, map_lon);
     let map_user = project_map(user.0, user.1, map_lon);
