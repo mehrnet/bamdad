@@ -54,9 +54,11 @@ export component ProfilesPage inherits Rectangle {
     accessible-role: main;
     in property <bool> phone;
     in property <bool> desktop;
+    in property <bool> show-close: false;
     in property <[GroupRow]> groups;
     in property <string> selected-id;
     in property <string> status-text: "Disconnected";
+    callback close();
     callback select(string);
     callback ping(string);
     callback toggle-group(string);
@@ -96,6 +98,12 @@ export component ProfilesPage inherits Rectangle {
                     clicked => {
                         root.add(self.absolute-position.x, self.absolute-position.y);
                     }
+                }
+                if root.show-close : HeaderButton {
+                    icon: @image-url("icons/close.svg");
+                    label: "Close";
+                    tint: #ff6470;
+                    clicked => { root.close(); }
                 }
             }
 

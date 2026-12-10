@@ -1608,9 +1608,7 @@ component WindowControls inherits HorizontalLayout {
 component LeftRail inherits FloatingPane {
     in property <int> page;
     in property <string> version;
-    in property <bool> show-close: false;
     callback navigate(int);
-    callback close();
 
     width: 202px;
     height: 100%;
@@ -1618,34 +1616,6 @@ component LeftRail inherits FloatingPane {
     VerticalLayout {
         padding: 12px;
         spacing: 4px;
-
-        HorizontalLayout {
-            height: root.show-close ? 36px : 0px;
-            alignment: end;
-            cross-axis-alignment: center;
-
-            if root.show-close : Rectangle {
-                width: 30px;
-                height: 30px;
-                border-radius: 15px;
-                background: Theme.surface-2;
-                border-width: 1px;
-                border-color: Theme.border;
-
-                Image {
-                    source: @image-url("icons/close.svg");
-                    width: 14px;
-                    height: 14px;
-                    colorize: Theme.text;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.close(); }
-                }
-            }
-        }
 
         Rectangle { height: 6px; background: transparent; }
 
@@ -1744,6 +1714,91 @@ component RouteNode inherits Rectangle {
             width: 100%;
             overflow: elide;
         }
+    }
+}
+
+component HopRow inherits Rectangle {
+    in property <HopInfo> hop;
+    height: 40px;
+    background: transparent;
+
+    Rectangle {
+        x: 0px;
+        y: 5px;
+        width: 3px;
+        height: 30px;
+        border-radius: 2px;
+        background: root.hop.accent;
+    }
+    Image {
+        x: 8px;
+        y: 5px;
+        width: 14px;
+        height: 14px;
+        source: root.hop.icon;
+        colorize: root.hop.accent;
+    }
+    Text {
+        x: 27px;
+        y: 3px;
+        width: parent.width - 34px;
+        height: 14px;
+        text: root.hop.label;
+        color: root.hop.accent;
+        font-size: 10px;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: 8px;
+        y: 22px;
+        width: 14px;
+        height: 14px;
+        text: root.hop.flag;
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Text {
+        x: 26px;
+        y: 21px;
+        width: parent.width - 33px;
+        height: 15px;
+        text: root.hop.value;
+        color: Theme.text;
+        font-size: 10px;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component HopGroup inherits Rectangle {
+    in property <HopInfo> first;
+    in property <HopInfo> second;
+    in property <HopInfo> third;
+    in property <int> count: 2;
+
+    width: 140px;
+    height: root.count == 3 ? 122px : 81px;
+    border-radius: 9px;
+    background: #0b1622eb;
+    border-width: 1px;
+    border-color: #2a4055;
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000099;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        HopRow { hop: root.first; }
+        if root.count >= 2 : Rectangle { height: 1px; background: Theme.border; }
+        if root.count >= 2 : HopRow { hop: root.second; }
+        if root.count >= 3 : Rectangle { height: 1px; background: Theme.border; }
+        if root.count >= 3 : HopRow { hop: root.third; }
     }
 }
 
@@ -1883,6 +1938,20 @@ component ProjectionLayer inherits Rectangle {
     private property <length> outbound-dot-y:
         (root.data.outbound-y - root.eff-y) / root.eff-height * self.height;
 
+    private property <bool> same-user-server:
+        root.user-visible && root.endpoint-visible
+        && root.user-hop.code != "" && root.user-hop.code == root.endpoint-hop.code;
+    private property <bool> same-server-exit:
+        root.endpoint-visible && root.outbound-visible
+        && root.endpoint-hop.code != "" && root.endpoint-hop.code == root.outbound-hop.code;
+    private property <bool> same-user-exit:
+        root.user-visible && root.outbound-visible
+        && root.user-hop.code != "" && root.user-hop.code == root.outbound-hop.code;
+    private property <bool> group-all: root.same-user-server && root.same-server-exit;
+    private property <bool> group-user-server: root.same-user-server && !root.group-all;
+    private property <bool> group-server-exit: root.same-server-exit && !root.group-all;
+    private property <bool> group-user-exit: root.same-user-exit && !root.group-all;
+
     Rectangle {
         visible: root.show-backdrop;
         x: 3px;
@@ -2007,8 +2076,49 @@ component ProjectionLayer inherits Rectangle {
         border-color: Theme.bg;
     }
 
-    HopCallout {
-        visible: root.user-visible;
+    if root.group-all : HopGroup {
+        first: root.user-hop;
+        second: root.endpoint-hop;
+        third: root.outbound-hop;
+        count: 3;
+        x: Math.max(4px, Math.min(parent.width - 144px,
+            root.user-dot-x <= root.endpoint-dot-x
+                ? root.user-dot-x - 154px
+                : root.user-dot-x + 14px));
+        y: Math.max(4px, Math.min(parent.height - 126px, root.user-dot-y - 61px));
+    }
+    if root.group-user-server : HopGroup {
+        first: root.user-hop;
+        second: root.endpoint-hop;
+        count: 2;
+        x: Math.max(4px, Math.min(parent.width - 144px,
+            root.user-dot-x <= root.endpoint-dot-x
+                ? root.user-dot-x - 154px
+                : root.user-dot-x + 14px));
+        y: Math.max(4px, Math.min(parent.height - 85px, root.user-dot-y - 40px));
+    }
+    if root.group-server-exit : HopGroup {
+        first: root.endpoint-hop;
+        second: root.outbound-hop;
+        count: 2;
+        x: Math.max(4px, Math.min(parent.width - 144px,
+            root.user-dot-x <= root.endpoint-dot-x
+                ? root.endpoint-dot-x + 14px
+                : root.endpoint-dot-x - 154px));
+        y: Math.max(4px, Math.min(parent.height - 85px, root.endpoint-dot-y - 40px));
+    }
+    if root.group-user-exit : HopGroup {
+        first: root.user-hop;
+        second: root.outbound-hop;
+        count: 2;
+        x: Math.max(4px, Math.min(parent.width - 144px,
+            root.user-dot-x <= root.endpoint-dot-x
+                ? root.user-dot-x - 154px
+                : root.user-dot-x + 14px));
+        y: Math.max(4px, Math.min(parent.height - 85px, root.user-dot-y - 40px));
+    }
+
+    if root.user-visible && !root.group-all && !root.group-user-server && !root.group-user-exit : HopCallout {
         icon: root.user-hop.icon;
         accent: root.user-hop.accent;
         flag: root.user-hop.flag;
@@ -2022,8 +2132,7 @@ component ProjectionLayer inherits Rectangle {
                 : root.user-dot-x + 14px));
         y: Math.max(4px, Math.min(parent.height - 50px, root.user-dot-y - 23px));
     }
-    HopCallout {
-        visible: root.endpoint-visible;
+    if root.endpoint-visible && !root.group-all && !root.group-user-server && !root.group-server-exit : HopCallout {
         icon: root.endpoint-hop.icon;
         accent: root.endpoint-hop.accent;
         flag: root.endpoint-hop.flag;
@@ -2037,7 +2146,7 @@ component ProjectionLayer inherits Rectangle {
                 : root.endpoint-dot-x - 154px));
         y: Math.max(4px, Math.min(parent.height - 50px, root.endpoint-dot-y - 23px));
     }
-    if root.outbound-visible : HopCallout {
+    if root.outbound-visible && !root.group-all && !root.group-server-exit && !root.group-user-exit : HopCallout {
         icon: root.outbound-hop.icon;
         accent: root.outbound-hop.accent;
         flag: root.outbound-hop.flag;
@@ -2339,6 +2448,8 @@ component ProfileInspector inherits Rectangle {
     in property <string> uptime;
     in property <string> sparkline-down-path;
     in property <string> sparkline-up-path;
+    in property <string> sparkline-down-fill;
+    in property <string> sparkline-up-fill;
     in property <string> user-ipv4;
     in property <string> user-ipv6;
     in property <string> user-ipv4-mask;
@@ -2542,13 +2653,6 @@ component ProfileInspector inherits Rectangle {
                     padding: 14px;
                     spacing: 8px;
 
-                    Text {
-                        text: "ROUTE PATH";
-                        color: Theme.muted;
-                        font-size: 10px;
-                        font-weight: 700;
-                    }
-
                     RoutePath {
                         user-hop: {
                             icon: @image-url("icons/avatar.svg"),
@@ -2610,14 +2714,7 @@ component ProfileInspector inherits Rectangle {
                     padding: 12px;
                     spacing: 7px;
 
-                    Text {
-                        text: "TRAFFIC";
-                        color: Theme.muted;
-                        font-size: 9px;
-                        font-weight: 700;
-                    }
-
-                    TransferStack {
+                    TransferRow {
                         width: 100%;
                         down: root.down;
                         up: root.up;
@@ -2628,6 +2725,31 @@ component ProfileInspector inherits Rectangle {
                         height: 34px;
                         clip: true;
                         background: transparent;
+
+                        if root.sparkline-down-fill != "" : Path {
+                            x: 4px;
+                            y: 5px;
+                            width: parent.width - 8px;
+                            height: 24px;
+                            viewbox-width: 300;
+                            viewbox-height: 40;
+                            commands: root.sparkline-down-fill;
+                            fit: fill;
+                            fill: Theme.success-soft;
+                            stroke: transparent;
+                        }
+                        if root.sparkline-up-fill != "" : Path {
+                            x: 4px;
+                            y: 5px;
+                            width: parent.width - 8px;
+                            height: 24px;
+                            viewbox-width: 300;
+                            viewbox-height: 40;
+                            commands: root.sparkline-up-fill;
+                            fit: fill;
+                            fill: Theme.accent-soft;
+                            stroke: transparent;
+                        }
 
                         Path {
                             x: 4px;
@@ -2762,6 +2884,8 @@ export component AppWindow inherits Window {
     in-out property <string> total-up-text: "0 B";
     in-out property <string> sparkline-down-path: "M 0 20 L 300 20";
     in-out property <string> sparkline-up-path: "M 0 20 L 300 20";
+    in-out property <string> sparkline-down-fill: "";
+    in-out property <string> sparkline-up-fill: "";
     in-out property <string> tunnel-ip: "";
     in-out property <string> ipv4-text: "";
     in-out property <string> ipv6-text: "";
@@ -3098,9 +3222,7 @@ export component AppWindow inherits Window {
                         width: root.rail-width;
                         page: root.page;
                         version: root.app-version;
-                        show-close: !root.mobile && !root.desktop;
                         navigate(id) => { root.page = id; }
-                        close => { root.close(); }
                     }
 
                     VerticalLayout {
@@ -3115,9 +3237,11 @@ export component AppWindow inherits Window {
                             ProfilesPage {
                                 phone: root.phone;
                                 desktop: root.desktop;
+                                show-close: !root.mobile && !root.desktop;
                                 groups: root.groups;
                                 selected-id: root.selected-id;
                                 status-text: root.status-text;
+                                close => { root.close(); }
                                 add(x, y) => {
                                     root.menu-x = x;
                                     root.menu-y = y;
@@ -3249,6 +3373,8 @@ export component AppWindow inherits Window {
                             uptime: root.uptime_text();
                             sparkline-down-path: root.sparkline-down-path;
                             sparkline-up-path: root.sparkline-up-path;
+                            sparkline-down-fill: root.sparkline-down-fill;
+                            sparkline-up-fill: root.sparkline-up-fill;
                             user-ipv4: root.user-ipv4;
                             user-ipv6: root.user-ipv6;
                             user-ipv4-mask: root.user-ipv4-mask;
@@ -3554,6 +3680,8 @@ export component AppWindow inherits Window {
                     uptime: root.uptime_text();
                     sparkline-down-path: root.sparkline-down-path;
                     sparkline-up-path: root.sparkline-up-path;
+                    sparkline-down-fill: root.sparkline-down-fill;
+                    sparkline-up-fill: root.sparkline-up-fill;
                     user-ipv4: root.user-ipv4;
                     user-ipv6: root.user-ipv6;
                     user-ipv4-mask: root.user-ipv4-mask;

@@ -7746,9 +7746,11 @@ fn prefetch_dns(store: &Arc<Mutex<Store>>, runtime: &tokio::runtime::Handle) {
 fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
     ui.set_total_down_text(format_bytes(down).into());
     ui.set_total_up_text(format_bytes(up).into());
-    let (down_path, up_path) = traffic_sparklines(up, down);
+    let (down_path, up_path, down_fill, up_fill) = traffic_sparklines(up, down);
     ui.set_sparkline_down_path(down_path.into());
     ui.set_sparkline_up_path(up_path.into());
+    ui.set_sparkline_down_fill(down_fill.into());
+    ui.set_sparkline_up_fill(up_fill.into());
 }
 
 /// Redraw the traffic graph with a sub-sample scroll offset. The 1 s traffic
@@ -7772,6 +7774,10 @@ fn animate_sparklines(ui: &AppWindow) {
     let max = history.max.max(1.0);
     ui.set_sparkline_down_path(sparkline_path(&history.down_samples, max, 90, shift).into());
     ui.set_sparkline_up_path(sparkline_path(&history.up_samples, max, 90, shift).into());
+    ui.set_sparkline_down_fill(
+        sparkline_fill_path(&history.down_samples, max, 90, shift).into(),
+    );
+    ui.set_sparkline_up_fill(sparkline_fill_path(&history.up_samples, max, 90, shift).into());
 }
 
 fn start_spark_animation(weak: Weak<AppWindow>) {
@@ -7835,15 +7841,42 @@ fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize, shift: f64
     path
 }
 
+fn sparkline_fill_path(samples: &VecDeque<f64>, max: f64, capacity: usize, shift: f64) -> String {
+    if samples.is_empty() {
+        return String::new();
+    }
+    let count = samples.len();
+    let capacity = capacity.max(count).max(2);
+    let points: Vec<(f64, f64)> = samples
+        .iter()
+        .enumerate()
+        .map(|(index, sample)| {
+            let x = (index + capacity - count) as f64 / (capacity - 1) as f64 * 300.0 - shift;
+            let y = 38.0 - (sample / max).sqrt() * 32.0;
+            (x, y)
+        })
+        .collect();
+    let first = points[0];
+    let last = points[points.len() - 1];
+    let mut path = format!("M {:.1} 40 L {:.1} {:.1}", first.0, first.0, first.1);
+    for point in points.iter().skip(1) {
+        path.push_str(&format!(" L {:.1} {:.1}", point.0, point.1));
+    }
+    path.push_str(&format!(" L {:.1} 40 Z", last.0));
+    path
+}
+
 /// Keep short upload/download rate histories and turn them into two 300x40
 /// paths on a shared scale.
-fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
+fn traffic_sparklines(up: u64, down: u64) -> (String, String, String, String) {
     let mut guard = TRAFFIC_HISTORY.lock().unwrap();
     if up == 0 && down == 0 {
         *guard = None;
         return (
             "M 0 20 L 300 20".to_string(),
             "M 0 20 L 300 20".to_string(),
+            String::new(),
+            String::new(),
         );
     }
     let now = Instant::now();
@@ -7894,6 +7927,8 @@ fn traffic_sparklines(up: u64, down: u64) -> (String, String) {
     (
         sparkline_path(&history.down_samples, max, 90, 0.0),
         sparkline_path(&history.up_samples, max, 90, 0.0),
+        sparkline_fill_path(&history.down_samples, max, 90, 0.0),
+        sparkline_fill_path(&history.up_samples, max, 90, 0.0),
     )
 }
 
