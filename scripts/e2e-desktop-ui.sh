@@ -13,7 +13,7 @@ XRAY_BIN="${XRAY_BIN:?set XRAY_BIN}"
 SINGBOX_BIN="${SINGBOX_BIN:?set SINGBOX_BIN}"
 WG_BIN="${WG_BIN:-}"
 OVPN_BIN="${OVPN_BIN:-}"
-PROBE_BIN="${PROBE_BIN:?set PROBE_BIN}"
+PROBE_BIN="${PROBE_BIN:-}"
 WG_CONF="${WG_CONF:-}"
 OVPN_CONF="${OVPN_CONF:-}"
 WORK="${BAMDAD_E2E_UI_DIR:-/tmp/bamdad-e2e-ui}"
@@ -127,7 +127,8 @@ for id in "${PROFILES[@]}"; do
         # sing-box's Clash /traffic endpoint reports per-second rates; a single
         # short probe can fall between samples. Keep a little traffic flowing
         # while the UI telemetry catches up.
-        "$PROBE_BIN" "$SOCKS_PORT" >/dev/null 2>&1 || true
+        curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
+            --max-time 5 -sS -o /dev/null http://api.ipify.org || true
         sleep 0.5
     done
     if ! grep -q '^connected=true' "$status" ||
