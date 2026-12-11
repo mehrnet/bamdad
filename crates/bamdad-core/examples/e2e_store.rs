@@ -102,7 +102,7 @@ fn native_profile(id: &str, name: &str, transport: Transport, raw: Option<String
 fn main() {
     let path: PathBuf = std::env::args()
         .nth(1)
-        .expect("usage: e2e_store <profiles.json>");
+        .expect("usage: e2e_store <profiles.json>").into();
     let selected = std::env::var("BAMDAD_E2E_SELECTED").unwrap_or_else(|_| "xray-vless".into());
     let mut profiles = Vec::new();
     for (core, prefix, base) in [
