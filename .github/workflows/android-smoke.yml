@@ -177,7 +177,7 @@ jobs:
   ui:
     name: Settings + import UI smoke on emulator
     runs-on: ubuntu-latest
-    if: inputs.job == 'ui'
+    if: inputs.job == 'all' || inputs.job == 'ui'
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
