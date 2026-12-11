@@ -100,7 +100,7 @@ for id in "${PROFILES[@]}"; do
     code=""
     # IPv4 literals keep the UI check independent of the platform's IPv6
     # preference; the protocol matrix covers domain/TLS resolution.
-    for endpoint in http://1.1.1.1 http://8.8.8.8 http://9.9.9.9; do
+    for endpoint in https://1.1.1.1/cdn-cgi/trace https://1.0.0.1/cdn-cgi/trace; do
         for _ in $(seq 1 10); do
             code=$(curl --socks5 "127.0.0.1:$SOCKS_PORT" \
                 --max-time 10 -sS -o /dev/null -w '%{http_code}' "$endpoint" || true)
@@ -140,7 +140,7 @@ for id in "${PROFILES[@]}"; do
         # short probe can fall between samples. Keep a little traffic flowing
         # while the UI telemetry catches up.
         curl --socks5 "127.0.0.1:$SOCKS_PORT" \
-            --max-time 5 -sS -o /dev/null http://1.1.1.1 || true
+            --max-time 5 -sS -o /dev/null https://1.1.1.1/cdn-cgi/trace || true
         sleep 0.5
     done
     if ! grep -q '^connected=true' "$status" ||
