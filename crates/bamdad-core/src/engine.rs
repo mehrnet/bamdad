@@ -62,6 +62,12 @@ pub struct SidecarSpec {
     pub config_flag: String,
     pub config: String,
     pub extra_args: Vec<String>,
+    /// How long to wait for the local SOCKS listener. Sidecars whose connect
+    /// happens after the listener (OpenVPN) need more than the default 5 s.
+    pub ready_timeout: Option<Duration>,
+    /// Treat a missing inbound as a startup error instead of reporting
+    /// `Running` after the timeout.
+    pub require_ready: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -289,15 +295,32 @@ async fn run_session(
 
     // "Running" is what turns the bar green, so wait for the inbound to accept
     // instead of reporting the mere existence of the process.
+    let (ready_timeout, require_ready) = match &spec.mode {
+        LaunchMode::Sidecar(sidecar) => (
+            sidecar.ready_timeout.unwrap_or(Duration::from_secs(5)),
+            sidecar.require_ready,
+        ),
+        LaunchMode::Core => (Duration::from_secs(5), false),
+    };
+    let mut ready = spec.ready_port.is_none();
     if let Some(port) = spec.ready_port {
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + ready_timeout;
         while Instant::now() < deadline {
             if tokio::net::TcpStream::connect(addr).await.is_ok() {
+                ready = true;
                 break;
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
+    }
+    if !ready && require_ready {
+        let message = format!("{display} did not become ready in time");
+        log(&events, LogStream::App, message.clone());
+        send_state(&events, EngineState::Error(message));
+        terminate(&mut child).await;
+        remove_config(&config_file);
+        return;
     }
     send_state(&events, EngineState::Running);
 

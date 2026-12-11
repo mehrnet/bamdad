@@ -7389,6 +7389,78 @@ fn start_connection(
         }
         #[cfg(not(target_os = "android"))]
         {
+            if profile.transport == bamdad_core::Transport::OpenVpn {
+                let Some(raw) = profile.raw_config.clone() else {
+                    push_log(ui, logs, "OpenVPN profile has no raw config".to_string());
+                    cancel_starting(ui, was_connected);
+                    return;
+                };
+                let Some(sidecar) = binary::resolve_desktop_ovpn() else {
+                    push_log(
+                        ui,
+                        logs,
+                        "OpenVPN sidecar not found (bamdad-ovpn)".to_string(),
+                    );
+                    ui.set_status_text("OpenVPN sidecar missing".into());
+                    cancel_starting(ui, was_connected);
+                    return;
+                };
+                if let Err(error) = paths::ensure_layout() {
+                    push_log(ui, logs, format!("could not create data directory: {error}"));
+                    cancel_starting(ui, was_connected);
+                    return;
+                }
+                let stats_port = match config::free_port() {
+                    Ok(port) => port,
+                    Err(error) => {
+                        push_log(ui, logs, format!("could not reserve stats port: {error}"));
+                        cancel_starting(ui, was_connected);
+                        return;
+                    }
+                };
+                let mut extra_args = vec![
+                    "--socks-port".to_string(),
+                    settings.socks_port.to_string(),
+                    "--stats-port".to_string(),
+                    stats_port.to_string(),
+                ];
+                let user = profile.auth_user.as_deref().unwrap_or_default();
+                let pass = profile.auth_pass.as_deref().unwrap_or_default();
+                if !user.is_empty() || !pass.is_empty() {
+                    extra_args.push("--auth-user".to_string());
+                    extra_args.push(user.to_string());
+                    extra_args.push("--auth-pass".to_string());
+                    extra_args.push(pass.to_string());
+                }
+                VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
+                push_log(
+                    ui,
+                    logs,
+                    format!("starting {} via OpenVPN 3 (userspace SOCKS)", profile.name),
+                );
+                let spec = LaunchSpec {
+                    core: CoreKind::SingBox,
+                    binary: sidecar,
+                    config: serde_json::Value::Null,
+                    assets_dir: binary::asset_dir(),
+                    work_dir: paths::run_dir(),
+                    api_addr: settings.api_addr.clone(),
+                    api_port: stats_port,
+                    ready_port: Some(settings.socks_port),
+                    mode: LaunchMode::Sidecar(SidecarSpec {
+                        label: "OpenVPN".to_string(),
+                        config_flag: "--config".to_string(),
+                        config: raw,
+                        extra_args,
+                        ready_timeout: Some(Duration::from_secs(120)),
+                        require_ready: true,
+                    }),
+                };
+                engine.start(spec);
+                spawn_start_watchdog(ui, engine, logs, false);
+                maybe_enable_system_proxy(ui, &settings, logs);
+                return;
+            }
             let desktop_sidecar = matches!(
                 profile.transport,
                 bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg
@@ -7442,6 +7514,8 @@ fn start_connection(
                             "--stats-port".to_string(),
                             stats_port.to_string(),
                         ],
+                        ready_timeout: None,
+                        require_ready: false,
                     }),
                 };
                 engine.start(spec);
