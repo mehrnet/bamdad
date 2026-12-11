@@ -105,6 +105,7 @@ func main() {
 	keyPass := flag.String("key-pass", "", "private key password")
 	socksPort := flag.Int("socks-port", 0, "loopback SOCKS5 port")
 	statsPort := flag.Int("stats-port", 0, "loopback stats HTTP port")
+	dnsOverride := flag.String("dns", "", "comma-separated DNS override")
 	corePath := flag.String("core", "", "bamdad-ovpn-core binary")
 	flag.Parse()
 
@@ -207,9 +208,13 @@ func main() {
 				_ = core.Process.Kill()
 				break
 			}
-			dns := make([]netip.Addr, 0, len(settings.DNS))
-			for _, value := range settings.DNS {
-				if parsed, err := netip.ParseAddr(value); err == nil {
+			dnsValues := settings.DNS
+			if strings.TrimSpace(*dnsOverride) != "" {
+				dnsValues = strings.Split(*dnsOverride, ",")
+			}
+			dns := make([]netip.Addr, 0, len(dnsValues))
+			for _, value := range dnsValues {
+				if parsed, err := netip.ParseAddr(strings.TrimSpace(value)); err == nil {
 					dns = append(dns, parsed)
 				}
 			}

@@ -7543,6 +7543,10 @@ fn start_connection(
                     extra_args.push("--auth-pass".to_string());
                     extra_args.push(pass.to_string());
                 }
+                if !settings.custom_dns.trim().is_empty() {
+                    extra_args.push("--dns".to_string());
+                    extra_args.push(settings.custom_dns.trim().to_string());
+                }
                 VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
                 push_log(
                     ui,
