@@ -161,6 +161,13 @@ for id in "${PROFILES[@]}"; do
         kill "$app" 2>/dev/null || true
         pkill -f "e2e-cores/bin/xray" 2>/dev/null || true
         pkill -f "e2e-cores/bin/sing-box" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            if ! pgrep -f "e2e-cores/bin/(xray|sing-box)" >/dev/null 2>&1; then
+                break
+            fi
+            sleep 0.2
+        done
+        sleep 1
     else
         kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
     fi
