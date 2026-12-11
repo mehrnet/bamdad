@@ -171,11 +171,7 @@ jobs:
         env:
           BAMDAD_E2E_PROFILES: "xray-vless xray-vmess xray-trojan xray-shadowsocks singbox-vless singbox-vmess singbox-trojan singbox-shadowsocks"
         run: |
-          HOST_IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)"
-          if [[ -n "$HOST_IP" ]]; then
-            export BAMDAD_E2E_HOST="$HOST_IP"
-            echo "using host address $HOST_IP"
-          fi
+          export BAMDAD_E2E_HOST="127.0.0.1"
           APP_BIN="$PWD/target/debug/bamdad" \
           STORE_BIN="$PWD/target/debug/examples/e2e_store" \
           PROBE_BIN="$PWD/target/debug/examples/e2e_probe" \
