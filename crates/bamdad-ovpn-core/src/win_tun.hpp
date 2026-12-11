@@ -127,7 +127,7 @@ class WinTunClient final : public TunClient
             impl_.reset();
 
             if (!builder_->tun_builder_new())
-                throw tun_prop_error("tun_builder_new failed");
+                throw TunProp::tun_prop_error("tun_builder_new failed");
 
             parent_.tun_pre_tun_config();
             TunProp::configure_builder(builder_,

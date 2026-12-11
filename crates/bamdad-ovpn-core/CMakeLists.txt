@@ -55,6 +55,10 @@ if(WIN32)
     _WIN32_WINNT=0x0601
     WIN32_LEAN_AND_MEAN
     NOMINMAX
+    TAP_WIN_COMPONENT_ID=tap0901
+    # mbedTLS 2.28 names this error differently; OpenVPN's compat guard uses
+    # `not defined(...)`, which MSVC's preprocessor does not evaluate.
+    MBEDTLS_ERR_SSL_BAD_PROTOCOL_VERSION=MBEDTLS_ERR_SSL_BAD_HS_PROTOCOL_VERSION
   )
 else()
   # ovpncli.cpp only enables the TunBuilderBase path on Android/iOS by

@@ -47,6 +47,7 @@
 #include <openvpn/tun/builder/rgwflags.hpp>
 
 #ifdef _WIN32
+#include <openvpn/log/logsimple.hpp>
 #include "win_tun.hpp"
 #endif
 
