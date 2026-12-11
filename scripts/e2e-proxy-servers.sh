@@ -100,33 +100,25 @@ echo $! > "$DIR/xray.pid"
 "$SINGBOX_BIN" run -c "$DIR/singbox-server.json" >"$DIR/singbox.log" 2>&1 &
 echo $! > "$DIR/singbox.pid"
 
-wait_port() {
-    local port="$1" name="$2"
-    for _ in $(seq 1 50); do
-        if python3 - "$port" <<'PYPROBE' >/dev/null 2>&1
-import socket
-import sys
-
-sock = socket.socket()
-sock.settimeout(1)
-sock.connect(("127.0.0.1", int(sys.argv[1])))
-sock.close()
-PYPROBE
-        then
+wait_log() {
+    local file="$1" name="$2"
+    for _ in $(seq 1 100); do
+        if grep -qi 'started' "$file" 2>/dev/null; then
             return 0
         fi
         sleep 0.2
     done
-    echo "$name did not listen on $port" >&2
+    echo "$name did not report startup in $file" >&2
+    cat "$file" >&2 || true
     return 1
 }
 
-for port in 11443 12443 13443 14443 15443 16443 17443 18443; do
-    wait_port "$port" "e2e server" || {
-        cat "$DIR/xray.log" >&2 || true
-        cat "$DIR/singbox.log" >&2 || true
-        exit 1
-    }
-done
+# Do not readiness-probe with a bare TCP connection. Xray's VMess inbound can
+# keep a half-open handshake from such a probe in its accept path, which then
+# stalls every real VMess client for the rest of the job. Wait for the cores'
+# own "started" log lines instead.
+wait_log "$DIR/xray.log" "e2e xray server"
+wait_log "$DIR/singbox.log" "e2e sing-box server"
+sleep 1
 
 echo "e2e proxy servers ready (xray 11443-14443, sing-box 15443-18443)"
