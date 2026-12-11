@@ -83,6 +83,8 @@ for id in "${PROFILES[@]}"; do
         echo "e2e-ui-$id-not-connected" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
+        tail -80 /tmp/bamdad-e2e/xray.log >&2 || true
+        tail -80 /tmp/bamdad-e2e/singbox.log >&2 || true
         if $DARWIN; then
             kill "$app" 2>/dev/null || true
         else
@@ -104,6 +106,8 @@ for id in "${PROFILES[@]}"; do
         echo "e2e-ui-$id-probe-failed" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
+        tail -80 /tmp/bamdad-e2e/xray.log >&2 || true
+        tail -80 /tmp/bamdad-e2e/singbox.log >&2 || true
         if $DARWIN; then
             kill "$app" 2>/dev/null || true
         else
@@ -127,6 +131,8 @@ for id in "${PROFILES[@]}"; do
         grep -q '^down=0 B' "$status"; then
         echo "e2e-ui-$id-state-not-updated" >&2
         cat "$status" >&2 || true
+        tail -80 /tmp/bamdad-e2e/xray.log >&2 || true
+        tail -80 /tmp/bamdad-e2e/singbox.log >&2 || true
         if $DARWIN; then
             kill "$app" 2>/dev/null || true
         else
