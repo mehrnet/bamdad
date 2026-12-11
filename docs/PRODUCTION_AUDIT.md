@@ -22,6 +22,17 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.1
+
+- **OpenVPN transfer counters.** The packet bridge counted the OpenVPN→netstack
+  direction as upload and returned cumulative totals to the controller, which
+  adds per-interval deltas. Upload could therefore show gigabytes while
+  download stayed small. Directions are swapped and `/traffic` now returns
+  deltas since the previous poll; the smoke test asserts `down > up` and that a
+  second poll is a delta, not a cumulative value.
+- **Custom DNS.** Desktop OpenVPN now passes the app's custom DNS setting into
+  the netstack instead of always using the server-pushed DNS.
+
 ## v1.9.0
 
 - **Desktop OpenVPN (Linux/macOS).** Added `bamdad-ovpn`, a desktop host around
