@@ -7598,6 +7598,14 @@ fn start_connection(
     }
 
     if !profile.is_proxy() {
+        if openvpn_uses_tap(&profile) {
+            let message =
+                "This OpenVPN profile uses TAP (layer 2); Bamdad supports IP (layer 3) profiles only";
+            push_log(ui, logs, message.to_string());
+            ui.set_status_text("OpenVPN TAP is not supported".into());
+            cancel_starting(ui, was_connected);
+            return;
+        }
         #[cfg(target_os = "android")]
         {
             let Some(mut request) = profile.tunnel_profile() else {
@@ -7646,14 +7654,6 @@ fn start_connection(
                     cancel_starting(ui, was_connected);
                     return;
                 };
-                if openvpn_uses_tap(&profile) {
-                    let message =
-                        "This OpenVPN profile uses TAP (layer 2); Bamdad supports IP (layer 3) profiles only";
-                    push_log(ui, logs, message.to_string());
-                    ui.set_status_text("OpenVPN TAP is not supported".into());
-                    cancel_starting(ui, was_connected);
-                    return;
-                }
                 let Some(sidecar) = binary::resolve_desktop_ovpn() else {
                     push_log(
                         ui,
