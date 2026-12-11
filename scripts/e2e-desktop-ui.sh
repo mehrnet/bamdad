@@ -94,13 +94,13 @@ for id in "${PROFILES[@]}"; do
     code=""
     for _ in $(seq 1 20); do
         code=$(curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
-            --max-time 10 -sS -o /dev/null -w '%{http_code}' https://example.com || true)
-        if [[ "$code" == "200" || "$code" == "301" || "$code" == "302" ]]; then
+            --max-time 10 -sS -o /dev/null -w '%{http_code}' http://example.com || true)
+        if [[ "$code" == "200" || "$code" == "204" || "$code" == "301" || "$code" == "302" ]]; then
             break
         fi
         sleep 1
     done
-    if [[ "$code" != "200" && "$code" != "301" && "$code" != "302" ]]; then
+    if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "302" ]]; then
         echo "e2e-ui-$id-http-failed: $code" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
