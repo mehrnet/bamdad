@@ -139,3 +139,49 @@ jobs:
           kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true
           sudo wg-quick down wg0 2>/dev/null || true
           sudo pkill -f 'openvpn --config /tmp/bamdad-ovpn' 2>/dev/null || true
+
+  desktop-ui-macos:
+    name: Desktop UI connect matrix (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: e2e-desktop-ui-macos
+      - name: Build the app and store generator
+        run: |
+          cargo build -p bamdad-app
+          cargo build -p bamdad-core --example e2e_store
+      - name: Fetch cores and start protocol servers
+        env:
+          XRAY_VERSION: "26.11.9"
+          SINGBOX_VERSION: "1.14.4"
+        run: |
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-singbox.sh
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+            ./scripts/e2e-proxy-servers.sh
+      - name: Run the real app connect matrix
+        env:
+          BAMDAD_E2E_PROFILES: "xray-vless xray-vmess xray-trojan xray-shadowsocks singbox-vless singbox-vmess singbox-trojan singbox-shadowsocks"
+        run: |
+          APP_BIN="$PWD/target/debug/bamdad" \
+          STORE_BIN="$PWD/target/debug/examples/e2e_store" \
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+            ./scripts/e2e-desktop-ui.sh
+      - name: Upload UI e2e artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-desktop-ui-macos
+          path: /tmp/bamdad-e2e-ui/
+          if-no-files-found: warn
+      - name: Stop servers
+        if: always()
+        run: |
+          kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true

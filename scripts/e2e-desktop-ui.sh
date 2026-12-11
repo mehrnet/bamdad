@@ -17,9 +17,17 @@ WG_CONF="${WG_CONF:-}"
 OVPN_CONF="${OVPN_CONF:-}"
 WORK="${BAMDAD_E2E_UI_DIR:-/tmp/bamdad-e2e-ui}"
 SOCKS_PORT=10808
-PROFILES=(xray-vless xray-vmess xray-trojan xray-shadowsocks \
-    singbox-vless singbox-vmess singbox-trojan singbox-shadowsocks \
-    wireguard openvpn)
+if [[ -n "${BAMDAD_E2E_PROFILES:-}" ]]; then
+    read -r -a PROFILES <<< "$BAMDAD_E2E_PROFILES"
+else
+    PROFILES=(xray-vless xray-vmess xray-trojan xray-shadowsocks \
+        singbox-vless singbox-vmess singbox-trojan singbox-shadowsocks \
+        wireguard openvpn)
+fi
+DARWIN=false
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    DARWIN=true
+fi
 
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -31,19 +39,33 @@ if [[ -n "$OVPN_BIN" ]]; then export BAMDAD_OVPN_BIN="$OVPN_BIN"; fi
 
 for id in "${PROFILES[@]}"; do
     data="$WORK/data-$id"
-    mkdir -p "$data/bamdad"
+    if $DARWIN; then
+        store="$data/home/Library/Application Support/bamdad/profiles.json"
+        mkdir -p "$(dirname "$store")"
+    else
+        store="$data/bamdad/profiles.json"
+        mkdir -p "$(dirname "$store")"
+    fi
     BAMDAD_E2E_SELECTED="$id" \
     BAMDAD_E2E_WG_CONF="$WG_CONF" \
     BAMDAD_E2E_OVPN_CONF="$OVPN_CONF" \
-        "$STORE_BIN" "$data/bamdad/profiles.json"
+        "$STORE_BIN" "$store"
 
     status="$WORK/status-$id.txt"
     rm -f "$status"
-    XDG_DATA_HOME="$data" \
-    BAMDAD_E2E_STATUS="$status" \
-    BAMDAD_PREVIEW_CONNECT=1 \
-        setsid "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
-    app=$!
+    if $DARWIN; then
+        HOME="$data/home" \
+        BAMDAD_E2E_STATUS="$status" \
+        BAMDAD_PREVIEW_CONNECT=1 \
+            "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
+        app=$!
+    else
+        XDG_DATA_HOME="$data" \
+        BAMDAD_E2E_STATUS="$status" \
+        BAMDAD_PREVIEW_CONNECT=1 \
+            setsid "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
+        app=$!
+    fi
 
     connected=false
     for _ in $(seq 1 150); do
@@ -60,7 +82,11 @@ for id in "${PROFILES[@]}"; do
         echo "e2e-ui-$id-not-connected" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
-        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+        if $DARWIN; then
+            kill "$app" 2>/dev/null || true
+        else
+            kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+        fi
         wait "$app" 2>/dev/null || true
         exit 1
     fi
@@ -78,7 +104,11 @@ for id in "${PROFILES[@]}"; do
         echo "e2e-ui-$id-http-failed: $code" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
-        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+        if $DARWIN; then
+            kill "$app" 2>/dev/null || true
+        else
+            kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+        fi
         wait "$app" 2>/dev/null || true
         exit 1
     fi
@@ -97,19 +127,33 @@ for id in "${PROFILES[@]}"; do
         grep -q '^down=0 B' "$status"; then
         echo "e2e-ui-$id-state-not-updated" >&2
         cat "$status" >&2 || true
-        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+        if $DARWIN; then
+            kill "$app" 2>/dev/null || true
+        else
+            kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+        fi
         wait "$app" 2>/dev/null || true
         exit 1
     fi
     echo "e2e-ui-$id-ok (http $code)"
     cat "$status" | sed 's/^/  /'
 
-    win="$(xdotool search --name '^Bamdad$' 2>/dev/null | head -1 || true)"
-    if [[ -n "$win" ]]; then
-        import -window "$win" "$WORK/$id.png" 2>/dev/null || true
+    if command -v xdotool >/dev/null 2>&1 && command -v import >/dev/null 2>&1; then
+        win="$(xdotool search --name '^Bamdad$' 2>/dev/null | head -1 || true)"
+        if [[ -n "$win" ]]; then
+            import -window "$win" "$WORK/$id.png" 2>/dev/null || true
+        fi
+    elif command -v screencapture >/dev/null 2>&1; then
+        screencapture -x "$WORK/$id.png" 2>/dev/null || true
     fi
 
-    kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+    if $DARWIN; then
+        kill "$app" 2>/dev/null || true
+        pkill -f "e2e-cores/bin/xray" 2>/dev/null || true
+        pkill -f "e2e-cores/bin/sing-box" 2>/dev/null || true
+    else
+        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+    fi
     wait "$app" 2>/dev/null || true
     # Let the core/sidecar release the fixed SOCKS port before the next launch.
     for _ in $(seq 1 30); do
