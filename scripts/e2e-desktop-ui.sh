@@ -84,8 +84,14 @@ for id in "${PROFILES[@]}"; do
     fi
 
     # The status hook is written from the Slint event loop. It proves the UI
-    # state machine saw the connection and nonzero traffic counters.
-    sleep 1
+    # state machine saw the connection and nonzero traffic counters. sing-box
+    # telemetry samples on a one-second boundary, so allow a short delay.
+    for _ in $(seq 1 20); do
+        if grep -q '^down=' "$status" && ! grep -q '^down=0 B' "$status"; then
+            break
+        fi
+        sleep 0.5
+    done
     if ! grep -q '^connected=true' "$status" ||
         ! grep -q '^status=Connected' "$status" ||
         grep -q '^down=0 B' "$status"; then
