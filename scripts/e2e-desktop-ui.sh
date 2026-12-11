@@ -119,8 +119,14 @@ for id in "${PROFILES[@]}"; do
         echo "e2e-ui-$id-http-failed: $code" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
-        tail -80 /tmp/bamdad-e2e/xray.log >&2 || true
-        tail -80 /tmp/bamdad-e2e/singbox.log >&2 || true
+        xray_pid="$(sed -n 's/.*Xray running (pid \([0-9][0-9]*\)).*/\1/p' "$status" 2>/dev/null | tail -1)"
+        if [[ -n "$xray_pid" ]]; then
+            echo "--- xray process $xray_pid ---" >&2
+            ps -o pid,ppid,stat,command -p "$xray_pid" >&2 || true
+            lsof -nP -p "$xray_pid" -a -i 2>/dev/null | head -60 >&2 || true
+        fi
+        tail -120 /tmp/bamdad-e2e/xray.log >&2 || true
+        tail -120 /tmp/bamdad-e2e/singbox.log >&2 || true
         if $DARWIN; then
             kill "$app" 2>/dev/null || true
         else

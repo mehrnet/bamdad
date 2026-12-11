@@ -7901,6 +7901,14 @@ fn start_connection(
             return;
         }
     };
+    let mut prepared = prepared;
+    if std::env::var("BAMDAD_E2E_XRAY_DEBUG").is_ok()
+        && profile.core == CoreKind::Xray
+    {
+        if let Some(log) = prepared.get_mut("log").and_then(|value| value.as_object_mut()) {
+            log.insert("loglevel".into(), serde_json::json!("debug"));
+        }
+    }
 
     if let Err(error) = paths::ensure_layout() {
         push_log(
