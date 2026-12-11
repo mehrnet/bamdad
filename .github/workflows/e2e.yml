@@ -194,3 +194,46 @@ jobs:
         run: |
           kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
           kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true
+
+  macos-vmess-bisect:
+    name: macOS VMess config bisect
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: macos-vmess-bisect
+      - name: Fetch cores and start protocol servers
+        env:
+          XRAY_VERSION: "26.11.9"
+          SINGBOX_VERSION: "1.14.4"
+        run: |
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-singbox.sh
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+            ./scripts/e2e-proxy-servers.sh
+      - name: Generate the VMess profile
+        env:
+          BAMDAD_E2E_SELECTED: "xray-vmess"
+          BAMDAD_E2E_HOST: "127.0.0.1"
+        run: |
+          cargo run -p bamdad-core --example e2e_store -- "$PWD/vmess-profiles.json"
+      - name: Run the app-style config and variants
+        env:
+          BAMDAD_XRAY_BIN: ${{ github.workspace }}/e2e-cores/bin/xray
+          BAMDAD_SINGBOX_BIN: ${{ github.workspace }}/e2e-cores/bin/sing-box
+        run: |
+          set -x
+          cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+          BAMDAD_E2E_NO_HTTP=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+          BAMDAD_E2E_NO_DNS=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+          BAMDAD_E2E_NO_API=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+          BAMDAD_E2E_NO_SNIFF=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+      - name: Stop servers
+        if: always()
+        run: |
+          kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true
