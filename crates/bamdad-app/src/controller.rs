@@ -2059,13 +2059,20 @@ pub fn init(
             let path = path.clone();
             let sent = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    let text = format!(
+                    let mut text = format!(
                         "connected={}\nstatus={}\ndown={}\nup={}\n",
                         ui.get_connected(),
                         ui.get_status_text(),
                         ui.get_total_down_text(),
                         ui.get_total_up_text()
                     );
+                    let logs = ui.get_logs();
+                    let count = logs.row_count();
+                    for index in count.saturating_sub(15)..count {
+                        if let Some(line) = logs.row_data(index) {
+                            text.push_str(&format!("log={line}\n"));
+                        }
+                    }
                     let _ = std::fs::write(&path, text);
                 }
             });
