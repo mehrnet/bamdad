@@ -42,7 +42,7 @@ for id in "${PROFILES[@]}"; do
     XDG_DATA_HOME="$data" \
     BAMDAD_E2E_STATUS="$status" \
     BAMDAD_PREVIEW_CONNECT=1 \
-        "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
+        setsid "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
     app=$!
 
     connected=false
@@ -60,7 +60,7 @@ for id in "${PROFILES[@]}"; do
         echo "e2e-ui-$id-not-connected" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
-        kill "$app" 2>/dev/null || true
+        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
         wait "$app" 2>/dev/null || true
         exit 1
     fi
@@ -78,7 +78,7 @@ for id in "${PROFILES[@]}"; do
         echo "e2e-ui-$id-http-failed: $code" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
-        kill "$app" 2>/dev/null || true
+        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
         wait "$app" 2>/dev/null || true
         exit 1
     fi
@@ -97,7 +97,7 @@ for id in "${PROFILES[@]}"; do
         grep -q '^down=0 B' "$status"; then
         echo "e2e-ui-$id-state-not-updated" >&2
         cat "$status" >&2 || true
-        kill "$app" 2>/dev/null || true
+        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
         wait "$app" 2>/dev/null || true
         exit 1
     fi
@@ -109,8 +109,27 @@ for id in "${PROFILES[@]}"; do
         import -window "$win" "$WORK/$id.png" 2>/dev/null || true
     fi
 
-    kill "$app" 2>/dev/null || true
+    kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
     wait "$app" 2>/dev/null || true
+    # Let the core/sidecar release the fixed SOCKS port before the next launch.
+    for _ in $(seq 1 30); do
+        if ! python3 - <<'PYPORT' >/dev/null 2>&1
+import socket
+sock = socket.socket()
+sock.settimeout(0.2)
+try:
+    sock.connect(("127.0.0.1", 10808))
+    raise SystemExit(0)
+except OSError:
+    raise SystemExit(1)
+finally:
+    sock.close()
+PYPORT
+        then
+            break
+        fi
+        sleep 0.2
+    done
 done
 
 echo "e2e-ui-matrix-ok"

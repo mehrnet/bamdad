@@ -9,6 +9,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.IntentFilter
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.ConnectivityManager
@@ -44,7 +45,7 @@ class MainActivity : NativeActivity() {
         AnrWatchdog.start(this)
         Log.i(TAG, "onCreate")
         super.onCreate(savedInstanceState)
-        if (BuildConfig.DEBUG) {
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     if (intent?.getStringExtra("action") == "disconnect") {
