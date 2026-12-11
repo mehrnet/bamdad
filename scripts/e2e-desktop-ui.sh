@@ -44,6 +44,13 @@ stop_macos_app() {
         kill "$child" 2>/dev/null || true
     done
     wait "$app" 2>/dev/null || true
+    # A core that survived the app can still hold the fixed listener ports.
+    # Kill only the listeners on Bamdad's own ports, never the test servers.
+    for port in 10808 10809; do
+        for pid in $(lsof -t -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true); do
+            kill "$pid" 2>/dev/null || true
+        done
+    done
 }
 
 rm -rf "$WORK"
@@ -203,19 +210,24 @@ for id in "${PROFILES[@]}"; do
     if ! $DARWIN; then
         wait "$app" 2>/dev/null || true
     fi
-    # Let the core/sidecar release the fixed SOCKS port before the next launch.
-    for _ in $(seq 1 30); do
+    # Let the core/sidecar release the fixed SOCKS/HTTP ports before the next
+    # launch. Both must be free: a restart that keeps either one produces a
+    # confusing bind error in the next profile.
+    for _ in $(seq 1 60); do
         if ! python3 - <<'PYPORT' >/dev/null 2>&1
 import socket
-sock = socket.socket()
-sock.settimeout(0.2)
-try:
-    sock.connect(("127.0.0.1", 10808))
-    raise SystemExit(0)
-except OSError:
-    raise SystemExit(1)
-finally:
-    sock.close()
+for port in (10808, 10809):
+    sock = socket.socket()
+    sock.settimeout(0.2)
+    try:
+        sock.connect(("127.0.0.1", port))
+    except OSError:
+        pass
+    else:
+        raise SystemExit(0)
+    finally:
+        sock.close()
+raise SystemExit(1)
 PYPORT
         then
             break
