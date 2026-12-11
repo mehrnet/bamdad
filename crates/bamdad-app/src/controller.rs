@@ -9055,7 +9055,8 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        display_name, group_model, mask_ipv4, mask_ipv6, openvpn_needs_auth, should_ignore_toggle,
+        display_name, group_model, inline_openvpn_auth_refs, mask_ipv4, mask_ipv6,
+        openvpn_needs_auth, openvpn_uses_tap, should_ignore_toggle,
     };
     use bamdad_core::config::{self, Store};
     use bamdad_core::CoreKind;
