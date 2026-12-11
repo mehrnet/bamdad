@@ -77,9 +77,10 @@ PY
 run_official() {
     local label="$1"
     shift
-    local log="$WORK/official-$label.log"
+    local log="$WORK/${label}.log"
     sudo openvpn --config "$WORK/client-bench.ovpn" \
-        --daemon --log "$log" --writepid "$WORK/official-$label.pid" "$@"
+        --daemon --log "$log" --writepid "$WORK/${label}.pid" "$@" \
+        >/dev/null 2>&1
     local ready=false
     for _ in $(seq 1 60); do
         if sudo grep -q 'Initialization Sequence Completed' "$log" 2>/dev/null; then
