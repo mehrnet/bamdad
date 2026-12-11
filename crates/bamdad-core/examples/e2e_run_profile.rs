@@ -40,6 +40,10 @@ fn main() {
         .into();
     let id = std::env::args().nth(2).expect("profile id");
     let store: Store = serde_json::from_str(&std::fs::read_to_string(&store_path).unwrap()).unwrap();
+    let mut store = store;
+    // Mirror the app's load path: link-based profiles are re-rendered from
+    // their source, so this is the config the real UI would pass.
+    store.ensure_defaults();
     let profile = store
         .profiles
         .iter()
