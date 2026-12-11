@@ -788,7 +788,8 @@ pub fn config_from_outbound(outbound: Value) -> Value {
                 "listen": "127.0.0.1",
                 "port": 10808,
                 "protocol": "socks",
-                "settings": { "auth": "noauth", "udp": true }
+                "settings": { "auth": "noauth", "udp": true },
+                "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] }
             },
             {
                 "tag": "http",
