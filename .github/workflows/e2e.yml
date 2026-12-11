@@ -228,6 +228,7 @@ jobs:
           BAMDAD_E2E_NO_DNS=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
           BAMDAD_E2E_NO_API=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
           BAMDAD_E2E_NO_SNIFF=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+          BAMDAD_E2E_STDIN=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
       - name: Stop servers
         if: always()
         run: |

@@ -110,16 +110,26 @@ fn main() {
     let core = profile.core;
     let binary_path = binary::resolve_kind(core).expect("core binary");
     let path = std::env::temp_dir().join(format!("bamdad-e2e-{}.json", std::process::id()));
-    std::fs::write(&path, serde_json::to_string_pretty(&prepared).unwrap()).unwrap();
-    let mut child = Command::new(binary_path)
-        .arg("run")
-        .arg("-c")
-        .arg(&path)
-        .stdin(Stdio::null())
+    let config_text = serde_json::to_string_pretty(&prepared).unwrap();
+    let use_stdin = std::env::var("BAMDAD_E2E_STDIN").is_ok();
+    let mut command = Command::new(binary_path);
+    command
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn core");
+        .stderr(Stdio::null());
+    if use_stdin {
+        command.stdin(Stdio::piped());
+    } else {
+        std::fs::write(&path, &config_text).unwrap();
+        command.arg("run").arg("-c").arg(&path).stdin(Stdio::null());
+    }
+    let mut child = command.spawn().expect("spawn core");
+    if use_stdin {
+        use std::io::Write as _;
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(config_text.as_bytes());
+            let _ = stdin.flush();
+        }
+    }
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut ready = false;
