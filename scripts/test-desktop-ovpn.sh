@@ -55,7 +55,9 @@ for _ in $(seq 1 20); do
     sleep 2
 done
 if [[ "$code" != "200" && "$code" != "301" && "$code" != "302" ]]; then
-    echo "openvpn-sidecar-http-failed: $code" >&2
+    ip_code=$(curl --socks5 "127.0.0.1:$SOCKS_PORT" --max-time 10 -sS \
+        -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
+    echo "openvpn-sidecar-http-failed: host=$code ip=$ip_code" >&2
     cat "$WORK/sidecar.log" >&2 || true
     exit 1
 fi

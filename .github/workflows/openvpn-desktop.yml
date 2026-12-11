@@ -50,6 +50,8 @@ jobs:
           name: bamdad-ovpn-linux-x86_64
           path: dist
       - name: Start the OpenVPN test server
+        env:
+          BAMDAD_OVPN_TCP: "0"
         run: ./scripts/openvpn-test-server.sh
       - name: Connect through bamdad-ovpn
         run: |
