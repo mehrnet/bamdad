@@ -136,6 +136,7 @@ if [[ "$WINDOWS" == "1" ]]; then
         fi
         cmake -S "$LZ4_SOURCE" -B "$DEPS/lz4-build" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DBUILD_SHARED_LIBS=OFF \
             -DLZ4_BUILD_CLI=OFF \
             -DLZ4_BUILD_LEGACY_LZ4C=OFF
