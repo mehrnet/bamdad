@@ -96,18 +96,69 @@ func (c *byteCounters) sample() (uint64, uint64) {
 type packetDevice interface {
 	Read(bufs [][]byte, sizes []int, offset int) (int, error)
 	Write(bufs [][]byte, offset int) (int, error)
+	Close() error
+}
+
+// packetBridge owns the loopback UDP socket between the OpenVPN core and the
+// gVisor netstack. The download reader is persistent; the device can be
+// swapped when the server pushes a different tunnel address on reconnect.
+type packetBridge struct {
+	packet   *net.UDPConn
+	counters *byteCounters
+	peer     atomic.Pointer[net.UDPAddr]
+	mu       sync.Mutex
+	current  packetDevice
+	key      string
+}
+
+func newPacketBridge(packet *net.UDPConn, counters *byteCounters) *packetBridge {
+	return &packetBridge{packet: packet, counters: counters}
+}
+
+func (b *packetBridge) device() packetDevice {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.current
+}
+
+func (b *packetBridge) matches(key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.current != nil && b.key == key
+}
+
+func (b *packetBridge) setDevice(key string, device packetDevice) {
+	b.mu.Lock()
+	old := b.current
+	b.current = device
+	b.key = key
+	b.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+	if device != nil {
+		b.startUpload(device)
+	}
 }
 
 func main() {
 	configPath := flag.String("config", "", "OpenVPN .ovpn profile")
 	authUser := flag.String("auth-user", "", "OpenVPN username")
 	authPass := flag.String("auth-pass", "", "OpenVPN password")
+	authFile := flag.String("auth-file", "", "file with username/password/response lines")
+	authRetry := flag.String("auth-retry", "", "OpenVPN auth-retry policy")
 	keyPass := flag.String("key-pass", "", "private key password")
 	socksPort := flag.Int("socks-port", 0, "loopback SOCKS5 port")
 	statsPort := flag.Int("stats-port", 0, "loopback stats HTTP port")
 	dnsOverride := flag.String("dns", "", "comma-separated DNS override")
 	corePath := flag.String("core", "", "bamdad-ovpn-core binary")
 	flag.Parse()
+
+	if *authFile != "" {
+		// The core reads this at connect time; remove it when supervision
+		// ends so credentials do not linger on disk.
+		defer os.Remove(*authFile)
+	}
 
 	if *configPath == "" {
 		log.Fatal("--config is required")
@@ -131,6 +182,11 @@ func main() {
 		log.Fatalf("packet bridge: %v", err)
 	}
 	defer packet.Close()
+	// Give the encrypted-side bridge room for large receive bursts. The core
+	// already asks for 4 MiB; mirror and raise it here so neither end drops
+	// datagrams under load. Failures are non-fatal on platforms that cap them.
+	_ = packet.SetReadBuffer(8 * 1024 * 1024)
+	_ = packet.SetWriteBuffer(8 * 1024 * 1024)
 	packetPort := packet.LocalAddr().(*net.UDPAddr).Port
 
 	statsListener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *statsPort))
@@ -150,11 +206,20 @@ func main() {
 		"--config", *configPath,
 		"--packet-port", strconv.Itoa(packetPort),
 	}
+	if *authFile != "" {
+		// Prefer the file over argv so the password is not visible in process
+		// listings. The core reads username, password, and an optional static
+		// challenge response from it.
+		args = append(args, "--auth-file", *authFile)
+	}
 	if *authUser != "" || *authPass != "" {
 		args = append(args, "--auth-user", *authUser, "--auth-pass", *authPass)
 	}
 	if *keyPass != "" {
 		args = append(args, "--key-pass", *keyPass)
+	}
+	if *authRetry != "" {
+		args = append(args, "--auth-retry", *authRetry)
 	}
 	core := exec.Command(*corePath, args...)
 	core.Stderr = os.Stderr
@@ -170,9 +235,11 @@ func main() {
 		log.Fatalf("start core: %v", err)
 	}
 
-	var tnet *netstack.Net
+	var tnet atomic.Pointer[netstack.Net]
 	var socksListener net.Listener
 	connected := false
+	bridge := newPacketBridge(packet, counters)
+	bridge.startDownload()
 
 	go func() {
 		signals := make(chan os.Signal, 1)
@@ -219,10 +286,11 @@ func main() {
 				}
 			}
 			mtu := settings.MTU
-			if mtu <= 0 {
+			if mtu <= 0 || mtu > defaultMTU {
 				mtu = defaultMTU
 			}
-			if tnet == nil {
+			key := fmt.Sprintf("%v|%v|%d", addresses, dns, mtu)
+			if !bridge.matches(key) {
 				log.Printf("tun settings: addresses=%v dns=%v mtu=%d", addresses, dns, mtu)
 				device, network, err := netstack.CreateNetTUN(addresses, dns, mtu)
 				if err != nil {
@@ -230,8 +298,8 @@ func main() {
 					_ = core.Process.Kill()
 					break
 				}
-				tnet = network
-				startPacketPump(packet, device, counters)
+				tnet.Store(network)
+				bridge.setDevice(key, device)
 			}
 			_, _ = fmt.Fprintln(stdin, "TUN_OK")
 		case strings.HasPrefix(line, "EVENT "):
@@ -240,7 +308,8 @@ func main() {
 				continue
 			}
 			if event.Name == "CONNECTED" && !connected {
-				if tnet == nil {
+				network := tnet.Load()
+				if network == nil {
 					log.Printf("OpenVPN connected before the netstack was ready")
 					_ = core.Process.Kill()
 					break
@@ -256,9 +325,13 @@ func main() {
 				port := listener.Addr().(*net.TCPAddr).Port
 				fmt.Printf("READY %d\n", port)
 				_ = os.Stdout.Sync()
-				go serveSocks(ctx, listener, tnet)
+				go serveSocks(ctx, listener, &tnet)
 			}
 			if event.Fatal {
+				log.Printf("OpenVPN %s: %s", event.Name, event.Info)
+			}
+			switch event.Name {
+			case "TAP_UNSUPPORTED", "STATIC_CHALLENGE", "DYNAMIC_CHALLENGE":
 				log.Printf("OpenVPN %s: %s", event.Name, event.Info)
 			}
 		case strings.HasPrefix(line, "LOG "):
@@ -271,44 +344,52 @@ func main() {
 	}
 	if !connected {
 		log.Print("OpenVPN did not connect")
+		if *authFile != "" {
+			_ = os.Remove(*authFile)
+		}
 		os.Exit(1)
 	}
 }
 
-func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCounters) {
-	var peerMu sync.Mutex
-	var peer *net.UDPAddr
-
-	buffers := [][]byte{make([]byte, 65535)}
+// startPacketDownload copies decrypted packets from the OpenVPN core into the
+// current netstack. It runs once and follows device swaps, so a reconnect that
+// changes the tunnel address does not leave a stale reader behind.
+func (b *packetBridge) startDownload() {
+	buffer := make([]byte, 65535)
 	go func() {
 		for {
-			n, address, err := packet.ReadFromUDP(buffers[0])
+			n, address, err := b.packet.ReadFromUDP(buffer)
 			if err != nil {
 				return
 			}
-			peerMu.Lock()
-			peer = address
-			peerMu.Unlock()
+			b.peer.Store(address)
 			if n < 1 {
 				continue
 			}
-			version := buffers[0][0] >> 4
+			version := buffer[0] >> 4
 			if version != 4 && version != 6 {
 				// The core sends a small hello datagram first so the
 				// netstack learns its ephemeral UDP port.
 				continue
 			}
 			// OpenVPN -> netstack is the download direction.
-			counters.down.Add(uint64(n))
-			if counters.down.Load() == uint64(n) {
+			b.counters.down.Add(uint64(n))
+			if b.counters.down.Load() == uint64(n) {
 				log.Printf("first OpenVPN packet: %d bytes (version %d)", n, version)
 			}
-			if _, err := device.Write([][]byte{buffers[0][:n]}, 0); err != nil {
-				log.Printf("netstack write: %v", err)
+			if device := b.device(); device != nil {
+				if _, err := device.Write([][]byte{buffer[:n]}, 0); err != nil {
+					log.Printf("netstack write: %v", err)
+				}
 			}
 		}
 	}()
+}
 
+// startPacketUpload copies packets produced by the netstack back to the
+// OpenVPN core. Each netstack device gets its own reader; closing the device
+// ends this goroutine.
+func (b *packetBridge) startUpload(device packetDevice) {
 	readBuffers := [][]byte{make([]byte, 65535)}
 	readSizes := make([]int, 1)
 	go func() {
@@ -317,16 +398,17 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 				return
 			}
 			n := readSizes[0]
-			// Netstack -> OpenVPN is the upload direction.
-			counters.up.Add(uint64(n))
-			if n > 0 && counters.up.Load() == uint64(n) {
-				log.Printf("first netstack packet: %d bytes (version %d)", n, readBuffers[0][0]>>4)
+			if n <= 0 {
+				continue
 			}
-			peerMu.Lock()
-			target := peer
-			peerMu.Unlock()
-			if target != nil {
-				_, _ = packet.WriteToUDP(readBuffers[0][:n], target)
+			// Netstack -> OpenVPN is the upload direction.
+			b.counters.up.Add(uint64(n))
+			if b.counters.up.Load() == uint64(n) {
+				log.Printf("first netstack packet: %d bytes (version %d)", n,
+					readBuffers[0][0]>>4)
+			}
+			if target := b.peer.Load(); target != nil {
+				_, _ = b.packet.WriteToUDP(readBuffers[0][:n], target)
 			}
 		}
 	}()
@@ -351,7 +433,7 @@ func serveStats(ctx context.Context, listener net.Listener, counters *byteCounte
 	_ = server.Serve(listener)
 }
 
-func serveSocks(ctx context.Context, listener net.Listener, tnet *netstack.Net) {
+func serveSocks(ctx context.Context, listener net.Listener, tnet *atomic.Pointer[netstack.Net]) {
 	go func() {
 		<-ctx.Done()
 		_ = listener.Close()
@@ -365,7 +447,7 @@ func serveSocks(ctx context.Context, listener net.Listener, tnet *netstack.Net) 
 	}
 }
 
-func handleSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
+func handleSocks(ctx context.Context, tnet *atomic.Pointer[netstack.Net], client net.Conn) {
 	defer client.Close()
 	_ = client.SetDeadline(time.Now().Add(socksTimeout))
 	var greeting [2]byte
@@ -393,11 +475,16 @@ func handleSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
 	}
 	port := binary.BigEndian.Uint16(portBytes[:])
 	_ = client.SetDeadline(time.Time{})
+	network := tnet.Load()
+	if network == nil {
+		writeSocksReply(client, 1, nil)
+		return
+	}
 	switch head[1] {
 	case 1:
 		dialCtx, cancel := context.WithTimeout(ctx, socksTimeout)
 		defer cancel()
-		remote, err := tnet.DialContext(dialCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+		remote, err := network.DialContext(dialCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 		if err != nil {
 			log.Printf("SOCKS dial %s:%d: %v", host, port, err)
 			writeSocksReply(client, 5, nil)
@@ -416,7 +503,7 @@ func handleSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
 		}()
 		<-done
 	case 3:
-		serveSocksUDP(ctx, tnet, client)
+		serveSocksUDP(ctx, network, client)
 	default:
 		writeSocksReply(client, 7, nil)
 	}

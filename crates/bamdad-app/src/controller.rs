@@ -319,6 +319,50 @@ fn import_display_name(name: &str) -> &str {
     name
 }
 
+/// Inline `auth-user-pass <file>` references that point at another entry in
+/// the same import (for example a ZIP containing the .ovpn and its
+/// credentials file). The core then sees a normal inline block.
+fn inline_openvpn_auth_refs(text: &str, entries: &[(String, String)]) -> String {
+    if !text
+        .lines()
+        .any(|line| line.trim_start().starts_with("auth-user-pass"))
+    {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        let key = trimmed.split_whitespace().next().unwrap_or("");
+        let rest = trimmed[key.len()..].trim();
+        if key.eq_ignore_ascii_case("auth-user-pass")
+            && !rest.is_empty()
+            && !rest.starts_with('<')
+        {
+            let reference = rest.trim_matches('"').replace('\\', "/");
+            let base = reference.rsplit('/').next().unwrap_or(&reference);
+            let found = entries.iter().find(|(name, _)| {
+                let name = name.replace('\\', "/");
+                name == reference || name.rsplit('/').next() == Some(base)
+            });
+            if let Some((_, content)) = found {
+                let mut lines = content.lines().map(str::trim_end).filter(|l| !l.is_empty());
+                if let (Some(user), Some(pass)) = (lines.next(), lines.next()) {
+                    out.push_str("<auth-user-pass>\n");
+                    out.push_str(user);
+                    out.push('\n');
+                    out.push_str(pass);
+                    out.push('\n');
+                    out.push_str("</auth-user-pass>\n");
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
 pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
     let Ok(files) = serde_json::from_str::<Vec<serde_json::Value>>(files_json) else {
         return 0;
@@ -335,17 +379,24 @@ pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
     };
 
     let mut added = Vec::new();
-    for file in files {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for file in &files {
         let name = import_display_name(
             file.get("name")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("imported"),
-        );
+        )
+        .to_string();
         let text = file
             .get("text")
             .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
-        for mut profile in profiles_from_text(name, text) {
+            .unwrap_or("")
+            .to_string();
+        entries.push((name, text));
+    }
+    for (name, text) in &entries {
+        let inlined = inline_openvpn_auth_refs(text, &entries);
+        for mut profile in profiles_from_text(name, &inlined) {
             if !group.trim().is_empty() {
                 profile.group_id = Some(format!("import:{}", group.trim()));
                 profile.group_name = Some(group.trim().to_string());
@@ -6737,6 +6788,11 @@ fn probe_openvpn_desktop(
         .raw_config
         .clone()
         .ok_or_else(|| CoreError::InvalidLink("OpenVPN profile has no raw config".into()))?;
+    if openvpn_uses_tap(profile) {
+        return Err(CoreError::InvalidLink(
+            "OpenVPN TAP (layer 2) profiles are not supported".into(),
+        ));
+    }
     let sidecar = binary::resolve_desktop_ovpn()
         .ok_or_else(|| CoreError::Spawn("OpenVPN sidecar not found".into()))?;
     paths::ensure_layout().map_err(CoreError::Io)?;
@@ -6760,11 +6816,9 @@ fn probe_openvpn_desktop(
     let user = profile.auth_user.as_deref().unwrap_or_default();
     let pass = profile.auth_pass.as_deref().unwrap_or_default();
     if !user.is_empty() || !pass.is_empty() {
-        command
-            .arg("--auth-user")
-            .arg(user)
-            .arg("--auth-pass")
-            .arg(pass);
+        let auth_path = write_ovpn_auth_file(&run_dir, user, pass, "")
+            .map_err(CoreError::Spawn)?;
+        command.arg("--auth-file").arg(&auth_path);
     }
     let mut child = command
         .spawn()
@@ -7408,8 +7462,58 @@ fn enter_starting_state(ui: &AppWindow, switching: bool) {
     clear_last_network();
 }
 
-fn openvpn_needs_auth(profile: &config::Profile) -> bool {
+/// Layer-2 (TAP) profiles cannot use the userspace IP netstack. Detect the
+/// common directives so the UI can explain the limitation before spawning the
+/// core instead of surfacing a generic tun error.
+/// Write OpenVPN credentials to a private file instead of passing them on the
+/// command line. The sidecar forwards the path to the core and removes the
+/// file when the connection ends.
+fn write_ovpn_auth_file(
+    run_dir: &std::path::Path,
+    user: &str,
+    pass: &str,
+    response: &str,
+) -> Result<std::path::PathBuf, String> {
+    let path = run_dir.join(format!("ovpn-auth-{}.txt", config::new_id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&path).map_err(|error| error.to_string())?;
+    use std::io::Write as _;
+    writeln!(file, "{user}").map_err(|error| error.to_string())?;
+    writeln!(file, "{pass}").map_err(|error| error.to_string())?;
+    if !response.is_empty() {
+        writeln!(file, "{response}").map_err(|error| error.to_string())?;
+    }
+    Ok(path)
+}
+
+fn openvpn_uses_tap(profile: &config::Profile) -> bool {
     if profile.transport != bamdad_core::Transport::OpenVpn {
+        return false;
+    }
+    let Some(raw) = profile.raw_config.as_deref() else {
+        return false;
+    };
+    raw.lines().any(|line| {
+        let line = line.trim_start();
+        if line.starts_with('#') || line.starts_with(';') {
+            return false;
+        }
+        let Some((key, value)) = line.split_once(char::is_whitespace) else {
+            return false;
+        };
+        let value = value.trim();
+        (key.eq_ignore_ascii_case("dev") || key.eq_ignore_ascii_case("dev-type"))
+            && value.eq_ignore_ascii_case("tap")
+    }) || raw.contains("<tun>tap</tun>")
+}
+
+fn openvpn_needs_auth(profile: &config::Profile) -> bool {    if profile.transport != bamdad_core::Transport::OpenVpn {
         return false;
     }
     let Some(raw) = profile.raw_config.as_deref() else {
@@ -7542,6 +7646,14 @@ fn start_connection(
                     cancel_starting(ui, was_connected);
                     return;
                 };
+                if openvpn_uses_tap(&profile) {
+                    let message =
+                        "This OpenVPN profile uses TAP (layer 2); Bamdad supports IP (layer 3) profiles only";
+                    push_log(ui, logs, message.to_string());
+                    ui.set_status_text("OpenVPN TAP is not supported".into());
+                    cancel_starting(ui, was_connected);
+                    return;
+                }
                 let Some(sidecar) = binary::resolve_desktop_ovpn() else {
                     push_log(
                         ui,
@@ -7574,10 +7686,19 @@ fn start_connection(
                 let user = profile.auth_user.as_deref().unwrap_or_default();
                 let pass = profile.auth_pass.as_deref().unwrap_or_default();
                 if !user.is_empty() || !pass.is_empty() {
-                    extra_args.push("--auth-user".to_string());
-                    extra_args.push(user.to_string());
-                    extra_args.push("--auth-pass".to_string());
-                    extra_args.push(pass.to_string());
+                    // Keep the password out of argv; the sidecar reads this
+                    // 0600 file and removes it when the connection ends.
+                    match write_ovpn_auth_file(&paths::run_dir(), user, pass, "") {
+                        Ok(path) => {
+                            extra_args.push("--auth-file".to_string());
+                            extra_args.push(path.display().to_string());
+                        }
+                        Err(error) => {
+                            push_log(ui, logs, format!("could not store credentials: {error}"));
+                            cancel_starting(ui, was_connected);
+                            return;
+                        }
+                    }
                 }
                 if !settings.custom_dns.trim().is_empty() {
                     extra_args.push("--dns".to_string());

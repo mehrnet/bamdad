@@ -12,12 +12,20 @@ STATS_PORT="${BAMDAD_OVPN_STATS_PORT:-18081}"
 
 sed -e 's|^remote .*|remote 127.0.0.1 1194|' \
     "$WORK/client.ovpn" > "$WORK/client-host.ovpn"
+CONFIG="${BAMDAD_OVPN_CONFIG:-$WORK/client-host.ovpn}"
+if [[ "${BAMDAD_OVPN_TCP:-0}" == "1" ]]; then
+    sed -e 's|^remote .*|remote 127.0.0.1 443|' \
+        "$WORK/client-tcp.ovpn" > "$WORK/client-tcp-host.ovpn"
+    CONFIG="$WORK/client-tcp-host.ovpn"
+fi
+AUTH_FILE="$WORK/auth.txt"
+printf 'bamdad\novpn-secret\n' > "$AUTH_FILE"
+chmod 600 "$AUTH_FILE"
 
 "$BIN" \
     --core "$CORE" \
-    --config "$WORK/client-host.ovpn" \
-    --auth-user bamdad \
-    --auth-pass ovpn-secret \
+    --config "$CONFIG" \
+    --auth-file "$AUTH_FILE" \
     --socks-port "$SOCKS_PORT" \
     --stats-port "$STATS_PORT" \
     >"$WORK/sidecar.log" 2>&1 &

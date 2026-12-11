@@ -69,9 +69,16 @@ jobs:
           path: dist
       - name: Start the OpenVPN test server
         env:
-          BAMDAD_OVPN_TCP: "0"
+          BAMDAD_OVPN_TCP: "1"
         run: ./scripts/openvpn-test-server.sh
       - name: Connect through bamdad-ovpn
         run: |
           chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core scripts/test-desktop-ovpn.sh
+          ./scripts/test-desktop-ovpn.sh dist/bamdad-ovpn dist/bamdad-ovpn-core
+      - name: Connect over TCP
+        env:
+          BAMDAD_OVPN_TCP: "1"
+          BAMDAD_OVPN_SOCKS_PORT: "18082"
+          BAMDAD_OVPN_STATS_PORT: "18083"
+        run: |
           ./scripts/test-desktop-ovpn.sh dist/bamdad-ovpn dist/bamdad-ovpn-core

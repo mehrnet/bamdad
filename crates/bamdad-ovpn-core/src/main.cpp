@@ -151,8 +151,16 @@ class Client final : public OpenVPNClient {
 
     bool tun_builder_set_layer(int layer) override {
         // The userspace netstack carries IP packets only. TAP profiles cannot
-        // work through this bridge.
-        return layer != 2;
+        // work through this bridge; reject them with a message the UI can show
+        // instead of a generic "cannot acquire tun interface".
+        if (layer == 2) {
+            emit_event("TAP_UNSUPPORTED",
+                       "Bamdad supports IP (layer 3) OpenVPN profiles only; "
+                       "remove `dev tap` / `dev-type tap` from the profile",
+                       true, true);
+            return false;
+        }
+        return true;
     }
 
     bool tun_builder_set_remote_address(const std::string &, bool) override { return true; }
@@ -307,7 +315,10 @@ int main(int argc, char **argv) {
     std::string config_path;
     std::string username;
     std::string password;
+    std::string auth_response;
     std::string key_password;
+    std::string auth_file;
+    std::string auth_retry;
     std::string gui_version = "Bamdad";
 
     for (int index = 1; index < argc; ++index) {
@@ -325,6 +336,12 @@ int main(int argc, char **argv) {
             username = value("--auth-user");
         } else if (arg == "--auth-pass") {
             password = value("--auth-pass");
+        } else if (arg == "--auth-response") {
+            auth_response = value("--auth-response");
+        } else if (arg == "--auth-file") {
+            auth_file = value("--auth-file");
+        } else if (arg == "--auth-retry") {
+            auth_retry = value("--auth-retry");
         } else if (arg == "--key-pass") {
             key_password = value("--key-pass");
         } else if (arg == "--packet-port") {
@@ -350,10 +367,47 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    const std::string profile = read_file(config_path);
+    std::string profile = read_file(config_path);
     if (profile.empty()) {
         emit_event("PROFILE_ERROR", "could not read the OpenVPN profile", true, true);
         return 2;
+    }
+
+    if (!auth_retry.empty()) {
+        if (auth_retry != "none" && auth_retry != "nointeract" &&
+            auth_retry != "interact") {
+            emit_event("BAD_ARGUMENT", "auth-retry must be none, nointeract, or interact",
+                       true, true);
+            return 2;
+        }
+        const bool has_directive =
+            profile.find("auth-retry ") != std::string::npos ||
+            profile.find("auth-retry\t") != std::string::npos;
+        if (!has_directive) {
+            profile += "\nauth-retry ";
+            profile += auth_retry;
+            profile += "\n";
+        }
+    }
+
+    // Prefer a mode-0600 credentials file over argv so passwords do not show
+    // up in process listings. The file holds username, password, and an
+    // optional static-challenge response, one per line.
+    if (username.empty() && password.empty() && !auth_file.empty()) {
+        std::istringstream lines(read_file(auth_file));
+        std::string line;
+        std::vector<std::string> values;
+        while (std::getline(lines, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            values.push_back(line);
+        }
+        if (values.size() >= 2) {
+            username = values[0];
+            password = values[1];
+            if (values.size() >= 3 && auth_response.empty()) {
+                auth_response = values[2];
+            }
+        }
     }
 
     Client client;
@@ -378,10 +432,19 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    if (!username.empty() || !password.empty()) {
+    // Static challenge/response (for example a second factor appended to the
+    // password). Surface the prompt so the UI can ask for it, and pass the
+    // response through when the caller supplied one.
+    if (!evaluation.staticChallenge.empty()) {
+        emit_event("STATIC_CHALLENGE", evaluation.staticChallenge,
+                   false, false);
+    }
+
+    if (!username.empty() || !password.empty() || !auth_response.empty()) {
         ProvideCreds credentials;
         credentials.username = username;
         credentials.password = password;
+        credentials.response = auth_response;
         Status status = client.provide_creds(credentials);
         if (status.error) {
             emit_event("CREDENTIALS_REJECTED", status.message, true, true);
