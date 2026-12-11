@@ -101,11 +101,13 @@ PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 echo "--- signing (ad-hoc)"
-for binary in bamdad bamdad-tun-helper bamdad-tun2socks bamdad-wg bamdad-ovpn bamdad-ovpn-core; do
+for binary in bamdad bamdad-tun-helper bamdad-tun2socks; do
     codesign --force --sign - "$APP/Contents/MacOS/$binary"
 done
-for binary in xray sing-box bamdad-wg; do
-    codesign --force --sign - "$APP/Contents/Resources/bin/$binary"
+for binary in xray sing-box bamdad-wg bamdad-ovpn bamdad-ovpn-core; do
+    if [[ -f "$APP/Contents/Resources/bin/$binary" ]]; then
+        codesign --force --sign - "$APP/Contents/Resources/bin/$binary"
+    fi
 done
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
