@@ -7,8 +7,17 @@ on:
     paths:
       - "crates/bamdad-core/src/link.rs"
       - "crates/bamdad-core/src/config.rs"
+      - "crates/bamdad-core/src/engine.rs"
       - "crates/bamdad-core/tests/e2e_protocols.rs"
+      - "crates/bamdad-core/examples/**"
+      - "crates/bamdad-app/src/controller.rs"
+      - "crates/bamdad-ovpn/**"
+      - "crates/bamdad-ovpn-core/**"
       - "scripts/e2e-proxy-servers.sh"
+      - "scripts/e2e-desktop-ui.sh"
+      - "scripts/build-desktop-ovpn.sh"
+      - "scripts/test-desktop-ovpn.sh"
+      - "scripts/openvpn-test-server.sh"
       - ".github/workflows/e2e.yml"
 
 permissions:
