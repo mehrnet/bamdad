@@ -82,6 +82,10 @@ jobs:
       - name: Build desktop WireGuard sidecar
         shell: bash
         run: ./scripts/build-desktop-wg.sh target/release
+      - name: Check out the OpenVPN 3 core
+        if: runner.os != 'Windows'
+        shell: bash
+        run: git submodule update --init --depth 1 crates/bamdad-app/android/vendor/openvpn3
       - name: Build desktop OpenVPN sidecar
         if: runner.os != 'Windows'
         shell: bash
