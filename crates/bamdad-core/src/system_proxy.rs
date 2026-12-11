@@ -354,10 +354,10 @@ fn network_services() -> Vec<String> {
 
 #[cfg(any(test, target_os = "windows"))]
 fn windows_enable_plan(settings: ProxySettings) -> Vec<PlannedCommand> {
-    let server = format!(
-        "socks=127.0.0.1:{};http=127.0.0.1:{}",
-        settings.socks_port, settings.http_port
-    );
+    // WinINET has one manual proxy address. Point it at the mixed
+    // HTTP/SOCKS listener; `socks=...` in the address field left the port
+    // empty in the Windows proxy UI.
+    let server = format!("127.0.0.1:{}", settings.http_port);
     vec![
         PlannedCommand::new(
             "reg",
@@ -384,6 +384,20 @@ fn windows_enable_plan(settings: ProxySettings) -> Vec<PlannedCommand> {
                 "REG_SZ",
                 "/d",
                 server.as_str(),
+                "/f",
+            ],
+        ),
+        PlannedCommand::new(
+            "reg",
+            &[
+                "add",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+                "/v",
+                "ProxyOverride",
+                "/t",
+                "REG_SZ",
+                "/d",
+                "<local>",
                 "/f",
             ],
         ),
@@ -565,7 +579,7 @@ mod plan_tests {
     #[test]
     fn windows_plan_sets_and_clears_the_registry() {
         let plan = windows_enable_plan(SETTINGS);
-        assert_eq!(plan.len(), 3);
+        assert_eq!(plan.len(), 4);
         assert!(has(
             &plan,
             "reg",
@@ -577,7 +591,7 @@ mod plan_tests {
                 "/t",
                 "REG_SZ",
                 "/d",
-                "socks=127.0.0.1:18080;http=127.0.0.1:18081",
+                "127.0.0.1:18081",
                 "/f",
             ]
         ));
@@ -650,7 +664,7 @@ mod tests {
         assert!(output.status.success());
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(
-            text.contains("socks=127.0.0.1:18080;http=127.0.0.1:18081"),
+            text.contains("127.0.0.1:18081"),
             "{text}"
         );
 

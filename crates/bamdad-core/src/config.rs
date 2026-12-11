@@ -753,7 +753,7 @@ pub fn default_profiles() -> Vec<Profile> {
                 "log": { "level": "warn", "timestamp": true },
                 "inbounds": [
                     { "type": "socks", "tag": "socks", "listen": "127.0.0.1", "listen_port": 10808 },
-                    { "type": "http", "tag": "http", "listen": "127.0.0.1", "listen_port": 10809 }
+                    { "type": "mixed", "tag": "mixed", "listen": "127.0.0.1", "listen_port": 10809 }
                 ],
                 "outbounds": [
                     { "type": "direct", "tag": "direct" },
@@ -792,10 +792,10 @@ pub fn config_from_outbound(outbound: Value) -> Value {
                 "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] }
             },
             {
-                "tag": "http",
+                "tag": "mixed",
                 "listen": "127.0.0.1",
                 "port": 10809,
-                "protocol": "http",
+                "protocol": "mixed",
                 "settings": {}
             }
         ],
@@ -832,7 +832,7 @@ pub fn singbox_config_from_outbound(outbound: Value) -> Value {
         "log": { "level": "warn", "timestamp": true },
         "inbounds": [
             { "type": "socks", "tag": "socks", "listen": "127.0.0.1", "listen_port": 10808 },
-            { "type": "http", "tag": "http", "listen": "127.0.0.1", "listen_port": 10809 }
+            { "type": "mixed", "tag": "mixed", "listen": "127.0.0.1", "listen_port": 10809 }
         ],
         "outbounds": [
             outbound,
@@ -886,18 +886,21 @@ fn managed_socks_inbound(core: CoreKind, port: u16) -> Value {
     }
 }
 
+/// One listener that accepts both HTTP CONNECT and SOCKS5. Windows only has
+/// a single manual proxy field, so the system proxy uses this port while
+/// SOCKS-aware apps can share it.
 fn managed_http_inbound(core: CoreKind, port: u16) -> Value {
     match core {
         CoreKind::Xray => json!({
-            "tag": "http",
+            "tag": "mixed",
             "listen": "127.0.0.1",
             "port": port,
-            "protocol": "http",
+            "protocol": "mixed",
             "settings": {}
         }),
         CoreKind::SingBox => json!({
-            "type": "http",
-            "tag": "http",
+            "type": "mixed",
+            "tag": "mixed",
             "listen": "127.0.0.1",
             "listen_port": port
         }),
@@ -1093,7 +1096,10 @@ pub fn prepare_config(
                 "listen_port"
             };
 
-            if tag == "socks" || protocol == "socks" || is_mixed {
+            if is_mixed {
+                inbound.insert(port_key.into(), json!(settings.http_port));
+                has_http = true;
+            } else if tag == "socks" || protocol == "socks" {
                 inbound.insert(port_key.into(), json!(settings.socks_port));
                 has_socks = true;
             } else if tag == "http" || protocol == "http" {
@@ -1499,12 +1505,17 @@ mod tests {
         assert!(inbounds
             .iter()
             .any(|inbound| inbound["protocol"] == "socks"));
-        assert!(inbounds.iter().any(|inbound| inbound["protocol"] == "http"));
+        assert!(inbounds.iter().any(|inbound| inbound["protocol"] == "mixed"));
         let socks = inbounds
             .iter()
             .find(|inbound| inbound["protocol"] == "socks")
             .unwrap();
         assert_eq!(socks["port"], json!(settings.socks_port));
+        let mixed = inbounds
+            .iter()
+            .find(|inbound| inbound["protocol"] == "mixed")
+            .unwrap();
+        assert_eq!(mixed["port"], json!(settings.http_port));
     }
 
     #[test]
