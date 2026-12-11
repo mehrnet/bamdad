@@ -56,6 +56,25 @@ jobs:
           name: bamdad-ovpn-macos-aarch64
           path: dist/bamdad-ovpn*
 
+  build-windows:
+    name: Build Windows sidecar
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24.x"
+      - name: Build bamdad-ovpn
+        shell: bash
+        run: ./scripts/build-desktop-ovpn.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bamdad-ovpn-windows-x86_64
+          path: dist/bamdad-ovpn*
+
   smoke-linux:
     name: OpenVPN smoke
     needs: build-linux

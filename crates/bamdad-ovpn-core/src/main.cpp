@@ -29,10 +29,15 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 #include <ovpncli.hpp>
 
@@ -40,6 +45,10 @@
 #include <openvpn/common/version.hpp>
 #include <openvpn/tun/builder/base.hpp>
 #include <openvpn/tun/builder/rgwflags.hpp>
+
+#ifdef _WIN32
+#include "win_tun.hpp"
+#endif
 
 namespace {
 
@@ -260,6 +269,34 @@ class Client final : public OpenVPNClient {
             return -1;
         }
 
+#ifdef _WIN32
+        // Windows has no POSIX packet fd. The official external-tun extension
+        // point (win_tun.hpp) drives this Winsock socket instead, and Wintun
+        // provides the OS-facing device in tunnel mode.
+        SOCKET fd = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (fd == INVALID_SOCKET) {
+            emit_log("could not create the packet UDP socket");
+            return -1;
+        }
+        int buffer_size = 4 * 1024 * 1024;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF,
+                     reinterpret_cast<const char *>(&buffer_size), sizeof(buffer_size));
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDBUF,
+                     reinterpret_cast<const char *>(&buffer_size), sizeof(buffer_size));
+        sockaddr_in peer{};
+        peer.sin_family = AF_INET;
+        peer.sin_port = htons(static_cast<uint16_t>(g_packet_port));
+        peer.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::connect(fd, reinterpret_cast<sockaddr *>(&peer), sizeof(peer)) != 0) {
+            emit_log("could not connect the packet UDP socket");
+            ::closesocket(fd);
+            return -1;
+        }
+        const char hello[] = "BAMDAD";
+        ::send(fd, hello, sizeof(hello) - 1, 0);
+        bridge_socket_ = fd;
+        return 0;
+#else
         const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (fd < 0) {
             emit_log("could not create the packet UDP socket");
@@ -284,6 +321,7 @@ class Client final : public OpenVPNClient {
         const char hello[] = "BAMDAD";
         ::send(fd, hello, sizeof(hello) - 1, 0);
         return fd;
+#endif
     }
 
     bool tun_builder_persist() override { return false; }
@@ -291,9 +329,30 @@ class Client final : public OpenVPNClient {
     void tun_builder_establish_lite() override {}
     void tun_builder_teardown(bool) override {}
 
+#ifdef _WIN32
+    // The external-tun factory hands the core this class's captured settings
+    // and bridge socket.
+    openvpn::TunClientFactory *new_tun_factory(
+        const openvpn::ExternalTun::Config &conf,
+        const openvpn::OptionList &) override;
+    SOCKET bridge_socket() const { return bridge_socket_; }
+#endif
+
   private:
     TunSettings settings;
+#ifdef _WIN32
+    SOCKET bridge_socket_ = INVALID_SOCKET;
+#endif
 };
+
+#ifdef _WIN32
+openvpn::TunClientFactory *Client::new_tun_factory(
+    const openvpn::ExternalTun::Config &conf,
+    const openvpn::OptionList &) {
+    return new openvpn::WinTunFactory(
+        this, [this] { return bridge_socket(); }, conf);
+}
+#endif
 
 void handle_signal(int) {
     g_stopping.store(true);
@@ -312,6 +371,13 @@ std::string read_file(const std::string &path) {
 } // namespace
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    WSADATA wsa_data;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa_data) != 0) {
+        std::cerr << "WSAStartup failed" << std::endl;
+        return 2;
+    }
+#endif
     std::string config_path;
     std::string username;
     std::string password;

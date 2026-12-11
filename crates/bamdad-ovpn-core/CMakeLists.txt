@@ -44,16 +44,48 @@ target_compile_definitions(bamdad-ovpn-core PRIVATE
   USE_ASIO
   HAVE_LZ4
   USE_MBEDTLS
-  # ovpncli.cpp only enables the TunBuilderBase path on Android/iOS by
-  # default. Desktop must opt in explicitly; otherwise it opens a kernel TUN.
-  USE_TUN_BUILDER
 )
 
-target_compile_options(bamdad-ovpn-core PRIVATE
-  -Wall
-  -Wno-unused-parameter
-  -Wno-sign-compare
-)
+if(WIN32)
+  # Windows has no posix::stream_descriptor. Use the official ExternalTun
+  # extension point (src/win_tun.hpp) with a Winsock UDP bridge; the
+  # OS-facing device in tunnel mode is Wintun via tun2socks.
+  target_compile_definitions(bamdad-ovpn-core PRIVATE
+    OPENVPN_EXTERNAL_TUN_FACTORY
+    _WIN32_WINNT=0x0601
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+  )
+else()
+  # ovpncli.cpp only enables the TunBuilderBase path on Android/iOS by
+  # default. Desktop must opt in explicitly; otherwise it opens a kernel TUN.
+  target_compile_definitions(bamdad-ovpn-core PRIVATE USE_TUN_BUILDER)
+endif()
+
+if(MSVC)
+  target_compile_options(bamdad-ovpn-core PRIVATE /W3 /wd4996)
+else()
+  target_compile_options(bamdad-ovpn-core PRIVATE
+    -Wall
+    -Wno-unused-parameter
+    -Wno-sign-compare
+  )
+endif()
+
+target_include_directories(bamdad-ovpn-core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+
+if(WIN32)
+  target_link_libraries(bamdad-ovpn-core PRIVATE
+    ws2_32
+    iphlpapi
+    crypt32
+    advapi32
+    userenv
+    ntdll
+    shell32
+    ole32
+  )
+endif()
 
 target_link_libraries(bamdad-ovpn-core PRIVATE
   "${MBEDTLS_LIBRARY}"
