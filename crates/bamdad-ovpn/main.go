@@ -198,6 +198,7 @@ func main() {
 				mtu = defaultMTU
 			}
 			if tnet == nil {
+				log.Printf("tun settings: addresses=%v dns=%v mtu=%d", addresses, dns, mtu)
 				device, network, err := netstack.CreateNetTUN(addresses, dns, mtu)
 				if err != nil {
 					log.Printf("netstack: %v", err)
@@ -264,7 +265,12 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 			peer = address
 			peerMu.Unlock()
 			counters.up.Add(uint64(n))
-			_, _ = device.Write([][]byte{buffers[0][:n]}, 0)
+			if n > 0 && counters.up.Load() == uint64(n) {
+				log.Printf("first OpenVPN packet: %d bytes (version %d)", n, buffers[0][0]>>4)
+			}
+			if _, err := device.Write([][]byte{buffers[0][:n]}, 0); err != nil {
+				log.Printf("netstack write: %v", err)
+			}
 		}
 	}()
 
@@ -277,6 +283,9 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 			}
 			n := readSizes[0]
 			counters.down.Add(uint64(n))
+			if n > 0 && counters.down.Load() == uint64(n) {
+				log.Printf("first netstack packet: %d bytes (version %d)", n, readBuffers[0][0]>>4)
+			}
 			peerMu.Lock()
 			target := peer
 			peerMu.Unlock()
@@ -354,6 +363,7 @@ func handleSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
 		defer cancel()
 		remote, err := tnet.DialContext(dialCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 		if err != nil {
+			log.Printf("SOCKS dial %s:%d: %v", host, port, err)
 			writeSocksReply(client, 5, nil)
 			return
 		}
