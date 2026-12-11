@@ -2068,7 +2068,7 @@ pub fn init(
                     );
                     let logs = ui.get_logs();
                     let count = logs.row_count();
-                    for index in count.saturating_sub(15)..count {
+                    for index in count.saturating_sub(200)..count {
                         if let Some(line) = logs.row_data(index) {
                             text.push_str(&format!("log={line}\n"));
                         }
