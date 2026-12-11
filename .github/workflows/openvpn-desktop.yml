@@ -70,6 +70,15 @@ jobs:
       - name: Build bamdad-ovpn
         shell: bash
         run: ./scripts/build-desktop-ovpn.sh dist
+      - name: Smoke the Windows binaries
+        shell: bash
+        run: |
+          ./dist/bamdad-ovpn-core.exe --version
+          ./dist/bamdad-ovpn.exe --help >/dev/null 2>&1 && true
+          ./dist/bamdad-ovpn.exe --config "$PWD/does-not-exist.ovpn" \
+            --socks-port 0 --stats-port 0 >/tmp/ovpn-smoke.log 2>&1 || true
+          grep -qi 'openvpn' /tmp/ovpn-smoke.log
+          echo "windows binaries start"
       - uses: actions/upload-artifact@v7
         with:
           name: bamdad-ovpn-windows-x86_64

@@ -25,11 +25,14 @@ EXE=""
 LIB_SUFFIX="a"
 MBEDTLS_PREFIX="lib"
 CMAKE_CONFIG_ARG=""
+MSVC_RUNTIME_ARG=""
 if [[ "$WINDOWS" == "1" ]]; then
     EXE=".exe"
     LIB_SUFFIX="lib"
     MBEDTLS_PREFIX=""
     CMAKE_CONFIG_ARG="Release"
+    # Ship without a Visual C++ redistributable dependency.
+    MSVC_RUNTIME_ARG="-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
 fi
 
 O3="$ROOT/crates/bamdad-app/android/vendor/openvpn3"
@@ -218,6 +221,7 @@ mkdir -p "$BUILD"
 cmake -S "$CORE_SRC" -B "$BUILD" \
     -DCMAKE_BUILD_TYPE=Release \
     -DOPENVPN3_SOURCE="$O3" \
+    $MSVC_RUNTIME_ARG \
     -DASIO_INCLUDE_DIR="$DEPS/asio/asio/include" \
     -DMBEDTLS_INCLUDE_DIR="$DEPS/mbedtls-install/include" \
     -DMBEDTLS_LIBRARY="$MBEDTLS_LIB" \
