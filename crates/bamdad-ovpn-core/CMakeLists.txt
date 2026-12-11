@@ -40,6 +40,9 @@ target_compile_definitions(bamdad-ovpn-core PRIVATE
   USE_ASIO
   HAVE_LZ4
   USE_MBEDTLS
+  # ovpncli.cpp only enables the TunBuilderBase path on Android/iOS by
+  # default. Desktop must opt in explicitly; otherwise it opens a kernel TUN.
+  USE_TUN_BUILDER
 )
 
 target_compile_options(bamdad-ovpn-core PRIVATE
