@@ -79,7 +79,7 @@ if sudo openvpn --config "$WORK/client-bench.ovpn" \
     --daemon --log "$WORK/official.log" --writepid "$WORK/official.pid"; then
     ready=false
     for _ in $(seq 1 60); do
-        if grep -q 'Initialization Sequence Completed' "$WORK/official.log" 2>/dev/null; then
+        if sudo grep -q 'Initialization Sequence Completed' "$WORK/official.log" 2>/dev/null; then
             ready=true
             break
         fi
