@@ -94,16 +94,25 @@ for id in "${PROFILES[@]}"; do
         exit 1
     fi
 
-    probe=""
-    for _ in $(seq 1 20); do
-        if probe=$("$PROBE_BIN" "$SOCKS_PORT" 2>&1); then
+    # The app's own exit-IP lookup uses plain HTTP to these hosts and is a
+    # reliable data-plane check across cores. The rustls gstatic probe is
+    # covered by the separate protocol matrix.
+    code=""
+    for endpoint in http://api.ipify.org http://ifconfig.me/ip http://icanhazip.com/; do
+        for _ in $(seq 1 10); do
+            code=$(curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
+                --max-time 10 -sS -o /dev/null -w '%{http_code}' "$endpoint" || true)
+            if [[ "$code" == "200" || "$code" == "204" || "$code" == "301" || "$code" == "302" ]]; then
+                break
+            fi
+            sleep 1
+        done
+        if [[ "$code" == "200" || "$code" == "204" || "$code" == "301" || "$code" == "302" ]]; then
             break
         fi
-        probe=""
-        sleep 1
     done
-    if [[ -z "$probe" ]]; then
-        echo "e2e-ui-$id-probe-failed" >&2
+    if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "302" ]]; then
+        echo "e2e-ui-$id-http-failed: $code" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
         tail -80 /tmp/bamdad-e2e/xray.log >&2 || true
@@ -116,6 +125,7 @@ for id in "${PROFILES[@]}"; do
         wait "$app" 2>/dev/null || true
         exit 1
     fi
+    probe="http $code"
 
     # The status hook is written from the Slint event loop. It proves the UI
     # state machine saw the connection and nonzero traffic counters. sing-box
