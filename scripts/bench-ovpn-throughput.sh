@@ -27,11 +27,14 @@ if ! command -v openvpn >/dev/null 2>&1; then
     exit 1
 fi
 
-sed -e 's|^remote .*|remote 127.0.0.1 1194|' \
-    "$WORK/client.ovpn" > "$WORK/client-bench.ovpn"
 AUTH="$WORK/bench-auth.txt"
 printf 'bamdad\novpn-secret\n' > "$AUTH"
 chmod 600 "$AUTH"
+# The profile has a bare `auth-user-pass`; point it at the file so the
+# official client and the sidecar read the same credentials.
+sed -e 's|^remote .*|remote 127.0.0.1 1194|' \
+    -e "s|^auth-user-pass$|auth-user-pass $AUTH|" \
+    "$WORK/client.ovpn" > "$WORK/client-bench.ovpn"
 
 mkdir -p "$WORK/payload"
 if [[ ! -f "$WORK/payload/payload.bin" ]] || \
@@ -72,7 +75,7 @@ PY
 }
 
 OFFICIAL_JSON=""
-if sudo openvpn --config "$WORK/client-bench.ovpn" --auth-user-pass "$AUTH" \
+if sudo openvpn --config "$WORK/client-bench.ovpn" \
     --daemon --log "$WORK/official.log" --writepid "$WORK/official.pid"; then
     ready=false
     for _ in $(seq 1 60); do
@@ -84,6 +87,9 @@ if sudo openvpn --config "$WORK/client-bench.ovpn" --auth-user-pass "$AUTH" \
     done
     if $ready; then
         OFFICIAL_JSON=$(measure "official-openvpn-kernel-tun" 2>/dev/null || true)
+    else
+        echo "official client did not connect" >&2
+        sudo cat "$WORK/official.log" >&2 || true
     fi
     sudo pkill -f 'openvpn --config .*client-bench' 2>/dev/null || true
     sleep 2
@@ -127,4 +133,6 @@ for row in rows:
     print(f"| {row['label']} | {row['mbps']:.1f} Mbit/s | {row['mb_per_sec']:.1f} |")
 print()
 PY
+sudo chmod 644 "$WORK/official.log" "$WORK/official.pid" 2>/dev/null || true
+chmod 644 "$WORK/sidecar-bench.log" 2>/dev/null || true
 echo "bench result: $RESULT"
