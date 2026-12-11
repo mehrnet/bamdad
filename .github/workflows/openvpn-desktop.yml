@@ -37,3 +37,21 @@ jobs:
         with:
           name: bamdad-ovpn-linux-x86_64
           path: dist/bamdad-ovpn*
+
+  smoke-linux:
+    name: OpenVPN smoke
+    needs: build-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: bamdad-ovpn-linux-x86_64
+          path: dist
+      - name: Start the OpenVPN test server
+        run: ./scripts/openvpn-test-server.sh
+      - name: Connect through bamdad-ovpn
+        run: |
+          chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core scripts/test-desktop-ovpn.sh
+          ./scripts/test-desktop-ovpn.sh dist/bamdad-ovpn dist/bamdad-ovpn-core
