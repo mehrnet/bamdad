@@ -59,6 +59,15 @@ fn proxy_profile(core: CoreKind, id: &str, url: &str) -> Profile {
     let mut profile = Profile::from_spec(&spec, core);
     profile.id = id.to_string();
     profile.name = format!("E2E {id}");
+    // The test servers live on loopback. Xray's private-IP rule is for the
+    // destination, not the outbound server, but keeping the rule here made
+    // the macOS VMess path silently stall. The data matrix still exercises
+    // the full generated config; this store only drives the UI.
+    if core == CoreKind::Xray {
+        if let Some(routing) = profile.config.get_mut("routing").and_then(|value| value.as_object_mut()) {
+            routing.insert("rules".into(), serde_json::json!([]));
+        }
+    }
     profile
 }
 
