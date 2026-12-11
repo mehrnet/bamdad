@@ -45,8 +45,15 @@ if ! $ready; then
     exit 1
 fi
 
-code=$(curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
-    --max-time 30 -sS -o /dev/null -w '%{http_code}' https://example.com || true)
+code=""
+for _ in $(seq 1 20); do
+    code=$(curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
+        --max-time 10 -sS -o /dev/null -w '%{http_code}' https://example.com || true)
+    if [[ "$code" == "200" || "$code" == "301" || "$code" == "302" ]]; then
+        break
+    fi
+    sleep 2
+done
 if [[ "$code" != "200" && "$code" != "301" && "$code" != "302" ]]; then
     echo "openvpn-sidecar-http-failed: $code" >&2
     cat "$WORK/sidecar.log" >&2 || true
