@@ -74,8 +74,8 @@ func (c *byteCounters) sample() (uint64, uint64) {
 }
 
 type packetDevice interface {
-	Read([]byte) (int, error)
-	Write([]byte) (int, error)
+	Read(bufs [][]byte, sizes []int, offset int) (int, error)
+	Write(bufs [][]byte, offset int) (int, error)
 }
 
 func main() {
@@ -253,10 +253,10 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 	var peerMu sync.Mutex
 	var peer *net.UDPAddr
 
+	buffers := [][]byte{make([]byte, 65535)}
 	go func() {
-		buffer := make([]byte, 65535)
 		for {
-			n, address, err := packet.ReadFromUDP(buffer)
+			n, address, err := packet.ReadFromUDP(buffers[0])
 			if err != nil {
 				return
 			}
@@ -264,23 +264,24 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 			peer = address
 			peerMu.Unlock()
 			counters.up.Add(uint64(n))
-			_, _ = device.Write(buffer[:n])
+			_, _ = device.Write([][]byte{buffers[0][:n]}, 0)
 		}
 	}()
 
+	readBuffers := [][]byte{make([]byte, 65535)}
+	readSizes := make([]int, 1)
 	go func() {
-		buffer := make([]byte, 65535)
 		for {
-			n, err := device.Read(buffer)
-			if err != nil {
+			if _, err := device.Read(readBuffers, readSizes, 0); err != nil {
 				return
 			}
+			n := readSizes[0]
 			counters.down.Add(uint64(n))
 			peerMu.Lock()
 			target := peer
 			peerMu.Unlock()
 			if target != nil {
-				_, _ = packet.WriteToUDP(buffer[:n], target)
+				_, _ = packet.WriteToUDP(readBuffers[0][:n], target)
 			}
 		}
 	}()
