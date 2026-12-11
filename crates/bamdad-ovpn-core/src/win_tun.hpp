@@ -202,8 +202,9 @@ class WinTunClient final : public TunClient
         return state_->mtu;
     }
 
-    // TunIO callbacks.
-    void tun_read_handler(WinPacketFrom::SPtr packet)
+    // TunIO callbacks. TunIO passes the buffer as an lvalue, so take the
+    // smart pointer by reference.
+    void tun_read_handler(WinPacketFrom::SPtr &packet)
     {
         parent_.tun_recv(packet->buf);
     }

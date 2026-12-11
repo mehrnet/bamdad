@@ -195,6 +195,24 @@ if "support_key_material_export())) enable_dynamic_tls_crypt" not in text:
     proto.write_text(text)
 PY
 
+# MSVC cannot parse a preprocessor conditional inside a macro argument. The
+# mbedTLS 2.28-only `mode=` logging branches below trip it; the resulting text
+# is identical on GCC/Clang.
+python3 - "$O3" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1]) / "openvpn/mbedtls/ssl/sslctx.hpp"
+text = path.read_text()
+pattern = re.compile(
+    r'#if MBEDTLS_VERSION_NUMBER < 0x03000000\s*\n(\s*)<< "mode=" << mode\s*\n\s*#endif'
+)
+patched, count = pattern.subn(r'\1<< "mode=" << mode', text)
+if count:
+    path.write_text(patched)
+PY
+
 BUILD="$DEPS/build"
 mkdir -p "$BUILD"
 cmake -S "$CORE_SRC" -B "$BUILD" \
