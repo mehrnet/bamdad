@@ -2047,6 +2047,30 @@ pub fn init(
         crate::start_kill_switch();
     }
 
+    if let Ok(path) = std::env::var("BAMDAD_E2E_STATUS") {
+        let weak = ui.as_weak();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let weak = weak.clone();
+            let path = path.clone();
+            let sent = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    let text = format!(
+                        "connected={}\nstatus={}\ndown={}\nup={}\n",
+                        ui.get_connected(),
+                        ui.get_status_text(),
+                        ui.get_total_down_text(),
+                        ui.get_total_up_text()
+                    );
+                    let _ = std::fs::write(&path, text);
+                }
+            });
+            if sent.is_err() {
+                break;
+            }
+        });
+    }
+
     // Headless visual-test hooks (used by caged Wayland previews).
     if std::env::var("BAMDAD_PREVIEW_MOBILE").is_ok() {
         ui.set_mobile(true);

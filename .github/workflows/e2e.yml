@@ -57,3 +57,84 @@ jobs:
         run: |
           kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
           kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true
+
+  desktop-ui:
+    name: Desktop UI connect matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24.x"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: e2e-desktop-ui
+      - name: Install build and screenshot dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-0 libfontconfig1-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-xkb1 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libxcb-cursor0 libgl1-mesa-dev \
+            cmake ninja-build patch liblz4-dev \
+            xvfb xauth xdotool imagemagick fonts-dejavu-core
+      - name: Check out the OpenVPN 3 core
+        run: git submodule update --init --depth 1 crates/bamdad-app/android/vendor/openvpn3
+      - name: Build the app, sidecars and store generator
+        run: |
+          cargo build -p bamdad-app
+          cargo build -p bamdad-core --example e2e_store
+          ./scripts/build-desktop-wg.sh target/debug
+          ./scripts/build-desktop-ovpn.sh target/debug
+      - name: Fetch cores and start protocol servers
+        env:
+          XRAY_VERSION: "26.11.9"
+          SINGBOX_VERSION: "1.14.4"
+        run: |
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-singbox.sh
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+            ./scripts/e2e-proxy-servers.sh
+      - name: Start native test servers
+        env:
+          BAMDAD_OVPN_TCP: "0"
+        run: |
+          sudo bash scripts/wireguard-test-server.sh
+          bash scripts/openvpn-test-server.sh
+          sed 's/Endpoint = 10\.0\.2\.2:/Endpoint = 127.0.0.1:/' \
+            /tmp/bamdad-wg/client.conf > /tmp/bamdad-wg-host.conf
+          sed 's/^remote .*/remote 127.0.0.1 1194/' \
+            /tmp/bamdad-ovpn/client.ovpn > /tmp/bamdad-ovpn-host.ovpn
+      - name: Run the real app connect matrix
+        env:
+          DISPLAY: ":99"
+        run: |
+          Xvfb :99 -screen 0 1280x1000x24 >/tmp/xvfb.log 2>&1 &
+          sleep 1
+          APP_BIN="$PWD/target/debug/bamdad" \
+          STORE_BIN="$PWD/target/debug/examples/e2e_store" \
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+          WG_BIN="$PWD/target/debug/bamdad-wg" \
+          OVPN_BIN="$PWD/target/debug/bamdad-ovpn" \
+          WG_CONF="/tmp/bamdad-wg-host.conf" \
+          OVPN_CONF="/tmp/bamdad-ovpn-host.ovpn" \
+            ./scripts/e2e-desktop-ui.sh
+      - name: Upload UI e2e artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-desktop-ui
+          path: /tmp/bamdad-e2e-ui/
+          if-no-files-found: warn
+      - name: Stop servers
+        if: always()
+        run: |
+          kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true
+          sudo wg-quick down wg0 2>/dev/null || true
+          sudo pkill -f 'openvpn --config /tmp/bamdad-ovpn' 2>/dev/null || true
