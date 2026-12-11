@@ -9527,10 +9527,22 @@ mod tests {
             return;
         };
         let raw = std::fs::read_to_string(config).expect("read probe config");
-        let latency = super::probe_native(&raw, std::time::Duration::from_secs(10))
-            .expect("desktop WireGuard probe");
-        eprintln!("desktop WireGuard probe: {latency} ms");
-        assert!(latency > 0);
+        let mut last = None;
+        for attempt in 1..=3 {
+            match super::probe_native(&raw, std::time::Duration::from_secs(10)) {
+                Ok(latency) => {
+                    eprintln!("desktop WireGuard probe: {latency} ms (attempt {attempt})");
+                    assert!(latency > 0);
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("desktop WireGuard probe attempt {attempt}: {error}");
+                    last = Some(error);
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
+        }
+        panic!("desktop WireGuard probe failed: {}", last.unwrap());
     }
 
     #[test]
