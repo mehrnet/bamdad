@@ -98,9 +98,11 @@ for id in "${PROFILES[@]}"; do
     # reliable data-plane check across cores. The rustls gstatic probe is
     # covered by the separate protocol matrix.
     code=""
-    for endpoint in http://api.ipify.org http://ifconfig.me/ip http://icanhazip.com/; do
+    # IPv4 literals keep the UI check independent of the platform's IPv6
+    # preference; the protocol matrix covers domain/TLS resolution.
+    for endpoint in http://1.1.1.1 http://8.8.8.8 http://9.9.9.9; do
         for _ in $(seq 1 10); do
-            code=$(curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
+            code=$(curl --socks5 "127.0.0.1:$SOCKS_PORT" \
                 --max-time 10 -sS -o /dev/null -w '%{http_code}' "$endpoint" || true)
             if [[ "$code" == "200" || "$code" == "204" || "$code" == "301" || "$code" == "302" ]]; then
                 break
@@ -137,8 +139,8 @@ for id in "${PROFILES[@]}"; do
         # sing-box's Clash /traffic endpoint reports per-second rates; a single
         # short probe can fall between samples. Keep a little traffic flowing
         # while the UI telemetry catches up.
-        curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
-            --max-time 5 -sS -o /dev/null http://api.ipify.org || true
+        curl --socks5 "127.0.0.1:$SOCKS_PORT" \
+            --max-time 5 -sS -o /dev/null http://1.1.1.1 || true
         sleep 0.5
     done
     if ! grep -q '^connected=true' "$status" ||
