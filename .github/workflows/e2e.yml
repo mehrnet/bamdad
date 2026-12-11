@@ -105,8 +105,9 @@ jobs:
         run: |
           sudo bash scripts/wireguard-test-server.sh
           bash scripts/openvpn-test-server.sh
-          sed 's/Endpoint = 10\.0\.2\.2:/Endpoint = 127.0.0.1:/' \
-            /tmp/bamdad-wg/client.conf > /tmp/bamdad-wg-host.conf
+          sudo sed 's/Endpoint = 10\.0\.2\.2:/Endpoint = 127.0.0.1:/' \
+            /tmp/bamdad-wg/client.conf | sudo tee /tmp/bamdad-wg-host.conf >/dev/null
+          sudo chmod 644 /tmp/bamdad-wg-host.conf
           sed 's/^remote .*/remote 127.0.0.1 1194/' \
             /tmp/bamdad-ovpn/client.ovpn > /tmp/bamdad-ovpn-host.ovpn
       - name: Run the real app connect matrix

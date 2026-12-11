@@ -3,9 +3,11 @@ package com.mehrnet.bamdad
 import android.Manifest
 import android.app.AlertDialog
 import android.app.NativeActivity
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.IntentFilter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -34,6 +36,7 @@ class MainActivity : NativeActivity() {
     // Registered by Rust from android_main via RegisterNatives.
     private external fun startTunnelNative(fd: Int, socksPort: Int): Boolean
     private external fun stopTunnelNative()
+    private var e2eReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         instance = this
@@ -41,6 +44,30 @@ class MainActivity : NativeActivity() {
         AnrWatchdog.start(this)
         Log.i(TAG, "onCreate")
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (intent?.getStringExtra("action") == "disconnect") {
+                        nativeE2EDisconnect()
+                    } else {
+                        intent?.getStringExtra("id")?.let { nativeE2EConnect(it) }
+                    }
+                }
+            }
+            val filter = IntentFilter("com.mehrnet.bamdad.E2E_CONNECT")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            e2eReceiver = receiver
+        }
+    }
+
+    override fun onDestroy() {
+        e2eReceiver?.let { runCatching { unregisterReceiver(it) } }
+        e2eReceiver = null
+        super.onDestroy()
     }
 
     /** Xray reads geodata from <data>/assets. The APK ships the files under
@@ -245,6 +272,13 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; validates and applies the native editor's body. */
         @JvmStatic
         external fun nativeConfigEdited(id: String, text: String): Boolean
+
+        /** Debug-only e2e hooks used by the protocol matrix smoke. */
+        @JvmStatic
+        external fun nativeE2EConnect(id: String)
+
+        @JvmStatic
+        external fun nativeE2EDisconnect()
 
         @JvmStatic
         fun nativeLibraryDir(): String =

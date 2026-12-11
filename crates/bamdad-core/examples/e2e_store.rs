@@ -12,19 +12,23 @@ use bamdad_core::{link, CoreKind, Transport};
 const UUID: &str = "11111111-2222-3333-4444-555555555555";
 const PASSWORD: &str = "bamdad-e2e-pass";
 
+fn host() -> String {
+    std::env::var("BAMDAD_E2E_HOST").unwrap_or_else(|_| "127.0.0.1".to_string())
+}
+
 fn vless(port: u16) -> String {
-    format!("vless://{UUID}@127.0.0.1:{port}?security=none&type=tcp#e2e-vless")
+    format!("vless://{UUID}@{}:{port}?security=none&type=tcp#e2e-vless", host())
 }
 
 fn trojan(port: u16) -> String {
-    format!("trojan://{PASSWORD}@127.0.0.1:{port}?security=none#e2e-trojan")
+    format!("trojan://{PASSWORD}@{}:{port}?security=none#e2e-trojan", host())
 }
 
 fn shadowsocks(port: u16) -> String {
     use base64::Engine as _;
     let userinfo = base64::engine::general_purpose::STANDARD
         .encode(format!("aes-256-gcm:{PASSWORD}"));
-    format!("ss://{userinfo}@127.0.0.1:{port}#e2e-ss")
+    format!("ss://{userinfo}@{}:{port}#e2e-ss", host())
 }
 
 fn vmess(port: u16) -> String {
@@ -32,7 +36,7 @@ fn vmess(port: u16) -> String {
     let body = serde_json::json!({
         "v": "2",
         "ps": "e2e-vmess",
-        "add": "127.0.0.1",
+        "add": host(),
         "port": port.to_string(),
         "id": UUID,
         "aid": "0",
@@ -72,7 +76,7 @@ fn native_profile(id: &str, name: &str, transport: Transport, raw: Option<String
             _ => "native",
         }
         .to_string(),
-        address: "127.0.0.1".to_string(),
+        address: host(),
         port: match transport {
             Transport::OpenVpn => 1194,
             Transport::WireGuard | Transport::AmneziaWg => 51820,

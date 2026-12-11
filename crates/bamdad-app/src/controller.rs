@@ -38,6 +38,9 @@ static SPARK_ANIM_RUNNING: AtomicBool = AtomicBool::new(false);
 static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 static LAST_ROUTE_KEY: Mutex<Option<(bool, Vec<(i32, i32)>)>> = Mutex::new(None);
 static EDITOR_CONTEXT: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+/// Last UI attached. Android debug broadcasts use it to drive the real
+/// select/connect callbacks during e2e tests.
+static CURRENT_UI: Mutex<Option<Weak<AppWindow>>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 
 #[derive(Default)]
@@ -2006,6 +2009,7 @@ pub fn init(
     let store = Arc::new(Mutex::new(load_store()));
     let logs: LogBuffer = Arc::new(Mutex::new(Vec::new()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
+    *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -2306,6 +2310,7 @@ pub(crate) fn init_attached(
 ) {
     let store = Arc::new(Mutex::new(load_store()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
+    *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -10052,5 +10057,33 @@ mod tests {
         );
         assert_eq!(mask_ipv6("2001:db8::1"), "2001:db8::***");
         assert_eq!(mask_ipv6(""), "");
+    }
+}
+
+/// Debug-only Android e2e hook: select a seeded profile and start it through
+/// the same Slint callbacks a tap uses.
+pub fn e2e_connect(id: String) {
+    let weak = CURRENT_UI.lock().unwrap().clone();
+    if let Some(weak) = weak {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_select_profile(id.into());
+                ui.invoke_toggle_connect();
+            }
+        });
+    }
+}
+
+/// Debug-only Android e2e hook: disconnect if anything is running.
+pub fn e2e_disconnect() {
+    let weak = CURRENT_UI.lock().unwrap().clone();
+    if let Some(weak) = weak {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                if ui.get_connected() || ui.get_busy() {
+                    ui.invoke_toggle_connect();
+                }
+            }
+        });
     }
 }

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "Which smoke to run: all, emulator, ui, wireguard, wireguard16k, openvpn, openvpn-fail, openvpn-reconnect, amneziawg, killswitch, ipsec, api-matrix"
+        description: "Which smoke to run: all, emulator, ui, wireguard, wireguard16k, openvpn, openvpn-fail, openvpn-reconnect, amneziawg, killswitch, ipsec, api-matrix, protocols"
         type: string
         default: all
 
@@ -78,6 +78,101 @@ jobs:
           path: |
             /tmp/bamdad-smoke/*
           if-no-files-found: warn
+
+
+  protocols:
+    name: Protocol/core matrix on emulator
+    runs-on: ubuntu-latest
+    if: inputs.job == 'all' || inputs.job == 'protocols'
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Download the x86_64 debug APK
+        uses: dawidd6/action-download-artifact@v28
+        with:
+          workflow: native.yml
+          name: bamdad-android-debug
+          path: apk
+          search_artifacts: true
+          workflow_conclusion: success
+          branch: main
+      - name: Download the Android network checker
+        uses: dawidd6/action-download-artifact@v28
+        with:
+          workflow: native.yml
+          name: bamdad-netcheck-android
+          path: netcheck
+          search_artifacts: true
+          workflow_conclusion: success
+          branch: main
+      - name: Locate APK
+        run: |
+          APK=$(find apk -type f -name '*.apk' -print -quit)
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/app-debug.apk"
+          ls -lh "$GITHUB_WORKSPACE/app-debug.apk"
+          find netcheck -type f -print
+      - name: Build the seeded proxy store
+        env:
+          BAMDAD_E2E_HOST: "10.0.2.2"
+          BAMDAD_E2E_SELECTED: "xray-vless"
+        run: |
+          cargo build -p bamdad-core --example e2e_store
+          target/debug/examples/e2e_store "$GITHUB_WORKSPACE/android-e2e-profiles.json"
+      - name: Fetch protocol servers
+        env:
+          XRAY_VERSION: "26.11.9"
+          SINGBOX_VERSION: "1.14.4"
+        run: |
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-singbox.sh
+      - name: Start protocol servers
+        run: |
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+            ./scripts/e2e-proxy-servers.sh
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the protocol matrix
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        env:
+          APK: ${{ github.workspace }}/app-debug.apk
+          PROFILES_JSON: ${{ github.workspace }}/android-e2e-profiles.json
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -camera-back none -camera-front none
+          script: |
+            NETCHECK="$(find netcheck -type f -name 'bamdad-netcheck' -print -quit)"
+            export NETCHECK
+            bash scripts/android-protocol-matrix.sh
+      - name: Upload protocol matrix artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-protocol-matrix
+          path: /tmp/bamdad-protocol-matrix/
+          if-no-files-found: warn
+      - name: Server logs
+        if: always()
+        run: |
+          cat /tmp/bamdad-e2e/xray.log || true
+          cat /tmp/bamdad-e2e/singbox.log || true
+      - name: Stop servers
+        if: always()
+        run: |
+          kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true
 
   ui:
     name: Settings + import UI smoke on emulator

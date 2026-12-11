@@ -301,6 +301,17 @@ mod android {
             });
         }
 
+        extern "system" fn e2e_connect(mut env: jni::JNIEnv, _class: JClass, id: JString) {
+            let Ok(id) = env.get_string(&id) else {
+                return;
+            };
+            controller::e2e_connect(id.into());
+        }
+
+        extern "system" fn e2e_disconnect(_env: jni::JNIEnv, _class: JClass) {
+            controller::e2e_disconnect();
+        }
+
         extern "system" fn split_apps_selected(
             mut env: jni::JNIEnv,
             _class: JClass,
@@ -538,6 +549,16 @@ mod android {
                 name: "nativeConfigEdited".into(),
                 sig: "(Ljava/lang/String;Ljava/lang/String;)Z".into(),
                 fn_ptr: native_config_edited as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeE2EConnect".into(),
+                sig: "(Ljava/lang/String;)V".into(),
+                fn_ptr: e2e_connect as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeE2EDisconnect".into(),
+                sig: "()V".into(),
+                fn_ptr: e2e_disconnect as *mut c_void,
             },
         ];
         if let Err(error) = env.register_native_methods(class, &methods) {
