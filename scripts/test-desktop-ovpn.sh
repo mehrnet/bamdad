@@ -62,4 +62,36 @@ if [[ "$code" != "200" && "$code" != "301" && "$code" != "302" ]]; then
     exit 1
 fi
 
+stats=$(curl -sS "http://127.0.0.1:$STATS_PORT/traffic" || true)
+python3 - "$stats" <<'PYSTATS'
+import json
+import sys
+
+try:
+    data = json.loads(sys.argv[1])
+except json.JSONDecodeError:
+    raise SystemExit("openvpn-sidecar-stats-invalid: " + sys.argv[1])
+up = int(data.get("up", 0))
+down = int(data.get("down", 0))
+if down <= 0 or up <= 0:
+    raise SystemExit(f"openvpn-sidecar-stats-empty: up={up} down={down}")
+if down <= up:
+    raise SystemExit(f"openvpn-sidecar-stats-reversed: up={up} down={down}")
+print(f"openvpn-sidecar-stats-ok (up={up} down={down})")
+PYSTATS
+sleep 1
+stats2=$(curl -sS "http://127.0.0.1:$STATS_PORT/traffic" || true)
+python3 - "$stats" "$stats2" <<'PYSTATS'
+import json
+import sys
+
+first = json.loads(sys.argv[1])
+second = json.loads(sys.argv[2])
+if int(second.get("up", 0)) > int(first.get("up", 0)):
+    raise SystemExit("openvpn-sidecar-stats-cumulative: " + sys.argv[2])
+if int(second.get("down", 0)) > int(first.get("down", 0)):
+    raise SystemExit("openvpn-sidecar-stats-cumulative: " + sys.argv[2])
+print(f"openvpn-sidecar-stats-delta-ok (second={second})")
+PYSTATS
+
 echo "openvpn-sidecar-ok (http $code)"

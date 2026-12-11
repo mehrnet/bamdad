@@ -67,10 +67,30 @@ type coreEvent struct {
 type byteCounters struct {
 	up   atomic.Uint64
 	down atomic.Uint64
+	mu   sync.Mutex
+	lastUp   uint64
+	lastDown uint64
 }
 
+// sample returns the bytes since the previous call. The controller polls
+// /traffic once per second and treats the response as a per-interval delta;
+// returning the cumulative counters here made the totals grow quadratically.
 func (c *byteCounters) sample() (uint64, uint64) {
-	return c.up.Load(), c.down.Load()
+	up := c.up.Load()
+	down := c.down.Load()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if up < c.lastUp {
+		c.lastUp = 0
+	}
+	if down < c.lastDown {
+		c.lastDown = 0
+	}
+	deltaUp := up - c.lastUp
+	deltaDown := down - c.lastDown
+	c.lastUp = up
+	c.lastDown = down
+	return deltaUp, deltaDown
 }
 
 type packetDevice interface {
@@ -273,8 +293,9 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 				// netstack learns its ephemeral UDP port.
 				continue
 			}
-			counters.up.Add(uint64(n))
-			if counters.up.Load() == uint64(n) {
+			// OpenVPN -> netstack is the download direction.
+			counters.down.Add(uint64(n))
+			if counters.down.Load() == uint64(n) {
 				log.Printf("first OpenVPN packet: %d bytes (version %d)", n, version)
 			}
 			if _, err := device.Write([][]byte{buffers[0][:n]}, 0); err != nil {
@@ -291,8 +312,9 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 				return
 			}
 			n := readSizes[0]
-			counters.down.Add(uint64(n))
-			if n > 0 && counters.down.Load() == uint64(n) {
+			// Netstack -> OpenVPN is the upload direction.
+			counters.up.Add(uint64(n))
+			if n > 0 && counters.up.Load() == uint64(n) {
 				log.Printf("first netstack packet: %d bytes (version %d)", n, readBuffers[0][0]>>4)
 			}
 			peerMu.Lock()
