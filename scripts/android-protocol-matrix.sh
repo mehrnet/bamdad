@@ -99,13 +99,25 @@ run_netcheck() {
 
 first=true
 for id in "${IDS[@]}"; do
-    adb shell am broadcast -a com.mehrnet.bamdad.E2E_CONNECT \
-        --es action connect --es id "$id" >/dev/null
-    if $first; then
-        accept_consent || true
-        first=false
-    fi
-    if ! wait_tun; then
+    connected=false
+    for attempt in 1 2 3; do
+        adb shell am broadcast -a com.mehrnet.bamdad.E2E_CONNECT \
+            --es action connect --es id "$id" >/dev/null
+        if $first; then
+            accept_consent || true
+            first=false
+        fi
+        if wait_tun; then
+            connected=true
+            break
+        fi
+        echo "android-matrix-$id-attempt-$attempt-no-tun" >&2
+        adb shell am broadcast -a com.mehrnet.bamdad.E2E_CONNECT \
+            --es action disconnect >/dev/null
+        wait_no_tun || true
+        sleep 2
+    done
+    if ! $connected; then
         echo "android-matrix-$id-no-tun" >&2
         adb logcat -d -v threadtime > "$OUT/logcat-$id.txt" || true
         exit 1
@@ -132,6 +144,7 @@ for id in "${IDS[@]}"; do
         adb logcat -d -v threadtime > "$OUT/logcat-$id.txt" || true
         exit 1
     fi
+    sleep 2
 done
 
 adb logcat -d -v threadtime > "$OUT/full-logcat.txt"
