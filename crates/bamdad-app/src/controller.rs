@@ -6529,7 +6529,7 @@ fn native_pings_supported() -> bool {
 }
 
 fn openvpn_pings_supported() -> bool {
-    cfg!(target_os = "android")
+    cfg!(target_os = "android") || bamdad_core::binary::resolve_desktop_ovpn().is_some()
 }
 
 fn ping_mode(
@@ -6692,6 +6692,81 @@ impl Drop for DesktopNativeProbe {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+fn probe_openvpn_desktop(
+    profile: &config::Profile,
+    timeout: Duration,
+) -> Result<u64, CoreError> {
+    let raw = profile
+        .raw_config
+        .clone()
+        .ok_or_else(|| CoreError::InvalidLink("OpenVPN profile has no raw config".into()))?;
+    let sidecar = binary::resolve_desktop_ovpn()
+        .ok_or_else(|| CoreError::Spawn("OpenVPN sidecar not found".into()))?;
+    paths::ensure_layout().map_err(CoreError::Io)?;
+    let run_dir = paths::run_dir();
+    std::fs::create_dir_all(&run_dir).map_err(CoreError::Io)?;
+    let config_path = run_dir.join(format!("ovpn-probe-{}.ovpn", config::new_id()));
+    std::fs::write(&config_path, raw).map_err(CoreError::Io)?;
+
+    let socks_port = config::free_port()?;
+    let stats_port = config::free_port()?;
+    let mut command = std::process::Command::new(sidecar);
+    command
+        .arg("--config")
+        .arg(&config_path)
+        .arg("--socks-port")
+        .arg(socks_port.to_string())
+        .arg("--stats-port")
+        .arg(stats_port.to_string())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let user = profile.auth_user.as_deref().unwrap_or_default();
+    let pass = profile.auth_pass.as_deref().unwrap_or_default();
+    if !user.is_empty() || !pass.is_empty() {
+        command
+            .arg("--auth-user")
+            .arg(user)
+            .arg("--auth-pass")
+            .arg(pass);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| CoreError::Spawn(format!("OpenVPN probe: {error}")))?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_file(&config_path);
+        return Err(CoreError::Spawn("OpenVPN probe has no stdout".into()));
+    };
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+            if line.starts_with("READY ") {
+                let _ = ready_tx.send(());
+                break;
+            }
+        }
+    });
+
+    let result = if ready_rx.recv_timeout(timeout).is_ok() {
+        httpprobe::measure(
+            httpprobe::Route::Socks(socks_port),
+            Duration::from_secs(10),
+        )
+    } else {
+        Err(CoreError::Spawn(
+            "OpenVPN probe did not become ready".to_string(),
+        ))
+    };
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_file(&config_path);
+    result
+}
+
 /// Run OpenVPN 3 in userspace (packet socketpair + gVisor netstack), then
 /// measure HTTP TTFB through its loopback SOCKS listener. The connection setup
 /// is excluded from the timed samples.
@@ -6822,7 +6897,6 @@ fn begin_ping_batch(
         // Each native probe owns a userspace WireGuard device and netstack.
         // Keep only a couple alive so a "ping all" cannot exhaust memory.
         let native_limit = Arc::new(tokio::sync::Semaphore::new(2));
-        #[cfg(target_os = "android")]
         let openvpn_limit = Arc::new(tokio::sync::Semaphore::new(1));
         let mut handles = Vec::new();
         let mut batch = Vec::new();
@@ -6903,6 +6977,23 @@ fn begin_ping_batch(
                             let id = profile.id.clone();
                             let result = tokio::task::spawn_blocking(move || {
                                 probe_openvpn(&profile, Duration::from_secs(20))
+                            })
+                            .await
+                            .unwrap_or_else(|error| {
+                                Err(CoreError::Spawn(format!("probe task failed: {error}")))
+                            });
+                            ping_entry(id, result)
+                        }));
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let permit = openvpn_limit.clone();
+                        let profile = profile;
+                        handles.push(tokio::spawn(async move {
+                            let _permit = permit.acquire().await.ok();
+                            let id = profile.id.clone();
+                            let result = tokio::task::spawn_blocking(move || {
+                                probe_openvpn_desktop(&profile, Duration::from_secs(30))
                             })
                             .await
                             .unwrap_or_else(|error| {
