@@ -44,7 +44,7 @@ jobs:
           path: |
             /tmp/bamdad-bench-result.json
             /tmp/bamdad-ovpn/sidecar-bench.log
-            /tmp/bamdad-ovpn/official.log
+            /tmp/bamdad-ovpn/official-*.log
           if-no-files-found: warn
       - name: Stop the server
         if: always()

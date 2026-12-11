@@ -74,26 +74,35 @@ print(json.dumps({"label": label, "mbps": speed * 8 / 1_000_000,
 PY
 }
 
-OFFICIAL_JSON=""
-if sudo openvpn --config "$WORK/client-bench.ovpn" \
-    --daemon --log "$WORK/official.log" --writepid "$WORK/official.pid"; then
-    ready=false
+run_official() {
+    local label="$1"
+    shift
+    local log="$WORK/official-$label.log"
+    sudo openvpn --config "$WORK/client-bench.ovpn" \
+        --daemon --log "$log" --writepid "$WORK/official-$label.pid" "$@"
+    local ready=false
     for _ in $(seq 1 60); do
-        if sudo grep -q 'Initialization Sequence Completed' "$WORK/official.log" 2>/dev/null; then
+        if sudo grep -q 'Initialization Sequence Completed' "$log" 2>/dev/null; then
             ready=true
             break
         fi
         sleep 1
     done
     if $ready; then
-        OFFICIAL_JSON=$(measure "official-openvpn-kernel-tun" 2>/dev/null || true)
+        measure "$label" 2>/dev/null || true
     else
-        echo "official client did not connect" >&2
-        sudo cat "$WORK/official.log" >&2 || true
+        echo "official client did not connect: $label" >&2
+        sudo cat "$log" >&2 || true
     fi
     sudo pkill -f 'openvpn --config .*client-bench' 2>/dev/null || true
     sleep 2
-fi
+}
+
+# DCO is the kernel data-channel path OpenVPN 2.6+ prefers. Also measure the
+# classic userspace kernel-TUN path so the netstack comparison is not skewed
+# by in-kernel crypto.
+OFFICIAL_DCO="$(run_official official-openvpn-dco)"
+OFFICIAL_JSON="$(run_official official-openvpn-kernel-tun --disable-dco)"
 
 "$BIN" --core "$CORE" --config "$WORK/client-bench.ovpn" \
     --auth-file "$AUTH" --socks-port "$SOCKS_PORT" --stats-port "$STATS_PORT" \
@@ -117,10 +126,10 @@ if ! $ready; then
 fi
 BAMDAD_JSON=$(measure "bamdad-userspace-netstack" --socks5 "127.0.0.1:$SOCKS_PORT")
 
-python3 - "$OFFICIAL_JSON" "$BAMDAD_JSON" "$RESULT" <<'PY'
+python3 - "$OFFICIAL_DCO" "$OFFICIAL_JSON" "$BAMDAD_JSON" "$RESULT" <<'PY'
 import json, sys
 rows = []
-for value in sys.argv[1:3]:
+for value in sys.argv[1:4]:
     if value:
         rows.append(json.loads(value))
 if not rows:
@@ -133,6 +142,6 @@ for row in rows:
     print(f"| {row['label']} | {row['mbps']:.1f} Mbit/s | {row['mb_per_sec']:.1f} |")
 print()
 PY
-sudo chmod 644 "$WORK/official.log" "$WORK/official.pid" 2>/dev/null || true
+sudo chmod 644 "$WORK"/official-*.log "$WORK"/official-*.pid 2>/dev/null || true
 chmod 644 "$WORK/sidecar-bench.log" 2>/dev/null || true
 echo "bench result: $RESULT"
