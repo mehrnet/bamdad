@@ -1,0 +1,52 @@
+name: Throughput benchmarks
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  openvpn-throughput:
+    name: OpenVPN throughput (userspace vs kernel tun)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24.x"
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build patch liblz4-dev openvpn curl
+      - name: Build the sidecar
+        run: ./scripts/build-desktop-ovpn.sh dist
+      - name: Start the OpenVPN test server
+        env:
+          BAMDAD_OVPN_TCP: "0"
+        run: ./scripts/openvpn-test-server.sh
+      - name: Benchmark throughput
+        run: |
+          chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
+            scripts/bench-ovpn-throughput.sh
+          ./scripts/bench-ovpn-throughput.sh dist/bamdad-ovpn dist/bamdad-ovpn-core
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: openvpn-throughput
+          path: |
+            /tmp/bamdad-bench-result.json
+            /tmp/bamdad-ovpn/sidecar-bench.log
+            /tmp/bamdad-ovpn/official.log
+          if-no-files-found: warn
+      - name: Stop the server
+        if: always()
+        run: |
+          sudo pkill -f 'openvpn --config /tmp/bamdad-ovpn' 2>/dev/null || true
