@@ -124,6 +124,10 @@ for id in "${PROFILES[@]}"; do
         if grep -q '^down=' "$status" && ! grep -q '^down=0 B' "$status"; then
             break
         fi
+        # sing-box's Clash /traffic endpoint reports per-second rates; a single
+        # short probe can fall between samples. Keep a little traffic flowing
+        # while the UI telemetry catches up.
+        "$PROBE_BIN" "$SOCKS_PORT" >/dev/null 2>&1 || true
         sleep 0.5
     done
     if ! grep -q '^connected=true' "$status" ||
