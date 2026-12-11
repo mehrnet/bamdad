@@ -270,6 +270,11 @@ class Client final : public OpenVPNClient {
             ::close(fd);
             return -1;
         }
+        // Announce the UDP peer so the netstack knows where to send the first
+        // packet. Without this the core waits for traffic and the netstack
+        // waits for the source address: a deadlock.
+        const char hello[] = "BAMDAD";
+        ::send(fd, hello, sizeof(hello) - 1, 0);
         return fd;
     }
 

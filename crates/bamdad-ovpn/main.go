@@ -264,9 +264,18 @@ func startPacketPump(packet *net.UDPConn, device packetDevice, counters *byteCou
 			peerMu.Lock()
 			peer = address
 			peerMu.Unlock()
+			if n < 1 {
+				continue
+			}
+			version := buffers[0][0] >> 4
+			if version != 4 && version != 6 {
+				// The core sends a small hello datagram first so the
+				// netstack learns its ephemeral UDP port.
+				continue
+			}
 			counters.up.Add(uint64(n))
-			if n > 0 && counters.up.Load() == uint64(n) {
-				log.Printf("first OpenVPN packet: %d bytes (version %d)", n, buffers[0][0]>>4)
+			if counters.up.Load() == uint64(n) {
+				log.Printf("first OpenVPN packet: %d bytes (version %d)", n, version)
 			}
 			if _, err := device.Write([][]byte{buffers[0][:n]}, 0); err != nil {
 				log.Printf("netstack write: %v", err)
