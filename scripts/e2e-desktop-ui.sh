@@ -13,6 +13,7 @@ XRAY_BIN="${XRAY_BIN:?set XRAY_BIN}"
 SINGBOX_BIN="${SINGBOX_BIN:?set SINGBOX_BIN}"
 WG_BIN="${WG_BIN:-}"
 OVPN_BIN="${OVPN_BIN:-}"
+PROBE_BIN="${PROBE_BIN:?set PROBE_BIN}"
 WG_CONF="${WG_CONF:-}"
 OVPN_CONF="${OVPN_CONF:-}"
 WORK="${BAMDAD_E2E_UI_DIR:-/tmp/bamdad-e2e-ui}"
@@ -91,17 +92,16 @@ for id in "${PROFILES[@]}"; do
         exit 1
     fi
 
-    code=""
+    probe=""
     for _ in $(seq 1 20); do
-        code=$(curl --socks5-hostname "127.0.0.1:$SOCKS_PORT" \
-            --max-time 10 -sS -o /dev/null -w '%{http_code}' http://example.com || true)
-        if [[ "$code" == "200" || "$code" == "204" || "$code" == "301" || "$code" == "302" ]]; then
+        if probe=$("$PROBE_BIN" "$SOCKS_PORT" 2>&1); then
             break
         fi
+        probe=""
         sleep 1
     done
-    if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "302" ]]; then
-        echo "e2e-ui-$id-http-failed: $code" >&2
+    if [[ -z "$probe" ]]; then
+        echo "e2e-ui-$id-probe-failed" >&2
         cat "$status" 2>/dev/null || true
         cat "$WORK/app-$id.log" >&2 || true
         if $DARWIN; then
@@ -135,7 +135,7 @@ for id in "${PROFILES[@]}"; do
         wait "$app" 2>/dev/null || true
         exit 1
     fi
-    echo "e2e-ui-$id-ok (http $code)"
+    echo "e2e-ui-$id-ok ($probe)"
     cat "$status" | sed 's/^/  /'
 
     if command -v xdotool >/dev/null 2>&1 && command -v import >/dev/null 2>&1; then

@@ -87,6 +87,7 @@ jobs:
         run: |
           cargo build -p bamdad-app
           cargo build -p bamdad-core --example e2e_store
+          cargo build -p bamdad-core --example e2e_probe
           ./scripts/build-desktop-wg.sh target/debug
           ./scripts/build-desktop-ovpn.sh target/debug
       - name: Fetch cores and start protocol servers
@@ -118,6 +119,7 @@ jobs:
           sleep 1
           APP_BIN="$PWD/target/debug/bamdad" \
           STORE_BIN="$PWD/target/debug/examples/e2e_store" \
+          PROBE_BIN="$PWD/target/debug/examples/e2e_probe" \
           XRAY_BIN="$PWD/e2e-cores/bin/xray" \
           SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
           WG_BIN="$PWD/target/debug/bamdad-wg" \
@@ -154,6 +156,7 @@ jobs:
         run: |
           cargo build -p bamdad-app
           cargo build -p bamdad-core --example e2e_store
+          cargo build -p bamdad-core --example e2e_probe
       - name: Fetch cores and start protocol servers
         env:
           XRAY_VERSION: "26.11.9"
@@ -170,6 +173,7 @@ jobs:
         run: |
           APP_BIN="$PWD/target/debug/bamdad" \
           STORE_BIN="$PWD/target/debug/examples/e2e_store" \
+          PROBE_BIN="$PWD/target/debug/examples/e2e_probe" \
           XRAY_BIN="$PWD/e2e-cores/bin/xray" \
           SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
             ./scripts/e2e-desktop-ui.sh
