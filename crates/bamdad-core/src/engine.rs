@@ -206,13 +206,13 @@ async fn run_session(
             LaunchMode::Core => spec.config.to_string(),
             LaunchMode::Sidecar(sidecar) => sidecar.config.clone(),
         };
+        let _ = std::fs::create_dir_all(&dir);
         let path = PathBuf::from(dir).join(format!(
             "{}-{}-{}.txt",
             spec.display_name(),
             std::process::id(),
             crate::config::new_id()
         ));
-        let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(path, text);
     }
 
