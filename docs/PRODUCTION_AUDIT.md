@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.0
+
+- **Desktop OpenVPN (Linux/macOS).** Added `bamdad-ovpn`, a desktop host around
+  the official OpenVPN 3 Core Library. The C++ core keeps upstream protocol,
+  TLS, `tls-auth`/`tls-crypt`, `.ovpn` parsing and rekeying; the only new code
+  is a `TunBuilder` that returns a loopback UDP packet fd, and a Go gVisor
+  netstack that exposes SOCKS5 + stats. Tested against the repository OpenVPN
+  test server with `tls-crypt`, user/password, UDP and a 10-second rekey.
+- **Controller integration.** Desktop `Transport::OpenVpn` profiles launch the
+  sidecar as a normal `LaunchMode::Sidecar`, pass saved credentials, wait up to
+  120 s for the SOCKS listener, and use the existing system-proxy/tunnel paths.
+  The Ping button runs the sidecar on a temporary port and measures TTFB.
+- **Packaging.** Linux tarballs and macOS app bundles include `bamdad-ovpn` and
+  `bamdad-ovpn-core`; macOS signs both. The sidecar build is part of the native
+  and release workflows. Windows still needs a Windows data plane.
+
 ## v1.8.6
 
 - **Inspector map layout.** The traffic card moved above the map, and the map

@@ -417,12 +417,14 @@ TTFB; there is no TCP/ICMP ping path:
   UDP (including QUIC and DNS) as well as TCP. This is the same idea as WG
   Tunnel's `wireproxy-awg` proxy mode: the config carries real traffic in
   userspace instead of only answering a handshake.
-- **OpenVPN profiles use the same userspace idea on Android.** OpenVPN 3 is
-  given one end of a packet socketpair instead of the VpnService tun; the Go
-  netstack reads the other end and exposes SOCKS5. The same strict HTTP TTFB
-  rule applies. `dev tap` (layer-2) profiles are not supported by this path,
-  and desktop OpenVPN still needs a data-plane backend before it can be probed
-  or connected.
+- **OpenVPN runs in userspace on Android and desktop.** Android gives OpenVPN 3
+  one end of a packet socketpair instead of the VpnService tun. On Linux and
+  macOS the bundled `bamdad-ovpn` sidecar runs the same official OpenVPN 3 core
+  and bridges its packet fd to a Go gVisor netstack over localhost UDP, then
+  exposes SOCKS5 to the app. The same strict HTTP TTFB rule applies, and the
+  transport/rekey behavior matches the official core. `dev tap` (layer-2)
+  profiles are not supported by this path. Windows still needs a Windows data
+  plane (the POSIX packet fd is not available there).
 - **IPSec/IKEv2** still needs the charon VpnService tun and shows `—`.
   Bamdad does not currently implement L2TP/IPSec; `.sswan` profiles are
   strongSwan IKEv2, not L2TP. L2TP would be a separate PPP/L2TP/IPSec backend,
@@ -704,6 +706,19 @@ backend without a profile. The emulator smoke enables always-on, reboots, and
 checks that the sinkhole owns the slot and blocks traffic until the user
 connects.
 
+## Desktop OpenVPN
+
+Linux and macOS run `.ovpn` profiles through a bundled sidecar built on the
+same official OpenVPN 3 Core Library used on Android. `bamdad-ovpn-core` is a
+thin host around the upstream client API: it supplies a `TunBuilder` that
+returns a connected localhost UDP socket instead of a kernel TUN, then
+`bamdad-ovpn` pumps those raw IP packets into gVisor and exposes SOCKS5 plus
+traffic counters. Protocol, TLS, `tls-auth`/`tls-crypt`, `.ovpn` parsing and
+rekeying remain upstream code. Proxy mode needs no elevation; the existing
+desktop TUN helper and tun2socks can carry system traffic as usual. The
+sidecar is built and smoke-tested against the repository OpenVPN test server
+(`tls-crypt`, user/password, UDP and 10-second rekey).
+
 ## Desktop native WireGuard / AmneziaWG
 
 Linux, macOS, and Windows run the same `.conf` through a bundled userspace
@@ -712,8 +727,9 @@ exposes a loopback SOCKS5 listener, and reports byte counters on a loopback
 HTTP endpoint. Bamdad supervises it like a core, then the existing desktop TUN
 helper/tun2socks routes system traffic into it. The WireGuard endpoint is
 bypassed from the TUN so the UDP transport cannot loop back into the tunnel.
-This needs no kernel WireGuard module and no platform VPN API. OpenVPN and
-IPSec remain Android-only.
+This needs no kernel WireGuard module and no platform VPN API. OpenVPN uses
+the same userspace model on Linux/macOS through `bamdad-ovpn`; Windows and
+IPSec remain pending.
 
 ## IPSec/IKEv2 protocol support
 
