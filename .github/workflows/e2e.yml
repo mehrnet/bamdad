@@ -30,6 +30,9 @@ jobs:
         with:
           key: e2e-${{ matrix.os }}
       - name: Fetch Xray and sing-box
+        env:
+          XRAY_VERSION: "26.11.9"
+          SINGBOX_VERSION: "1.14.4"
         run: |
           BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
           BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-singbox.sh
