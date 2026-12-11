@@ -57,12 +57,14 @@ for id in "${PROFILES[@]}"; do
     if $DARWIN; then
         HOME="$data/home" \
         BAMDAD_E2E_STATUS="$status" \
+        BAMDAD_E2E_DUMP_CONFIG="$WORK/configs" \
         BAMDAD_PREVIEW_CONNECT=1 \
             "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
         app=$!
     else
         XDG_DATA_HOME="$data" \
         BAMDAD_E2E_STATUS="$status" \
+        BAMDAD_E2E_DUMP_CONFIG="$WORK/configs" \
         BAMDAD_PREVIEW_CONNECT=1 \
             setsid "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
         app=$!

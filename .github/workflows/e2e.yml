@@ -221,6 +221,7 @@ jobs:
         env:
           BAMDAD_XRAY_BIN: ${{ github.workspace }}/e2e-cores/bin/xray
           BAMDAD_SINGBOX_BIN: ${{ github.workspace }}/e2e-cores/bin/sing-box
+          BAMDAD_E2E_DUMP_CONFIG: /tmp/bamdad-e2e-bisect
         run: |
           set -x
           cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
@@ -229,6 +230,27 @@ jobs:
           BAMDAD_E2E_NO_API=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
           BAMDAD_E2E_NO_SNIFF=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
           BAMDAD_E2E_STDIN=1 cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+      - name: Mimic the real app's child environment
+        env:
+          BAMDAD_XRAY_BIN: ${{ github.workspace }}/e2e-cores/bin/xray
+          BAMDAD_SINGBOX_BIN: ${{ github.workspace }}/e2e-cores/bin/sing-box
+        run: |
+          mkdir -p "/tmp/bamdad-e2e-home/Library/Application Support/bamdad/assets" /tmp/bamdad-e2e-run
+          BAMDAD_E2E_ASSET_DIR="/tmp/bamdad-e2e-home/Library/Application Support/bamdad/assets" \
+          BAMDAD_E2E_CHILD_HOME="/tmp/bamdad-e2e-home" \
+          BAMDAD_E2E_CWD="/tmp/bamdad-e2e-run" \
+            cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess
+      - name: Two concurrent VMess clients
+        env:
+          BAMDAD_XRAY_BIN: ${{ github.workspace }}/e2e-cores/bin/xray
+          BAMDAD_SINGBOX_BIN: ${{ github.workspace }}/e2e-cores/bin/sing-box
+        run: |
+          cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess &
+          first=$!
+          cargo run -p bamdad-core --example e2e_run_profile -- vmess-profiles.json xray-vmess &
+          second=$!
+          wait "$first"
+          wait "$second"
       - name: Stop servers
         if: always()
         run: |

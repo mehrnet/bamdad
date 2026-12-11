@@ -111,11 +111,28 @@ fn main() {
     let binary_path = binary::resolve_kind(core).expect("core binary");
     let path = std::env::temp_dir().join(format!("bamdad-e2e-{}.json", std::process::id()));
     let config_text = serde_json::to_string_pretty(&prepared).unwrap();
+    if let Ok(dir) = std::env::var("BAMDAD_E2E_DUMP_CONFIG") {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(
+            std::path::Path::new(&dir).join(format!("bisect-{id}.json")),
+            &config_text,
+        );
+        eprintln!("{id} config:\n{config_text}");
+    }
     let use_stdin = std::env::var("BAMDAD_E2E_STDIN").is_ok();
     let mut command = Command::new(binary_path);
     command
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Ok(assets) = std::env::var("BAMDAD_E2E_ASSET_DIR") {
+        command.env("XRAY_LOCATION_ASSET", assets);
+    }
+    if let Ok(home) = std::env::var("BAMDAD_E2E_CHILD_HOME") {
+        command.env("HOME", home);
+    }
+    if let Ok(dir) = std::env::var("BAMDAD_E2E_CWD") {
+        command.current_dir(dir);
+    }
     if use_stdin {
         command.stdin(Stdio::piped());
     } else {

@@ -201,6 +201,21 @@ async fn run_session(
     let _ = std::fs::create_dir_all(&spec.work_dir);
     let _ = std::fs::create_dir_all(&spec.assets_dir);
 
+    if let Ok(dir) = std::env::var("BAMDAD_E2E_DUMP_CONFIG") {
+        let text = match &spec.mode {
+            LaunchMode::Core => spec.config.to_string(),
+            LaunchMode::Sidecar(sidecar) => sidecar.config.clone(),
+        };
+        let path = PathBuf::from(dir).join(format!(
+            "{}-{}-{}.txt",
+            spec.display_name(),
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(path, text);
+    }
+
     let mut command = Command::new(&spec.binary);
     command
         .env("XRAY_LOCATION_ASSET", &spec.assets_dir)
