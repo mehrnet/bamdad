@@ -8,6 +8,7 @@ on:
       - "crates/bamdad-ovpn/**"
       - "crates/bamdad-ovpn-core/**"
       - "scripts/build-desktop-ovpn.sh"
+      - "scripts/test-openvpn-reconnect.sh"
       - "crates/bamdad-app/android/vendor/openvpn3/**"
       - ".github/workflows/openvpn-desktop.yml"
 
@@ -110,3 +111,24 @@ jobs:
           BAMDAD_OVPN_STATS_PORT: "18083"
         run: |
           ./scripts/test-desktop-ovpn.sh dist/bamdad-ovpn dist/bamdad-ovpn-core
+
+  reconnect-linux:
+    name: OpenVPN reconnect smoke
+    needs: build-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: bamdad-ovpn-linux-x86_64
+          path: dist
+      - name: Start the OpenVPN test server
+        env:
+          BAMDAD_OVPN_TCP: "0"
+        run: ./scripts/openvpn-test-server.sh
+      - name: Reconnect with a new tunnel address
+        run: |
+          chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
+            scripts/test-openvpn-reconnect.sh
+          ./scripts/test-openvpn-reconnect.sh dist/bamdad-ovpn dist/bamdad-ovpn-core
