@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Build the Bamdad desktop OpenVPN sidecar for the current host.
+#
+#   scripts/build-desktop-ovpn.sh <output-dir>
+#
+# Produces:
+#   <output-dir>/bamdad-ovpn        Go supervisor + netstack + SOCKS5
+#   <output-dir>/bamdad-ovpn-core   official OpenVPN 3 Core Library host
+#
+# The OpenVPN 3 core is the vendored upstream tree used by Android. The two
+# Android patches for the mbedTLS backend are applied here as well so desktop
+# and Android stay on the same protocol/crypto code.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="${1:?usage: build-desktop-ovpn.sh <output-dir>}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+
+O3="$ROOT/crates/bamdad-app/android/vendor/openvpn3"
+CORE_SRC="$ROOT/crates/bamdad-ovpn-core"
+GO_SRC="$ROOT/crates/bamdad-ovpn"
+DEPS="$ROOT/.native-deps/openvpn3-desktop"
+ASIO_VERSION=asio-1-24-0
+ASIO_SHA=cbcaaba0f66722787b1a7c33afe1befb3a012b5af3ad7da7ff0f6b8c9b7a8a5b
+
+if [[ ! -f "$O3/client/ovpncli.cpp" ]]; then
+    echo "OpenVPN 3 sources missing at $O3" >&2
+    echo "Run: git submodule update --init crates/bamdad-app/android/vendor/openvpn3" >&2
+    exit 1
+fi
+
+mkdir -p "$DEPS"
+if [[ ! -f "$DEPS/$ASIO_VERSION.tar.gz" ]] || \
+    ! echo "$ASIO_SHA  $DEPS/$ASIO_VERSION.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+    echo "Downloading $ASIO_VERSION"
+    curl -fL --retry 5 --retry-all-errors -o "$DEPS/$ASIO_VERSION.tar.gz" \
+        "https://github.com/chriskohlhoff/asio/archive/${ASIO_VERSION}.tar.gz"
+    echo "$ASIO_SHA  $DEPS/$ASIO_VERSION.tar.gz" | sha256sum -c -
+fi
+if [[ ! -d "$DEPS/asio" ]]; then
+    mkdir -p "$DEPS/asio"
+    tar -xf "$DEPS/$ASIO_VERSION.tar.gz" -C "$DEPS/asio" --strip-components=1
+    for patch_file in "$O3"/deps/asio/patches/*.patch; do
+        echo "Applying $(basename "$patch_file")"
+        patch -p1 -s -d "$DEPS/asio" < "$patch_file"
+    done
+fi
+
+# Keep the desktop core on the same mbedTLS-compatible patch set as Android.
+python3 - "$O3" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+
+builder = source / "openvpn/tun/builder/client.hpp"
+text = builder.read_text()
+old = "bool supports_epoch_data() override\n    {\n        return true;\n    }"
+new = "bool supports_epoch_data() override\n    {\n        return false; /* mbedTLS has no key exporter */\n    }"
+if "mbedTLS has no key exporter" not in text:
+    if old not in text:
+        raise SystemExit("OpenVPN 3 tun builder patch did not apply")
+    builder.write_text(text.replace(old, new, 1))
+
+proto = source / "openvpn/ssl/proto.hpp"
+text = proto.read_text()
+if "support_key_material_export())) enable_dynamic_tls_crypt" not in text:
+    replacements = [
+        (
+            "dc.set_use_epoch_keys(true);",
+            "dc.set_use_epoch_keys(SSLLib::SSLAPI::support_key_material_export());",
+        ),
+        (
+            'if (CryptoAlgs::lookup("SHA256") != CryptoAlgs::NONE && CryptoAlgs::lookup("AES-256-CTR") != CryptoAlgs::NONE)',
+            'if (SSLLib::SSLAPI::support_key_material_export() && CryptoAlgs::lookup("SHA256") != CryptoAlgs::NONE && CryptoAlgs::lookup("AES-256-CTR") != CryptoAlgs::NONE)',
+        ),
+        (
+            "enable_dynamic_tls_crypt();",
+            "if (SSLLib::SSLAPI::support_key_material_export()) enable_dynamic_tls_crypt();",
+        ),
+    ]
+    for old, new in replacements:
+        if old not in text:
+            raise SystemExit(f"OpenVPN 3 proto patch missing pattern: {old}")
+        text = text.replace(old, new, 1)
+    proto.write_text(text)
+PY
+
+BUILD="$DEPS/build"
+mkdir -p "$BUILD"
+cmake -S "$CORE_SRC" -B "$BUILD" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DOPENVPN3_SOURCE="$O3" \
+    -DASIO_INCLUDE_DIR="$DEPS/asio/include"
+cmake --build "$BUILD" --target bamdad-ovpn-core -j "${JOBS:-$(nproc)}"
+cp "$BUILD/bamdad-ovpn-core" "$OUT/bamdad-ovpn-core"
+
+(
+    cd "$GO_SRC"
+    go mod tidy
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/bamdad-ovpn" .
+)
+
+chmod +x "$OUT/bamdad-ovpn-core" "$OUT/bamdad-ovpn"
+"$OUT/bamdad-ovpn-core" --version
+ls -lh "$OUT/bamdad-ovpn" "$OUT/bamdad-ovpn-core"

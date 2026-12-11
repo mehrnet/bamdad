@@ -1,0 +1,39 @@
+name: OpenVPN desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "crates/bamdad-ovpn/**"
+      - "crates/bamdad-ovpn-core/**"
+      - "scripts/build-desktop-ovpn.sh"
+      - "crates/bamdad-app/android/vendor/openvpn3/**"
+      - ".github/workflows/openvpn-desktop.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Build Linux sidecar
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24.x"
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build patch libmbedtls-dev liblz4-dev
+      - name: Build bamdad-ovpn
+        run: ./scripts/build-desktop-ovpn.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bamdad-ovpn-linux-x86_64
+          path: dist/bamdad-ovpn*
