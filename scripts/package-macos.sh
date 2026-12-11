@@ -43,6 +43,10 @@ cp "$ROOT/target/release/bamdad-tun-helper" "$APP/Contents/MacOS/bamdad-tun-help
 BAMDAD_CORE_DIR="$APP/Contents/Resources" "$ROOT/scripts/fetch-xray.sh"
 BAMDAD_CORE_DIR="$APP/Contents/Resources" "$ROOT/scripts/fetch-singbox.sh"
 cp "$ROOT/target/release/bamdad-wg" "$APP/Contents/Resources/bin/bamdad-wg"
+if [[ -f "$ROOT/target/release/bamdad-ovpn" ]]; then
+    cp "$ROOT/target/release/bamdad-ovpn" "$APP/Contents/Resources/bin/bamdad-ovpn"
+    cp "$ROOT/target/release/bamdad-ovpn-core" "$APP/Contents/Resources/bin/bamdad-ovpn-core"
+fi
 if [[ -d "$APP/Contents/Resources/assets" ]]; then
     cp -a "$APP/Contents/Resources/assets/." "$APP/Contents/Resources/bin/assets/"
     rm -rf "$APP/Contents/Resources/assets"
@@ -97,7 +101,7 @@ PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 echo "--- signing (ad-hoc)"
-for binary in bamdad bamdad-tun-helper bamdad-tun2socks; do
+for binary in bamdad bamdad-tun-helper bamdad-tun2socks bamdad-wg bamdad-ovpn bamdad-ovpn-core; do
     codesign --force --sign - "$APP/Contents/MacOS/$binary"
 done
 for binary in xray sing-box bamdad-wg; do

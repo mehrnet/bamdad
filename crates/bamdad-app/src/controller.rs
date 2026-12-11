@@ -3592,8 +3592,22 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     }
     #[cfg(not(target_os = "android"))]
     {
-        ui.set_wireguard_version("Android only".into());
-        ui.set_openvpn_version("Android only".into());
+        ui.set_wireguard_version(
+            if binary::resolve_desktop_wg().is_some() {
+                "bundled"
+            } else {
+                "not installed"
+            }
+            .into(),
+        );
+        ui.set_openvpn_version(
+            if binary::resolve_desktop_ovpn().is_some() {
+                "OpenVPN 3 · bundled"
+            } else {
+                "not installed"
+            }
+            .into(),
+        );
     }
 }
 

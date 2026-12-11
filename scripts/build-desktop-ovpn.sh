@@ -21,10 +21,25 @@ O3="$ROOT/crates/bamdad-app/android/vendor/openvpn3"
 CORE_SRC="$ROOT/crates/bamdad-ovpn-core"
 GO_SRC="$ROOT/crates/bamdad-ovpn"
 DEPS="$ROOT/.native-deps/openvpn3-desktop"
+if command -v sha256sum >/dev/null 2>&1; then
+    SHA256="sha256sum"
+else
+    SHA256="shasum -a 256"
+fi
+if [[ -z "${JOBS:-}" ]]; then
+    if command -v nproc >/dev/null 2>&1; then
+        JOBS="$(nproc)"
+    else
+        JOBS="$(sysctl -n hw.ncpu)"
+    fi
+fi
+
 ASIO_VERSION=asio-1-24-0
 ASIO_SHA=cbcaaba0f66722787b1a7c33afe1befb3a012b5af3ad7da7ff0f6b8c9b7a8a5b
 MBEDTLS_VERSION=2.28.4
 MBEDTLS_SHA=578c4dcd15bbff3f5cd56aa07cd4f850fc733634e3d5947be4f7157d5bfd81ac
+LZ4_VERSION=1.8.3
+LZ4_SHA=33af5936ac06536805f9745e0b6d61da606a1f8b4cc5c04dd3cbaca3b9b4fc43
 
 if [[ ! -f "$O3/client/ovpncli.cpp" ]]; then
     echo "OpenVPN 3 sources missing at $O3" >&2
@@ -38,7 +53,7 @@ if [[ ! -f "$DEPS/$ASIO_VERSION.tar.gz" ]] || \
     echo "Downloading $ASIO_VERSION"
     curl -fL --retry 5 --retry-all-errors -o "$DEPS/$ASIO_VERSION.tar.gz" \
         "https://github.com/chriskohlhoff/asio/archive/${ASIO_VERSION}.tar.gz"
-    echo "$ASIO_SHA  $DEPS/$ASIO_VERSION.tar.gz" | sha256sum -c -
+    echo "$ASIO_SHA  $DEPS/$ASIO_VERSION.tar.gz" | $SHA256 -c -
 fi
 if [[ ! -d "$DEPS/asio" ]]; then
     mkdir -p "$DEPS/asio"
@@ -50,11 +65,11 @@ if [[ ! -d "$DEPS/asio" ]]; then
 fi
 
 if [[ ! -f "$DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" ]] || \
-    ! echo "$MBEDTLS_SHA  $DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+    ! echo "$MBEDTLS_SHA  $DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" | $SHA256 -c - >/dev/null 2>&1; then
     echo "Downloading mbedTLS $MBEDTLS_VERSION"
     curl -fL --retry 5 --retry-all-errors -o "$DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" \
         "https://github.com/ARMmbed/mbedtls/archive/refs/tags/v${MBEDTLS_VERSION}.tar.gz"
-    echo "$MBEDTLS_SHA  $DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" | sha256sum -c -
+    echo "$MBEDTLS_SHA  $DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" | $SHA256 -c -
 fi
 if [[ ! -d "$DEPS/mbedtls" ]]; then
     mkdir -p "$DEPS/mbedtls"
@@ -68,7 +83,25 @@ if [[ ! -f "$DEPS/mbedtls-install/lib/libmbedtls.a" ]]; then
         -DCMAKE_INSTALL_PREFIX="$DEPS/mbedtls-install" \
         -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DENABLE_ZLIB_SUPPORT=OFF \
         -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
-    cmake --build "$DEPS/mbedtls-build" --target install -j "${JOBS:-$(nproc)}"
+    cmake --build "$DEPS/mbedtls-build" --target install -j "$JOBS"
+fi
+
+if [[ ! -f "$DEPS/lz4-v$LZ4_VERSION.tar.gz" ]] || \
+    ! echo "$LZ4_SHA  $DEPS/lz4-v$LZ4_VERSION.tar.gz" | $SHA256 -c - >/dev/null 2>&1; then
+    echo "Downloading lz4 $LZ4_VERSION"
+    curl -fL --retry 5 --retry-all-errors -o "$DEPS/lz4-v$LZ4_VERSION.tar.gz" \
+        "https://github.com/lz4/lz4/archive/v${LZ4_VERSION}.tar.gz"
+    echo "$LZ4_SHA  $DEPS/lz4-v$LZ4_VERSION.tar.gz" | $SHA256 -c -
+fi
+if [[ ! -d "$DEPS/lz4" ]]; then
+    mkdir -p "$DEPS/lz4"
+    tar -xf "$DEPS/lz4-v$LZ4_VERSION.tar.gz" -C "$DEPS/lz4" --strip-components=1
+fi
+if [[ ! -f "$DEPS/lz4-build/liblz4.a" ]]; then
+    mkdir -p "$DEPS/lz4-build"
+    cc -O3 -fPIC -I"$DEPS/lz4/lib" -c "$DEPS/lz4/lib/lz4.c" -o "$DEPS/lz4-build/lz4.o"
+    cc -O3 -fPIC -I"$DEPS/lz4/lib" -c "$DEPS/lz4/lib/lz4hc.c" -o "$DEPS/lz4-build/lz4hc.o"
+    ar rcs "$DEPS/lz4-build/liblz4.a" "$DEPS/lz4-build/lz4.o" "$DEPS/lz4-build/lz4hc.o"
 fi
 
 # Keep the desktop core on the same mbedTLS-compatible patch set as Android.
@@ -120,8 +153,10 @@ cmake -S "$CORE_SRC" -B "$BUILD" \
     -DMBEDTLS_INCLUDE_DIR="$DEPS/mbedtls-install/include" \
     -DMBEDTLS_LIBRARY="$DEPS/mbedtls-install/lib/libmbedtls.a" \
     -DMBEDX509_LIBRARY="$DEPS/mbedtls-install/lib/libmbedx509.a" \
-    -DMBEDCRYPTO_LIBRARY="$DEPS/mbedtls-install/lib/libmbedcrypto.a"
-cmake --build "$BUILD" --target bamdad-ovpn-core -j "${JOBS:-$(nproc)}"
+    -DMBEDCRYPTO_LIBRARY="$DEPS/mbedtls-install/lib/libmbedcrypto.a" \
+    -DLZ4_INCLUDE_DIR="$DEPS/lz4/lib" \
+    -DLZ4_LIBRARY="$DEPS/lz4-build/liblz4.a"
+cmake --build "$BUILD" --target bamdad-ovpn-core -j "$JOBS"
 cp "$BUILD/bamdad-ovpn-core" "$OUT/bamdad-ovpn-core"
 
 (

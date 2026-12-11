@@ -63,6 +63,10 @@ jobs:
       - name: Build desktop WireGuard sidecar
         shell: bash
         run: ./scripts/build-desktop-wg.sh target/release
+      - name: Build desktop OpenVPN sidecar
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./scripts/build-desktop-ovpn.sh target/release
       - name: Package macOS app and DMG
         if: runner.os == 'macOS'
         shell: bash
@@ -86,6 +90,9 @@ jobs:
           ./scripts/fetch-desktop-tun2socks.sh package
           cp target/release/bamdad package/bamdad
           cp target/release/bamdad-wg package/bin/bamdad-wg
+          if [ -f target/release/bamdad-ovpn ]; then
+            cp target/release/bamdad-ovpn target/release/bamdad-ovpn-core package/bin/
+          fi
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-xray.sh
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-singbox.sh
           if [ -d package/assets ]; then

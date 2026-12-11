@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(OPENVPN3_SOURCE "" CACHE PATH "Vendored OpenVPN 3 Core Library")
 set(ASIO_INCLUDE_DIR "" CACHE PATH "Asio headers (standalone)")
+set(LZ4_INCLUDE_DIR "" CACHE PATH "lz4 headers")
 
 if(NOT EXISTS "${OPENVPN3_SOURCE}/client/ovpncli.cpp")
   message(FATAL_ERROR "OpenVPN 3 sources missing at ${OPENVPN3_SOURCE}")
@@ -34,6 +35,9 @@ target_include_directories(bamdad-ovpn-core PRIVATE
   "${ASIO_INCLUDE_DIR}"
   "${MBEDTLS_INCLUDE_DIR}"
 )
+if(LZ4_INCLUDE_DIR)
+  target_include_directories(bamdad-ovpn-core PRIVATE "${LZ4_INCLUDE_DIR}")
+endif()
 
 target_compile_definitions(bamdad-ovpn-core PRIVATE
   ASIO_STANDALONE

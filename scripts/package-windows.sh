@@ -36,6 +36,10 @@ cp "$ROOT/target/release/bamdad-tun-helper.exe" "$PACKAGE/bamdad-tun-helper.exe"
 BAMDAD_CORE_DIR="$PACKAGE" "$ROOT/scripts/fetch-xray.sh"
 BAMDAD_CORE_DIR="$PACKAGE" "$ROOT/scripts/fetch-singbox.sh"
 cp "$ROOT/target/release/bamdad-wg.exe" "$PACKAGE/bin/bamdad-wg.exe"
+if [[ -f "$ROOT/target/release/bamdad-ovpn.exe" ]]; then
+    cp "$ROOT/target/release/bamdad-ovpn.exe" "$PACKAGE/bin/bamdad-ovpn.exe"
+    cp "$ROOT/target/release/bamdad-ovpn-core.exe" "$PACKAGE/bin/bamdad-ovpn-core.exe"
+fi
 if [[ -d "$PACKAGE/assets" ]]; then
     cp -a "$PACKAGE/assets/." "$PACKAGE/bin/assets/"
     rm -rf "$PACKAGE/assets"

@@ -82,6 +82,10 @@ jobs:
       - name: Build desktop WireGuard sidecar
         shell: bash
         run: ./scripts/build-desktop-wg.sh target/release
+      - name: Build desktop OpenVPN sidecar
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./scripts/build-desktop-ovpn.sh target/release
       - name: Test desktop WireGuard sidecar
         if: runner.os == 'Linux' && matrix.artifact == 'linux-x86_64'
         run: |
@@ -122,6 +126,9 @@ jobs:
           cp target/release/bamdad-tun-helper package/
           ./scripts/fetch-desktop-tun2socks.sh package
           cp target/release/bamdad package/bamdad
+          if [ -f target/release/bamdad-ovpn ]; then
+            cp target/release/bamdad-ovpn target/release/bamdad-ovpn-core package/bin/
+          fi
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-xray.sh
           BAMDAD_CORE_DIR="$PWD/package" ./scripts/fetch-singbox.sh
           # The app looks for geo assets next to the bundled cores.
