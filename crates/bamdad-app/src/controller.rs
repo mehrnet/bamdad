@@ -7104,13 +7104,19 @@ fn should_ignore_toggle(busy: bool, connected: bool, since: Option<Duration>) ->
 
 /// Fails a start that never reaches `Running`: without this the bar can sit in
 /// "Connecting…" forever, which is exactly when users start double-clicking.
-fn spawn_start_watchdog(ui: &AppWindow, engine: &EngineHandle, logs: &LogBuffer, native: bool) {
+fn spawn_start_watchdog(
+    ui: &AppWindow,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    native: bool,
+    wait: Duration,
+) {
     let weak = ui.as_weak();
     let logs = logs.clone();
     let engine = engine.clone();
     let started = session();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(20));
+        std::thread::sleep(wait);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if session() != started || ui.get_connected() || !ui.get_busy() {
@@ -7398,7 +7404,7 @@ fn start_connection(
                 ),
             );
             crate::start_native_tunnel(&json);
-            spawn_start_watchdog(ui, engine, logs, true);
+            spawn_start_watchdog(ui, engine, logs, true, Duration::from_secs(20));
             return;
         }
         #[cfg(not(target_os = "android"))]
@@ -7471,7 +7477,7 @@ fn start_connection(
                     }),
                 };
                 engine.start(spec);
-                spawn_start_watchdog(ui, engine, logs, false);
+                spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(120));
                 maybe_enable_system_proxy(ui, &settings, logs);
                 return;
             }
@@ -7533,7 +7539,7 @@ fn start_connection(
                     }),
                 };
                 engine.start(spec);
-                spawn_start_watchdog(ui, engine, logs, false);
+                spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(20));
                 maybe_enable_system_proxy(ui, &settings, logs);
                 return;
             }
@@ -7669,7 +7675,7 @@ fn start_connection(
     };
 
     engine.start(spec);
-    spawn_start_watchdog(ui, engine, logs, false);
+    spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(20));
 
     maybe_enable_system_proxy(ui, &settings, logs);
 }
