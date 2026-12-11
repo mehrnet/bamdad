@@ -1,0 +1,56 @@
+name: E2E protocol matrix
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "crates/bamdad-core/src/link.rs"
+      - "crates/bamdad-core/src/config.rs"
+      - "crates/bamdad-core/tests/e2e_protocols.rs"
+      - "scripts/e2e-proxy-servers.sh"
+      - ".github/workflows/e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  proxy-matrix:
+    name: Proxy protocols (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: e2e-${{ matrix.os }}
+      - name: Fetch Xray and sing-box
+        run: |
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-singbox.sh
+      - name: Start protocol servers
+        run: |
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+            ./scripts/e2e-proxy-servers.sh
+      - name: Run the protocol/core matrix
+        run: |
+          BAMDAD_E2E_SERVERS=1 \
+          BAMDAD_XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          BAMDAD_SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+            cargo test -p bamdad-core --test e2e_protocols -- --nocapture --test-threads=1
+      - name: Server logs
+        if: always()
+        run: |
+          cat /tmp/bamdad-e2e/xray.log || true
+          cat /tmp/bamdad-e2e/singbox.log || true
+      - name: Stop servers
+        if: always()
+        run: |
+          kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
+          kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true

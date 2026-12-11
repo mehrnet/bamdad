@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Start local Xray and sing-box servers for the protocol/core e2e matrix.
+#
+#   XRAY_BIN=... SINGBOX_BIN=... scripts/e2e-proxy-servers.sh
+#
+# Each server exposes VLESS, VMess, Trojan and Shadowsocks on its own port.
+# The client matrix uses the same UUID/password constants below.
+set -euo pipefail
+
+XRAY_BIN="${XRAY_BIN:?set XRAY_BIN}"
+SINGBOX_BIN="${SINGBOX_BIN:?set SINGBOX_BIN}"
+DIR="${BAMDAD_E2E_DIR:-/tmp/bamdad-e2e}"
+UUID="11111111-2222-3333-4444-555555555555"
+PASSWORD="bamdad-e2e-pass"
+
+rm -rf "$DIR"
+mkdir -p "$DIR"
+
+cat > "$DIR/xray-server.json" <<JSON
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "tag": "vless",
+      "listen": "0.0.0.0",
+      "port": 11443,
+      "protocol": "vless",
+      "settings": { "clients": [ { "id": "$UUID" } ], "decryption": "none" },
+      "streamSettings": { "network": "tcp", "security": "none" }
+    },
+    {
+      "tag": "vmess",
+      "listen": "0.0.0.0",
+      "port": 12443,
+      "protocol": "vmess",
+      "settings": { "clients": [ { "id": "$UUID", "alterId": 0 } ] },
+      "streamSettings": { "network": "tcp", "security": "none" }
+    },
+    {
+      "tag": "trojan",
+      "listen": "0.0.0.0",
+      "port": 13443,
+      "protocol": "trojan",
+      "settings": { "clients": [ { "password": "$PASSWORD" } ] },
+      "streamSettings": { "network": "tcp", "security": "none" }
+    },
+    {
+      "tag": "ss",
+      "listen": "0.0.0.0",
+      "port": 14443,
+      "protocol": "shadowsocks",
+      "settings": { "method": "aes-256-gcm", "password": "$PASSWORD", "network": "tcp,udp" }
+    }
+  ],
+  "outbounds": [ { "tag": "direct", "protocol": "freedom" } ]
+}
+JSON
+
+cat > "$DIR/singbox-server.json" <<JSON
+{
+  "log": { "level": "warn" },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "vless",
+      "listen": "0.0.0.0",
+      "listen_port": 15443,
+      "users": [ { "uuid": "$UUID" } ]
+    },
+    {
+      "type": "vmess",
+      "tag": "vmess",
+      "listen": "0.0.0.0",
+      "listen_port": 16443,
+      "users": [ { "uuid": "$UUID", "alterId": 0 } ]
+    },
+    {
+      "type": "trojan",
+      "tag": "trojan",
+      "listen": "0.0.0.0",
+      "listen_port": 17443,
+      "users": [ { "password": "$PASSWORD" } ]
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "ss",
+      "listen": "0.0.0.0",
+      "listen_port": 18443,
+      "method": "aes-256-gcm",
+      "password": "$PASSWORD"
+    }
+  ],
+  "outbounds": [ { "type": "direct", "tag": "direct" } ],
+  "route": { "final": "direct" }
+}
+JSON
+
+"$XRAY_BIN" run -c "$DIR/xray-server.json" >"$DIR/xray.log" 2>&1 &
+echo $! > "$DIR/xray.pid"
+"$SINGBOX_BIN" run -c "$DIR/singbox-server.json" >"$DIR/singbox.log" 2>&1 &
+echo $! > "$DIR/singbox.pid"
+
+wait_port() {
+    local port="$1" name="$2"
+    for _ in $(seq 1 50); do
+        if python3 - "$port" <<'PYPROBE' >/dev/null 2>&1
+import socket
+import sys
+
+sock = socket.socket()
+sock.settimeout(1)
+sock.connect(("127.0.0.1", int(sys.argv[1])))
+sock.close()
+PYPROBE
+        then
+            return 0
+        fi
+        sleep 0.2
+    done
+    echo "$name did not listen on $port" >&2
+    return 1
+}
+
+for port in 11443 12443 13443 14443 15443 16443 17443 18443; do
+    wait_port "$port" "e2e server" || {
+        cat "$DIR/xray.log" >&2 || true
+        cat "$DIR/singbox.log" >&2 || true
+        exit 1
+    }
+done
+
+echo "e2e proxy servers ready (xray 11443-14443, sing-box 15443-18443)"
