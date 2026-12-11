@@ -111,6 +111,17 @@ Android TunnelController
 - [x] Add credential prompt for `auth-user-pass`, with auto-prompt when a
       profile has neither inline nor saved credentials.
 - [x] Test against an OpenVPN test server with enforced `auth-user-pass`.
+- [x] Desktop OpenVPN: userspace packet bridge + Go netstack + SOCKS on Linux
+      and macOS, shared with the Android core.
+- [x] Windows OpenVPN bridge through the official `ExternalTun` hook and
+      Winsock; tunnel mode uses the Wintun/tun2socks path.
+- [x] UDP and TCP transport smoke coverage in CI.
+- [x] Private credentials file (not argv), static-challenge detection,
+      `auth-user-pass` file references in ZIP imports, and `auth-retry`.
+- [x] Friendly `dev tap` / layer-2 rejection in the UI and core.
+- [x] Recreate the netstack when a reconnect pushes a different tunnel address.
+- [x] Throughput benchmark workflow comparing the official OpenVPN client
+      (kernel tun) with Bamdad's userspace netstack.
 
 ## Desktop tunnel
 

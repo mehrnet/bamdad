@@ -10120,6 +10120,49 @@ mod tests {
     }
 
     #[test]
+    fn rejects_tap_profiles_before_spawning_the_core() {
+        assert!(openvpn_uses_tap(&openvpn_profile(
+            "client\ndev tap\nremote 198.51.100.7 1194\n",
+            None,
+            None
+        )));
+        assert!(openvpn_uses_tap(&openvpn_profile(
+            "client\ndev-type tap\nremote 198.51.100.7 1194\n",
+            None,
+            None
+        )));
+        assert!(!openvpn_uses_tap(&openvpn_profile(
+            "client\ndev tun\nremote 198.51.100.7 1194\n",
+            None,
+            None
+        )));
+        // Comments must not trip the detector.
+        assert!(!openvpn_uses_tap(&openvpn_profile(
+            "client\n# dev tap\ndev tun\nremote 198.51.100.7 1194\n",
+            None,
+            None
+        )));
+    }
+
+    #[test]
+    fn inlines_auth_user_pass_file_references() {
+        let entries = vec![
+            (
+                "node".to_string(),
+                "client\nauth-user-pass creds.txt\nremote 198.51.100.7 1194\n".to_string(),
+            ),
+            ("creds.txt".to_string(), "bamdad\nsecret\n".to_string()),
+        ];
+        let inlined = inline_openvpn_auth_refs(&entries[0].1, &entries);
+        assert!(inlined.contains("<auth-user-pass>\nbamdad\nsecret\n</auth-user-pass>"));
+        assert!(!inlined.contains("auth-user-pass creds.txt"));
+        assert!(inlined.contains("remote 198.51.100.7 1194"));
+        // A missing reference is kept so the core can report it.
+        let missing = inline_openvpn_auth_refs("client\nauth-user-pass absent.txt\n", &entries);
+        assert!(missing.contains("auth-user-pass absent.txt"));
+    }
+
+    #[test]
     fn asks_for_credentials_only_when_nothing_is_available() {
         let directive = "client\nauth-user-pass\nremote 198.51.100.7 1194\n";
 

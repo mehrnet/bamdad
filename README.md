@@ -423,8 +423,12 @@ TTFB; there is no TCP/ICMP ping path:
   and bridges its packet fd to a Go gVisor netstack over localhost UDP, then
   exposes SOCKS5 to the app. The same strict HTTP TTFB rule applies, and the
   transport/rekey behavior matches the official core. `dev tap` (layer-2)
-  profiles are not supported by this path. Windows still needs a Windows data
-  plane (the POSIX packet fd is not available there).
+  profiles are rejected with a clear message. On Windows the POSIX packet fd is
+  replaced by the official `ExternalTun` hook driving a Winsock UDP bridge into
+  the same Go netstack; tunnel mode uses the bundled Wintun/tun2socks path.
+  Credentials are handed over in a mode-0600 file rather than argv, and
+  `auth-user-pass` file references are inlined at import when the file is part
+  of the same ZIP.
 - **IPSec/IKEv2** still needs the charon VpnService tun and shows `—`.
   Bamdad does not currently implement L2TP/IPSec; `.sswan` profiles are
   strongSwan IKEv2, not L2TP. L2TP would be a separate PPP/L2TP/IPSec backend,

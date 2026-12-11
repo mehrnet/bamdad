@@ -24,12 +24,12 @@ esac
 EXE=""
 LIB_SUFFIX="a"
 MBEDTLS_PREFIX="lib"
-CMAKE_CONFIG_ARGS=()
+CMAKE_CONFIG_ARG=""
 if [[ "$WINDOWS" == "1" ]]; then
     EXE=".exe"
     LIB_SUFFIX="lib"
     MBEDTLS_PREFIX=""
-    CMAKE_CONFIG_ARGS=(--config Release)
+    CMAKE_CONFIG_ARG="Release"
 fi
 
 O3="$ROOT/crates/bamdad-app/android/vendor/openvpn3"
@@ -107,7 +107,11 @@ if [[ ! -f "$DEPS/mbedtls-install/lib/${MBEDTLS_PREFIX}mbedtls.$LIB_SUFFIX" ]]; 
         -DCMAKE_INSTALL_PREFIX="$DEPS/mbedtls-install" \
         -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DENABLE_ZLIB_SUPPORT=OFF \
         -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
-    cmake --build "$DEPS/mbedtls-build" --target install -j "$JOBS" "${CMAKE_CONFIG_ARGS[@]}"
+    if [[ -n "$CMAKE_CONFIG_ARG" ]]; then
+        cmake --build "$DEPS/mbedtls-build" --target install -j "$JOBS" --config "$CMAKE_CONFIG_ARG"
+    else
+        cmake --build "$DEPS/mbedtls-build" --target install -j "$JOBS"
+    fi
 fi
 MBEDTLS_LIB="$DEPS/mbedtls-install/lib/${MBEDTLS_PREFIX}mbedtls.$LIB_SUFFIX"
 MBEDX509_LIB="$DEPS/mbedtls-install/lib/${MBEDTLS_PREFIX}mbedx509.$LIB_SUFFIX"
@@ -125,15 +129,23 @@ if [[ ! -d "$DEPS/lz4" ]]; then
     tar -xf "$DEPS/lz4-v$LZ4_VERSION.tar.gz" -C "$DEPS/lz4" --strip-components=1
 fi
 if [[ "$WINDOWS" == "1" ]]; then
-    if [[ ! -f "$DEPS/lz4-build/Release/lz4_static.lib" && ! -f "$DEPS/lz4-build/lz4_static.lib" ]]; then
-        cmake -S "$DEPS/lz4" -B "$DEPS/lz4-build" \
+    if ! find "$DEPS/lz4-build" \( -name 'lz4*.lib' -o -name 'liblz4*.a' \) | grep -q .; then
+        LZ4_SOURCE="$DEPS/lz4"
+        if [[ ! -f "$LZ4_SOURCE/CMakeLists.txt" && -f "$LZ4_SOURCE/contrib/cmake_unofficial/CMakeLists.txt" ]]; then
+            LZ4_SOURCE="$LZ4_SOURCE/contrib/cmake_unofficial"
+        fi
+        cmake -S "$LZ4_SOURCE" -B "$DEPS/lz4-build" \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DLZ4_BUILD_CLI=OFF \
             -DLZ4_BUILD_LEGACY_LZ4C=OFF
-        cmake --build "$DEPS/lz4-build" --target lz4_static "${CMAKE_CONFIG_ARGS[@]}"
+        if [[ -n "$CMAKE_CONFIG_ARG" ]]; then
+            cmake --build "$DEPS/lz4-build" --target lz4_static --config "$CMAKE_CONFIG_ARG"
+        else
+            cmake --build "$DEPS/lz4-build" --target lz4_static
+        fi
     fi
-    LZ4_LIB="$(find "$DEPS/lz4-build" -name 'lz4_static.lib' | head -1)"
+    LZ4_LIB="$(find "$DEPS/lz4-build" \( -name 'lz4*.lib' -o -name 'liblz4*.a' \) | head -1)"
 elif [[ ! -f "$DEPS/lz4-build/liblz4.a" ]]; then
     mkdir -p "$DEPS/lz4-build"
     cc -O3 -fPIC -I"$DEPS/lz4/lib" -c "$DEPS/lz4/lib/lz4.c" -o "$DEPS/lz4-build/lz4.o"
@@ -194,7 +206,11 @@ cmake -S "$CORE_SRC" -B "$BUILD" \
     -DMBEDCRYPTO_LIBRARY="$MBEDCRYPTO_LIB" \
     -DLZ4_INCLUDE_DIR="$DEPS/lz4/lib" \
     -DLZ4_LIBRARY="$LZ4_LIB"
-cmake --build "$BUILD" --target bamdad-ovpn-core -j "$JOBS" "${CMAKE_CONFIG_ARGS[@]}"
+if [[ -n "$CMAKE_CONFIG_ARG" ]]; then
+    cmake --build "$BUILD" --target bamdad-ovpn-core -j "$JOBS" --config "$CMAKE_CONFIG_ARG"
+else
+    cmake --build "$BUILD" --target bamdad-ovpn-core -j "$JOBS"
+fi
 CORE_BIN="$(find "$BUILD" -maxdepth 2 -name "bamdad-ovpn-core$EXE" | head -1)"
 if [[ -z "$CORE_BIN" ]]; then
     echo "bamdad-ovpn-core build output not found" >&2
