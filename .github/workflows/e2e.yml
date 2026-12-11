@@ -170,7 +170,6 @@ jobs:
       - name: Run the real app connect matrix
         env:
           BAMDAD_E2E_PROFILES: "xray-vless xray-vmess xray-trojan xray-shadowsocks singbox-vless singbox-vmess singbox-trojan singbox-shadowsocks"
-          BAMDAD_E2E_XRAY_DEBUG: "1"
         run: |
           export BAMDAD_E2E_HOST="127.0.0.1"
           APP_BIN="$PWD/target/debug/bamdad" \

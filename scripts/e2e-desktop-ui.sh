@@ -30,6 +30,22 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     DARWIN=true
 fi
 
+# Stop one app instance and its core without touching the shared test
+# servers, which are launched from the same xray/sing-box binary.
+stop_macos_app() {
+    local app="$1" status="$2"
+    kill "$app" 2>/dev/null || true
+    local core_pid
+    core_pid="$(sed -E -n 's/.*(Xray|sing-box) running \(pid ([0-9]+)\).*/\2/p' "$status" 2>/dev/null | tail -1)"
+    if [[ -n "$core_pid" ]]; then
+        kill "$core_pid" 2>/dev/null || true
+    fi
+    for child in $(pgrep -P "$app" 2>/dev/null || true); do
+        kill "$child" 2>/dev/null || true
+    done
+    wait "$app" 2>/dev/null || true
+}
+
 rm -rf "$WORK"
 mkdir -p "$WORK"
 
@@ -88,11 +104,11 @@ for id in "${PROFILES[@]}"; do
         tail -80 /tmp/bamdad-e2e/xray.log >&2 || true
         tail -80 /tmp/bamdad-e2e/singbox.log >&2 || true
         if $DARWIN; then
-            kill "$app" 2>/dev/null || true
+            stop_macos_app "$app" "$status"
         else
             kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+            wait "$app" 2>/dev/null || true
         fi
-        wait "$app" 2>/dev/null || true
         exit 1
     fi
 
@@ -128,11 +144,11 @@ for id in "${PROFILES[@]}"; do
         tail -120 /tmp/bamdad-e2e/xray.log >&2 || true
         tail -120 /tmp/bamdad-e2e/singbox.log >&2 || true
         if $DARWIN; then
-            kill "$app" 2>/dev/null || true
+            stop_macos_app "$app" "$status"
         else
             kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+            wait "$app" 2>/dev/null || true
         fi
-        wait "$app" 2>/dev/null || true
         exit 1
     fi
     probe="http $code"
@@ -159,11 +175,11 @@ for id in "${PROFILES[@]}"; do
         tail -80 /tmp/bamdad-e2e/xray.log >&2 || true
         tail -80 /tmp/bamdad-e2e/singbox.log >&2 || true
         if $DARWIN; then
-            kill "$app" 2>/dev/null || true
+            stop_macos_app "$app" "$status"
         else
             kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+            wait "$app" 2>/dev/null || true
         fi
-        wait "$app" 2>/dev/null || true
         exit 1
     fi
     echo "e2e-ui-$id-ok ($probe)"
@@ -179,20 +195,14 @@ for id in "${PROFILES[@]}"; do
     fi
 
     if $DARWIN; then
-        kill "$app" 2>/dev/null || true
-        pkill -f "e2e-cores/bin/xray" 2>/dev/null || true
-        pkill -f "e2e-cores/bin/sing-box" 2>/dev/null || true
-        for _ in $(seq 1 20); do
-            if ! pgrep -f "e2e-cores/bin/(xray|sing-box)" >/dev/null 2>&1; then
-                break
-            fi
-            sleep 0.2
-        done
+        stop_macos_app "$app" "$status"
         sleep 1
     else
         kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
     fi
-    wait "$app" 2>/dev/null || true
+    if ! $DARWIN; then
+        wait "$app" 2>/dev/null || true
+    fi
     # Let the core/sidecar release the fixed SOCKS port before the next launch.
     for _ in $(seq 1 30); do
         if ! python3 - <<'PYPORT' >/dev/null 2>&1
