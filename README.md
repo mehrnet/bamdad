@@ -428,7 +428,13 @@ TTFB; there is no TCP/ICMP ping path:
   the same Go netstack; tunnel mode uses the bundled Wintun/tun2socks path.
   Credentials are handed over in a mode-0600 file rather than argv, and
   `auth-user-pass` file references are inlined at import when the file is part
-  of the same ZIP.
+  of the same ZIP. `scripts/bench-ovpn-throughput.sh` (see the
+  `Throughput benchmarks` workflow) measures the same local OpenVPN server
+  through the official client with DCO, the official client with `--disable-dco`,
+  and Bamdad's userspace netstack, so regressions and the userspace overhead
+  are visible instead of guessed. Both ends run on one runner, so the official
+  kernel path is memory-bound; treat the numbers as a regression baseline, not
+  as a prediction for a real WAN link.
 - **IPSec/IKEv2** still needs the charon VpnService tun and shows `—`.
   Bamdad does not currently implement L2TP/IPSec; `.sswan` profiles are
   strongSwan IKEv2, not L2TP. L2TP would be a separate PPP/L2TP/IPSec backend,
