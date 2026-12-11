@@ -23,6 +23,8 @@ GO_SRC="$ROOT/crates/bamdad-ovpn"
 DEPS="$ROOT/.native-deps/openvpn3-desktop"
 ASIO_VERSION=asio-1-24-0
 ASIO_SHA=cbcaaba0f66722787b1a7c33afe1befb3a012b5af3ad7da7ff0f6b8c9b7a8a5b
+MBEDTLS_VERSION=2.28.4
+MBEDTLS_SHA=578c4dcd15bbff3f5cd56aa07cd4f850fc733634e3d5947be4f7157d5bfd81ac
 
 if [[ ! -f "$O3/client/ovpncli.cpp" ]]; then
     echo "OpenVPN 3 sources missing at $O3" >&2
@@ -45,6 +47,28 @@ if [[ ! -d "$DEPS/asio" ]]; then
         echo "Applying $(basename "$patch_file")"
         patch -p1 -s -d "$DEPS/asio" < "$patch_file"
     done
+fi
+
+if [[ ! -f "$DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" ]] || \
+    ! echo "$MBEDTLS_SHA  $DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+    echo "Downloading mbedTLS $MBEDTLS_VERSION"
+    curl -fL --retry 5 --retry-all-errors -o "$DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" \
+        "https://github.com/ARMmbed/mbedtls/archive/refs/tags/v${MBEDTLS_VERSION}.tar.gz"
+    echo "$MBEDTLS_SHA  $DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" | sha256sum -c -
+fi
+if [[ ! -d "$DEPS/mbedtls" ]]; then
+    mkdir -p "$DEPS/mbedtls"
+    tar -xf "$DEPS/mbedtls-v$MBEDTLS_VERSION.tar.gz" -C "$DEPS/mbedtls" --strip-components=1
+fi
+if [[ ! -f "$DEPS/mbedtls-install/lib/libmbedtls.a" ]]; then
+    cmake -S "$DEPS/mbedtls" -B "$DEPS/mbedtls-build" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_INSTALL_PREFIX="$DEPS/mbedtls-install" \
+        -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DENABLE_ZLIB_SUPPORT=OFF \
+        -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
+    cmake --build "$DEPS/mbedtls-build" --target install -j "${JOBS:-$(nproc)}"
 fi
 
 # Keep the desktop core on the same mbedTLS-compatible patch set as Android.
@@ -92,7 +116,11 @@ mkdir -p "$BUILD"
 cmake -S "$CORE_SRC" -B "$BUILD" \
     -DCMAKE_BUILD_TYPE=Release \
     -DOPENVPN3_SOURCE="$O3" \
-    -DASIO_INCLUDE_DIR="$DEPS/asio/include"
+    -DASIO_INCLUDE_DIR="$DEPS/asio/asio/include" \
+    -DMBEDTLS_INCLUDE_DIR="$DEPS/mbedtls-install/include" \
+    -DMBEDTLS_LIBRARY="$DEPS/mbedtls-install/lib/libmbedtls.a" \
+    -DMBEDX509_LIBRARY="$DEPS/mbedtls-install/lib/libmbedx509.a" \
+    -DMBEDCRYPTO_LIBRARY="$DEPS/mbedtls-install/lib/libmbedcrypto.a"
 cmake --build "$BUILD" --target bamdad-ovpn-core -j "${JOBS:-$(nproc)}"
 cp "$BUILD/bamdad-ovpn-core" "$OUT/bamdad-ovpn-core"
 

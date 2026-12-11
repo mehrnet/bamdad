@@ -30,7 +30,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build patch libmbedtls-dev liblz4-dev
+            cmake ninja-build patch liblz4-dev
       - name: Build bamdad-ovpn
         run: ./scripts/build-desktop-ovpn.sh dist
       - uses: actions/upload-artifact@v7
