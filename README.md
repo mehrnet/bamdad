@@ -914,9 +914,9 @@ original routing must be back after the helper stops.
    routes already apply to the proxy, WireGuard/AmneziaWG, OpenVPN, and IPSec
    tunnels; a profile-aware routing editor is next.
 5. **Packaging** — bundle sidecars, AppImage/MSI/.app, auto-update, tray mode.
-6. **Kernel acceleration** — kernel WireGuard, AmneziaWG DKMS, and OpenVPN DCO
-   on Linux/Windows, plus a macOS NetworkExtension; userspace stays the
-   fallback. The phased plan, safety rules, and benchmark matrix are in
+6. **Kernel acceleration** — kernel WireGuard and OpenVPN DCO/native TUN on
+   Linux/Windows, plus a macOS NetworkExtension; AmneziaWG stays userspace.
+   The phased plan, safety rules, and benchmark matrix are in
    [`docs/KERNEL_BACKENDS.md`](docs/KERNEL_BACKENDS.md).
 
 ## Licensing

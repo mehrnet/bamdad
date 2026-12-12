@@ -1,10 +1,15 @@
 # Kernel and OS data planes
 
-This is the plan for moving WireGuard, AmneziaWG, and OpenVPN onto kernel or
-OS-provided data planes when they are available, while keeping the current
-userspace paths as safe fallbacks. The goal is throughput and battery life, not
-a hard dependency on drivers: a profile must keep working when a module or
-driver cannot be installed.
+This is the plan for WireGuard and OpenVPN data planes, with AmneziaWG kept in
+userspace. The goal is throughput and battery life without turning the app into
+a driver-maintenance project: a profile must keep working when a module or
+driver is unavailable.
+
+**Decision:** WireGuard and OpenVPN are the preferred kernel/OS backends.
+AmneziaWG stays userspace (`amneziawg-go`); we do not ship or maintain an
+AmneziaWG kernel module. DKMS modules that rebuild on every kernel update,
+need headers, and need Secure Boot signing are too much operational surface for
+the benefit.
 
 ## Current state
 
@@ -18,19 +23,63 @@ driver cannot be installed.
 | Android IPSec | strongSwan `VpnService` |
 
 Tunnel mode already gives the kernel TCP/IP stack. The largest remaining gaps
-are kernel WireGuard/AmneziaWG and OpenVPN DCO on desktop, and the Go netstack
-in OpenVPN proxy mode.
+are kernel WireGuard, OpenVPN DCO/kernel TUN on desktop, and the Go netstack in
+OpenVPN proxy mode.
+
+## Recommended default stack
+
+| Platform | WireGuard | OpenVPN | AmneziaWG |
+| --- | --- | --- | --- |
+| Linux | in-tree `wireguard` module + netlink | `ovpn-dco` if present, else kernel TUN + OpenVPN 3 | `amneziawg-go` + kernel TUN |
+| Windows | WireGuardNT via the official signed driver/service | `ovpn-dco-win` if present, else Wintun + userspace | `amneziawg-go` + Wintun |
+| macOS | NetworkExtension only (signed build); else `wireguard-go` + `utun` | NetworkExtension only; else OpenVPN 3 + `utun` | `amneziawg-go` + `utun` |
+| Android | native `VpnService` | native `VpnService` | native `VpnService` |
+
+“Kernel module” means different things per platform: an **in-tree Linux
+module**, a **signed Windows driver**, or a **macOS NetworkExtension**. There is
+no portable kernel module to install.
+
+## Two data paths per native transport
+
+The current tunnel mode still routes native transports through their SOCKS
+listener:
+
+```
+kernel TUN -> tun2socks -> SOCKS -> OpenVPN/WireGuard userspace netstack
+```
+
+That is two userspace hops for OpenVPN and WireGuard. The fast path for a
+native transport is for the engine to own the TUN device directly:
+
+```
+helper-owned TUN -> OpenVPN/WireGuard engine -> physical socket
+```
+
+- **OpenVPN**: the helper opens `/dev/net/tun` (Linux) or `utun` (macOS) and
+  passes the fd to the official OpenVPN 3 core; on Windows it passes a Wintun
+  handle. DCO is an optional kernel data channel on top.
+- **WireGuard**: kernel WireGuard on Linux is configured by netlink and owns the
+  TUN; WireGuardNT does the same on Windows; `wireguard-go` owns `utun` on
+  macOS.
+- **AmneziaWG**: `amneziawg-go` owns the helper-created TUN. No kernel module.
+- **Proxy cores**: keep the kernel TUN + tun2socks path; the core is a
+  userspace proxy by nature.
+
+Keep the SOCKS path for app-selective proxying and latency probes, but do not
+use it as the tunnel-mode data plane for native transports.
 
 ## Target selection order
 
 For each profile, prefer the first available backend:
 
-1. **WireGuard**: kernel WireGuard → WireGuardNT (Windows) → NetworkExtension
-   (macOS, signed distribution only) → `wireguard-go` + TUN → current userspace.
-2. **AmneziaWG**: kernel AmneziaWG module → AmneziaWG Go + TUN → current
-   userspace.
-3. **OpenVPN**: `ovpn-dco` on Linux/Windows → kernel TUN + OpenVPN 2.x/3 host →
-   current OpenVPN 3 + gVisor netstack.
+1. **WireGuard**: kernel WireGuard (Linux) → WireGuardNT (Windows) →
+   NetworkExtension (macOS, signed distribution only) → `wireguard-go` + TUN →
+   current userspace.
+2. **OpenVPN**: `ovpn-dco` → OpenVPN 3 + kernel TUN (helper-owned device) →
+   current OpenVPN 3 + gVisor netstack. DCO is conditional on the server
+   supporting it; a kernel TUN is already a large win without DCO.
+3. **AmneziaWG**: `amneziawg-go` + kernel TUN (desktop helper) → current
+   userspace netstack. No kernel module.
 4. **Proxy cores**: kernel TUN + tun2socks (tunnel mode) remains the fast path;
    SOCKS mode is for app-selective proxying.
 
@@ -44,17 +93,18 @@ and never silently install a driver.
 - **WireGuard** is in-tree since 5.6. Probe
   `/sys/module/wireguard`/`/proc/modules`, then use netlink (`wgctrl-rs`) with
   `wireguard-tools` for keys. Most users need no install at all. If the module
-  is missing or blocked, fall back to `wireguard-go`.
-- **AmneziaWG** ships a kernel module (DKMS) and a Go implementation. Offer the
-  DKMS module only behind an explicit "advanced" action: it needs kernel
-  headers, rebuilds on kernel updates, and may require module signing for Secure
-  Boot. Keep `amneziawg-go` as the default.
-- **OpenVPN DCO** (`ovpn-dco`) is the high-throughput path. It needs a
-  DCO-capable server and a client built with DCO support. Probe the module and
-  use OpenVPN 2.6+ or the OpenVPN 3 DCO API; otherwise use kernel TUN.
+  is missing or blocked, fall back to `wireguard-go`. `wireguard-tools` is a
+  small, common package; detect it rather than bundling it.
+- **OpenVPN DCO** (`ovpn-dco`) is the high-throughput path and is moving
+  in-tree. It needs a DCO-capable server and a DCO-capable client. Probe the
+  module and use OpenVPN 3's DCO API; otherwise use a kernel TUN owned by the
+  helper. The kernel TUN path is still much faster than the gVisor netstack.
+- **AmneziaWG** stays userspace. `amneziawg-go` works across kernels and needs
+  no headers, DKMS, signing, or rebuilds. Give it a real TUN through the helper
+  for throughput; keep the netstack path for SOCKS-only profiles.
 - **Distribution**: prefer the distribution package manager
   (`apt/dnf/pacman`) through `pkexec`. Do not ship unsigned `.ko` files.
-  AppImage/Flatpak builds cannot load modules; document that.
+  AppImage/Flatpak builds cannot load modules; document that and fall back.
 - **Tuning**: UDP GSO/GRO, `sendmmsg`/`recvmmsg`, RPS/RFS, multi-queue, MTU
   1420 for WireGuard and path-MTU discovery for OpenVPN. Avoid the Go netstack
   on the hot path.
@@ -66,12 +116,13 @@ and never silently install a driver.
 - **WireGuardNT** is the official kernel driver. The supported route is the
   official WireGuard MSI/service (`wireguard.exe /installtunnelservice`) or an
   embedded signed driver. It requires admin/UAC; our helper already provides the
-  elevation surface.
+  elevation surface. Prefer detecting an existing official install over
+  bundling the driver.
 - **OpenVPN DCO** uses the signed `ovpn-dco-win` driver shipped with OpenVPN
   2.6+. Bundle it only with a signed installer; otherwise use Wintun +
   userspace.
-- **AmneziaWG** has no official Windows kernel driver today; use
-  `amneziawg-go` + Wintun.
+- **AmneziaWG** has no official Windows kernel driver; use
+  `amneziawg-go` + Wintun. This is the permanent Windows path, not a stopgap.
 - **Tuning**: Wintun ring depth, `SO_RCVBUF`/`SO_SNDBUF`, overlapped I/O, and
   RSS where the driver supports it.
 
@@ -84,8 +135,8 @@ and never silently install a driver.
   Developer ID, notarization, and an app group; it cannot be added to an
   unsigned/ad-hoc build.
 - Without that, `utun` + a userspace engine is the only option. Keep the current
-  OpenVPN/WireGuard userspace paths and make clear in the UI that macOS is
-  userspace-only until the signed NetworkExtension ships.
+  OpenVPN/WireGuard/AmneziaWG userspace paths and make clear in the UI that
+  macOS is userspace-only until the signed NetworkExtension ships.
 - **Tuning**: `utun` MTU and `setsockopt` buffers; avoid double netstack hops.
 
 ### Android
@@ -95,11 +146,26 @@ and never silently install a driver.
   because it works on all devices; a kernel module is not something an app can
   install. Focus on `protect()`, MTU, and per-app routing instead.
 
+## Why not an AmneziaWG kernel module
+
+- It is a DKMS module: kernel headers, rebuild on every kernel update, module
+  signing for Secure Boot, and distro-specific packaging.
+- Every failed rebuild breaks the VPN; every kernel update is a support ticket.
+- It would be a long-tail backend used by a minority of profiles.
+- `amneziawg-go` already works on every OS and kernel; the remaining gap is the
+  data path, not the protocol. Give it a kernel TUN and tune the userspace
+  forwarding instead.
+
+If a user really needs kernel AmneziaWG, the sane escape hatch is “use your
+distro’s package”; the app should not own that module.
+
 ## Installation and safety
 
 - **Probe first.** Add a `capabilities` module to `bamdad-core` that reports
-  `kernel_wg`, `awg_kernel`, `ovpn_dco`, `wintun`, `wireguard_nt`, and
+  `kernel_wg`, `wireguard_nt`, `ovpn_dco`, `wintun`, `openvpn_tun`, and
   `network_extension` without changing the system.
+- **Prefer existing installs.** Detect the official WireGuard/OpenVPN
+  installation and use its driver/service before offering to install anything.
 - **One elevation surface.** Extend the existing privileged helper with
   `probe`, `install <component>`, and `uninstall <component>` subcommands. It
   must be small, auditable, signed where required, and write a state file.
@@ -107,9 +173,9 @@ and never silently install a driver.
   signed installer), size, and how to remove it. Never install silently.
 - **Rollback.** If a backend fails to start, fall back to userspace and keep the
   failure in the log; never leave routing/DNS pointing at a dead device.
-- **Kernel updates.** DKMS modules rebuild on kernel changes; detect a mismatch
-  and fall back instead of breaking the connection. Secure Boot requires signed
-  modules; detect and explain.
+- **Kernel updates.** Detect module/ABI mismatches and fall back; explain Secure
+  Boot signing requirements. This is exactly the maintenance we avoid by not
+  owning an AmneziaWG module.
 - **Packaging.** Linux: distro packages or a signed helper that calls the
   package manager. Windows: EV-signed installer/driver. macOS: notarized app +
   NetworkExtension entitlement. Keep userspace fallbacks in every package.
@@ -118,16 +184,20 @@ and never silently install a driver.
 
 1. **Capability probe + UI badge** (no installs). Show the best available
    backend and why a faster one is unavailable.
-2. **Linux kernel WireGuard** (highest ROI, no install on modern kernels). Use
+2. **Native TUN plumbing through the helper** for OpenVPN, WireGuard, and
+   AmneziaWG. The engine owns the TUN; no tun2socks and no gVisor netstack in
+   tunnel mode. This is cross-platform and needs no new driver.
+3. **Linux kernel WireGuard** (highest ROI, no install on modern kernels). Use
    netlink and the kernel TUN; benchmark against `wireguard-go`.
-3. **OpenVPN DCO on Linux/Windows**, with a DCO-capable test server and a
-   userspace fallback.
-4. **Linux AmneziaWG DKMS** as an opt-in advanced backend.
-5. **Windows WireGuardNT** and signed OpenVPN DCO packaging.
-6. **macOS NetworkExtension** after signing/entitlement work.
-7. **Userspace hot-path work** for the fallbacks: batching, GSO/GRO,
+4. **OpenVPN DCO** when the server and platform support it; the native TUN path
+   from phase 2 already removes the gVisor netstack.
+5. **Windows WireGuardNT** detection/use and signed OpenVPN DCO packaging.
+6. **AmneziaWG userspace TUN** optimization: `amneziawg-go` fed by the helper’s
+   kernel TUN, plus batching/buffer tuning. No kernel module.
+7. **macOS NetworkExtension** after signing/entitlement work.
+8. **Userspace hot-path work** for the fallbacks: batching, GSO/GRO,
    zero-copy, and larger queues.
-8. **Remote benchmark matrix**: per OS/backend/protocol against a separate
+9. **Remote benchmark matrix**: per OS/backend/protocol against a separate
    iperf3 host (not same-runner loopback), published as a CI artifact.
 
 ## Benchmark rules
@@ -138,3 +208,5 @@ and never silently install a driver.
 - Keep kernel and userspace rows for the same profile and server.
 - Treat a regression in the userspace fallback as a release blocker even when a
   kernel backend is available.
+- For AmneziaWG, compare `amneziawg-go` + TUN and `amneziawg-go` + netstack;
+  that is the only meaningful choice without a kernel module.
