@@ -13,6 +13,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"errors"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -283,6 +284,18 @@ func main() {
 	} else {
 		log.Printf("starting OpenVPN core %s (%d bytes)", *corePath, info.Size())
 	}
+	// The core is a separate process. A Windows loader failure (missing
+	// Visual C++ DLL, wrong architecture, quarantined file) exits before it
+	// can write a byte, which used to surface only as "did not connect".
+	// Probing --version turns that into an actionable message.
+	if output, err := exec.Command(*corePath, "--version").CombinedOutput(); err != nil {
+		log.Printf("OpenVPN core failed to start: %v%s", err, describeCoreExit(err))
+		log.Printf("OpenVPN core directory %s: %s", filepath.Dir(*corePath),
+			joinNames(filepath.Dir(*corePath)))
+		os.Exit(1)
+	} else if version := strings.TrimSpace(string(output)); version != "" {
+		log.Printf("OpenVPN core: %s", strings.SplitN(version, "\n", 2)[0])
+	}
 	core := exec.Command(*corePath, args...)
 	core.Stderr = os.Stderr
 	if *nativeTun {
@@ -493,7 +506,14 @@ func main() {
 		log.Printf("OpenVPN core output: %v", err)
 	}
 	if err := core.Wait(); err != nil {
-		log.Printf("OpenVPN core exited: %v", err)
+		log.Printf("OpenVPN core exited: %v%s", err, describeCoreExit(err))
+		if isMissingDLL(err) {
+			// A loader failure leaves no other trace: the process dies
+			// before main(). List what is installed so the next report
+			// shows whether the Visual C++ runtime was shipped.
+			log.Printf("OpenVPN core directory %s: %s", filepath.Dir(*corePath),
+				joinNames(filepath.Dir(*corePath)))
+		}
 	} else {
 		log.Print("OpenVPN core exited cleanly")
 	}
@@ -510,6 +530,51 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+// describeCoreExit annotates Windows loader exit codes so a user report says
+// what is broken instead of only "did not connect".
+func describeCoreExit(err error) string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return ""
+	}
+	switch uint32(exitErr.ExitCode()) {
+	case 0xc0000135:
+		return " (a required DLL is missing; the Visual C++ runtime must be next to the core)"
+	case 0xc0000139:
+		return " (a DLL export is missing; mixed Visual C++ runtime versions)"
+	case 0xc000007b:
+		return " (wrong architecture; a 32-bit DLL in a 64-bit process)"
+	case 0xc0000005:
+		return " (access violation)"
+	case 0xc0000409:
+		return " (terminated by a stack/security check)"
+	}
+	return ""
+}
+
+func isMissingDLL(err error) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && uint32(exitErr.ExitCode()) == 0xc0000135
+}
+
+func joinNames(dir string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err.Error()
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return strings.Join(names, ", ")
 }
 
 // startPacketDownload copies decrypted packets from the OpenVPN core into the

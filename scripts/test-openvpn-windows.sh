@@ -82,6 +82,7 @@ HTTP_PID=""
 
 cleanup() {
     set +e
+    trap - ERR
     [ -n "$SIDECAR_PID" ] && kill "$SIDECAR_PID" 2>/dev/null
     [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
     [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
