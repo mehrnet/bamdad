@@ -161,7 +161,7 @@ jobs:
       - name: Run through a helper-owned TUN
         run: |
           chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
-            scripts/test-openvpn-native-tun.sh
+            dist/bamdad-tun-helper scripts/test-openvpn-native-tun.sh
           if ! timeout 8m sudo BAMDAD_TUN_HELPER="$PWD/dist/bamdad-tun-helper" \
             bash -x ./scripts/test-openvpn-native-tun.sh \
               dist/bamdad-ovpn dist/bamdad-ovpn-core \
