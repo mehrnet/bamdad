@@ -2,6 +2,10 @@ name: OpenVPN subscription profile debug
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/openvpn-sub-debug.yml"
+      - "scripts/debug-openvpn-sub-profile.sh"
 
 permissions:
   contents: read
