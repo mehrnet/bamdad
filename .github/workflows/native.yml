@@ -31,6 +31,10 @@ jobs:
             libx11-xcb-dev libxcb1-dev libgl1-mesa-dev
       - name: Test core
         run: cargo test -p bamdad-core
+      - name: Test app unit tests
+        # Subscription parsing, link/date helpers, linting and UI-model tests.
+        # Builds the Slint UI, so it lives in the job that installs X11 headers.
+        run: cargo test -p bamdad-app --lib
       - name: Verify probe connection reuse
         env:
           BAMBAD_PROBE_LIVE: "1"
