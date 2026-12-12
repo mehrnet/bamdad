@@ -220,8 +220,8 @@ HTTP_PID=$!
 
 host_code=""
 for _ in $(seq 1 60); do
-    host_code=$("$CURL" -sS --max-time 3 -o /dev/null -w '%{http_code}' \
-        "http://10.8.0.1:$HTTP_SERVER_PORT/" 2>/dev/null || true)
+    host_code=$("$CURL" -sS --max-time 3 -o "$(winpath "$WORK/host-body")" \
+        -w '%{http_code}' "http://10.8.0.1:$HTTP_SERVER_PORT/" 2>/dev/null || true)
     [[ "$host_code" == '200' ]] && break
     sleep 1
 done
@@ -286,7 +286,7 @@ fi
 socks_code=""
 for _ in $(seq 1 30); do
     socks_code=$("$CURL" --socks5 "127.0.0.1:$SOCKS_PORT" --max-time 10 -sS \
-        -o "$WORK/socks-body" -w '%{http_code}' \
+        -o "$(winpath "$WORK/socks-body")" -w '%{http_code}' \
         "http://10.8.0.1:$HTTP_SERVER_PORT/" 2>/dev/null || true)
     [[ "$socks_code" == '200' ]] && break
     sleep 1
@@ -305,7 +305,7 @@ grep -q 'bamdad-openvpn-ok' "$WORK/socks-body" || {
 proxy_code=""
 for _ in $(seq 1 30); do
     proxy_code=$("$CURL" --proxy "http://127.0.0.1:$HTTP_PORT" --max-time 10 -sS \
-        -o "$WORK/proxy-body" -w '%{http_code}' \
+        -o "$(winpath "$WORK/proxy-body")" -w '%{http_code}' \
         "http://10.8.0.1:$HTTP_SERVER_PORT/" 2>/dev/null || true)
     [[ "$proxy_code" == '200' ]] && break
     sleep 1

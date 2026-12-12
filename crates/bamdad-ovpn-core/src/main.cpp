@@ -69,6 +69,8 @@ std::atomic<OpenVPNClient *> g_client{nullptr};
 std::atomic<bool> g_stopping{false};
 int g_packet_port = 0;
 int g_tun_fd = -1;
+// kPacketHello must match coreHello in crates/bamdad-ovpn/main.go.
+const char kPacketHello[] = "BAMDAD";
 
 std::string json_escape(const std::string &text) {
     std::ostringstream out;
@@ -102,8 +104,15 @@ void emit_event(const std::string &name, const std::string &info, bool error, bo
               << ",\"fatal\":" << (fatal ? "true" : "false") << "}" << std::endl;
 }
 
+// The core emits multi-line log records. Prefix every line so the supervisor
+// and the app log view stay one record per line.
 void emit_log(const std::string &text) {
-    std::cerr << "LOG " << text << std::endl;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::cerr << "LOG " << line << std::endl;
+    }
 }
 
 struct TunSettings {
@@ -298,8 +307,7 @@ class Client final : public OpenVPNClient {
             ::closesocket(fd);
             return -1;
         }
-        const char hello[] = "BAMDAD";
-        ::send(fd, hello, sizeof(hello) - 1, 0);
+        ::send(fd, kPacketHello, sizeof(kPacketHello) - 1, 0);
         bridge_socket_ = fd;
         return 0;
 #else
@@ -335,8 +343,7 @@ class Client final : public OpenVPNClient {
         // Announce the UDP peer so the netstack knows where to send the first
         // packet. Without this the core waits for traffic and the netstack
         // waits for the source address: a deadlock.
-        const char hello[] = "BAMDAD";
-        ::send(fd, hello, sizeof(hello) - 1, 0);
+        ::send(fd, kPacketHello, sizeof(kPacketHello) - 1, 0);
         return fd;
 #endif
     }

@@ -39,6 +39,9 @@ import (
 const (
 	defaultMTU   = 1500
 	socksTimeout = 12 * time.Second
+	// coreHello is the first datagram the core sends so this bridge learns its
+	// ephemeral UDP port. It is not an IP packet and must not reach the stack.
+	coreHello = "BAMDAD"
 )
 
 type tunAddress struct {
@@ -524,10 +527,14 @@ func (b *packetBridge) startDownload() {
 			if n < 1 {
 				continue
 			}
+			if n == len(coreHello) && string(buffer[:n]) == coreHello {
+				// The core sends a small hello datagram first so this side
+				// learns its ephemeral UDP port. 'B' has an IP version nibble
+				// of 4, so this has to be filtered before the version check.
+				continue
+			}
 			version := buffer[0] >> 4
 			if version != 4 && version != 6 {
-				// The core sends a small hello datagram first so the
-				// netstack learns its ephemeral UDP port.
 				continue
 			}
 			// OpenVPN -> netstack is the download direction.
