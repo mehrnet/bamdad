@@ -645,6 +645,13 @@ fn spawn_payload(
                 if libc::dup2(tun_fd, 3) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
+                // dup2 is a no-op when tun_fd is already 3 and does not clear
+                // FD_CLOEXEC. The device is opened with O_CLOEXEC, so without
+                // this the descriptor would vanish on exec and the payload
+                // would inherit a runtime socket at fd 3 instead.
+                if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 if let Some(gid) = gid {
                     if libc::setgroups(0, std::ptr::null()) != 0 {
                         return Err(std::io::Error::last_os_error());
