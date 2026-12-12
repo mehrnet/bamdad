@@ -4538,6 +4538,12 @@ fn setup_callbacks(
                 (guard.settings.socks_port, guard.settings.http_port)
             };
             if let Some(ui) = weak.upgrade() {
+                // Enabling the proxy while disconnected would point the OS at
+                // a port that is not listening. Save the preference and apply
+                // it when the next connection is ready.
+                if enabled && !ui.get_connected() {
+                    return;
+                }
                 apply_system_proxy(&ui, &logs, enabled, socks, http);
             }
         });
