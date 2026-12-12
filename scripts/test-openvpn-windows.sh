@@ -90,6 +90,7 @@ cleanup() {
     done
 }
 trap cleanup EXIT
+trap 'echo "test-openvpn-windows: command failed: $BASH_COMMAND" >&2' ERR
 
 echo '--- generating a throwaway PKI'
 cat > "$WORK/server-ext.cnf" <<'EOF'
@@ -104,21 +105,33 @@ keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=clientAuth
 EOF
 
+# Git Bash ships an MSYS openssl, but the OpenVPN installer also puts a native
+# openssl.exe on PATH. Native builds cannot open `/d/...` POSIX paths, so every
+# argument that names a file is passed in Windows form (which MSYS openssl
+# understands too).
+command -v "$OPENSSL" || true
+"$OPENSSL" version || true
+echo '--- CA'
 "$OPENSSL" req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
-    -keyout "$WORK/ca.key" -out "$WORK/ca.crt" \
-    -subj '/CN=Bamdad Test CA' >/dev/null 2>&1
+    -keyout "$(winpath "$WORK/ca.key")" -out "$(winpath "$WORK/ca.crt")" \
+    -subj '/CN=Bamdad Test CA'
+echo '--- server certificate'
 "$OPENSSL" req -newkey rsa:2048 -nodes -sha256 \
-    -keyout "$WORK/server.key" -out "$WORK/server.csr" \
-    -subj '/CN=server' >/dev/null 2>&1
-"$OPENSSL" x509 -req -in "$WORK/server.csr" -CA "$WORK/ca.crt" \
-    -CAkey "$WORK/ca.key" -CAcreateserial -out "$WORK/server.crt" \
-    -days 2 -sha256 -extfile "$WORK/server-ext.cnf" >/dev/null 2>&1
+    -keyout "$(winpath "$WORK/server.key")" -out "$(winpath "$WORK/server.csr")" \
+    -subj '/CN=server'
+"$OPENSSL" x509 -req -in "$(winpath "$WORK/server.csr")" \
+    -CA "$(winpath "$WORK/ca.crt")" -CAkey "$(winpath "$WORK/ca.key")" \
+    -CAcreateserial -out "$(winpath "$WORK/server.crt")" -days 2 -sha256 \
+    -extfile "$(winpath "$WORK/server-ext.cnf")"
+echo '--- client certificate'
 "$OPENSSL" req -newkey rsa:2048 -nodes -sha256 \
-    -keyout "$WORK/client.key" -out "$WORK/client.csr" \
-    -subj '/CN=client' >/dev/null 2>&1
-"$OPENSSL" x509 -req -in "$WORK/client.csr" -CA "$WORK/ca.crt" \
-    -CAkey "$WORK/ca.key" -CAcreateserial -out "$WORK/client.crt" \
-    -days 2 -sha256 -extfile "$WORK/client-ext.cnf" >/dev/null 2>&1
+    -keyout "$(winpath "$WORK/client.key")" -out "$(winpath "$WORK/client.csr")" \
+    -subj '/CN=client'
+"$OPENSSL" x509 -req -in "$(winpath "$WORK/client.csr")" \
+    -CA "$(winpath "$WORK/ca.crt")" -CAkey "$(winpath "$WORK/ca.key")" \
+    -CAcreateserial -out "$(winpath "$WORK/client.crt")" -days 2 -sha256 \
+    -extfile "$(winpath "$WORK/client-ext.cnf")"
+echo '--- tls-crypt key'
 "$OPENVPN" --genkey secret "$(winpath "$WORK/ta.key")" >/dev/null 2>&1 || {
     echo 'could not generate the tls-crypt key' >&2
     exit 1
