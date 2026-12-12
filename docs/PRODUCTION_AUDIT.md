@@ -30,7 +30,7 @@ closed when there is a test or a reproducible CI check for it.
   clear message; TCP transport, rekey, and a reconnect with a different tunnel
   subnet are covered by CI.
 - **Windows OpenVPN ships.** The userspace sidecar now builds with the MSVC
-  toolchain, links all static dependencies with the static CRT, and is included
+  toolchain, bundles the Visual C++ runtime DLLs next to the sidecar, and is included
   in the Windows installer/portable zip. The release workflow builds it and the
   package smoke starts both binaries.
 - **Native TUN groundwork.** The helper passes a kernel TUN to the official

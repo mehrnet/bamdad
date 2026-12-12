@@ -30,6 +30,18 @@ mkdir -p "$PACKAGE/bin/assets"
 
 echo "--- staging the portable package"
 cp "$APP_BIN" "$PACKAGE/bamdad.exe"
+
+# The OpenVPN core links the shared MSVC runtime. Ship the redistributable
+# next to the app and the sidecar so a clean Windows install does not depend
+# on a separately installed Visual C++ package.
+CRT_DIR="$(find "/c/Program Files/Microsoft Visual Studio" -type d \
+    -path '*VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT' 2>/dev/null | head -1)"
+if [[ -n "$CRT_DIR" ]]; then
+    cp "$CRT_DIR"/*.dll "$PACKAGE/" 2>/dev/null || true
+    cp "$CRT_DIR"/*.dll "$PACKAGE/bin/" 2>/dev/null || true
+else
+    echo "package-windows: warning: Visual C++ redistributable not found" >&2
+fi
 cp "$ROOT/target/release/bamdad-tun-helper.exe" "$PACKAGE/bamdad-tun-helper.exe"
 "$ROOT/scripts/fetch-desktop-tun2socks.sh" "$PACKAGE"
 "$ROOT/scripts/fetch-wintun.sh" "$PACKAGE"
