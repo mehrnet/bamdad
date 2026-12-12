@@ -65,7 +65,7 @@ push "dhcp-option DNS 1.1.1.1"
 keepalive 10 60
 # Exercise the TLS key exporter on every client: a rekey every 10 s would hit
 # the aead-epoch key-export path that mbedTLS cannot provide.
-reneg-sec 10
+reneg-sec ${BAMDAD_OVPN_RENEG:-10}
 persist-key
 persist-tun
 verb 3

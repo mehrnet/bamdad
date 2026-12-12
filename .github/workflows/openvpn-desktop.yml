@@ -158,6 +158,7 @@ jobs:
       - name: Start the OpenVPN test server
         env:
           BAMDAD_OVPN_TCP: "0"
+          BAMDAD_OVPN_RENEG: "3600"
         run: ./scripts/openvpn-test-server.sh
       - name: Run through a helper-owned TUN
         run: |
