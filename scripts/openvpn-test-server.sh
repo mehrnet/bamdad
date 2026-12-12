@@ -103,6 +103,10 @@ EOF
 sed -e 's/^proto udp$/proto tcp/' \
     -e "s/^remote 10.0.2.2 $PORT$/remote 10.0.2.2 443/" \
     "$WORK/client.ovpn" > "$WORK/client-tcp.ovpn"
+# Native-TUN smoke: the helper owns 10.255.0.2, so the server pool must hand
+# out that subnet and the client config points at the native server.
+sed -e "s/^remote .*/remote 10.0.2.2 1195/" \
+    "$WORK/client.ovpn" > "$WORK/client-native.ovpn"
 
 # NAT the tunnel so the emulator can reach the internet and the app can
 # discover its public exit address. GitHub runners can have a restrictive
@@ -136,11 +140,32 @@ if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
   tcp_ready=false
 fi
 
+native_ready=true
+if [[ "${BAMDAD_OVPN_NATIVE:-0}" == "1" ]]; then
+  sed -e 's/^port .*/port 1195/' \
+      -e 's/^dev tun.*/dev tun3/' \
+      -e 's#^server .*#server 10.255.0.0 255.255.255.0#' \
+      "$WORK/server.conf" > "$WORK/server-native.conf"
+
+  sudo iptables -C FORWARD -s 10.255.0.0/24 -j ACCEPT 2>/dev/null \
+    || sudo iptables -I FORWARD -s 10.255.0.0/24 -j ACCEPT
+  sudo iptables -C FORWARD -d 10.255.0.0/24 -j ACCEPT 2>/dev/null \
+    || sudo iptables -I FORWARD -d 10.255.0.0/24 -j ACCEPT
+  sudo iptables -t nat -C POSTROUTING -s 10.255.0.0/24 -j MASQUERADE 2>/dev/null \
+    || sudo iptables -t nat -A POSTROUTING -s 10.255.0.0/24 -j MASQUERADE
+
+  native_ready=false
+fi
+
 sudo openvpn --config "$WORK/server.conf" --daemon --log "$WORK/server.log" \
   --writepid "$WORK/server.pid"
 if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
   sudo openvpn --config "$WORK/server-tcp.conf" --daemon --log "$WORK/server-tcp.log" \
     --writepid "$WORK/server-tcp.pid"
+fi
+if [[ "${BAMDAD_OVPN_NATIVE:-0}" == "1" ]]; then
+  sudo openvpn --config "$WORK/server-native.conf" --daemon \
+    --log "$WORK/server-native.log" --writepid "$WORK/server-native.pid"
 fi
 
 udp_ready=false
@@ -149,12 +174,11 @@ for _ in $(seq 1 30); do
   if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
     sudo grep -q 'Initialization Sequence Completed' "$WORK/server-tcp.log" 2>/dev/null && tcp_ready=true
   fi
-  if $udp_ready && $tcp_ready; then
-    if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
-      echo "OpenVPN test servers ready on udp/$PORT and tcp/443"
-    else
-      echo "OpenVPN test server ready on udp/$PORT"
-    fi
+  if [[ "${BAMDAD_OVPN_NATIVE:-0}" == "1" ]]; then
+    sudo grep -q 'Initialization Sequence Completed' "$WORK/server-native.log" 2>/dev/null && native_ready=true
+  fi
+  if $udp_ready && $tcp_ready && $native_ready; then
+    echo "OpenVPN test servers ready (udp/$PORT, tcp/443, native/1195)"
     exit 0
   fi
   sleep 1

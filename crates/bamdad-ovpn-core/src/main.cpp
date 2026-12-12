@@ -68,6 +68,8 @@ using openvpn::TunBuilderBase;
 std::atomic<OpenVPNClient *> g_client{nullptr};
 std::atomic<bool> g_stopping{false};
 int g_packet_port = 0;
+int g_tun_fd = -1;
+std::atomic<bool> g_stats_stop{false};
 
 std::string json_escape(const std::string &text) {
     std::ostringstream out;
@@ -271,6 +273,10 @@ class Client final : public OpenVPNClient {
         }
 
 #ifdef _WIN32
+        if (g_tun_fd >= 0) {
+            emit_log("native tun fd is not supported on Windows yet");
+            return -1;
+        }
         // Windows has no POSIX packet fd. The official external-tun extension
         // point (win_tun.hpp) drives this Winsock socket instead, and Wintun
         // provides the OS-facing device in tunnel mode.
@@ -298,6 +304,17 @@ class Client final : public OpenVPNClient {
         bridge_socket_ = fd;
         return 0;
 #else
+        if (g_tun_fd >= 0) {
+            // Native TUN: the privileged helper already owns the device and
+            // routes; duplicate the descriptor so the core can close its copy
+            // without destroying the helper's fd.
+            const int native_fd = ::dup(g_tun_fd);
+            if (native_fd < 0) {
+                emit_log("could not duplicate the native tun fd");
+                return -1;
+            }
+            return native_fd;
+        }
         const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
         if (fd < 0) {
             emit_log("could not create the packet UDP socket");
@@ -413,6 +430,8 @@ int main(int argc, char **argv) {
             key_password = value("--key-pass");
         } else if (arg == "--packet-port") {
             g_packet_port = std::atoi(value("--packet-port").c_str());
+        } else if (arg == "--tun-fd") {
+            g_tun_fd = std::atoi(value("--tun-fd").c_str());
         } else if (arg == "--gui-version") {
             gui_version = value("--gui-version");
         } else if (arg == "--version") {
@@ -429,8 +448,8 @@ int main(int argc, char **argv) {
                   << std::endl;
         return 2;
     }
-    if (g_packet_port <= 0 || g_packet_port > 65535) {
-        std::cerr << "invalid --packet-port" << std::endl;
+    if ((g_packet_port <= 0 || g_packet_port > 65535) && g_tun_fd < 0) {
+        std::cerr << "invalid --packet-port (or pass --tun-fd)" << std::endl;
         return 2;
     }
 
@@ -523,7 +542,26 @@ int main(int argc, char **argv) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
+    // In native-TUN mode the Go packet bridge is not in the data path, so the
+    // core reports the tunnel byte counters itself. The supervisor converts
+    // these cumulative totals into the per-poll deltas used by /traffic.
+    std::thread stats_thread;
+    if (g_tun_fd >= 0) {
+        stats_thread = std::thread([&client] {
+            while (!g_stats_stop.load()) {
+                const auto stats = client.tun_stats();
+                std::cout << "TRAFFIC " << stats.bytesOut << " " << stats.bytesIn
+                          << std::endl;
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+        });
+    }
+
     Status status = client.connect();
+    g_stats_stop.store(true);
+    if (stats_thread.joinable()) {
+        stats_thread.join();
+    }
     emit_event("EXIT", status.message, status.error, false);
     g_client.store(nullptr);
     return status.error ? 1 : 0;

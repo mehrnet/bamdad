@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -151,6 +152,8 @@ func main() {
 	socksPort := flag.Int("socks-port", 0, "loopback SOCKS5 port")
 	httpPort := flag.Int("http-port", 0, "loopback HTTP proxy port")
 	statsPort := flag.Int("stats-port", 0, "loopback stats HTTP port")
+	nativeTun := flag.Bool("native-tun", false, "use a helper-owned TUN instead of the gVisor netstack")
+	tunFD := flag.Int("tun-fd", 3, "inherited TUN descriptor for --native-tun")
 	dnsOverride := flag.String("dns", "", "comma-separated DNS override")
 	corePath := flag.String("core", "", "bamdad-ovpn-core binary")
 	flag.Parse()
@@ -164,6 +167,9 @@ func main() {
 	if *configPath == "" {
 		log.Fatal("--config is required")
 	}
+	if *nativeTun && runtime.GOOS == "windows" {
+		log.Fatal("--native-tun is not implemented on Windows yet")
+	}
 	if *corePath == "" {
 		executable, err := os.Executable()
 		if err != nil {
@@ -176,19 +182,26 @@ func main() {
 		*corePath = filepath.Join(filepath.Dir(executable), name)
 	}
 
-	// The core writes raw IP packets to this socket. The netstack owns the
-	// other end after the TUN handshake.
-	packet, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		log.Fatalf("packet bridge: %v", err)
+	// In proxy mode the core writes raw IP packets to this UDP socket and the
+	// gVisor netstack owns the other end. In native-TUN mode the helper passes
+	// a kernel descriptor as fd 3 and none of that exists.
+	var packet *net.UDPConn
+	packetPort := 0
+	if !*nativeTun {
+		var err error
+		packet, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			log.Fatalf("packet bridge: %v", err)
+		}
+		defer packet.Close()
+		// Give the encrypted-side bridge room for large receive bursts. The
+		// core already asks for 4 MiB; mirror and raise it here so neither end
+		// drops datagrams under load. Failures are non-fatal on platforms that
+		// cap them.
+		_ = packet.SetReadBuffer(8 * 1024 * 1024)
+		_ = packet.SetWriteBuffer(8 * 1024 * 1024)
+		packetPort = packet.LocalAddr().(*net.UDPAddr).Port
 	}
-	defer packet.Close()
-	// Give the encrypted-side bridge room for large receive bursts. The core
-	// already asks for 4 MiB; mirror and raise it here so neither end drops
-	// datagrams under load. Failures are non-fatal on platforms that cap them.
-	_ = packet.SetReadBuffer(8 * 1024 * 1024)
-	_ = packet.SetWriteBuffer(8 * 1024 * 1024)
-	packetPort := packet.LocalAddr().(*net.UDPAddr).Port
 
 	statsListener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *statsPort))
 	if err != nil {
@@ -203,9 +216,11 @@ func main() {
 	counters := &byteCounters{}
 	go serveStats(ctx, statsListener, counters)
 
-	args := []string{
-		"--config", *configPath,
-		"--packet-port", strconv.Itoa(packetPort),
+	args := []string{"--config", *configPath}
+	if *nativeTun {
+		args = append(args, "--tun-fd", strconv.Itoa(*tunFD))
+	} else {
+		args = append(args, "--packet-port", strconv.Itoa(packetPort))
 	}
 	if *authFile != "" {
 		// Prefer the file over argv so the password is not visible in process
@@ -224,6 +239,15 @@ func main() {
 	}
 	core := exec.Command(*corePath, args...)
 	core.Stderr = os.Stderr
+	if *nativeTun {
+		tunFile := os.NewFile(uintptr(*tunFD), "bamdad-tun")
+		if tunFile == nil {
+			log.Fatalf("invalid tun fd %d", *tunFD)
+		}
+		// exec.Cmd maps ExtraFiles to fd 3 in the child, which is what the
+		// core's --tun-fd expects.
+		core.ExtraFiles = []*os.File{tunFile}
+	}
 	stdin, err := core.StdinPipe()
 	if err != nil {
 		log.Fatalf("core stdin: %v", err)
@@ -240,8 +264,11 @@ func main() {
 	var socksListener net.Listener
 	var httpListener net.Listener
 	connected := false
-	bridge := newPacketBridge(packet, counters)
-	bridge.startDownload()
+	var bridge *packetBridge
+	if packet != nil {
+		bridge = newPacketBridge(packet, counters)
+		bridge.startDownload()
+	}
 
 	go func() {
 		signals := make(chan os.Signal, 1)
@@ -257,6 +284,15 @@ func main() {
 		line := scanner.Text()
 		switch {
 		case strings.HasPrefix(line, "TUN "):
+			if *nativeTun {
+				var settings tunSettings
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "TUN ")), &settings); err == nil {
+					log.Printf("native tun settings: addresses=%d routes=%d mtu=%d",
+						len(settings.Addresses), len(settings.Routes), settings.MTU)
+				}
+				_, _ = fmt.Fprintln(stdin, "TUN_OK")
+				break
+			}
 			var settings tunSettings
 			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "TUN ")), &settings); err != nil {
 				log.Printf("invalid TUN settings: %v", err)
@@ -310,6 +346,15 @@ func main() {
 				continue
 			}
 			if event.Name == "CONNECTED" && !connected {
+				if *nativeTun {
+					connected = true
+					// The app's engine readiness check is SOCKS-based; native
+					// tunnel startup is driven by the helper state instead.
+					fmt.Printf("READY 0\n")
+					_ = os.Stdout.Sync()
+					log.Printf("OpenVPN connected on the helper-owned tun")
+					continue
+				}
 				network := tnet.Load()
 				if network == nil {
 					log.Printf("OpenVPN connected before the netstack was ready")
@@ -344,6 +389,12 @@ func main() {
 			switch event.Name {
 			case "TAP_UNSUPPORTED", "STATIC_CHALLENGE", "DYNAMIC_CHALLENGE":
 				log.Printf("OpenVPN %s: %s", event.Name, event.Info)
+			}
+		case strings.HasPrefix(line, "TRAFFIC "):
+			var up, down uint64
+			if _, err := fmt.Sscanf(strings.TrimPrefix(line, "TRAFFIC "), "%d %d", &up, &down); err == nil {
+				counters.up.Store(up)
+				counters.down.Store(down)
 			}
 		case strings.HasPrefix(line, "LOG "):
 			log.Print(strings.TrimPrefix(line, "LOG "))

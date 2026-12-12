@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# Native-TUN smoke for the OpenVPN sidecar.
+#
+# The privileged helper creates a TUN, routes the default into it, and runs the
+# Go supervisor with the device as fd 3. The OpenVPN 3 core reads/writes that
+# fd directly; there is no tun2socks and no gVisor netstack.
+#
+#   sudo BAMDAD_OVPN_DIR=/tmp/bamdad-ovpn \
+#     scripts/test-openvpn-native-tun.sh <bamdad-ovpn> <bamdad-ovpn-core>
+set -euo pipefail
+
+BIN="${1:?usage: test-openvpn-native-tun.sh <bamdad-ovpn> <bamdad-ovpn-core>}"
+CORE="${2:?usage: test-openvpn-native-tun.sh <bamdad-ovpn> <bamdad-ovpn-core>}"
+WORK="${BAMDAD_OVPN_DIR:-/tmp/bamdad-ovpn}"
+HELPER="${BAMDAD_TUN_HELPER:-}"
+STATS_PORT="${BAMDAD_OVPN_STATS_PORT:-18088}"
+TUN_NAME="${BAMDAD_OVPN_NATIVE_TUN:-bamdad-native}"
+
+if [[ -z "$HELPER" ]]; then
+    HELPER="$(command -v bamdad-tun-helper || true)"
+fi
+if [[ -z "$HELPER" || ! -x "$HELPER" ]]; then
+    echo "bamdad-tun-helper not found; set BAMDAD_TUN_HELPER" >&2
+    exit 1
+fi
+if [[ "$(id -u)" -ne 0 ]]; then
+    echo "run this smoke with sudo (the helper needs root)" >&2
+    exit 1
+fi
+
+sed -e 's|^remote .*|remote 127.0.0.1 1195|' \
+    "$WORK/client-native.ovpn" > "$WORK/client-native-host.ovpn"
+AUTH="$WORK/native-auth.txt"
+printf 'bamdad\novpn-secret\n' > "$AUTH"
+chmod 600 "$AUTH"
+# The helper drops to this user before exec'ing the sidecar.
+RUN_UID="${SUDO_UID:-$(id -u)}"
+RUN_GID="${SUDO_GID:-$(id -g)}"
+chown "$RUN_UID:$RUN_GID" "$AUTH"
+
+STATE="$WORK/native.state"
+STOP="$WORK/native.stop"
+LOG="$WORK/native.log"
+rm -f "$STATE" "$STOP" "$LOG"
+default_before="$(ip route show default)"
+
+"$HELPER" up --name "$TUN_NAME" --address 10.255.0.2/24 --mtu 1400 \
+    --no-ipv6 \
+    --state "$STATE" --stop-file "$STOP" --parent-pid $$ \
+    --uid "$RUN_UID" --gid "$RUN_GID" \
+    --exec "$BIN" --native-tun --core "$CORE" \
+        --config "$WORK/client-native-host.ovpn" \
+        --auth-file "$AUTH" --stats-port "$STATS_PORT" \
+    >"$LOG" 2>&1 &
+HELPER_PID=$!
+cleanup() {
+    echo stop >"$STOP" 2>/dev/null || true
+    wait "$HELPER_PID" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+ready=false
+for _ in $(seq 1 90); do
+    if grep -q 'OpenVPN connected on the helper-owned tun' "$LOG" 2>/dev/null; then
+        ready=true
+        break
+    fi
+    if ! kill -0 "$HELPER_PID" 2>/dev/null; then
+        break
+    fi
+    sleep 1
+done
+if ! $ready; then
+    echo "native-tun-not-connected" >&2
+    cat "$LOG" >&2 || true
+    exit 1
+fi
+
+# Traffic must go through the TUN directly: no SOCKS, no proxy flags.
+code=""
+for _ in $(seq 1 20); do
+    code=$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
+    if [[ "$code" == "200" || "$code" == "204" || "$code" == "301" || "$code" == "302" ]]; then
+        break
+    fi
+    sleep 1
+done
+if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "302" ]]; then
+    echo "native-tun-probe-failed: $code" >&2
+    cat "$LOG" >&2 || true
+    exit 1
+fi
+
+# The core reports tun bytes through the supervisor's /traffic endpoint.
+stats=$(curl -sS "http://127.0.0.1:$STATS_PORT/traffic" || true)
+python3 - "$stats" <<'PYSTATS'
+import json
+import sys
+
+try:
+    data = json.loads(sys.argv[1])
+except json.JSONDecodeError:
+    raise SystemExit("native-tun-stats-invalid: " + sys.argv[1])
+up = int(data.get("up", 0))
+down = int(data.get("down", 0))
+if up <= 0 or down <= 0:
+    raise SystemExit(f"native-tun-stats-empty: up={up} down={down}")
+print(f"native-tun-stats-ok (up={up} down={down})")
+PYSTATS
+
+echo stop >"$STOP"
+wait "$HELPER_PID" 2>/dev/null || true
+trap - EXIT
+
+# The helper must restore the original default route.
+default_after="$(ip route show default)"
+if [[ "$default_before" != "$default_after" ]]; then
+    echo "native-tun-route-not-restored" >&2
+    echo "before: $default_before" >&2
+    echo "after:  $default_after" >&2
+    exit 1
+fi
+if [[ -e "$STATE" ]]; then
+    echo "native-tun-state-left-behind" >&2
+    exit 1
+fi
+
+echo "openvpn-native-tun-ok (http $code)"

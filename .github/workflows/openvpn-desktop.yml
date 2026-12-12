@@ -9,6 +9,8 @@ on:
       - "crates/bamdad-ovpn-core/**"
       - "scripts/build-desktop-ovpn.sh"
       - "scripts/test-openvpn-reconnect.sh"
+      - "scripts/test-openvpn-native-tun.sh"
+      - "scripts/openvpn-test-server.sh"
       - "crates/bamdad-app/android/vendor/openvpn3/**"
       - ".github/workflows/openvpn-desktop.yml"
 
@@ -132,3 +134,33 @@ jobs:
           chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
             scripts/test-openvpn-reconnect.sh
           ./scripts/test-openvpn-reconnect.sh dist/bamdad-ovpn dist/bamdad-ovpn-core
+
+  native-tun-linux:
+    name: OpenVPN native TUN smoke
+    needs: build-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: native-tun-helper
+      - uses: actions/download-artifact@v7
+        with:
+          name: bamdad-ovpn-linux-x86_64
+          path: dist
+      - name: Build the TUN helper
+        run: cargo build -p bamdad-tun-helper
+      - name: Start the OpenVPN test server
+        env:
+          BAMDAD_OVPN_TCP: "0"
+          BAMDAD_OVPN_NATIVE: "1"
+        run: ./scripts/openvpn-test-server.sh
+      - name: Run through a helper-owned TUN
+        run: |
+          chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
+            scripts/test-openvpn-native-tun.sh
+          sudo BAMDAD_TUN_HELPER="$PWD/target/debug/bamdad-tun-helper" \
+            ./scripts/test-openvpn-native-tun.sh \
+              dist/bamdad-ovpn dist/bamdad-ovpn-core
