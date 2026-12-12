@@ -66,11 +66,13 @@ STATE="$WORK/native.state"
 STOP="$WORK/native.stop"
 rm -f "$LOG" "$STATE" "$STOP"
 
-ip netns exec "$NS" "$HELPER" up --name "$TUN_NAME" --address 10.8.0.2/24 \
+ip netns exec "$NS" "$HELPER" up --name "$TUN_NAME" --address 10.255.0.1/24 \
     --mtu 1400 --no-ipv6 --no-default \
     --state "$STATE" --stop-file "$STOP" --parent-pid $$ \
+    --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
     --uid "$RUN_UID" --gid "$RUN_GID" \
     --exec "$BIN" --native-tun --core "$CORE" \
+        --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
         --config "$WORK/client-native-host.ovpn" \
         --auth-file "$AUTH" \
     >"$LOG" 2>&1 &
@@ -111,6 +113,15 @@ if ! $ready; then
     cat "$LOG" >&2 || true
     exit 1
 fi
+
+# The server's pushed address must have replaced the helper's placeholder.
+if ! ip -n "$NS" -4 addr show dev "$TUN_NAME" | grep -q '10.8.0.2/24'; then
+    echo "native-tun-pushed-address-not-applied" >&2
+    ip -n "$NS" -4 addr show dev "$TUN_NAME" >&2 || true
+    cat "$LOG" >&2 || true
+    exit 1
+fi
+echo "native-tun-pushed-address-ok"
 
 # Only the test target goes through the TUN; the namespace's default route
 # stays on the veth, so a failed tunnel cannot cut the CI agent's connection.

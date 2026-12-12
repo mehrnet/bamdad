@@ -154,6 +154,8 @@ func main() {
 	statsPort := flag.Int("stats-port", 0, "loopback stats HTTP port")
 	nativeTun := flag.Bool("native-tun", false, "use a helper-owned TUN instead of the gVisor netstack")
 	tunFD := flag.Int("tun-fd", 3, "inherited TUN descriptor for --native-tun")
+	controlFile := flag.String("control-file", "", "helper control file for --native-tun")
+	controlAck := flag.String("control-ack", "", "helper control acknowledgement file")
 	dnsOverride := flag.String("dns", "", "comma-separated DNS override")
 	corePath := flag.String("core", "", "bamdad-ovpn-core binary")
 	flag.Parse()
@@ -288,6 +290,39 @@ func main() {
 				var settings tunSettings
 				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "TUN ")), &settings); err == nil {
 					log.Printf("native tun settings: %+v", settings)
+					if *controlFile != "" {
+						var control strings.Builder
+						for _, address := range settings.Addresses {
+							fmt.Fprintf(&control, "replace-addr %s/%d\n", address.Addr, address.Prefix)
+						}
+						mtu := settings.MTU
+						if mtu <= 0 || mtu > defaultMTU {
+							mtu = defaultMTU
+						}
+						fmt.Fprintf(&control, "mtu %d\n", mtu)
+						for _, raw := range settings.Routes {
+							var route struct {
+								Addr   string `json:"addr"`
+								Prefix int    `json:"prefix"`
+								IPv6   bool   `json:"ipv6"`
+							}
+							if json.Unmarshal(raw, &route) == nil && route.Prefix > 0 && !route.IPv6 {
+								fmt.Fprintf(&control, "route %s/%d\n", route.Addr, route.Prefix)
+							}
+						}
+						if err := os.WriteFile(*controlFile, []byte(control.String()), 0600); err != nil {
+							log.Printf("native tun control: %v", err)
+						} else if *controlAck != "" {
+							_ = os.Remove(*controlAck)
+							for i := 0; i < 40; i++ {
+								if _, err := os.Stat(*controlAck); err == nil {
+									_ = os.Remove(*controlAck)
+									break
+								}
+								time.Sleep(100 * time.Millisecond)
+							}
+						}
+					}
 				}
 				_, _ = fmt.Fprintln(stdin, "TUN_OK")
 				break

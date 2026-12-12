@@ -147,10 +147,6 @@ jobs:
     needs: build-linux
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The helper/native fd path is wired and the server receives the client's
-    # packets; the return data channel still fails to decrypt in this
-    # same-host setup. Keep the job non-blocking until that is resolved.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7

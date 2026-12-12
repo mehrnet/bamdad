@@ -80,12 +80,11 @@ The plumbing is in place:
 - the CI smoke verifies that the core connects, reads IPv4 packets from the
   kernel, and that the server receives and decrypts them.
 
-**Open blocker:** in the same-host CI setup the client does not decrypt the
-server's return data packets (`data_decrypt size=0`), so `curl` through the TUN
-does not complete. The send direction is proven (server `tun` rx grows); the
-receive direction needs a focused look at key direction/epoch handling and the
-same-host routing. The job is non-blocking until that is fixed; the userspace
-SOCKS path remains the default.
+The same-host routing ambiguity is gone: the client now runs in a network
+namespace behind a veth, the server stays on the host, and the smoke completes
+an HTTP request through the native TUN. The helper also accepts a control file
+so the pushed tunnel address replaces its placeholder; that is covered by the
+smoke (`10.255.0.1` placeholder → `10.8.0.2` pushed).
 
 ## Target selection order
 

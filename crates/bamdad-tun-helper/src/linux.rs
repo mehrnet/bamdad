@@ -87,6 +87,8 @@ struct Options {
     uid: Option<u32>,
     gid: Option<u32>,
     no_default: bool,
+    control_file: Option<PathBuf>,
+    control_ack: Option<PathBuf>,
     exec: Vec<String>,
 }
 
@@ -129,6 +131,8 @@ impl Options {
                 "--uid" => options.uid = Some(value(&mut rest)?.parse().map_err(|_| "bad --uid")?),
                 "--gid" => options.gid = Some(value(&mut rest)?.parse().map_err(|_| "bad --gid")?),
                 "--no-default" => options.no_default = true,
+                "--control-file" => options.control_file = Some(PathBuf::from(value(&mut rest)?)),
+                "--control-ack" => options.control_ack = Some(PathBuf::from(value(&mut rest)?)),
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -286,8 +290,12 @@ fn up(options: Options) -> Result<(), String> {
     } else {
         Some(spawn_payload(&options.exec, fd, options.uid, options.gid)?)
     };
+    let mut applied_control = String::new();
 
     while !STOP.load(Ordering::SeqCst) {
+        if let Err(error) = apply_control(&options, &mut applied_control) {
+            eprintln!("bamdad-tun-helper: control: {error}");
+        }
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
             eprintln!("bamdad-tun-helper: stop file appeared, stopping");
             break;
@@ -624,6 +632,57 @@ fn open_tun(name: &str) -> Result<i32, String> {
         return Err(format!("TUNSETIFF {name}: {error}"));
     }
     Ok(fd)
+}
+
+fn apply_control(options: &Options, last: &mut String) -> Result<(), String> {
+    let Some(path) = &options.control_file else {
+        return Ok(());
+    };
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(_) => return Ok(()),
+    };
+    if text.trim().is_empty() || text == *last {
+        return Ok(());
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((command, argument)) = line.split_once(char::is_whitespace) else {
+            return Err(format!("bad control line: {line}"));
+        };
+        let argument = argument.trim();
+        match command {
+            // The server pushes the tunnel address after the TUN already
+            // exists. Replace the placeholder so outbound packets use the
+            // address the server's pool expects.
+            "replace-addr" => {
+                if !argument.contains('/') {
+                    return Err(format!("bad address: {argument}"));
+                }
+                run_ip(&["addr", "flush", "dev", &options.name])?;
+                run_ip(&["addr", "add", argument, "dev", &options.name])?;
+                run_ip(&["link", "set", "dev", &options.name, "up"])?;
+            }
+            "mtu" => {
+                run_ip(&["link", "set", "dev", &options.name, "mtu", argument])?;
+            }
+            "route" => {
+                run_ip(&["route", "replace", argument, "dev", &options.name])?;
+            }
+            "dns" => {
+                // DNS is handled by the helper's --dns path; ignore here.
+            }
+            other => return Err(format!("unknown control command: {other}")),
+        }
+    }
+    *last = text;
+    if let Some(ack) = &options.control_ack {
+        fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
+    }
+    Ok(())
 }
 
 fn spawn_payload(
