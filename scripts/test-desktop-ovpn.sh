@@ -8,6 +8,7 @@ BIN="${1:?usage: test-desktop-ovpn.sh <bamdad-ovpn> <bamdad-ovpn-core>}"
 CORE="${2:?usage: test-desktop-ovpn.sh <bamdad-ovpn> <bamdad-ovpn-core>}"
 WORK="${BAMDAD_OVPN_DIR:-/tmp/bamdad-ovpn}"
 SOCKS_PORT="${BAMDAD_OVPN_SOCKS_PORT:-18080}"
+HTTP_PORT="${BAMDAD_OVPN_HTTP_PORT:-18086}"
 STATS_PORT="${BAMDAD_OVPN_STATS_PORT:-18081}"
 
 sed -e 's|^remote .*|remote 127.0.0.1 1194|' \
@@ -27,6 +28,7 @@ chmod 600 "$AUTH_FILE"
     --config "$CONFIG" \
     --auth-file "$AUTH_FILE" \
     --socks-port "$SOCKS_PORT" \
+    --http-port "$HTTP_PORT" \
     --stats-port "$STATS_PORT" \
     >"$WORK/sidecar.log" 2>&1 &
 SIDECAR=$!
@@ -66,6 +68,31 @@ if [[ "$code" != "200" && "$code" != "301" && "$code" != "302" ]]; then
     ip_code=$(curl --socks5 "127.0.0.1:$SOCKS_PORT" --max-time 10 -sS \
         -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
     echo "openvpn-sidecar-http-failed: host=$code ip=$ip_code" >&2
+    cat "$WORK/sidecar.log" >&2 || true
+    exit 1
+fi
+
+# The system proxy uses the HTTP/mixed port. Exercise both CONNECT (HTTPS)
+# and an absolute-form plain HTTP request.
+proxy_code=""
+for _ in $(seq 1 20); do
+    proxy_code=$(curl --proxy "http://127.0.0.1:$HTTP_PORT" \
+        --max-time 10 -sS -o /dev/null -w '%{http_code}' \
+        https://1.1.1.1/cdn-cgi/trace || true)
+    if [[ "$proxy_code" == "200" || "$proxy_code" == "204" || "$proxy_code" == "301" || "$proxy_code" == "302" ]]; then
+        break
+    fi
+    sleep 1
+done
+if [[ "$proxy_code" != "200" && "$proxy_code" != "204" && "$proxy_code" != "301" && "$proxy_code" != "302" ]]; then
+    echo "openvpn-sidecar-http-proxy-connect-failed: $proxy_code" >&2
+    cat "$WORK/sidecar.log" >&2 || true
+    exit 1
+fi
+plain_code=$(curl --proxy "http://127.0.0.1:$HTTP_PORT" --max-time 10 -sS \
+    -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
+if [[ "$plain_code" != "200" && "$plain_code" != "204" && "$plain_code" != "301" && "$plain_code" != "302" ]]; then
+    echo "openvpn-sidecar-http-proxy-plain-failed: $plain_code" >&2
     cat "$WORK/sidecar.log" >&2 || true
     exit 1
 fi

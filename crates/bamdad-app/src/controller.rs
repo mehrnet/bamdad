@@ -7680,6 +7680,8 @@ fn start_connection(
                 let mut extra_args = vec![
                     "--socks-port".to_string(),
                     settings.socks_port.to_string(),
+                    "--http-port".to_string(),
+                    settings.http_port.to_string(),
                     "--stats-port".to_string(),
                     stats_port.to_string(),
                 ];
@@ -7730,7 +7732,6 @@ fn start_connection(
                 };
                 engine.start(spec);
                 spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(120));
-                maybe_enable_system_proxy(ui, &settings, logs);
                 return;
             }
             let desktop_sidecar = matches!(
@@ -7792,7 +7793,6 @@ fn start_connection(
                 };
                 engine.start(spec);
                 spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(20));
-                maybe_enable_system_proxy(ui, &settings, logs);
                 return;
             }
             push_log(
@@ -7936,8 +7936,6 @@ fn start_connection(
 
     engine.start(spec);
     spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(20));
-
-    maybe_enable_system_proxy(ui, &settings, logs);
 }
 
 #[cfg(not(target_os = "android"))]
@@ -8218,6 +8216,8 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                                     return;
                                 }
                                 if let Some(ui) = weak.upgrade() {
+                                    let settings = store.lock().unwrap().settings.clone();
+                                    maybe_enable_system_proxy(&ui, &settings, &logs);
                                     start_desktop_tunnel(&ui, &logs, &store, port);
                                     let profile =
                                         store.lock().unwrap().selected_profile().cloned();

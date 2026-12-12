@@ -434,7 +434,9 @@ TTFB; there is no TCP/ICMP ping path:
   and Bamdad's userspace netstack, so regressions and the userspace overhead
   are visible instead of guessed. Both ends run on one runner, so the official
   kernel path is memory-bound; treat the numbers as a regression baseline, not
-  as a prediction for a real WAN link.
+  as a prediction for a real WAN link. The sidecar also exposes an HTTP proxy
+  on the configured HTTP port, so macOS/Linux system proxy settings and
+  Windows' single manual proxy work for OpenVPN too.
 - **IPSec/IKEv2** still needs the charon VpnService tun and shows `—`.
   Bamdad does not currently implement L2TP/IPSec; `.sswan` profiles are
   strongSwan IKEv2, not L2TP. L2TP would be a separate PPP/L2TP/IPSec backend,

@@ -149,6 +149,7 @@ func main() {
 	authRetry := flag.String("auth-retry", "", "OpenVPN auth-retry policy")
 	keyPass := flag.String("key-pass", "", "private key password")
 	socksPort := flag.Int("socks-port", 0, "loopback SOCKS5 port")
+	httpPort := flag.Int("http-port", 0, "loopback HTTP proxy port")
 	statsPort := flag.Int("stats-port", 0, "loopback stats HTTP port")
 	dnsOverride := flag.String("dns", "", "comma-separated DNS override")
 	corePath := flag.String("core", "", "bamdad-ovpn-core binary")
@@ -237,6 +238,7 @@ func main() {
 
 	var tnet atomic.Pointer[netstack.Net]
 	var socksListener net.Listener
+	var httpListener net.Listener
 	connected := false
 	bridge := newPacketBridge(packet, counters)
 	bridge.startDownload()
@@ -326,6 +328,15 @@ func main() {
 				fmt.Printf("READY %d\n", port)
 				_ = os.Stdout.Sync()
 				go serveSocks(ctx, listener, &tnet)
+				if *httpPort > 0 {
+					httpListenerValue, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *httpPort))
+					if err != nil {
+						log.Printf("HTTP proxy listener: %v", err)
+					} else {
+						httpListener = httpListenerValue
+						go serveHTTPProxy(ctx, httpListenerValue, &tnet)
+					}
+				}
 			}
 			if event.Fatal {
 				log.Printf("OpenVPN %s: %s", event.Name, event.Info)
@@ -341,6 +352,9 @@ func main() {
 	_ = core.Wait()
 	if socksListener != nil {
 		_ = socksListener.Close()
+	}
+	if httpListener != nil {
+		_ = httpListener.Close()
 	}
 	if !connected {
 		log.Print("OpenVPN did not connect")
@@ -445,6 +459,103 @@ func serveSocks(ctx context.Context, listener net.Listener, tnet *atomic.Pointer
 		}
 		go handleSocks(ctx, tnet, client)
 	}
+}
+
+// serveHTTPProxy exposes an HTTP proxy (CONNECT and absolute-form requests)
+// over the same netstack. Windows only has one manual proxy field, so the
+// system proxy uses this port for OpenVPN just like the Xray/sing-box mixed
+// inbound.
+func serveHTTPProxy(ctx context.Context, listener net.Listener, tnet *atomic.Pointer[netstack.Net]) {
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(dialCtx context.Context, network, address string) (net.Conn, error) {
+			current := tnet.Load()
+			if current == nil {
+				return nil, fmt.Errorf("netstack is not ready")
+			}
+			return current.DialContext(dialCtx, network, address)
+		},
+		ForceAttemptHTTP2: false,
+		DisableKeepAlives: true,
+	}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodConnect {
+			handleHTTPConnect(writer, request, tnet)
+			return
+		}
+		if !request.URL.IsAbs() {
+			http.Error(writer, "proxy requires an absolute URI", http.StatusBadRequest)
+			return
+		}
+		outbound := request.Clone(request.Context())
+		outbound.RequestURI = ""
+		if outbound.URL.Scheme == "" {
+			outbound.URL.Scheme = "http"
+		}
+		outbound.Host = outbound.URL.Host
+		outbound.Header.Del("Proxy-Connection")
+		outbound.Header.Del("Proxy-Authorization")
+		outbound.Close = true
+		response, err := transport.RoundTrip(outbound)
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer response.Body.Close()
+		for key, values := range response.Header {
+			for _, value := range values {
+				writer.Header().Add(key, value)
+			}
+		}
+		writer.WriteHeader(response.StatusCode)
+		_, _ = io.Copy(writer, response.Body)
+	})
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: socksTimeout,
+	}
+	go func() {
+		<-ctx.Done()
+		_ = server.Close()
+	}()
+	_ = server.Serve(listener)
+}
+
+func handleHTTPConnect(writer http.ResponseWriter, request *http.Request, tnet *atomic.Pointer[netstack.Net]) {
+	hijacker, ok := writer.(http.Hijacker)
+	if !ok {
+		http.Error(writer, "CONNECT is not supported", http.StatusInternalServerError)
+		return
+	}
+	client, _, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	current := tnet.Load()
+	if current == nil {
+		_, _ = client.Write([]byte("HTTP/1.1 503 Service Unavailable\r\n\r\n"))
+		return
+	}
+	remote, err := current.DialContext(request.Context(), "tcp", request.Host)
+	if err != nil {
+		_, _ = client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
+		return
+	}
+	defer remote.Close()
+	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		return
+	}
+	done := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.Copy(remote, client)
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(client, remote)
+		done <- struct{}{}
+	}()
+	<-done
 }
 
 func handleSocks(ctx context.Context, tnet *atomic.Pointer[netstack.Net], client net.Conn) {
