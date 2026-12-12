@@ -10,6 +10,7 @@ on:
       - "scripts/build-desktop-ovpn.sh"
       - "scripts/test-openvpn-reconnect.sh"
       - "scripts/test-openvpn-native-tun.sh"
+      - "scripts/test-openvpn-windows.sh"
       - "scripts/openvpn-test-server.sh"
       - "crates/bamdad-app/android/vendor/openvpn3/**"
       - ".github/workflows/openvpn-desktop.yml"
@@ -83,16 +84,74 @@ jobs:
       - name: Smoke the Windows binaries
         shell: bash
         run: |
+          set -euo pipefail
           ./dist/bamdad-ovpn-core.exe --version
-          ./dist/bamdad-ovpn.exe --help >/dev/null 2>&1 && true
-          ./dist/bamdad-ovpn.exe --config "$PWD/does-not-exist.ovpn" \
-            --socks-port 0 --stats-port 0 >/tmp/ovpn-smoke.log 2>&1 || true
-          grep -qi 'openvpn' /tmp/ovpn-smoke.log
-          echo "windows binaries start"
+          # A valid profile keeps the core past argument/config parsing. The
+          # remote port is closed, so this only checks that the core starts,
+          # parses the profile, and reports events instead of dying silently
+          # (the symptom users see when a runtime DLL is missing).
+          cat > ovpn-quick.ovpn <<'EOF'
+          client
+          dev tun
+          proto udp
+          remote 127.0.0.1 9
+          nobind
+          connect-retry-max 2
+          connect-retry 1
+          verb 4
+          EOF
+          ./dist/bamdad-ovpn.exe --config "$PWD/ovpn-quick.ovpn" \
+            --socks-port 0 --stats-port 0 > ovpn-smoke.log 2>&1 &
+          sidecar=$!
+          for _ in $(seq 1 40); do
+            grep -q 'OpenVPN event' ovpn-smoke.log 2>/dev/null && break
+            kill -0 "$sidecar" 2>/dev/null || break
+            sleep 1
+          done
+          kill "$sidecar" 2>/dev/null || true
+          wait "$sidecar" 2>/dev/null || true
+          cat ovpn-smoke.log
+          grep -q '^STATS ' ovpn-smoke.log
+          grep -q 'OpenVPN event' ovpn-smoke.log
+          echo "windows binaries start and report core events"
       - uses: actions/upload-artifact@v7
         with:
           name: bamdad-ovpn-windows-x86_64
           path: dist/bamdad-ovpn*
+
+  smoke-windows:
+    name: OpenVPN smoke (windows)
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: bamdad-ovpn-windows-x86_64
+          path: dist
+      - name: Install the official OpenVPN server
+        shell: pwsh
+        timeout-minutes: 10
+        run: choco install openvpn --no-progress -y
+      - name: Report the OpenVPN version and adapters
+        shell: bash
+        run: |
+          "/c/Program Files/OpenVPN/bin/openvpn.exe" --version || true
+          ls "/c/Program Files/OpenVPN/bin" || true
+      - name: Connect through bamdad-ovpn
+        shell: bash
+        run: |
+          ./scripts/test-openvpn-windows.sh dist/bamdad-ovpn.exe \
+            dist/bamdad-ovpn-core.exe
+      - name: Upload smoke logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: openvpn-windows-smoke
+          path: |
+            target/ovpn-win-smoke/*.log
+          if-no-files-found: warn
 
   smoke-linux:
     name: OpenVPN smoke

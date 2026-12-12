@@ -275,6 +275,11 @@ func main() {
 	if *authRetry != "" {
 		args = append(args, "--auth-retry", *authRetry)
 	}
+	if info, err := os.Stat(*corePath); err != nil {
+		log.Printf("OpenVPN core %s: %v", *corePath, err)
+	} else {
+		log.Printf("starting OpenVPN core %s (%d bytes)", *corePath, info.Size())
+	}
 	core := exec.Command(*corePath, args...)
 	core.Stderr = os.Stderr
 	if *nativeTun {
@@ -456,12 +461,13 @@ func main() {
 					}
 				}
 			}
-			if event.Fatal {
-				log.Printf("OpenVPN %s: %s", event.Name, event.Info)
-			}
-			switch event.Name {
-			case "TAP_UNSUPPORTED", "STATIC_CHALLENGE", "DYNAMIC_CHALLENGE":
-				log.Printf("OpenVPN %s: %s", event.Name, event.Info)
+			// Surface every core event. The app log is the only diagnostic
+			// a user can send back from Windows/macOS, and a failed connect
+			// used to end with just "did not connect".
+			if event.Info != "" {
+				log.Printf("OpenVPN event %s: %s", event.Name, event.Info)
+			} else {
+				log.Printf("OpenVPN event %s", event.Name)
 			}
 		case strings.HasPrefix(line, "TRAFFIC "):
 			var up, down uint64
@@ -471,9 +477,23 @@ func main() {
 			}
 		case strings.HasPrefix(line, "LOG "):
 			log.Print(strings.TrimPrefix(line, "LOG "))
+		default:
+			// The core and its startup path can write plain text to stdout
+			// (for example a crash handler or a config warning). Keep it
+			// instead of dropping the only clue to a silent exit.
+			if text := strings.TrimSpace(line); text != "" {
+				log.Printf("OpenVPN: %s", text)
+			}
 		}
 	}
-	_ = core.Wait()
+	if err := scanner.Err(); err != nil {
+		log.Printf("OpenVPN core output: %v", err)
+	}
+	if err := core.Wait(); err != nil {
+		log.Printf("OpenVPN core exited: %v", err)
+	} else {
+		log.Print("OpenVPN core exited cleanly")
+	}
 	if socksListener != nil {
 		_ = socksListener.Close()
 	}
