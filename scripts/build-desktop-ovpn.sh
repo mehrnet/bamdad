@@ -195,9 +195,9 @@ if "support_key_material_export())) enable_dynamic_tls_crypt" not in text:
     proto.write_text(text)
 PY
 
-# Optional one-time native-TUN diagnostics. The first packet byte tells us
-# whether the helper delivered plain IP or a framed packet; the handler log
-# separates "read" from "handed to the OpenVPN client".
+# Optional native-TUN diagnostics. The packet logs tell us whether the helper
+# delivered plain IP, whether the OpenVPN client saw it, and whether the
+# transport accepted the encrypted packet.
 if [[ "${BAMDAD_DEBUG_TUN:-0}" == "1" ]]; then
     python3 - "$O3" <<'PY'
 from pathlib import Path
@@ -213,36 +213,56 @@ old = """                if (!tun_prefix)
                 }"""
 new = """                if (!tun_prefix)
                 {
-                    static bool logged_first_packet = false;
-                    if (!logged_first_packet)
+                    static int logged_packets = 0;
+                    if (logged_packets < 10)
                     {
-                        logged_first_packet = true;
-                        OPENVPN_LOG("TUN first packet size=" << bytes_recvd << " byte0=0x"
-                                    << std::hex << static_cast<int>(pfp->buf[0]) << std::dec);
+                        ++logged_packets;
+                        OPENVPN_LOG("TUN packet #" << logged_packets << " size=" << bytes_recvd
+                                    << " byte0=0x" << std::hex
+                                    << static_cast<int>(pfp->buf[0]) << std::dec);
                     }
                     read_handler->tun_read_handler(pfp);
                 }"""
-if old in text and "TUN first packet size" not in text:
+if old in text and "TUN packet #" not in text:
     tunio.write_text(text.replace(old, new, 1))
 
-builder = source / "openvpn/tun/builder/client.hpp"
-text = builder.read_text()
-old = """    void tun_read_handler(PacketFrom::SPtr &pfp) // called by TunImpl
-    {
-        parent.tun_recv(pfp->buf);
-    }"""
-new = """    void tun_read_handler(PacketFrom::SPtr &pfp) // called by TunImpl
-    {
-        static bool logged_first_handler = false;
-        if (!logged_first_handler)
-        {
-            logged_first_handler = true;
-            OPENVPN_LOG("tun_read_handler size=" << pfp->buf.size());
-        }
-        parent.tun_recv(pfp->buf);
-    }"""
-if old in text and "tun_read_handler size=" not in text:
-    builder.write_text(text.replace(old, new, 1))
+cliproto = source / "openvpn/client/cliproto.hpp"
+text = cliproto.read_text()
+old = """            OPENVPN_LOG_CLIPROTO("TUN recv, size=" << buf.size());"""
+new = """            OPENVPN_LOG_CLIPROTO("TUN recv, size=" << buf.size());
+            {
+                static int logged_cliproto = 0;
+                if (logged_cliproto < 10)
+                {
+                    ++logged_cliproto;
+                    OPENVPN_LOG("cliproto recv #" << logged_cliproto << " size=" << buf.size()
+                                << " byte0=0x" << std::hex
+                                << static_cast<int>(buf.size() ? buf[0] : 0) << std::dec);
+                }
+            }"""
+if old in text and "cliproto recv #" not in text:
+    text = text.replace(old, new, 1)
+old_send = """                        if (transport->transport_send(buf))
+                            proto_context.update_last_sent();
+                        else if (halt)
+                            return;"""
+new_send = """                        const bool sent = transport->transport_send(buf);
+                        {
+                            static bool logged_send = false;
+                            if (!logged_send)
+                            {
+                                logged_send = true;
+                                OPENVPN_LOG("transport_send first=" << sent
+                                            << " size=" << buf.size());
+                            }
+                        }
+                        if (sent)
+                            proto_context.update_last_sent();
+                        else if (halt)
+                            return;"""
+if old_send in text and "transport_send first=" not in text:
+    text = text.replace(old_send, new_send, 1)
+cliproto.write_text(text)
 PY
 fi
 
