@@ -115,7 +115,7 @@ pub fn platform_name() -> &'static str {
 }
 
 /// Default `User-Agent` for subscription requests, for example
-/// `Bamdad/1.9.4 (Windows)`. Providers use it to serve platform-appropriate
+/// `Bamdad/<version> (Windows)`. Providers use it to serve platform-appropriate
 /// formats and to identify the client in their dashboards.
 pub fn default_subscription_user_agent() -> String {
     format!("Bamdad/{} ({})", env!("CARGO_PKG_VERSION"), platform_name())
