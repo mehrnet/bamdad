@@ -19,7 +19,7 @@ pub struct AppSettings {
     pub socks_port: u16,
     #[serde(default = "default_http_port")]
     pub http_port: u16,
-    #[serde(default)]
+    #[serde(default = "default_system_proxy")]
     pub system_proxy: bool,
     #[serde(default = "default_api_addr")]
     pub api_addr: String,
@@ -71,7 +71,7 @@ impl Default for AppSettings {
         Self {
             socks_port: default_socks_port(),
             http_port: default_http_port(),
-            system_proxy: false,
+            system_proxy: default_system_proxy(),
             api_addr: default_api_addr(),
             theme: default_theme(),
             accent: default_accent(),
@@ -123,6 +123,12 @@ pub fn country_cidrs(code: &str) -> Vec<&'static str> {
 }
 
 fn default_custom_csd() -> bool {
+    !cfg!(target_os = "android")
+}
+
+/// Point the OS proxy at Bamdad by default on desktop. Android's VPN owns the
+/// tunnel and has no writable system proxy, so keep it off there.
+fn default_system_proxy() -> bool {
     !cfg!(target_os = "android")
 }
 
@@ -1379,6 +1385,12 @@ mod tests {
         assert!(settings.bypass_cidrs.is_empty());
         assert!(settings.bypass_countries.is_empty());
         assert_eq!(settings.split_mode, "off");
+        // Missing fields use the desktop default, while an explicit opt-out
+        // in an existing store is preserved.
+        assert_eq!(settings.system_proxy, !cfg!(target_os = "android"));
+        let explicit: AppSettings =
+            serde_json::from_value(json!({ "system_proxy": false })).unwrap();
+        assert!(!explicit.system_proxy);
 
         let stored = serde_json::to_value(AppSettings {
             bypass_cidrs: "192.168.0.0/16, 10.0.0.0/8".to_string(),

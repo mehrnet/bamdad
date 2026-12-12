@@ -28,6 +28,7 @@ component TopBar inherits Rectangle {
     accessible-role: banner;
     in property <bool> settings;
     in property <bool> show-close: false;
+    in property <bool> draggable: false;
     callback add(length, length);
     callback open-settings();
     callback close-settings();
@@ -38,6 +39,12 @@ component TopBar inherits Rectangle {
     drop-shadow-blur: 14px;
     drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000055;
+
+    // Keep the title strip draggable without swallowing the header buttons.
+    if root.draggable : WindowMoveArea {
+        width: 100%;
+        height: 100%;
+    }
 
     HorizontalLayout {
         padding-left: 16px;
@@ -3501,7 +3508,7 @@ export component AppWindow inherits Window {
     private property <bool> phone: page-width < 700px;
     private property <bool> tablet: page-width >= 700px && page-width < 1024px;
     private property <bool> desktop: page-width >= 1024px;
-    private property <bool> custom-frame: root.desktop && root.custom-csd;
+    private property <bool> custom-frame: root.custom-csd && !root.mobile;
     no-frame: root.custom-frame;
     resize-border-width: root.custom-frame ? 6px : 0px;
     private property <length> inset-left: root.safe-area-insets.left;
@@ -3557,6 +3564,14 @@ export component AppWindow inherits Window {
         return two(root.uptime-h) + ":" + two(root.uptime-m) + ":" + two(root.uptime-s);
     }
 
+    // Frameless windows need an explicit drag surface. It sits behind the
+    // content so buttons and lists keep their own input, while the empty side
+    // gutters and unused title space move the window at every breakpoint.
+    if root.custom-frame : WindowMoveArea {
+        width: 100%;
+        height: 100%;
+    }
+
     root-focus := FocusScope {
         width: 100%;
         height: 100%;
@@ -3595,6 +3610,7 @@ export component AppWindow inherits Window {
             if root.phone : TopBar {
                 settings: root.page != 0;
                 show-close: !root.mobile;
+                draggable: root.custom-frame;
                 add(x, y) => {
                     root.menu-x = x;
                     root.menu-y = y;
@@ -3873,6 +3889,30 @@ export component AppWindow inherits Window {
             width: 34px;
             height: 28px;
             close => { root.request-close(); }
+        }
+        if root.custom-frame && !root.desktop && !root.phone : WindowControls {
+            x: root.width - root.inset-right - 40px;
+            y: root.inset-top + 8px;
+            width: 34px;
+            height: 28px;
+            close => { root.request-close(); }
+        }
+        // The centered workspace leaves empty gutters on wide windows. Let
+        // those move the window too, without covering the panes themselves.
+        if root.custom-frame : WindowMoveArea {
+            x: 0px;
+            y: 0px;
+            width: Math.max(0px, root.workspace-x);
+            height: 100%;
+        }
+        if root.custom-frame : WindowMoveArea {
+            x: root.workspace-x + root.workspace-width;
+            y: 0px;
+            width: Math.max(
+                0px,
+                root.width - root.inset-right - (root.workspace-x + root.workspace-width),
+            );
+            height: 100%;
         }
         if root.menu-open : TouchArea {
             width: 100%;
