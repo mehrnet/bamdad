@@ -219,9 +219,6 @@ func main() {
 	args := []string{"--config", *configPath}
 	nativeFD := *tunFD
 	if *nativeTun {
-		// Pass the TUN at fd 4 (ExtraFiles index 1). Keeping fd 3 free avoids
-		// colliding with anything the Go runtime or a pipe may have inherited.
-		nativeFD = 4
 		args = append(args, "--tun-fd", strconv.Itoa(nativeFD))
 	} else {
 		args = append(args, "--packet-port", strconv.Itoa(packetPort))
@@ -251,14 +248,8 @@ func main() {
 		if info, err := tunFile.Stat(); err == nil {
 			log.Printf("native tun fd %d mode=%v", *tunFD, info.Mode())
 		}
-		// ExtraFiles[0] is fd 3; put a harmless placeholder there and pass the
-		// TUN as fd 4.
-		placeholder, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-		if err != nil {
-			log.Fatalf("open %s: %v", os.DevNull, err)
-		}
-		defer placeholder.Close()
-		core.ExtraFiles = []*os.File{placeholder, tunFile}
+		// ExtraFiles[0] becomes fd 3 in the child, matching --tun-fd 3.
+		core.ExtraFiles = []*os.File{tunFile}
 	}
 	stdin, err := core.StdinPipe()
 	if err != nil {

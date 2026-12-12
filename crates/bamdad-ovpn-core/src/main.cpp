@@ -323,6 +323,14 @@ class Client final : public OpenVPNClient {
                         << " fifo=" << S_ISFIFO(info.st_mode);
                 emit_log(details.str());
             }
+            char link_path[64]{};
+            char link_target[256]{};
+            std::snprintf(link_path, sizeof(link_path), "/proc/self/fd/%d", native_fd);
+            const ssize_t link_len = ::readlink(link_path, link_target, sizeof(link_target) - 1);
+            if (link_len > 0) {
+                link_target[link_len] = '\0';
+                emit_log(std::string("native fd target: ") + link_target);
+            }
             return native_fd;
         }
         const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
