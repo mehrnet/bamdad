@@ -64,6 +64,13 @@ pub struct AppSettings {
     /// Plain-HTTP subscription warning has been acknowledged.
     #[serde(default)]
     pub http_warning: bool,
+    /// `User-Agent` sent when fetching subscriptions. Empty means the
+    /// platform default (`Bamdad/<version> (<OS>)`).
+    #[serde(default)]
+    pub subscription_ua: String,
+    /// One-time migration marker for the Windows window-frame default.
+    #[serde(default)]
+    pub frame_migrated: bool,
 }
 
 impl Default for AppSettings {
@@ -88,7 +95,39 @@ impl Default for AppSettings {
             custom_csd: default_custom_csd(),
             raw_logs_warning: false,
             http_warning: false,
+            subscription_ua: String::new(),
+            frame_migrated: false,
         }
+    }
+}
+
+/// Human-readable platform name used in the default subscription UA.
+pub fn platform_name() -> &'static str {
+    if cfg!(target_os = "android") {
+        "Android"
+    } else if cfg!(target_os = "windows") {
+        "Windows"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Linux"
+    }
+}
+
+/// Default `User-Agent` for subscription requests, for example
+/// `Bamdad/1.9.4 (Windows)`. Providers use it to serve platform-appropriate
+/// formats and to identify the client in their dashboards.
+pub fn default_subscription_user_agent() -> String {
+    format!("Bamdad/{} ({})", env!("CARGO_PKG_VERSION"), platform_name())
+}
+
+/// The UA to send: the user's override when set, otherwise the default.
+pub fn subscription_user_agent(settings: &AppSettings) -> String {
+    let custom = settings.subscription_ua.trim();
+    if custom.is_empty() {
+        default_subscription_user_agent()
+    } else {
+        custom.to_string()
     }
 }
 
@@ -123,7 +162,10 @@ pub fn country_cidrs(code: &str) -> Vec<&'static str> {
 }
 
 fn default_custom_csd() -> bool {
-    !cfg!(target_os = "android")
+    // Windows defaults to the native frame: Slint/winit's frameless window has
+    // GL surface resize artifacts on several Windows drivers, and a native
+    // frame gives working minimize/maximize/snap and a reliable resize path.
+    !cfg!(target_os = "android") && !cfg!(target_os = "windows")
 }
 
 /// Point the OS proxy at Bamdad by default on desktop. Android's VPN owns the
@@ -420,7 +462,28 @@ impl Store {
         };
         store.remove_legacy_defaults();
         store.ensure_defaults();
+        if store.migrate_platform_defaults() {
+            let _ = store.save(path);
+        }
         store
+    }
+
+    /// One-time adjustments that must also reach stores created by older
+    /// builds. Returns true when something changed and should be saved.
+    fn migrate_platform_defaults(&mut self) -> bool {
+        let mut changed = false;
+        #[cfg(windows)]
+        {
+            if !self.settings.frame_migrated {
+                // Older Windows builds defaulted to custom window controls. The
+                // frameless window produced stale/overflowing frames on many
+                // Windows systems, so move those stores to the system frame once.
+                self.settings.custom_csd = false;
+                self.settings.frame_migrated = true;
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn remove_legacy_defaults(&mut self) {

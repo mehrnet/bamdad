@@ -375,6 +375,7 @@ fn launch_core(
     let _ = std::fs::create_dir_all(assets);
 
     let mut command = Command::new(binary);
+    crate::process::hide_console(&mut command);
     command
         .env("XRAY_LOCATION_ASSET", assets)
         .current_dir(work_dir)

@@ -571,7 +571,9 @@ fn launch(
         powershell_literal(&helper.display().to_string()),
         powershell_literal(&arguments)
     );
-    Command::new("powershell")
+    let mut command = Command::new("powershell");
+    bamdad_core::process::hide_console(&mut command);
+    command
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))

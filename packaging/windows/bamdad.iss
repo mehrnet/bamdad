@@ -41,6 +41,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
+CloseApplicationsFilter=*.exe
 RestartApplications=no
 LicenseFile=..\..\LICENSE
 
@@ -64,3 +65,48 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 [UninstallDelete]
 ; Installed files only. Profiles and settings stay in %APPDATA%\bamdad.
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+// Force-close every process whose executable lives under {app}: the app itself,
+// the bundled cores and the tunnel helper. Inno's Restart Manager only asks
+// windowed applications to close, and tools like xray.exe/sing-box.exe are
+// console children that can keep the installer waiting on a file lock.
+procedure StopInstalledProcesses();
+var
+  ResultCode: Integer;
+  Script: String;
+  PowerShell: String;
+  Quote: String;
+  AppPath: String;
+begin
+  PowerShell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if not FileExists(PowerShell) then
+    Exit;
+
+  // Inno Pascal escapes a single quote inside a string by doubling it.
+  Quote := '''';
+  AppPath := ExpandConstant('{app}');
+  StringChangeEx(AppPath, Quote, Quote + Quote, True);
+  Script :=
+    '$root = [System.IO.Path]::GetFullPath(' + Quote + AppPath + Quote + '); ' +
+    'Get-Process -ErrorAction SilentlyContinue | ' +
+    'Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ' +
+    'Stop-Process -Force -ErrorAction SilentlyContinue';
+  Exec(PowerShell,
+    '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "' + Script + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Let Windows release the image file locks before [Files] replaces them.
+  Sleep(800);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopInstalledProcesses();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    StopInstalledProcesses();
+end;

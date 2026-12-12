@@ -22,6 +22,34 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.5
+
+- **Instant disconnect.** The engine polls the shutdown signal while it waits
+  for a sidecar's readiness port, so cancelling a connection stops immediately
+  instead of after the 120 s timeout. Unix cores get a 400 ms SIGTERM grace
+  before a hard kill, and Windows kills immediately.
+- **Installer closes Bamdad.** Setup force-closes every process whose
+  executable lives under `{app}` (the app, bundled cores and the tunnel
+  helper) before replacing files, then continues; the uninstaller does the
+  same.
+- **No Windows console window.** `bamdad.exe` is now a GUI-subsystem binary,
+  and every console child (Xray/sing-box, the WireGuard and OpenVPN sidecars,
+  the OpenVPN 3 core, probes, `netsh`/`reg`) is created with
+  `CREATE_NO_WINDOW`.
+- **Windows window rendering.** New Windows stores default to the native
+  window frame and existing stores migrate once; the window opens at a size
+  that fits the screen, resize redraws are forced, and a frame change is saved
+  for the next launch instead of reconfiguring a live window.
+- **Subscription User-Agent.** Subscription requests send
+  `Bamdad/<version> (<OS>)` (Android, Windows, macOS, Linux) by default, with
+  an override under Network → Custom Subscription UA.
+- **AWG/OVPN subscriptions.** `awg://`/`wg://` and `ovpn://` URIs build native
+  profiles (AmneziaWG obfuscation parameters, inline OpenVPN credentials,
+  fragment names). Subscription bodies are detected instead of relying on
+  `?format=`: plain links, base64 links, JSON config arrays, and the hybrid
+  `{"links": …, "xray": …}` object all work. SIP003 shadowsocks plugins such as
+  v2ray-plugin render through sing-box.
+
 ## v1.9.4
 
 - **Windows OpenVPN is exercised end to end.** The OpenVPN desktop workflow

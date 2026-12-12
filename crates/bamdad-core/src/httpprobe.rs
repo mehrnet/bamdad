@@ -515,6 +515,7 @@ impl Drop for KillOnDrop {
 
 fn spawn_raw(core: CoreKind, binary_path: &Path, config: &Value, work: &Path) -> Result<Child> {
     let mut command = Command::new(binary_path);
+    crate::process::hide_console(&mut command);
     command
         .env("XRAY_LOCATION_ASSET", binary::asset_dir())
         .current_dir(work)

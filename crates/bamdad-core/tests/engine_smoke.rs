@@ -59,6 +59,8 @@ async fn starts_core_and_queries_stats() {
         custom_csd: true,
         raw_logs_warning: false,
         http_warning: false,
+        subscription_ua: String::new(),
+        frame_migrated: true,
     };
     let api_port = config::free_port().unwrap();
     let profile = config::default_profile();

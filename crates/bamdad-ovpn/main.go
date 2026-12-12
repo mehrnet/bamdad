@@ -288,7 +288,12 @@ func main() {
 	// Visual C++ DLL, wrong architecture, quarantined file) exits before it
 	// can write a byte, which used to surface only as "did not connect".
 	// Probing --version turns that into an actionable message.
-	if output, err := exec.Command(*corePath, "--version").CombinedOutput(); err != nil {
+	probe := exec.Command(*corePath, "--version")
+	if probe.SysProcAttr == nil {
+		probe.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	hideConsole(probe.SysProcAttr)
+	if output, err := probe.CombinedOutput(); err != nil {
 		log.Printf("OpenVPN core failed to start: %v%s", err, describeCoreExit(err))
 		log.Printf("OpenVPN core directory %s: %s", filepath.Dir(*corePath),
 			joinNames(filepath.Dir(*corePath)))
@@ -300,6 +305,12 @@ func main() {
 		log.Printf("OpenVPN core: %s", strings.SplitN(version, "\n", 2)[0])
 	}
 	core := exec.Command(*corePath, args...)
+	// The app has no console on Windows; without CREATE_NO_WINDOW the core
+	// would open a terminal window for every connection.
+	if core.SysProcAttr == nil {
+		core.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	hideConsole(core.SysProcAttr)
 	core.Stderr = os.Stderr
 	if *nativeTun {
 		tunFile := os.NewFile(uintptr(*tunFD), "bamdad-tun")

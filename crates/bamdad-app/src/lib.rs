@@ -120,6 +120,7 @@ fn run_ui(ui: AppWindow, runtime: tokio::runtime::Runtime) -> anyhow::Result<()>
     drop(_guard);
 
     controller::init(&ui, engine.clone(), runtime.handle().clone(), event_rx);
+    configure_window(&ui);
 
     ui.run()?;
 
@@ -131,6 +132,58 @@ fn run_ui(ui: AppWindow, runtime: tokio::runtime::Runtime) -> anyhow::Result<()>
     std::thread::sleep(std::time::Duration::from_millis(250));
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     Ok(())
+}
+
+/// Window shape and repaint guards for desktop.
+///
+/// Slint's frameless window keeps a GL surface whose size can lag a live
+/// resize on some Windows drivers, which paints stale content in the newly
+/// exposed area. Two cheap guards: start at a size that fits the screen (an
+/// oversized initial window is the common trigger) and ask for a redraw when
+/// the window size changes.
+#[cfg(not(target_os = "android"))]
+fn configure_window(ui: &AppWindow) {
+    #[cfg(windows)]
+    {
+        if let Some((width, height)) = windows_window_size() {
+            ui.window()
+                .set_size(slint::PhysicalSize::new(width, height));
+        }
+    }
+
+    let weak = ui.as_weak();
+    let last = std::cell::Cell::new(ui.window().size());
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_millis(200),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let size = ui.window().size();
+            if size != last.get() {
+                last.set(size);
+                ui.window().request_redraw();
+            }
+        },
+    );
+    // The timer must outlive `run()`; the app owns it for its whole lifetime.
+    std::mem::forget(timer);
+}
+
+#[cfg(windows)]
+fn windows_window_size() -> Option<(u32, u32)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    };
+    let (screen_width, screen_height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    if screen_width <= 0 || screen_height <= 0 {
+        return None;
+    }
+    // Leave room for the taskbar and window borders, and keep the design's
+    // comfortable minimum on large displays.
+    let width = ((screen_width as f32) * 0.92) as u32;
+    let height = ((screen_height as f32) * 0.90) as u32;
+    Some((width.clamp(900, 1440), height.clamp(600, 950)))
 }
 
 /// Writes panics to `<data>/crash.log` so a user can attach them to the

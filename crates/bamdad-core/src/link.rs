@@ -97,6 +97,10 @@ pub struct ProxySpec {
     pub grpc_multi_mode: bool,
     /// gRPC authority/host override.
     pub grpc_authority: String,
+    /// SIP003 plugin name from an `ss://` link (`v2ray-plugin`).
+    pub plugin: String,
+    /// SIP003 plugin options (`tls;host=…;path=…`).
+    pub plugin_opts: String,
 }
 
 impl ProxySpec {
@@ -406,6 +410,13 @@ fn parse_shadowsocks(rest: &str) -> Result<ProxySpec> {
         Some((body, fragment)) => (body, Some(decode_percent(fragment))),
         None => (rest, None),
     };
+    // SIP002 puts a SIP003 plugin in a query: `?plugin=v2ray-plugin;tls;...`.
+    // The query follows the host:port, so strip it before parsing the address.
+    let (body, query) = match body.split_once('?') {
+        Some((body, query)) => (body, query),
+        None => (body, ""),
+    };
+    let (plugin, plugin_opts) = shadowsocks_plugin(query);
 
     let (credentials, address) = if let Some((credentials, address)) = body.rsplit_once('@') {
         (credentials.to_string(), address.to_string())
@@ -440,11 +451,32 @@ fn parse_shadowsocks(rest: &str) -> Result<ProxySpec> {
         secret: password.to_string(),
         method: method.to_string(),
         network: "tcp".to_string(),
+        plugin,
+        plugin_opts,
         ..Default::default()
     })
 }
 
-fn parse_host_port(address: &str) -> Result<(String, u16)> {
+/// Splits `plugin=v2ray-plugin;tls;host=…` into the plugin name and its
+/// option string. Values are percent-encoded in the link.
+fn shadowsocks_plugin(query: &str) -> (String, String) {
+    for pair in query.split('&') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        if key != "plugin" && key != "plugin-opts" && key != "plugin_opts" {
+            continue;
+        }
+        let decoded = decode_percent(value);
+        return match decoded.split_once(';') {
+            Some((name, opts)) => (name.to_string(), opts.to_string()),
+            None => (decoded, String::new()),
+        };
+    }
+    (String::new(), String::new())
+}
+
+pub(crate) fn parse_host_port(address: &str) -> Result<(String, u16)> {
     if let Some(stripped) = address.strip_prefix('[') {
         let (host, rest) = stripped
             .split_once(']')
@@ -672,14 +704,21 @@ pub fn singbox_outbound(spec: &ProxySpec) -> Value {
             "server_port": spec.port,
             "password": spec.secret,
         }),
-        Protocol::Shadowsocks => json!({
-            "type": "shadowsocks",
-            "tag": "proxy",
-            "server": spec.address,
-            "server_port": spec.port,
-            "method": spec.method,
-            "password": spec.secret,
-        }),
+        Protocol::Shadowsocks => {
+            let mut value = json!({
+                "type": "shadowsocks",
+                "tag": "proxy",
+                "server": spec.address,
+                "server_port": spec.port,
+                "method": spec.method,
+                "password": spec.secret,
+            });
+            if !spec.plugin.is_empty() {
+                value["plugin"] = json!(spec.plugin);
+                value["plugin_opts"] = json!(spec.plugin_opts);
+            }
+            value
+        }
     };
 
     if spec.protocol != Protocol::Shadowsocks {

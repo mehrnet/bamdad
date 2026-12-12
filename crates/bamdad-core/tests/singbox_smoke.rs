@@ -58,6 +58,8 @@ async fn starts_singbox_and_reads_clash_api() {
         custom_csd: true,
         raw_logs_warning: false,
         http_warning: false,
+        subscription_ua: String::new(),
+        frame_migrated: true,
     };
     let api_port = config::free_port().unwrap();
     let profile = config::default_profiles().remove(1);

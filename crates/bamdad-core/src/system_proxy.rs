@@ -67,7 +67,9 @@ impl PlannedCommand {
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn run(program: &str, args: &[&str]) -> Result<()> {
-    let status = Command::new(program)
+    let mut command = Command::new(program);
+    crate::process::hide_console(&mut command);
+    let status = command
         .args(args)
         .status()
         .map_err(|e| CoreError::Spawn(format!("{program}: {e}")))?;

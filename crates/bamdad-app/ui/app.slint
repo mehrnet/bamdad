@@ -3286,6 +3286,8 @@ export component AppWindow inherits Window {
     in-out property <bool> allow-lan: false;
     in-out property <length> settings-scroll-y: 0px;
     in-out property <string> custom-dns: "";
+    in-out property <string> subscription-ua: "";
+    in-out property <string> subscription-ua-default: "";
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text: "";
     in-out property <[SplitApp]> split-apps;
@@ -3351,6 +3353,7 @@ export component AppWindow inherits Window {
     in-out property <float> outbound-lat: 0.0;
     in-out property <float> outbound-lon: 0.0;
     in-out property <bool> custom-csd: true;
+    in-out property <bool> frame-restart: false;
     in-out property <int> uptime-h: 0;
     in-out property <int> uptime-m: 0;
     in-out property <int> uptime-s: 0;
@@ -3437,7 +3440,7 @@ export component AppWindow inherits Window {
     callback add-url(string);
     callback file-import();
     callback scan-qr();
-    callback save-settings(string, string, bool, string, string, string, string, string) -> bool;
+    callback save-settings(string, string, bool, string, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
     callback set-bypass-country(string, bool);
     callback set-split-mode(string);
@@ -3696,6 +3699,8 @@ export component AppWindow inherits Window {
                                 allow-lan: root.allow-lan;
                                 scroll-y <=> root.settings-scroll-y;
                                 custom-dns: root.custom-dns;
+                                subscription-ua <=> root.subscription-ua;
+                                subscription-ua-default: root.subscription-ua-default;
                                 split-mode: root.split-mode;
                                 split-apps-text: root.split-apps-text;
                                 split-apps: root.split-apps;
@@ -3720,14 +3725,15 @@ export component AppWindow inherits Window {
                                 accent <=> root.accent-mode;
                                 compact-layout <=> root.compact-layout;
                                 custom-csd <=> root.custom-csd;
+                                frame-restart: root.frame-restart;
                                 set-compact-layout(value) => { root.set-compact-layout(value); }
                                 set-custom-csd(value) => { root.set-custom-csd(value); }
                                 share-raw-logs => { root.share-raw-logs(); }
                                 diagnostics => { root.diagnostics(); }
                                 export-backup => { root.export-backup(); }
                                 import-backup => { root.import-backup(); }
-                                save-settings(socks, http, proxy, dns, mode, apps, bypass, routes) => {
-                                    return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes);
+                                save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua) => {
+                                    return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua);
                                 }
                                 set-system-proxy(enabled) => { root.set-system-proxy(enabled); }
                                 set-bypass-country(code, enabled) => { root.set-bypass-country(code, enabled); }

@@ -217,6 +217,7 @@ async fn run_session(
     }
 
     let mut command = Command::new(&spec.binary);
+    crate::process::hide_console_tokio(&mut command);
     command
         .env("XRAY_LOCATION_ASSET", &spec.assets_dir)
         .current_dir(&spec.work_dir)
@@ -323,13 +324,24 @@ async fn run_session(
     // process is gone; otherwise the UI stays on "connecting" for the full
     // timeout after the sidecar has already explained the failure.
     let mut exited_early: Option<std::io::Result<std::process::ExitStatus>> = None;
+    let mut cancelled = false;
     if let Some(port) = spec.ready_port {
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let deadline = Instant::now() + ready_timeout;
-        while Instant::now() < deadline {
-            if tokio::net::TcpStream::connect(addr).await.is_ok() {
-                ready = true;
-                break;
+        while Instant::now() < deadline && !cancelled {
+            // Disconnect must not wait for a 120 s readiness timeout. Poll the
+            // shutdown signal in the same select as the connect probe.
+            tokio::select! {
+                _ = &mut shutdown => {
+                    cancelled = true;
+                    break;
+                }
+                probed = tokio::net::TcpStream::connect(addr) => {
+                    if probed.is_ok() {
+                        ready = true;
+                        break;
+                    }
+                }
             }
             match child.try_wait() {
                 Ok(Some(status)) => {
@@ -344,6 +356,22 @@ async fn run_session(
             }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
+    }
+    if !ready && !cancelled {
+        // Close the tiny race where the shutdown arrived between the last
+        // select and the deadline check.
+        match shutdown.try_recv() {
+            Ok(()) | Err(tokio::sync::oneshot::error::TryRecvError::Closed) => cancelled = true,
+            Err(_) => {}
+        }
+    }
+    if cancelled {
+        send_state(&events, EngineState::Stopping);
+        terminate(&mut child).await;
+        remove_config(&config_file);
+        log(&events, LogStream::App, "core stopped".to_string());
+        send_state(&events, EngineState::Stopped);
+        return;
     }
     if let Some(status) = exited_early {
         remove_config(&config_file);
@@ -505,11 +533,14 @@ async fn terminate(child: &mut Child) {
     #[cfg(unix)]
     {
         if let Some(pid) = child.id() {
-            // SIGTERM first so the core can close listeners cleanly.
+            // SIGTERM first so the core can close listeners cleanly, but a
+            // disconnect must feel immediate: cores exit on SIGTERM in a few
+            // milliseconds, and anything slower is a hang the user cannot
+            // distinguish from a broken button.
             unsafe {
                 libc::kill(pid as libc::pid_t, libc::SIGTERM);
             }
-            if tokio::time::timeout(Duration::from_secs(3), child.wait())
+            if tokio::time::timeout(Duration::from_millis(400), child.wait())
                 .await
                 .is_ok()
             {
@@ -558,4 +589,62 @@ fn send_state(events: &Sender<EngineEvent>, state: EngineState) {
 
 fn log(events: &Sender<EngineEvent>, stream: LogStream, line: String) {
     let _ = events.send(EngineEvent::Log { stream, line });
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A sidecar that never opens its readiness port must still stop right
+    /// away when the user cancels; the old loop ignored the shutdown signal
+    /// until the 120 s timeout expired.
+    #[tokio::test]
+    async fn shutdown_interrupts_the_readiness_wait() {
+        let dir = std::env::temp_dir().join(format!(
+            "bamdad-engine-cancel-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake-sidecar.sh");
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let (events, events_rx) = std::sync::mpsc::channel();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
+        let spec = LaunchSpec {
+            core: CoreKind::SingBox,
+            binary: script,
+            config: Value::Null,
+            assets_dir: dir.clone(),
+            work_dir: dir.clone(),
+            api_addr: "127.0.0.1".into(),
+            api_port: 1,
+            ready_port: Some(1),
+            mode: LaunchMode::Sidecar(SidecarSpec {
+                label: "fake".into(),
+                config_flag: "--config".into(),
+                config: "{}".into(),
+                extra_args: Vec::new(),
+                ready_timeout: Some(Duration::from_secs(120)),
+                require_ready: true,
+            }),
+        };
+        let task = tokio::spawn(run_session(spec, shutdown_rx, events));
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let started = Instant::now();
+        shutdown_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), task)
+            .await
+            .expect("shutdown waited for the readiness timeout")
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(3));
+
+        let stopped = events_rx
+            .try_iter()
+            .any(|event| matches!(event, EngineEvent::State(EngineState::Stopped)));
+        assert!(stopped, "engine did not report the stop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

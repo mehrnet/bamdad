@@ -837,6 +837,19 @@ fn profile_from_edited_text(
         return Ok(updated);
     }
 
+    if let Some(native) = bamdad_core::native::from_uri(Some(&existing.name), trimmed) {
+        updated.core = native.core;
+        updated.transport = native.transport;
+        updated.protocol = native.protocol;
+        updated.address = native.address;
+        updated.port = native.port;
+        updated.config = native.config;
+        updated.raw_config = native.raw_config;
+        updated.auth_user = native.auth_user;
+        updated.auth_pass = native.auth_pass;
+        return Ok(updated);
+    }
+
     if let Some(native) = bamdad_core::native::profile_from_config(Some(&existing.name), trimmed) {
         updated.core = native.core;
         updated.transport = native.transport;
@@ -1763,8 +1776,10 @@ fn lint_share_link(text: &str) -> Vec<LintLine> {
             ));
             continue;
         }
-        if let Err(error) = bamdad_core::link::parse(None, line) {
-            out.push(lint_line(Some(index + 1), error.to_string(), LINT_ERROR));
+        if bamdad_core::native::from_uri(None, line).is_none() {
+            if let Err(error) = bamdad_core::link::parse(None, line) {
+                out.push(lint_line(Some(index + 1), error.to_string(), LINT_ERROR));
+            }
         }
     }
     if !found {
@@ -2008,8 +2023,8 @@ fn profiles_from_text(name: &str, text: &str) -> Vec<config::Profile> {
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
-        if let Ok(spec) = link::parse(Some(name), line) {
-            profiles.push(config::Profile::from_spec(&spec, CoreKind::Xray));
+        if let Some(profile) = bamdad_core::native::profile_from_link(Some(name), line) {
+            profiles.push(profile);
         }
     }
     profiles
@@ -3621,8 +3636,13 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_system_proxy(store.settings.system_proxy);
     ui.set_kill_switch(store.settings.kill_switch);
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
+    ui.set_subscription_ua(store.settings.subscription_ua.clone().into());
+    ui.set_subscription_ua_default(config::default_subscription_user_agent().into());
     ui.set_compact_layout(store.settings.compact_layout);
     ui.set_custom_csd(store.settings.custom_csd);
+    // The winit backend only applies a native-frame change when the window is
+    // created, so Windows shows the restart hint next to the toggle.
+    ui.set_frame_restart(cfg!(windows));
     ui.set_bypass_cidrs(store.settings.bypass_cidrs.clone().into());
     ui.set_bypass_ir(bypasses_country(&store.settings, "IR"));
     ui.set_bypass_cn(bypasses_country(&store.settings, "CN"));
@@ -3975,6 +3995,7 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     let mut command = {
         let mut command = Command::new("cmd");
         command.args(["/C", "start", "", url]);
+        bamdad_core::process::hide_console(&mut command);
         command
     };
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -4410,6 +4431,23 @@ fn setup_callbacks(
                 return;
             }
 
+            if let Some(profile) = bamdad_core::native::from_uri(None, raw.as_str()) {
+                let name = profile.name.clone();
+                let label = profile.transport_label();
+                {
+                    let mut guard = store.lock().unwrap();
+                    guard.add_profile(profile);
+                    crate::persist::save(&guard);
+                }
+                let guard = store.lock().unwrap();
+                publish_groups(&ui, &guard, &pings);
+                ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
+                drop(guard);
+                push_log(&ui, &logs, format!("imported {name} ({label})"));
+                ui.set_status_text("Imported".into());
+                return;
+            }
+
             match link::parse(None, raw.as_str()) {
                 Ok(spec) => {
                     // Links are core-agnostic; use Xray by default and keep
@@ -4473,7 +4511,8 @@ fn setup_callbacks(
                   split_mode,
                   split_apps,
                   bypass_cidrs,
-                  tunnel_routes|
+                  tunnel_routes,
+                  subscription_ua|
                   -> bool {
                 let Some(ui) = weak.upgrade() else {
                     return false;
@@ -4511,6 +4550,7 @@ fn setup_callbacks(
                         .collect();
                     guard.settings.bypass_cidrs = bypass_cidrs.trim().to_string();
                     guard.settings.tunnel_routes = tunnel_routes.trim().to_string();
+                    guard.settings.subscription_ua = subscription_ua.trim().to_string();
                     apply_tunnel_options(&guard.settings);
                     crate::persist::save(&guard);
                 }
@@ -4519,6 +4559,7 @@ fn setup_callbacks(
 
                 ui.set_socks_port(socks_port.to_string().into());
                 ui.set_http_port(http_port.to_string().into());
+                ui.set_subscription_ua(subscription_ua.trim().into());
                 push_log(
                     &ui,
                     &logs,
@@ -4680,6 +4721,7 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         let store = store.clone();
+        let logs = logs.clone();
         ui.on_set_custom_csd(move |custom| {
             let Some(ui) = weak.upgrade() else { return };
             {
@@ -4690,7 +4732,23 @@ fn setup_callbacks(
                 guard.settings.custom_csd = custom;
                 crate::persist::save(&guard);
             }
-            ui.set_custom_csd(custom);
+            // winit cannot add or remove a native frame after the window
+            // exists. Applying it live leaves the frameless surface mismatched
+            // with the new client area (stale bands, clipped controls), so keep
+            // the current frame and let the next launch create the right one.
+            #[cfg(windows)]
+            {
+                push_log(
+                    &ui,
+                    &logs,
+                    "window frame saved; restart Bamdad to apply it".to_string(),
+                );
+                ui.set_status_text("Restart to apply the window frame".into());
+            }
+            #[cfg(not(windows))]
+            {
+                ui.set_custom_csd(custom);
+            }
         });
     }
 
@@ -5199,6 +5257,10 @@ fn setup_callbacks(
             };
             let update_label = group_name.clone();
             let proxy_port = subscription_proxy_port(&ui, &store);
+            let user_agent = {
+                let guard = store.lock().unwrap();
+                config::subscription_user_agent(&guard.settings)
+            };
             push_log(&ui, &logs, "fetching subscription…".to_string());
 
             let weak = weak.clone();
@@ -5206,7 +5268,7 @@ fn setup_callbacks(
             let pings = pings.clone();
             let logs = logs.clone();
             std::thread::spawn(move || {
-                let result = fetch_subscription(&url, proxy_port);
+                let result = fetch_subscription(&url, proxy_port, &user_agent);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     match result {
@@ -6075,6 +6137,10 @@ fn setup_callbacks(
             };
             let update_label = old_name.clone();
             let proxy_port = subscription_proxy_port(&ui, &store);
+            let user_agent = {
+                let guard = store.lock().unwrap();
+                config::subscription_user_agent(&guard.settings)
+            };
             push_log(&ui, &logs, "refreshing subscription…".to_string());
 
             let weak = weak.clone();
@@ -6082,7 +6148,7 @@ fn setup_callbacks(
             let pings = pings.clone();
             let logs = logs.clone();
             std::thread::spawn(move || {
-                let result = fetch_subscription(&url, proxy_port);
+                let result = fetch_subscription(&url, proxy_port, &user_agent);
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     match result {
@@ -6273,6 +6339,20 @@ fn setup_callbacks(
 /// fragment, so matching the whole link loses a rename whenever the provider
 /// renames the node. Match the connection fields instead.
 fn subscription_node_key(source: &str) -> String {
+    // Native subscription URIs (awg://, ovpn://) keep the server, port and
+    // credential stable across refreshes even when the provider label or the
+    // pushed routes change.
+    if let Some(profile) = bamdad_core::native::from_uri(None, source) {
+        return match profile.transport {
+            bamdad_core::Transport::OpenVpn => format!(
+                "openvpn|{}|{}|{}",
+                profile.address,
+                profile.port,
+                profile.auth_user.as_deref().unwrap_or_default()
+            ),
+            other => format!("{}|{}|{}", other.label(), profile.address, profile.port),
+        };
+    }
     let Ok(spec) = link::parse(None, source) else {
         return source.split('#').next().unwrap_or(source).to_string();
     };
@@ -6414,6 +6494,7 @@ fn subscription_proxy_port(ui: &AppWindow, store: &Arc<Mutex<Store>>) -> Option<
 fn fetch_subscription(
     url: &str,
     proxy_port: Option<u16>,
+    user_agent: &str,
 ) -> anyhow::Result<(Option<String>, Vec<config::Profile>)> {
     let fragment = subscription_fragment(url);
     let parsed = url::Url::parse(url).ok();
@@ -6440,6 +6521,8 @@ fn fetch_subscription(
     };
     let response = agent
         .get(&request_url)
+        // Panels choose the payload by client; identify Bamdad explicitly.
+        .set("User-Agent", user_agent)
         .timeout(Duration::from_secs(25))
         .call()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
@@ -6450,111 +6533,7 @@ fn fetch_subscription(
         .into_string()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
 
-    let mut links: Vec<String> = body
-        .lines()
-        .map(str::trim)
-        .filter(|line| {
-            line.starts_with("vless://")
-                || line.starts_with("vmess://")
-                || line.starts_with("trojan://")
-                || line.starts_with("ss://")
-        })
-        .map(ToOwned::to_owned)
-        .collect();
-
-    let mut decoded_body = None;
-    if links.is_empty() {
-        let cleaned: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-        for engine in [
-            base64::engine::general_purpose::STANDARD,
-            base64::engine::general_purpose::STANDARD_NO_PAD,
-            base64::engine::general_purpose::URL_SAFE,
-            base64::engine::general_purpose::URL_SAFE_NO_PAD,
-        ] {
-            if let Ok(decoded) = base64::Engine::decode(&engine, cleaned.as_bytes()) {
-                if let Ok(text) = String::from_utf8(decoded) {
-                    let decoded_links: Vec<String> = text
-                        .lines()
-                        .map(str::trim)
-                        .filter(|line| {
-                            line.starts_with("vless://")
-                                || line.starts_with("vmess://")
-                                || line.starts_with("trojan://")
-                                || line.starts_with("ss://")
-                        })
-                        .map(ToOwned::to_owned)
-                        .collect();
-                    if !decoded_links.is_empty() {
-                        links = decoded_links;
-                        break;
-                    }
-                    decoded_body = Some(text);
-                }
-            }
-        }
-    }
-
-    let mut nodes = Vec::new();
-    for line in links {
-        let Ok(spec) = link::parse(None, &line) else {
-            continue;
-        };
-        // Links are rendered for Xray; XHTTP/splithttp require it anyway.
-        nodes.push(config::Profile::from_spec(&spec, CoreKind::Xray));
-    }
-
-    // Some providers return a single native config instead of a link list
-    // (`format=v2rayng&node=...` is a common case). Treat it as a one-node
-    // subscription; the JSON's remarks become the node name.
-    if nodes.is_empty() {
-        let candidate = decoded_body.as_deref().unwrap_or(&body);
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate.trim()) {
-            let entries: Vec<serde_json::Value> = if let Some(array) = value.as_array() {
-                array.clone()
-            } else if value.is_object() {
-                vec![value]
-            } else {
-                Vec::new()
-            };
-            for (index, config) in entries.into_iter().enumerate() {
-                let has_outbounds = config
-                    .get("outbounds")
-                    .is_some_and(serde_json::Value::is_array);
-                let has_endpoints = config
-                    .get("endpoints")
-                    .is_some_and(serde_json::Value::is_array);
-                if !config.is_object() || (!has_outbounds && !has_endpoints) {
-                    continue;
-                }
-                let core = if has_endpoints {
-                    CoreKind::SingBox
-                } else {
-                    detect_json_core(&config)
-                };
-                let name = json_profile_name(&config, "Subscription node");
-                nodes.push(config::Profile {
-                    id: config::new_id(),
-                    name: name.clone(),
-                    core,
-                    transport: bamdad_core::Transport::Proxy,
-                    protocol: "custom".to_string(),
-                    address: String::new(),
-                    port: 0,
-                    config,
-                    raw_config: None,
-                    source: Some(format!("{url}#{name}#{index}")),
-                    group_id: None,
-                    group_name: None,
-                    group_url: None,
-                    auth_user: None,
-                    auth_pass: None,
-                    name_customized: false,
-                    subscription_state: None,
-                    config_customized: false,
-                });
-            }
-        }
-    }
+    let nodes = parse_subscription_body(url, &body);
 
     // Providers often ship a `base64:` title that decodes to the generic word
     // "Subscription"; the domain is more useful than either.
@@ -6567,6 +6546,200 @@ fn fetch_subscription(
             .and_then(|url| url.host_str().map(ToOwned::to_owned))
     });
     Ok((title, nodes))
+}
+
+/// Parse a subscription response without trusting the query string. Panels
+/// return a plain or base64 link list, a JSON array of complete configs, or a
+/// hybrid `{"links": [...], "xray": [...]}` object depending on their inbounds
+/// and on the client. The user enters one URL; all shapes must work.
+fn parse_subscription_body(url: &str, body: &str) -> Vec<config::Profile> {
+    let text = body
+        .trim_start_matches(['\u{feff}', '\u{200b}'])
+        .trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+
+    if text.starts_with('{') || text.starts_with('[') {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+            let nodes = subscription_json_nodes(url, &value);
+            if !nodes.is_empty() {
+                return nodes;
+            }
+        }
+    }
+
+    let nodes = subscription_link_nodes(text);
+    if !nodes.is_empty() {
+        return nodes;
+    }
+
+    // `?format=base64` responses are a base64-encoded link list. Some panels
+    // encode a whole JSON document instead, so decode and try both.
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    for engine in [
+        base64::engine::general_purpose::STANDARD,
+        base64::engine::general_purpose::STANDARD_NO_PAD,
+        base64::engine::general_purpose::URL_SAFE,
+        base64::engine::general_purpose::URL_SAFE_NO_PAD,
+    ] {
+        let Ok(decoded) = base64::Engine::decode(&engine, cleaned.as_bytes()) else {
+            continue;
+        };
+        let Ok(decoded) = String::from_utf8(decoded) else {
+            continue;
+        };
+        let decoded = decoded
+            .trim_start_matches(['\u{feff}', '\u{200b}'])
+            .trim();
+        if decoded.starts_with('{') || decoded.starts_with('[') {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(decoded) {
+                let nodes = subscription_json_nodes(url, &value);
+                if !nodes.is_empty() {
+                    return nodes;
+                }
+            }
+        }
+        let nodes = subscription_link_nodes(decoded);
+        if !nodes.is_empty() {
+            return nodes;
+        }
+    }
+    Vec::new()
+}
+
+/// Every line that is a supported share or native URI becomes one profile.
+fn subscription_link_nodes(text: &str) -> Vec<config::Profile> {
+    let mut nodes = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(profile) = bamdad_core::native::profile_from_link(None, line) {
+            nodes.push(profile);
+        }
+    }
+    nodes
+}
+
+fn subscription_json_nodes(url: &str, value: &serde_json::Value) -> Vec<config::Profile> {
+    let Some(object) = value.as_object() else {
+        // Some panels wrap the link list in a JSON array of strings.
+        if let Some(items) = value.as_array() {
+            let mut nodes = Vec::new();
+            for item in items {
+                if let Some(text) = item.as_str() {
+                    if let Some(profile) = bamdad_core::native::profile_from_link(None, text) {
+                        nodes.push(profile);
+                    }
+                }
+            }
+            if !nodes.is_empty() {
+                return nodes;
+            }
+        }
+        return subscription_config_nodes(url, value);
+    };
+    let mut nodes = Vec::new();
+
+    // Hybrid shape: native/URI links plus complete configs.
+    if let Some(links) = object.get("links") {
+        let mut strings = Vec::new();
+        collect_link_strings(links, &mut strings);
+        for line in strings {
+            if let Some(profile) = bamdad_core::native::profile_from_link(None, &line) {
+                nodes.push(profile);
+            }
+        }
+    }
+    if let Some(xray) = object.get("xray") {
+        let config = match xray {
+            serde_json::Value::String(text) => serde_json::from_str::<serde_json::Value>(text).ok(),
+            other => Some(other.clone()),
+        };
+        if let Some(config) = config {
+            nodes.extend(subscription_config_nodes(url, &config));
+        }
+    }
+    if nodes.is_empty() && is_complete_config(value) {
+        nodes.extend(subscription_config_nodes(url, value));
+    }
+    nodes
+}
+
+fn subscription_config_nodes(url: &str, value: &serde_json::Value) -> Vec<config::Profile> {
+    let entries: Vec<&serde_json::Value> = match value {
+        serde_json::Value::Array(items) => items.iter().collect(),
+        other => vec![other],
+    };
+    let mut nodes = Vec::new();
+    for (index, config) in entries.into_iter().enumerate() {
+        let config: &serde_json::Value = config;
+        if !is_complete_config(config) {
+            continue;
+        }
+        let core = if config
+            .get("endpoints")
+            .is_some_and(serde_json::Value::is_array)
+        {
+            CoreKind::SingBox
+        } else {
+            detect_json_core(config)
+        };
+        let name = json_profile_name(config, "Subscription node");
+        nodes.push(config::Profile {
+            id: config::new_id(),
+            name: name.clone(),
+            core,
+            transport: bamdad_core::Transport::Proxy,
+            protocol: "custom".to_string(),
+            address: String::new(),
+            port: 0,
+            config: config.clone(),
+            raw_config: None,
+            source: Some(format!("{url}#{name}#{index}")),
+            group_id: None,
+            group_name: None,
+            group_url: None,
+            auth_user: None,
+            auth_pass: None,
+            name_customized: false,
+            subscription_state: None,
+            config_customized: false,
+        });
+    }
+    nodes
+}
+
+fn is_complete_config(value: &serde_json::Value) -> bool {
+    value.is_object()
+        && (value
+            .get("outbounds")
+            .is_some_and(serde_json::Value::is_array)
+            || value
+                .get("endpoints")
+                .is_some_and(serde_json::Value::is_array))
+}
+
+fn collect_link_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) => out.push(text.clone()),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_link_strings(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for key in ["link", "url", "uri"] {
+                if let Some(serde_json::Value::String(text)) = map.get(key) {
+                    out.push(text.clone());
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Reads a `profile-title` header. `base64:` values are decoded (providers use
@@ -6726,7 +6899,9 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
     let config_path = paths::run_dir().join(format!("probe-wg-{}.conf", config::new_id()));
     std::fs::write(&config_path, raw)
         .map_err(|error| CoreError::Spawn(format!("write probe config: {error}")))?;
-    let mut child = Command::new(&binary)
+    let mut command = Command::new(&binary);
+    bamdad_core::process::hide_console(&mut command);
+    let mut child = command
         .arg("--config")
         .arg(&config_path)
         .arg("--socks-port")
@@ -6813,6 +6988,7 @@ fn probe_openvpn_desktop(
     let socks_port = config::free_port()?;
     let stats_port = config::free_port()?;
     let mut command = std::process::Command::new(sidecar);
+    bamdad_core::process::hide_console(&mut command);
     command
         .arg("--config")
         .arg(&config_path)
@@ -8862,6 +9038,13 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
         }
     ));
     out.push_str(&format!(
+        "subscription UA: {}\nrenderer: {}\nwindow: {}x{}\n",
+        config::subscription_user_agent(&guard.settings),
+        std::env::var("SLINT_BACKEND").unwrap_or_else(|_| "default".to_string()),
+        ui.window().size().width,
+        ui.window().size().height
+    ));
+    out.push_str(&format!(
         "system proxy: {}\ntunnel mode: {}\nkill switch: {}\nallow LAN: {}\n",
         guard.settings.system_proxy,
         guard.settings.tunnel_mode,
@@ -9318,6 +9501,7 @@ mod tests {
         display_name, group_model, inline_openvpn_auth_refs, mask_ipv4, mask_ipv6,
         openvpn_needs_auth, openvpn_uses_tap, should_ignore_toggle,
     };
+    use base64::Engine as _;
     use bamdad_core::config::{self, Store};
     use bamdad_core::CoreKind;
     use std::collections::HashMap;
@@ -9558,7 +9742,7 @@ mod tests {
         });
 
         let url = format!("http://127.0.0.1:{port}/sub#Group");
-        let (title, nodes) = super::fetch_subscription(&url, None).unwrap();
+        let (title, nodes) = super::fetch_subscription(&url, None, "Bamdad/test").unwrap();
         assert_eq!(title.as_deref(), Some("Group"));
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "JSON node");
@@ -9566,6 +9750,82 @@ mod tests {
         assert!(nodes[0].config.get("outbounds").is_some());
         assert!(nodes[0].source.as_deref().unwrap().starts_with(&url));
         server.join().unwrap();
+    }
+
+    /// Opt-in live check against a real panel. Run with `BAMBAD_LIVE_SUB` set;
+    /// it fetches the base URL and both explicit formats to prove the client
+    /// parses whichever shape the panel returns.
+    #[test]
+    fn live_subscription_formats() {
+        let Ok(base) = std::env::var("BAMBAD_LIVE_SUB") else {
+            return;
+        };
+        let base = base.trim();
+        if base.is_empty() {
+            return;
+        }
+        let mut saw_native = false;
+        for suffix in ["", "?format=base64", "?format=hybrid"] {
+            let url = format!("{base}{suffix}");
+            let (_, nodes) = super::fetch_subscription(
+                &url,
+                None,
+                &bamdad_core::config::default_subscription_user_agent(),
+            )
+            .unwrap_or_else(|error| panic!("{suffix}: {error}"));
+            assert!(!nodes.is_empty(), "{suffix}: no nodes");
+            if nodes.iter().any(|profile| {
+                matches!(
+                    profile.transport,
+                    bamdad_core::Transport::AmneziaWg | bamdad_core::Transport::OpenVpn
+                )
+            }) {
+                saw_native = true;
+            }
+            println!("{suffix:?}: {} nodes", nodes.len());
+        }
+        assert!(saw_native, "no AWG/OVPN node in any subscription format");
+    }
+
+    #[test]
+    fn subscription_parses_hybrid_base64_and_plain_links() {
+        let awg = "awg://CLIENTKEY%3D@198.51.100.7:51820?publickey=PUBKEY%3D&address=10.66.0.3%2F32&jc=4#AWG%20Node";
+        let ovpn_body = "client\ndev tun\nproto udp\nremote 203.0.113.9 1194\n";
+        let ovpn = format!(
+            "ovpn://{}#OVPN%20Node",
+            base64::engine::general_purpose::STANDARD.encode(ovpn_body)
+        );
+
+        // Hybrid object: native links plus complete JSON configs.
+        let hybrid = serde_json::json!({
+            "links": [awg, ovpn],
+            "xray": [serde_json::json!({
+                "remarks": "JSON node",
+                "outbounds": [{ "protocol": "freedom" }]
+            })]
+        })
+        .to_string();
+        let nodes = super::parse_subscription_body("https://example.test/sub", &hybrid);
+        assert_eq!(nodes.len(), 3);
+        assert!(nodes
+            .iter()
+            .any(|profile| profile.transport == bamdad_core::Transport::AmneziaWg));
+        assert!(nodes
+            .iter()
+            .any(|profile| profile.transport == bamdad_core::Transport::OpenVpn));
+        assert!(nodes.iter().any(|profile| profile.name == "JSON node"));
+
+        // `?format=base64`: a base64-encoded link list.
+        let list = format!("{awg}\n{ovpn}");
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&list);
+        let nodes = super::parse_subscription_body("https://example.test/sub", &encoded);
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes.iter().any(|profile| profile.name == "AWG Node"));
+        assert!(nodes.iter().any(|profile| profile.name == "OVPN Node"));
+
+        // Plain link list, as returned by some panels without a format.
+        let nodes = super::parse_subscription_body("https://example.test/sub", &list);
+        assert_eq!(nodes.len(), 2);
     }
 
     #[test]
@@ -9592,7 +9852,7 @@ mod tests {
         });
 
         let url = format!("http://127.0.0.1:{port}/sub#My%20Sub");
-        let (title, nodes) = super::fetch_subscription(&url, None).unwrap();
+        let (title, nodes) = super::fetch_subscription(&url, None, "Bamdad/test").unwrap();
         assert_eq!(title.as_deref(), Some("My Sub"));
         assert_eq!(nodes.len(), 1);
         let request = server.join().unwrap();

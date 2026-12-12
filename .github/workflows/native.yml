@@ -152,13 +152,36 @@ jobs:
           $installer = (Get-ChildItem dist -Filter '*-setup.exe' | Select-Object -First 1).FullName
           if (-not $installer) { throw 'installer was not built' }
           $dir = Join-Path $env:RUNNER_TEMP 'BamdadInstall'
-          $install = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
+          $installArgs = @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$dir"
           )
+          $install = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
           if ($install.ExitCode -ne 0) { throw "installer exited with $($install.ExitCode)" }
           $exe = Join-Path $dir 'bamdad.exe'
           if (-not (Test-Path $exe)) { throw 'bamdad.exe is missing after install' }
-          & $exe --version
+
+          # The app must be a GUI-subsystem binary: a console subsystem here
+          # opens a terminal window next to the UI on every launch.
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 0x5C)
+          if ($subsystem -ne 2) { throw "bamdad.exe is not a GUI subsystem binary ($subsystem)" }
+
+          # Reinstall over a running instance: Setup must close it and continue.
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 3
+          if ($app.HasExited) { throw 'Bamdad exited before the running-instance test' }
+          $reinstall = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $installArgs
+          if ($reinstall.ExitCode -ne 0) { throw "reinstall exited with $($reinstall.ExitCode)" }
+          Start-Sleep -Seconds 1
+          if (-not $app.HasExited) {
+            Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+            throw 'installer left the running Bamdad instance alone'
+          }
+
+          $version = Start-Process -FilePath $exe -ArgumentList '--version' -Wait -PassThru
+          if ($version.ExitCode -ne 0) { throw "bamdad --version exited with $($version.ExitCode)" }
+
           $uninstaller = Join-Path $dir 'unins000.exe'
           $uninstall = Start-Process -FilePath $uninstaller -Wait -PassThru -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'

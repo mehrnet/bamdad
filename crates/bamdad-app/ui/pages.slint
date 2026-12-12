@@ -162,7 +162,10 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
     in-out property <bool> custom-csd: true;
+    in property <bool> frame-restart: false;
     in-out property <string> custom-dns;
+    in-out property <string> subscription-ua;
+    in property <string> subscription-ua-default;
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text;
     in property <[SplitApp]> split-apps;
@@ -189,7 +192,7 @@ export component SettingsPage inherits Rectangle {
     callback set-custom-csd(bool);
     callback pick-split-apps(string);
     callback open-licenses();
-    callback save-settings(string, string, bool, string, string, string, string, string) -> bool;
+    callback save-settings(string, string, bool, string, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
     callback set-bypass-country(string, bool);
     callback set-split-mode(string);
@@ -221,6 +224,7 @@ export component SettingsPage inherits Rectangle {
             root.split-apps-text,
             root.bypass-cidrs,
             root.tunnel-routes,
+            root.subscription-ua,
         );
     }
 
@@ -352,7 +356,9 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         Text {
-                            text: "Custom controls appear in the three-pane desktop workspace.";
+                            text: root.frame-restart
+                                ? "Custom controls appear in the three-pane desktop workspace. Restart Bamdad to apply a change."
+                                : "Custom controls appear in the three-pane desktop workspace.";
                             color: Theme.muted;
                             font-size: 11px;
                             wrap: word-wrap;
@@ -449,6 +455,17 @@ export component SettingsPage inherits Rectangle {
                                 root.bypass-cidrs = new;
                                 if (root.persist()) { return true; }
                                 root.bypass-cidrs = old;
+                                return false;
+                            }
+                        }
+                        EditField {
+                            label: "CUSTOM SUBSCRIPTION UA";
+                            value: root.subscription-ua;
+                            placeholder: root.subscription-ua-default;
+                            commit(old, new) => {
+                                root.subscription-ua = new;
+                                if (root.persist()) { return true; }
+                                root.subscription-ua = old;
                                 return false;
                             }
                         }
