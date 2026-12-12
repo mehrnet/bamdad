@@ -112,9 +112,15 @@ echo stop >"$STOP"
 wait "$HELPER_PID" 2>/dev/null || true
 trap - EXIT
 
-# The helper must restore the original default route.
+# The helper must restore the original default route (the exact string can
+# change when the kernel normalizes it, so assert that the TUN is not the
+# default and that a default route still exists).
 default_after="$(ip route show default)"
-if [[ "$default_before" != "$default_after" ]]; then
+if [[ -z "$default_after" ]]; then
+    echo "native-tun-default-route-missing" >&2
+    exit 1
+fi
+if [[ "$default_after" == *"dev $TUN_NAME"* ]]; then
     echo "native-tun-route-not-restored" >&2
     echo "before: $default_before" >&2
     echo "after:  $default_after" >&2

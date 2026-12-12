@@ -161,6 +161,21 @@ jobs:
         run: |
           chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
             scripts/test-openvpn-native-tun.sh
-          sudo BAMDAD_TUN_HELPER="$PWD/target/debug/bamdad-tun-helper" \
+          if ! sudo BAMDAD_TUN_HELPER="$PWD/target/debug/bamdad-tun-helper" \
             ./scripts/test-openvpn-native-tun.sh \
-              dist/bamdad-ovpn dist/bamdad-ovpn-core
+              dist/bamdad-ovpn dist/bamdad-ovpn-core \
+              >/tmp/native-test.log 2>&1; then
+            cat /tmp/native-test.log >&2
+            exit 1
+          fi
+          cat /tmp/native-test.log
+      - name: Upload native TUN logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: openvpn-native-tun
+          path: |
+            /tmp/native-test.log
+            /tmp/bamdad-ovpn/native.log
+            /tmp/bamdad-ovpn/native.state
+          if-no-files-found: warn
