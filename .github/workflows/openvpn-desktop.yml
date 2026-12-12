@@ -29,6 +29,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.24.x"
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -36,10 +37,16 @@ jobs:
             cmake ninja-build patch liblz4-dev
       - name: Build bamdad-ovpn
         run: ./scripts/build-desktop-ovpn.sh dist
+      - name: Build the TUN helper for the native smoke
+        run: |
+          cargo build -p bamdad-tun-helper
+          cp target/debug/bamdad-tun-helper dist/
       - uses: actions/upload-artifact@v7
         with:
           name: bamdad-ovpn-linux-x86_64
-          path: dist/bamdad-ovpn*
+          path: |
+            dist/bamdad-ovpn*
+            dist/bamdad-tun-helper
 
   build-macos:
     name: Build macOS sidecar
@@ -142,16 +149,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          key: native-tun-helper
       - uses: actions/download-artifact@v7
         with:
           name: bamdad-ovpn-linux-x86_64
           path: dist
-      - name: Build the TUN helper
-        run: cargo build -p bamdad-tun-helper
       - name: Start the OpenVPN test server
         env:
           BAMDAD_OVPN_TCP: "0"
@@ -161,8 +162,8 @@ jobs:
         run: |
           chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
             scripts/test-openvpn-native-tun.sh
-          if ! sudo BAMDAD_TUN_HELPER="$PWD/target/debug/bamdad-tun-helper" \
-            ./scripts/test-openvpn-native-tun.sh \
+          if ! timeout 8m sudo BAMDAD_TUN_HELPER="$PWD/dist/bamdad-tun-helper" \
+            bash -x ./scripts/test-openvpn-native-tun.sh \
               dist/bamdad-ovpn dist/bamdad-ovpn-core \
               >/tmp/native-test.log 2>&1; then
             cat /tmp/native-test.log >&2

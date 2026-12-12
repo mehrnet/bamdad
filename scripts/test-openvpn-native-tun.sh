@@ -53,8 +53,21 @@ default_before="$(ip route show default)"
         --auth-file "$AUTH" --stats-port "$STATS_PORT" \
     >"$LOG" 2>&1 &
 HELPER_PID=$!
-cleanup() {
+stop_helper() {
     echo stop >"$STOP" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+        kill -0 "$HELPER_PID" 2>/dev/null || return 0
+        sleep 0.25
+    done
+    kill "$HELPER_PID" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+        kill -0 "$HELPER_PID" 2>/dev/null || return 0
+        sleep 0.25
+    done
+    kill -9 "$HELPER_PID" 2>/dev/null || true
+}
+cleanup() {
+    stop_helper
     wait "$HELPER_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -108,7 +121,7 @@ if up <= 0 or down <= 0:
 print(f"native-tun-stats-ok (up={up} down={down})")
 PYSTATS
 
-echo stop >"$STOP"
+stop_helper
 wait "$HELPER_PID" 2>/dev/null || true
 trap - EXIT
 
