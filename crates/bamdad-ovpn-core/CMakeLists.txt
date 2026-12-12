@@ -68,6 +68,9 @@ endif()
 
 if(MSVC)
   target_compile_options(bamdad-ovpn-core PRIVATE /W3 /wd4996)
+  # Keep a linker map next to the build output so an offset from a user's
+  # crash report can be resolved to a function.
+  target_link_options(bamdad-ovpn-core PRIVATE /MAP)
 else()
   target_compile_options(bamdad-ovpn-core PRIVATE
     -Wall

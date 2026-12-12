@@ -162,7 +162,6 @@ export component SettingsPage inherits Rectangle {
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
     in-out property <bool> custom-csd: true;
-    in property <bool> frame-restart: false;
     in-out property <string> custom-dns;
     in-out property <string> subscription-ua;
     in property <string> subscription-ua-default;
@@ -356,9 +355,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         Text {
-                            text: root.frame-restart
-                                ? "Custom controls appear in the three-pane desktop workspace. Restart Bamdad to apply a change."
-                                : "Custom controls appear in the three-pane desktop workspace.";
+                            text: "Custom controls appear in the three-pane desktop workspace.";
                             color: Theme.muted;
                             font-size: 11px;
                             wrap: word-wrap;

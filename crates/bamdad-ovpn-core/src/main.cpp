@@ -19,6 +19,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -31,6 +32,7 @@
 
 #ifdef _WIN32
 #include <winsock2.h>
+#include <windows.h>
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
@@ -71,6 +73,66 @@ int g_packet_port = 0;
 int g_tun_fd = -1;
 // kPacketHello must match coreHello in crates/bamdad-ovpn/main.go.
 const char kPacketHello[] = "BAMDAD";
+
+#ifdef _WIN32
+// Windows kills a process on an access violation before it can log anything.
+// This filter prints the faulting module and a small stack (module+offset) to
+// stderr and to %TEMP%\bamdad-ovpn-crash.log, so a user report identifies the
+// failing component without a debugger.
+void describe_address(DWORD64 address, char *out, size_t length) {
+    HMODULE module = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(static_cast<ULONG_PTR>(address)),
+                           &module)) {
+        wchar_t wide[MAX_PATH] = {};
+        GetModuleFileNameW(module, wide, MAX_PATH);
+        char narrow[MAX_PATH * 3] = {};
+        WideCharToMultiByte(CP_UTF8, 0, wide, -1, narrow, sizeof(narrow), nullptr, nullptr);
+        const DWORD64 base = reinterpret_cast<DWORD64>(module);
+        std::snprintf(out, length, "%s+0x%llx", narrow,
+                      static_cast<unsigned long long>(address - base));
+    } else {
+        std::snprintf(out, length, "0x%llx",
+                      static_cast<unsigned long long>(address));
+    }
+}
+
+LONG WINAPI crash_filter(EXCEPTION_POINTERS *info) {
+    std::ostringstream text;
+    text << "BAMDAD-CRASH code=0x" << std::hex
+         << info->ExceptionRecord->ExceptionCode;
+    char fault[1024] = {};
+    describe_address(reinterpret_cast<DWORD64>(info->ExceptionRecord->ExceptionAddress),
+                     fault, sizeof(fault));
+    text << " fault=" << fault << "\n";
+
+    void *frames[32] = {};
+    const USHORT count = CaptureStackBackTrace(0, 32, frames, nullptr);
+    for (USHORT index = 0; index < count; ++index) {
+        char frame[1024] = {};
+        describe_address(reinterpret_cast<DWORD64>(frames[index]), frame, sizeof(frame));
+        text << "  #" << index << " " << frame << "\n";
+    }
+
+    const std::string report = text.str();
+    std::cerr << report << std::flush;
+    char temp[MAX_PATH] = {};
+    if (GetTempPathA(MAX_PATH, temp) > 0) {
+        const std::string path = std::string(temp) + "bamdad-ovpn-crash.log";
+        std::ofstream file(path, std::ios::app);
+        if (file) {
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            file << "---- " << now.wYear << "-" << now.wMonth << "-" << now.wDay << " "
+                 << now.wHour << ":" << now.wMinute << ":" << now.wSecond << " ----\n"
+                 << report;
+        }
+    }
+    // Let Windows terminate the process as usual.
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 
 std::string json_escape(const std::string &text) {
     std::ostringstream out;
@@ -396,6 +458,7 @@ std::string read_file(const std::string &path) {
 
 int main(int argc, char **argv) {
 #ifdef _WIN32
+    SetUnhandledExceptionFilter(crash_filter);
     WSADATA wsa_data;
     if (WSAStartup(MAKEWORD(2, 2), &wsa_data) != 0) {
         std::cerr << "WSAStartup failed" << std::endl;

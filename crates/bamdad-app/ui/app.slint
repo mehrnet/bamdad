@@ -2874,7 +2874,17 @@ component ProfileInspector inherits Rectangle {
     in property <string> outbound-ip;
     in property <string> outbound-country;
     in property <length> top-inset: 14px;
+    in property <bool> subscription-visible: false;
+    in property <string> subscription-title;
+    in property <string> subscription-usage-text;
+    in property <float> subscription-usage-ratio;
+    in property <bool> subscription-usage-known;
+    in property <string> subscription-expire-text;
+    in property <string> subscription-update-text;
+    in property <string> subscription-web;
+    in property <string> subscription-support;
     callback connect();
+    callback open-url(string);
     callback edit();
     callback rename();
     callback share();
@@ -3101,6 +3111,78 @@ component ProfileInspector inherits Rectangle {
                 }
             }
 
+            if !root.profile.placeholder && root.subscription-visible : Card {
+                vertical-stretch: 0;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: root.subscription-title;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.subscription-update-text;
+                            color: Theme.muted;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.subscription-usage-known : Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.surface-2;
+
+                        Rectangle {
+                            width: Math.max(0px, Math.min(parent.width, parent.width * root.subscription-usage-ratio));
+                            height: 100%;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: root.subscription-usage-text;
+                            color: Theme.text-2;
+                            font-size: 11px;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+                        if root.subscription-expire-text != "" : Text {
+                            text: root.subscription-expire-text;
+                            color: Theme.muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        if root.subscription-web != "" : HeaderButton {
+                            icon: @image-url("icons/globe.svg");
+                            label: "Provider page";
+                            button-size: 26px;
+                            clicked => { root.open-url(root.subscription-web); }
+                        }
+                        if root.subscription-support != "" : HeaderButton {
+                            icon: @image-url("icons/info.svg");
+                            label: "Support";
+                            button-size: 26px;
+                            clicked => { root.open-url(root.subscription-support); }
+                        }
+                    }
+                }
+            }
+
             if !root.profile.placeholder : Card {
                 vertical-stretch: 1;
                 VerticalLayout {
@@ -3288,6 +3370,15 @@ export component AppWindow inherits Window {
     in-out property <string> custom-dns: "";
     in-out property <string> subscription-ua: "";
     in-out property <string> subscription-ua-default: "";
+    in-out property <bool> subscription-visible: false;
+    in-out property <string> subscription-title: "";
+    in-out property <string> subscription-usage-text: "";
+    in-out property <float> subscription-usage-ratio: 0.0;
+    in-out property <bool> subscription-usage-known: false;
+    in-out property <string> subscription-expire-text: "";
+    in-out property <string> subscription-update-text: "";
+    in-out property <string> subscription-web: "";
+    in-out property <string> subscription-support: "";
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text: "";
     in-out property <[SplitApp]> split-apps;
@@ -3353,7 +3444,6 @@ export component AppWindow inherits Window {
     in-out property <float> outbound-lat: 0.0;
     in-out property <float> outbound-lon: 0.0;
     in-out property <bool> custom-csd: true;
-    in-out property <bool> frame-restart: false;
     in-out property <int> uptime-h: 0;
     in-out property <int> uptime-m: 0;
     in-out property <int> uptime-s: 0;
@@ -3612,7 +3702,9 @@ export component AppWindow inherits Window {
 
             if root.phone : TopBar {
                 settings: root.page != 0;
-                show-close: !root.mobile;
+                // With the system frame the native title bar already has a
+                // close control; drawing another red one is a duplicate.
+                show-close: !root.mobile && root.custom-csd;
                 draggable: root.custom-frame;
                 add(x, y) => {
                     root.menu-x = x;
@@ -3658,7 +3750,7 @@ export component AppWindow inherits Window {
                             ProfilesPage {
                                 phone: root.phone;
                                 desktop: root.desktop;
-                                show-close: !root.mobile && !root.desktop;
+                                show-close: !root.mobile && !root.desktop && root.custom-csd;
                                 groups: root.groups;
                                 selected-id: root.selected-id;
                                 status-text: root.status-text;
@@ -3725,7 +3817,6 @@ export component AppWindow inherits Window {
                                 accent <=> root.accent-mode;
                                 compact-layout <=> root.compact-layout;
                                 custom-csd <=> root.custom-csd;
-                                frame-restart: root.frame-restart;
                                 set-compact-layout(value) => { root.set-compact-layout(value); }
                                 set-custom-csd(value) => { root.set-custom-csd(value); }
                                 share-raw-logs => { root.share-raw-logs(); }
@@ -3837,7 +3928,17 @@ export component AppWindow inherits Window {
                             outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
                             outbound-country: root.outbound-country;
                             top-inset: root.custom-csd ? 46px : 16px;
+                            subscription-visible: root.subscription-visible;
+                            subscription-title: root.subscription-title;
+                            subscription-usage-text: root.subscription-usage-text;
+                            subscription-usage-ratio: root.subscription-usage-ratio;
+                            subscription-usage-known: root.subscription-usage-known;
+                            subscription-expire-text: root.subscription-expire-text;
+                            subscription-update-text: root.subscription-update-text;
+                            subscription-web: root.subscription-web;
+                            subscription-support: root.subscription-support;
                             connect => { root.toggle-connect(); }
+                            open-url(url) => { root.open-url(url); }
                             hop-clicked(role) => { root.open-hop(role); }
                             edit => {
                                 if (root.selected-profile.id != "") {

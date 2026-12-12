@@ -22,6 +22,29 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.6
+
+- **OpenVPN crash diagnostics.** The Windows OpenVPN core installs an
+  unhandled-exception filter that reports the exception code, the faulting
+  module and offset, and a short module stack to stderr and
+  `%TEMP%\bamdad-ovpn-crash.log`; the MSVC build keeps a linker map so an
+  offset can be resolved to a function.
+- **Instant disconnect feedback.** Disconnect paints the final bar state
+  before the engine reaps the child, and the transient engine "Stopping" event
+  no longer flips the button back to a busy state.
+- **Window frame on Windows.** Appearance → Window frame restarts Bamdad
+  (winit cannot add or remove a native frame on a live window) and refuses
+  while a session is active. The extra in-app close control is hidden whenever
+  the system frame is in use.
+- **Add from clipboard on desktop.** Clipboard reading was stubbed out for
+  non-Android builds; it now uses arboard like the copy path.
+- **Subscription metadata.** `Profile-Title`, `Profile-Web-Page-Url`,
+  `Support-Url`, `Profile-Update-Interval` and `Subscription-Userinfo` are
+  parsed (UTF-8 `base64:` values decoded, non-HTTP links rejected), stored per
+  subscription and shown in the Inspector: provider title, traffic bar,
+  expiry, update interval, provider page and support link. Subscriptions whose
+  update interval has elapsed refresh once after startup.
+
 ## v1.9.5
 
 - **Instant disconnect.** The engine polls the shutdown signal while it waits

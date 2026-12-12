@@ -116,6 +116,7 @@ store = {
             name="premium node",
             group_id="sub-premium",
             group_name="premium-sub",
+            group_url="https://premium.example.com/sub",
             address="198.51.100.10",
             port=443,
             config=ss_config,
@@ -144,6 +145,19 @@ store = {
     "default_group_name": "Default",
     "group_order": {},
     "group_name_customized": [],
+    "subscriptions": {
+        "https://premium.example.com/sub": {
+            "title": "Premium VPN · Provider",
+            "web_page": "https://premium.example.com",
+            "support": "https://premium.example.com/support",
+            "update_interval_hours": 12,
+            "upload": 1073741824,
+            "download": 34359738368,
+            "total": 107374182400,
+            "expire": 1893456000,
+            "updated_at": 4102444800,
+        }
+    },
 }
 
 with open(path, "w", encoding="utf-8") as handle:

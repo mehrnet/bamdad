@@ -2114,7 +2114,8 @@ pub fn init(
         logs.clone(),
         pings.clone(),
     );
-    start_bridge(ui.as_weak(), events, logs, store.clone());
+    start_bridge(ui.as_weak(), events, logs.clone(), store.clone());
+    schedule_subscription_refresh(ui, &store, &pings, &logs);
     if KILL_SWITCH.load(Ordering::SeqCst) {
         crate::start_kill_switch();
     }
@@ -2161,6 +2162,16 @@ pub fn init(
     }
     if let Ok(apps) = std::env::var("BAMDAD_PREVIEW_SPLIT_APPS") {
         split_apps_selected(apps, String::new());
+    }
+    if let Ok(id) = std::env::var("BAMDAD_PREVIEW_SELECT") {
+        let id = id.trim().to_string();
+        let mut guard = store.lock().unwrap();
+        let name = guard.profile_by_id(&id).map(|profile| profile.name.clone());
+        if let Some(name) = name {
+            guard.selected_id = Some(id);
+            guard.selected = Some(name);
+            publish_groups(&ui, &guard, &pings);
+        }
     }
     if let Ok(id) = std::env::var("BAMDAD_PREVIEW_CONFIG_MENU") {
         let profile = store.lock().unwrap().profile_by_id(id.trim()).cloned();
@@ -2427,10 +2438,10 @@ pub(crate) fn init_attached(
                 ui.set_status_text("Connecting…".into());
             }
             EngineState::Stopping => {
+                // `stop_connection` paints the disconnected bar immediately.
+                // Re-raising the busy state here made disconnect look stuck
+                // while the child was being reaped.
                 clear_last_network();
-                ui.set_connected(false);
-                ui.set_busy(true);
-                ui.set_status_text("Stopping…".into());
             }
             EngineState::Error(_) => {
                 clear_last_network();
@@ -3640,9 +3651,6 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_subscription_ua_default(config::default_subscription_user_agent().into());
     ui.set_compact_layout(store.settings.compact_layout);
     ui.set_custom_csd(store.settings.custom_csd);
-    // The winit backend only applies a native-frame change when the window is
-    // created, so Windows shows the restart hint next to the toggle.
-    ui.set_frame_restart(cfg!(windows));
     ui.set_bypass_cidrs(store.settings.bypass_cidrs.clone().into());
     ui.set_bypass_ir(bypasses_country(&store.settings, "IR"));
     ui.set_bypass_cn(bypasses_country(&store.settings, "CN"));
@@ -3935,12 +3943,79 @@ fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     let built = group_model(store, pings);
     ui.set_groups(built.model.clone());
     ui.set_selected_profile(built.selected.clone().unwrap_or_else(empty_profile_row));
+    publish_subscription_meta(ui, store);
     if let Some(profile) = store.selected_profile().cloned() {
         resolve_endpoint_async(ui, &profile);
     } else {
         set_endpoint_location(ui, None, String::new(), 0);
     }
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
+}
+
+/// Shows the provider metadata of the selected profile's subscription
+/// (`Subscription-Userinfo`, `Profile-Title`, web/support links, update
+/// interval) in the Inspector.
+fn publish_subscription_meta(ui: &AppWindow, store: &Store) {
+    let meta = store
+        .selected_profile()
+        .and_then(|profile| profile.group_url.as_deref())
+        .and_then(|url| store.subscription_meta(url))
+        .cloned();
+    let Some(meta) = meta else {
+        ui.set_subscription_visible(false);
+        return;
+    };
+    let used = meta.upload.unwrap_or(0).saturating_add(meta.download.unwrap_or(0));
+    let (usage_text, ratio, known) = match meta.total {
+        Some(total) if total > 0 => (
+            format!("{} / {}", format_bytes(used), format_bytes(total)),
+            (used as f32 / total as f32).clamp(0.0, 1.0),
+            true,
+        ),
+        _ => (format!("{} used · unlimited", format_bytes(used)), 0.0, false),
+    };
+    ui.set_subscription_visible(true);
+    ui.set_subscription_title(
+        meta.title
+            .clone()
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| "Subscription".to_string())
+            .into(),
+    );
+    ui.set_subscription_usage_text(usage_text.into());
+    ui.set_subscription_usage_ratio(ratio);
+    ui.set_subscription_usage_known(known);
+    ui.set_subscription_expire_text(
+        meta.expire
+            .map(|timestamp| format!("Expires {}", format_unix_date(timestamp)))
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_subscription_update_text(
+        meta.update_interval_hours
+            .map(|hours| format!("Updates every {hours} h"))
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_subscription_web(meta.web_page.unwrap_or_default().into());
+    ui.set_subscription_support(meta.support.unwrap_or_default().into());
+}
+
+/// `YYYY-MM-DD` for a Unix timestamp (UTC). Howard Hinnant's civil algorithm,
+/// so no date crate is needed for one label.
+pub(crate) fn format_unix_date(timestamp: i64) -> String {
+    let days = timestamp.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn empty_profile_row() -> ProfileRow {
@@ -4248,6 +4323,289 @@ fn detect_json_core(config: &serde_json::Value) -> CoreKind {
     } else {
         CoreKind::Xray
     }
+}
+
+/// Unix seconds, for subscription timestamps.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+/// Refreshes subscriptions whose `Profile-Update-Interval` has elapsed. Runs a
+/// few seconds after startup so the first frame is never blocked by a fetch.
+fn schedule_subscription_refresh(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    pings: &PingState,
+    logs: &LogBuffer,
+) {
+    let weak = ui.as_weak();
+    let store = Arc::clone(store);
+    let pings = Arc::clone(pings);
+    let logs = Arc::clone(logs);
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::from_secs(4),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let due = {
+                let guard = store.lock().unwrap();
+                let now = unix_now();
+                let mut seen = std::collections::HashSet::new();
+                let mut due = Vec::new();
+                for profile in &guard.profiles {
+                    if profile.subscription_placeholder() {
+                        continue;
+                    }
+                    let Some(url) = profile.group_url.as_deref() else {
+                        continue;
+                    };
+                    let group = profile.group_key().to_string();
+                    if !seen.insert(group.clone()) {
+                        continue;
+                    }
+                    let Some(meta) = guard.subscription_meta(url) else {
+                        continue;
+                    };
+                    let Some(hours) = meta.update_interval_hours else {
+                        continue;
+                    };
+                    let interval = u64::from(hours) * 3600;
+                    if meta.updated_at == 0 || now.saturating_sub(meta.updated_at) >= interval {
+                        due.push(group);
+                    }
+                }
+                due
+            };
+            for group in due {
+                push_log(
+                    &ui,
+                    &logs,
+                    "subscription update interval elapsed; refreshing".to_string(),
+                );
+                refresh_group_async(&ui, &store, &pings, &logs, group);
+            }
+        },
+    );
+    std::mem::forget(timer);
+}
+
+/// Refreshes one subscription in the background. Shared by the group menu and
+/// the startup auto-refresh driven by `Profile-Update-Interval`.
+fn refresh_group_async(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    pings: &PingState,
+    logs: &LogBuffer,
+    id: String,
+) {
+    let info = {
+        let guard = store.lock().unwrap();
+        guard
+            .profiles
+            .iter()
+            .find(|profile| profile.group_key() == id)
+            .map(|profile| {
+                (
+                    profile.group_url.clone(),
+                    profile.group_title(),
+                    guard.group_name_customized.contains(&id),
+                )
+            })
+    };
+    let Some((Some(url), old_name, customized)) = info else {
+        push_log(
+            &ui,
+            &logs,
+            "this profile has no subscription URL".to_string(),
+        );
+        return;
+    };
+    let update_generation = {
+        let guard = store.lock().unwrap();
+        begin_group_update(&ui, &guard, &pings, &id)
+    };
+    let update_label = old_name.clone();
+    let proxy_port = subscription_proxy_port(&ui, &store);
+    let user_agent = {
+        let guard = store.lock().unwrap();
+        config::subscription_user_agent(&guard.settings)
+    };
+    push_log(&ui, &logs, "refreshing subscription…".to_string());
+
+    let weak = ui.as_weak();
+    let store = Arc::clone(store);
+    let pings = Arc::clone(pings);
+    let logs = Arc::clone(logs);
+    std::thread::spawn(move || {
+        let result = fetch_subscription(&url, proxy_port, &user_agent);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            match result {
+                Ok((new_name, meta, nodes)) if !nodes.is_empty() => {
+                    let previous = store.lock().unwrap().selected_profile().cloned();
+                    let selected_in_group = previous
+                        .as_ref()
+                        .is_some_and(|profile| profile.group_key() == id);
+                    let selected_key = previous
+                        .as_ref()
+                        .filter(|profile| profile.group_key() == id)
+                        .and_then(|profile| profile.source.as_deref())
+                        .map(subscription_node_key);
+
+                    let mut guard = store.lock().unwrap();
+                    // The group may have been deleted while the request
+                    // was in flight; do not resurrect it.
+                    if !guard
+                        .profiles
+                        .iter()
+                        .any(|profile| profile.group_key() == id)
+                    {
+                        return;
+                    }
+                    let group_name = if customized {
+                        old_name.clone()
+                    } else {
+                        new_name.unwrap_or_else(|| old_name.clone())
+                    };
+                    let old_keys: HashMap<String, String> = guard
+                        .profiles
+                        .iter()
+                        .filter(|profile| profile.group_key() == id)
+                        .filter_map(|profile| {
+                            profile
+                                .source
+                                .as_deref()
+                                .map(subscription_node_key)
+                                .map(|key| (profile.id.clone(), key))
+                        })
+                        .collect();
+                    let old_order = guard.group_order.get(&id).cloned().unwrap_or_default();
+                    let mut first_id = None;
+                    let mut keep_id = None;
+                    let mut replacement = Vec::with_capacity(nodes.len());
+                    for mut node in nodes {
+                        node.group_id = Some(id.clone());
+                        node.group_name = Some(group_name.clone());
+                        node.group_url = Some(url.clone());
+                        // A refresh is authoritative: the provider's
+                        // name and config replace any local rename or
+                        // edit of this node.
+                        if first_id.is_none() {
+                            first_id = Some(node.id.clone());
+                        }
+                        if selected_key.as_ref()
+                            == node.source.as_deref().map(subscription_node_key).as_ref()
+                        {
+                            keep_id = Some(node.id.clone());
+                        }
+                        replacement.push(node);
+                    }
+                    guard.set_subscription_meta(&url, meta);
+                    // Replace in place: appending would move the whole
+                    // group to the end of the list on every refresh.
+                    guard.replace_group(&id, replacement);
+                    // Older builds moved an edited subscription node
+                    // to Default. Drop that detached duplicate now that
+                    // the provider has supplied the real node again.
+                    guard.remove_orphaned_subscription_edits();
+                    // Keep the user's custom order across subscription
+                    // refreshes by matching stable node identities.
+                    let new_profiles: Vec<(String, String)> = guard
+                        .profiles
+                        .iter()
+                        .filter(|profile| profile.group_key() == id)
+                        .map(|profile| {
+                            (
+                                profile.id.clone(),
+                                profile
+                                    .source
+                                    .as_deref()
+                                    .map(subscription_node_key)
+                                    .unwrap_or_default(),
+                            )
+                        })
+                        .collect();
+                    let order =
+                        merge_subscription_order(&old_order, &old_keys, &new_profiles);
+                    guard.group_order.insert(id.clone(), order);
+                    if selected_in_group {
+                        if let Some(selected) = keep_id.or(first_id) {
+                            guard.selected_id = Some(selected.clone());
+                            guard.selected = guard
+                                .profiles
+                                .iter()
+                                .find(|profile| profile.id == selected)
+                                .map(|profile| profile.name.clone());
+                            ui.set_selected_id(selected.into());
+                        }
+                    }
+                    crate::persist::save(&guard);
+                    publish_groups(&ui, &guard, &pings);
+                    let count = guard
+                        .profiles
+                        .iter()
+                        .filter(|profile| profile.group_key() == id)
+                        .count();
+                    drop(guard);
+                    push_log(&ui, &logs, format!("subscription updated: {count} configs"));
+                    finish_group_update(
+                        &ui,
+                        &store,
+                        &pings,
+                        &id,
+                        update_generation,
+                        2,
+                        &update_label,
+                        String::new(),
+                    );
+                }
+                Ok(_) => {
+                    let message = "no supported configs in the response";
+                    let mut guard = store.lock().unwrap();
+                    if mark_subscription_failed(&mut guard, &id, message) {
+                        crate::persist::save(&guard);
+                        publish_groups(&ui, &guard, &pings);
+                    }
+                    drop(guard);
+                    push_log(&ui, &logs, format!("subscription failed: {message}"));
+                    finish_group_update(
+                        &ui,
+                        &store,
+                        &pings,
+                        &id,
+                        update_generation,
+                        3,
+                        &update_label,
+                        message.to_string(),
+                    );
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    let mut guard = store.lock().unwrap();
+                    if mark_subscription_failed(&mut guard, &id, &message) {
+                        crate::persist::save(&guard);
+                        publish_groups(&ui, &guard, &pings);
+                    }
+                    drop(guard);
+                    push_log(&ui, &logs, format!("subscription failed: {message}"));
+                    finish_group_update(
+                        &ui,
+                        &store,
+                        &pings,
+                        &id,
+                        update_generation,
+                        3,
+                        &update_label,
+                        message,
+                    );
+                }
+            }
+        });
+    });
 }
 
 fn setup_callbacks(
@@ -4724,29 +5082,60 @@ fn setup_callbacks(
         let logs = logs.clone();
         ui.on_set_custom_csd(move |custom| {
             let Some(ui) = weak.upgrade() else { return };
-            {
-                let mut guard = store.lock().unwrap();
-                if guard.settings.custom_csd == custom {
-                    return;
-                }
-                guard.settings.custom_csd = custom;
-                crate::persist::save(&guard);
+            if store.lock().unwrap().settings.custom_csd == custom {
+                return;
             }
-            // winit cannot add or remove a native frame after the window
-            // exists. Applying it live leaves the frameless surface mismatched
-            // with the new client area (stale bands, clipped controls), so keep
-            // the current frame and let the next launch create the right one.
+
             #[cfg(windows)]
             {
+                // winit cannot add or remove a native frame on an existing
+                // window. Restart the app to recreate it; changing it live
+                // leaves the surface mismatched with the client area.
+                if ui.get_connected() || ui.get_busy() {
+                    push_log(
+                        &ui,
+                        &logs,
+                        "disconnect before changing the window frame".to_string(),
+                    );
+                    ui.set_status_text("Disconnect first".into());
+                    return;
+                }
+                {
+                    let mut guard = store.lock().unwrap();
+                    guard.settings.custom_csd = custom;
+                    crate::persist::save(&guard);
+                }
                 push_log(
                     &ui,
                     &logs,
-                    "window frame saved; restart Bamdad to apply it".to_string(),
+                    "restarting to apply the window frame".to_string(),
                 );
-                ui.set_status_text("Restart to apply the window frame".into());
+                match std::env::current_exe() {
+                    Ok(executable) => match std::process::Command::new(&executable).spawn() {
+                        Ok(_) => ui.window().hide(),
+                        Err(error) => {
+                            push_log(
+                                &ui,
+                                &logs,
+                                format!("could not restart for the window frame: {error}"),
+                            );
+                            ui.set_status_text("Restart to apply the window frame".into());
+                        }
+                    },
+                    Err(error) => {
+                        push_log(&ui, &logs, format!("could not locate Bamdad: {error}"));
+                        ui.set_status_text("Restart to apply the window frame".into());
+                    }
+                }
             }
+
             #[cfg(not(windows))]
             {
+                {
+                    let mut guard = store.lock().unwrap();
+                    guard.settings.custom_csd = custom;
+                    crate::persist::save(&guard);
+                }
                 ui.set_custom_csd(custom);
             }
         });
@@ -5272,7 +5661,7 @@ fn setup_callbacks(
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(ui) = weak.upgrade() else { return };
                     match result {
-                        Ok((new_name, nodes)) if !nodes.is_empty() => {
+                        Ok((new_name, meta, nodes)) if !nodes.is_empty() => {
                             let previous = store.lock().unwrap().selected_profile().cloned();
                             let selected_key = previous
                                 .as_ref()
@@ -5323,6 +5712,7 @@ fn setup_callbacks(
                                 replacement.push(node);
                             }
                             let first_id = first_id.unwrap_or_default();
+                            guard.set_subscription_meta(&url, meta);
                             guard.replace_group(&group_id, replacement);
                             let order: Vec<String> = guard
                                 .profiles
@@ -6108,210 +6498,7 @@ fn setup_callbacks(
         ui.on_refresh_group(move |id| {
             let Some(ui) = weak.upgrade() else { return };
             ui.set_group_menu_open(false);
-            let id = id.to_string();
-            let info = {
-                let guard = store.lock().unwrap();
-                guard
-                    .profiles
-                    .iter()
-                    .find(|profile| profile.group_key() == id)
-                    .map(|profile| {
-                        (
-                            profile.group_url.clone(),
-                            profile.group_title(),
-                            guard.group_name_customized.contains(&id),
-                        )
-                    })
-            };
-            let Some((Some(url), old_name, customized)) = info else {
-                push_log(
-                    &ui,
-                    &logs,
-                    "this profile has no subscription URL".to_string(),
-                );
-                return;
-            };
-            let update_generation = {
-                let guard = store.lock().unwrap();
-                begin_group_update(&ui, &guard, &pings, &id)
-            };
-            let update_label = old_name.clone();
-            let proxy_port = subscription_proxy_port(&ui, &store);
-            let user_agent = {
-                let guard = store.lock().unwrap();
-                config::subscription_user_agent(&guard.settings)
-            };
-            push_log(&ui, &logs, "refreshing subscription…".to_string());
-
-            let weak = weak.clone();
-            let store = store.clone();
-            let pings = pings.clone();
-            let logs = logs.clone();
-            std::thread::spawn(move || {
-                let result = fetch_subscription(&url, proxy_port, &user_agent);
-                let _ = slint::invoke_from_event_loop(move || {
-                    let Some(ui) = weak.upgrade() else { return };
-                    match result {
-                        Ok((new_name, nodes)) if !nodes.is_empty() => {
-                            let previous = store.lock().unwrap().selected_profile().cloned();
-                            let selected_in_group = previous
-                                .as_ref()
-                                .is_some_and(|profile| profile.group_key() == id);
-                            let selected_key = previous
-                                .as_ref()
-                                .filter(|profile| profile.group_key() == id)
-                                .and_then(|profile| profile.source.as_deref())
-                                .map(subscription_node_key);
-
-                            let mut guard = store.lock().unwrap();
-                            // The group may have been deleted while the request
-                            // was in flight; do not resurrect it.
-                            if !guard
-                                .profiles
-                                .iter()
-                                .any(|profile| profile.group_key() == id)
-                            {
-                                return;
-                            }
-                            let group_name = if customized {
-                                old_name.clone()
-                            } else {
-                                new_name.unwrap_or_else(|| old_name.clone())
-                            };
-                            let old_keys: HashMap<String, String> = guard
-                                .profiles
-                                .iter()
-                                .filter(|profile| profile.group_key() == id)
-                                .filter_map(|profile| {
-                                    profile
-                                        .source
-                                        .as_deref()
-                                        .map(subscription_node_key)
-                                        .map(|key| (profile.id.clone(), key))
-                                })
-                                .collect();
-                            let old_order = guard.group_order.get(&id).cloned().unwrap_or_default();
-                            let mut first_id = None;
-                            let mut keep_id = None;
-                            let mut replacement = Vec::with_capacity(nodes.len());
-                            for mut node in nodes {
-                                node.group_id = Some(id.clone());
-                                node.group_name = Some(group_name.clone());
-                                node.group_url = Some(url.clone());
-                                // A refresh is authoritative: the provider's
-                                // name and config replace any local rename or
-                                // edit of this node.
-                                if first_id.is_none() {
-                                    first_id = Some(node.id.clone());
-                                }
-                                if selected_key.as_ref()
-                                    == node.source.as_deref().map(subscription_node_key).as_ref()
-                                {
-                                    keep_id = Some(node.id.clone());
-                                }
-                                replacement.push(node);
-                            }
-                            // Replace in place: appending would move the whole
-                            // group to the end of the list on every refresh.
-                            guard.replace_group(&id, replacement);
-                            // Older builds moved an edited subscription node
-                            // to Default. Drop that detached duplicate now that
-                            // the provider has supplied the real node again.
-                            guard.remove_orphaned_subscription_edits();
-                            // Keep the user's custom order across subscription
-                            // refreshes by matching stable node identities.
-                            let new_profiles: Vec<(String, String)> = guard
-                                .profiles
-                                .iter()
-                                .filter(|profile| profile.group_key() == id)
-                                .map(|profile| {
-                                    (
-                                        profile.id.clone(),
-                                        profile
-                                            .source
-                                            .as_deref()
-                                            .map(subscription_node_key)
-                                            .unwrap_or_default(),
-                                    )
-                                })
-                                .collect();
-                            let order =
-                                merge_subscription_order(&old_order, &old_keys, &new_profiles);
-                            guard.group_order.insert(id.clone(), order);
-                            if selected_in_group {
-                                if let Some(selected) = keep_id.or(first_id) {
-                                    guard.selected_id = Some(selected.clone());
-                                    guard.selected = guard
-                                        .profiles
-                                        .iter()
-                                        .find(|profile| profile.id == selected)
-                                        .map(|profile| profile.name.clone());
-                                    ui.set_selected_id(selected.into());
-                                }
-                            }
-                            crate::persist::save(&guard);
-                            publish_groups(&ui, &guard, &pings);
-                            let count = guard
-                                .profiles
-                                .iter()
-                                .filter(|profile| profile.group_key() == id)
-                                .count();
-                            drop(guard);
-                            push_log(&ui, &logs, format!("subscription updated: {count} configs"));
-                            finish_group_update(
-                                &ui,
-                                &store,
-                                &pings,
-                                &id,
-                                update_generation,
-                                2,
-                                &update_label,
-                                String::new(),
-                            );
-                        }
-                        Ok(_) => {
-                            let message = "no supported configs in the response";
-                            let mut guard = store.lock().unwrap();
-                            if mark_subscription_failed(&mut guard, &id, message) {
-                                crate::persist::save(&guard);
-                                publish_groups(&ui, &guard, &pings);
-                            }
-                            drop(guard);
-                            push_log(&ui, &logs, format!("subscription failed: {message}"));
-                            finish_group_update(
-                                &ui,
-                                &store,
-                                &pings,
-                                &id,
-                                update_generation,
-                                3,
-                                &update_label,
-                                message.to_string(),
-                            );
-                        }
-                        Err(error) => {
-                            let message = error.to_string();
-                            let mut guard = store.lock().unwrap();
-                            if mark_subscription_failed(&mut guard, &id, &message) {
-                                crate::persist::save(&guard);
-                                publish_groups(&ui, &guard, &pings);
-                            }
-                            drop(guard);
-                            push_log(&ui, &logs, format!("subscription failed: {message}"));
-                            finish_group_update(
-                                &ui,
-                                &store,
-                                &pings,
-                                &id,
-                                update_generation,
-                                3,
-                                &update_label,
-                                message,
-                            );
-                        }
-                    }
-                });
-            });
+            refresh_group_async(&ui, &store, &pings, &logs, id.to_string());
         });
     }
 
@@ -6495,7 +6682,7 @@ fn fetch_subscription(
     url: &str,
     proxy_port: Option<u16>,
     user_agent: &str,
-) -> anyhow::Result<(Option<String>, Vec<config::Profile>)> {
+) -> anyhow::Result<(Option<String>, config::SubscriptionMeta, Vec<config::Profile>)> {
     let fragment = subscription_fragment(url);
     let parsed = url::Url::parse(url).ok();
     let request_url = parsed
@@ -6526,6 +6713,7 @@ fn fetch_subscription(
         .timeout(Duration::from_secs(25))
         .call()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
+    let meta = subscription_meta_from_headers(&response);
     let title = response
         .header("profile-title")
         .and_then(subscription_title);
@@ -6545,7 +6733,82 @@ fn fetch_subscription(
             .as_ref()
             .and_then(|url| url.host_str().map(ToOwned::to_owned))
     });
-    Ok((title, nodes))
+    Ok((title, meta, nodes))
+}
+
+/// Decode a provider header value. Panels send non-ASCII titles/names as UTF-8
+/// base64 with a `base64:` prefix so the header stays ASCII.
+fn header_text(value: &str) -> String {
+    let value = value.trim();
+    match value
+        .strip_prefix("base64:")
+        .or_else(|| value.strip_prefix("BASE64:"))
+    {
+        Some(encoded) => {
+            let cleaned: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+            [
+                base64::engine::general_purpose::STANDARD,
+                base64::engine::general_purpose::STANDARD_NO_PAD,
+                base64::engine::general_purpose::URL_SAFE,
+                base64::engine::general_purpose::URL_SAFE_NO_PAD,
+            ]
+            .iter()
+            .find_map(|engine| {
+                base64::Engine::decode(engine, cleaned.as_bytes())
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+            })
+            .unwrap_or_else(|| value.to_string())
+        }
+        None => value.to_string(),
+    }
+    .trim()
+    .to_string()
+}
+
+/// Only HTTP(S) provider links are opened, so a panel cannot hand the OS an
+/// arbitrary scheme (for example a local file or command handler).
+fn provider_url(value: &str) -> Option<String> {
+    let text = header_text(value);
+    let parsed = url::Url::parse(&text).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then_some(text)
+}
+
+fn parse_subscription_userinfo(value: &str, meta: &mut config::SubscriptionMeta) {
+    for pair in value.split(';') {
+        let Some((key, value)) = pair.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim().to_ascii_lowercase().as_str() {
+            "upload" => meta.upload = value.parse().ok().filter(|value| *value > 0),
+            "download" => meta.download = value.parse().ok().filter(|value| *value > 0),
+            "total" => meta.total = value.parse().ok().filter(|value| *value > 0),
+            "expire" => meta.expire = value.parse::<i64>().ok().filter(|value| *value > 0),
+            _ => {}
+        }
+    }
+}
+
+fn subscription_meta_from_headers(response: &ureq::Response) -> config::SubscriptionMeta {
+    let mut meta = config::SubscriptionMeta {
+        title: response.header("profile-title").map(header_text).filter(|text| !text.is_empty()),
+        web_page: response.header("profile-web-page-url").and_then(provider_url),
+        support: response.header("support-url").and_then(provider_url),
+        update_interval_hours: response
+            .header("profile-update-interval")
+            .and_then(|value| header_text(value).parse::<u32>().ok())
+            .filter(|hours| *hours > 0),
+        ..Default::default()
+    };
+    if let Some(userinfo) = response.header("subscription-userinfo") {
+        parse_subscription_userinfo(userinfo, &mut meta);
+    }
+    meta.updated_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    meta
 }
 
 /// Parse a subscription response without trusting the query string. Panels
@@ -8424,8 +8687,14 @@ fn stop_connection(
     crate::stop_android_vpn();
     #[cfg(not(target_os = "android"))]
     stop_desktop_tunnel_async();
-    ui.set_busy(true);
-    ui.set_status_text("Stopping…".into());
+    // Flip the bar before the engine reaps the child. The Stopped event can
+    // lag by the termination grace time and made the button feel stuck.
+    ui.set_connected(false);
+    ui.set_busy(false);
+    ui.set_status_text("Disconnected".into());
+    ui.set_tunnel_ip("".into());
+    set_network_text(ui, "", "");
+    set_outbound_location(ui, None);
 
     let system_proxy_enabled = store.lock().unwrap().settings.system_proxy;
     if system_proxy_enabled {
@@ -9742,7 +10011,7 @@ mod tests {
         });
 
         let url = format!("http://127.0.0.1:{port}/sub#Group");
-        let (title, nodes) = super::fetch_subscription(&url, None, "Bamdad/test").unwrap();
+        let (title, _meta, nodes) = super::fetch_subscription(&url, None, "Bamdad/test").unwrap();
         assert_eq!(title.as_deref(), Some("Group"));
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "JSON node");
@@ -9767,7 +10036,7 @@ mod tests {
         let mut saw_native = false;
         for suffix in ["", "?format=base64", "?format=hybrid"] {
             let url = format!("{base}{suffix}");
-            let (_, nodes) = super::fetch_subscription(
+            let (_, _meta, nodes) = super::fetch_subscription(
                 &url,
                 None,
                 &bamdad_core::config::default_subscription_user_agent(),
@@ -9785,6 +10054,50 @@ mod tests {
             println!("{suffix:?}: {} nodes", nodes.len());
         }
         assert!(saw_native, "no AWG/OVPN node in any subscription format");
+    }
+
+    #[test]
+    fn subscription_headers_decode_base64_utf8() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode("Мой VPN 🇩🇪");
+        assert_eq!(
+            super::header_text(&format!("base64:{encoded}")),
+            "Мой VPN 🇩🇪"
+        );
+        assert_eq!(super::header_text("  Общий доступ  "), "Общий доступ");
+        assert_eq!(
+            super::provider_url("https://example.com/page").as_deref(),
+            Some("https://example.com/page")
+        );
+        assert_eq!(super::provider_url("file:///etc/passwd"), None);
+        assert_eq!(super::provider_url("javascript:alert(1)"), None);
+    }
+
+    #[test]
+    fn subscription_userinfo_parses_bytes_and_expiry() {
+        let mut meta = config::SubscriptionMeta::default();
+        super::parse_subscription_userinfo(
+            "upload=1024; download=2048; total=10737418240; expire=1893456000",
+            &mut meta,
+        );
+        assert_eq!(meta.upload, Some(1024));
+        assert_eq!(meta.download, Some(2048));
+        assert_eq!(meta.total, Some(10 * 1024 * 1024 * 1024));
+        assert_eq!(meta.expire, Some(1_893_456_000));
+        assert!(meta.has_usage());
+
+        let mut unlimited = config::SubscriptionMeta::default();
+        super::parse_subscription_userinfo(
+            "upload=0; download=0; total=0; expire=0",
+            &mut unlimited,
+        );
+        assert!(!unlimited.has_usage());
+        assert_eq!(unlimited.expire, None);
+    }
+
+    #[test]
+    fn unix_dates_render_as_iso() {
+        assert_eq!(super::format_unix_date(0), "1970-01-01");
+        assert_eq!(super::format_unix_date(1_893_456_000), "2030-01-01");
     }
 
     #[test]
@@ -9852,7 +10165,7 @@ mod tests {
         });
 
         let url = format!("http://127.0.0.1:{port}/sub#My%20Sub");
-        let (title, nodes) = super::fetch_subscription(&url, None, "Bamdad/test").unwrap();
+        let (title, _meta, nodes) = super::fetch_subscription(&url, None, "Bamdad/test").unwrap();
         assert_eq!(title.as_deref(), Some("My Sub"));
         assert_eq!(nodes.len(), 1);
         let request = server.join().unwrap();

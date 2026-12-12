@@ -418,6 +418,55 @@ impl Profile {
     }
 }
 
+/// Provider metadata advertised by a subscription response. All fields are
+/// optional because every panel sends a different subset.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubscriptionMeta {
+    /// `Profile-Title` (decoded from `base64:` when present).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// `Profile-Web-Page-Url`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_page: Option<String>,
+    /// `Support-Url`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support: Option<String>,
+    /// `Profile-Update-Interval` in hours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_interval_hours: Option<u32>,
+    /// `Subscription-Userinfo` upload/download/total in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    /// Unix seconds, from `Subscription-Userinfo expire=`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expire: Option<i64>,
+    /// When this response was fetched (Unix seconds).
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+impl SubscriptionMeta {
+    pub fn has_usage(&self) -> bool {
+        self.upload.is_some() || self.download.is_some() || self.total.is_some()
+    }
+}
+
+/// Stable key for subscription metadata: the request URL without the fragment
+/// (the fragment is a local display name and is never sent to the server).
+pub fn subscription_key(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut parsed) => {
+            parsed.set_fragment(None);
+            parsed.to_string()
+        }
+        Err(_) => url.split('#').next().unwrap_or(url).to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Store {
     #[serde(default)]
@@ -438,6 +487,9 @@ pub struct Store {
     /// refreshes keep the custom name instead of the provider's title.
     #[serde(default)]
     pub group_name_customized: HashSet<String>,
+    /// Provider metadata per subscription URL (keyed by [`subscription_key`]).
+    #[serde(default)]
+    pub subscriptions: HashMap<String, SubscriptionMeta>,
 }
 
 impl Default for Store {
@@ -450,6 +502,7 @@ impl Default for Store {
             default_group_name: default_group_name(),
             group_order: HashMap::new(),
             group_name_customized: HashSet::new(),
+            subscriptions: HashMap::new(),
         }
     }
 }
@@ -525,6 +578,16 @@ impl Store {
             return Err(error.into());
         }
         Ok(())
+    }
+
+    /// Provider metadata for a subscription URL.
+    pub fn subscription_meta(&self, url: &str) -> Option<&SubscriptionMeta> {
+        self.subscriptions.get(&subscription_key(url))
+    }
+
+    /// Stores provider metadata for a subscription URL.
+    pub fn set_subscription_meta(&mut self, url: &str, meta: SubscriptionMeta) {
+        self.subscriptions.insert(subscription_key(url), meta);
     }
 
     pub fn ensure_defaults(&mut self) {

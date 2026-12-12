@@ -118,6 +118,12 @@ jobs:
         with:
           name: bamdad-ovpn-windows-x86_64
           path: dist/bamdad-ovpn*
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bamdad-ovpn-core-map
+          path: .native-deps/openvpn3-desktop/build/**/*.map
+          if-no-files-found: warn
 
   smoke-windows:
     name: OpenVPN smoke (windows)

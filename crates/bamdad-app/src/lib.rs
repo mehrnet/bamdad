@@ -974,7 +974,11 @@ pub fn read_clipboard() -> String {
 
 #[cfg(not(target_os = "android"))]
 pub fn read_clipboard() -> String {
-    String::new()
+    // Copy already used arboard; reading was stubbed out, so "Add from
+    // clipboard" silently did nothing on desktop.
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.get_text())
+        .unwrap_or_default()
 }
 
 #[cfg(target_os = "android")]
