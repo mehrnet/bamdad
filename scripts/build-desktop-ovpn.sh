@@ -195,6 +195,57 @@ if "support_key_material_export())) enable_dynamic_tls_crypt" not in text:
     proto.write_text(text)
 PY
 
+# Optional one-time native-TUN diagnostics. The first packet byte tells us
+# whether the helper delivered plain IP or a framed packet; the handler log
+# separates "read" from "handed to the OpenVPN client".
+if [[ "${BAMDAD_DEBUG_TUN:-0}" == "1" ]]; then
+    python3 - "$O3" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1])
+
+tunio = source / "openvpn/tun/tunio.hpp"
+text = tunio.read_text()
+old = """                if (!tun_prefix)
+                {
+                    read_handler->tun_read_handler(pfp);
+                }"""
+new = """                if (!tun_prefix)
+                {
+                    static bool logged_first_packet = false;
+                    if (!logged_first_packet)
+                    {
+                        logged_first_packet = true;
+                        OPENVPN_LOG("TUN first packet size=" << bytes_recvd << " byte0=0x"
+                                    << std::hex << static_cast<int>(pfp->buf[0]) << std::dec);
+                    }
+                    read_handler->tun_read_handler(pfp);
+                }"""
+if old in text and "TUN first packet size" not in text:
+    tunio.write_text(text.replace(old, new, 1))
+
+builder = source / "openvpn/tun/builder/client.hpp"
+text = builder.read_text()
+old = """    void tun_read_handler(PacketFrom::SPtr &pfp) // called by TunImpl
+    {
+        parent.tun_recv(pfp->buf);
+    }"""
+new = """    void tun_read_handler(PacketFrom::SPtr &pfp) // called by TunImpl
+    {
+        static bool logged_first_handler = false;
+        if (!logged_first_handler)
+        {
+            logged_first_handler = true;
+            OPENVPN_LOG("tun_read_handler size=" << pfp->buf.size());
+        }
+        parent.tun_recv(pfp->buf);
+    }"""
+if old in text and "tun_read_handler size=" not in text:
+    builder.write_text(text.replace(old, new, 1))
+PY
+fi
+
 # MSVC cannot parse a preprocessor conditional inside a macro argument. The
 # mbedTLS 2.28-only `mode=` logging branches below trip it; the resulting text
 # is identical on GCC/Clang.

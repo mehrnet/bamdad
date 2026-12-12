@@ -36,6 +36,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build patch liblz4-dev
       - name: Build bamdad-ovpn
+        env:
+          BAMDAD_DEBUG_TUN: "1"
         run: ./scripts/build-desktop-ovpn.sh dist
       - name: Build the TUN helper for the native smoke
         run: |
