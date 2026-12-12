@@ -99,6 +99,19 @@ cleanup_all() {
     stop_helper
     wait "$HELPER_PID" 2>/dev/null || true
 }
+# Never dump the whole helper log: on a chatty run it can be hundreds of MB,
+# and callers redirect stderr to a file (that is how 2.7G test logs happened).
+dump_log() {
+    [[ -f "$LOG" ]] || return 0
+    local size
+    size=$(stat -c %s "$LOG" 2>/dev/null || echo 0)
+    if (( size > 262144 )); then
+        echo "--- $LOG ($size bytes, last 64 KiB) ---" >&2
+        tail -c 262144 "$LOG" >&2 || true
+    else
+        cat "$LOG" >&2 || true
+    fi
+}
 trap cleanup_all EXIT
 
 ready=false
@@ -114,7 +127,7 @@ for _ in $(seq 1 90); do
 done
 if ! $ready; then
     echo "native-tun-not-connected" >&2
-    cat "$LOG" >&2 || true
+    dump_log
     exit 1
 fi
 
@@ -122,7 +135,7 @@ fi
 if ! ip -n "$NS" -4 addr show dev "$TUN_NAME" | grep -q '10.8.0.2/24'; then
     echo "native-tun-pushed-address-not-applied" >&2
     ip -n "$NS" -4 addr show dev "$TUN_NAME" >&2 || true
-    cat "$LOG" >&2 || true
+    dump_log
     exit 1
 fi
 echo "native-tun-pushed-address-ok"
@@ -143,7 +156,7 @@ if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "30
     echo "native-tun-probe-failed: $code" >&2
     ip -n "$NS" -s link show "$TUN_NAME" >&2 || true
     ip -n "$NS" route >&2 || true
-    cat "$LOG" >&2 || true
+    dump_log
     exit 1
 fi
 
@@ -151,7 +164,7 @@ rx=$(ip -n "$NS" -s link show "$TUN_NAME" | awk '/RX:/{getline; print $2; exit}'
 tx=$(ip -n "$NS" -s link show "$TUN_NAME" | awk '/TX:/{getline; print $2; exit}')
 if [[ "${rx:-0}" -le 0 || "${tx:-0}" -le 0 ]]; then
     echo "native-tun-counters-empty: tx=$tx rx=$rx" >&2
-    cat "$LOG" >&2 || true
+    dump_log
     exit 1
 fi
 echo "native-tun-counters-ok (tx=$tx rx=$rx)"
