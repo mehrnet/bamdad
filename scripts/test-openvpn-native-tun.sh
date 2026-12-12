@@ -95,6 +95,8 @@ fi
 ip route replace 1.1.1.1/32 dev "$TUN_NAME"
 echo "tun address: $(ip -4 addr show dev "$TUN_NAME" | tr '\n' ' ')" >&2
 echo "tun route: $(ip route get 1.1.1.1)" >&2
+sleep 1
+echo "tun packets tx=$(cat /sys/class/net/"$TUN_NAME"/statistics/tx_packets 2>/dev/null) rx=$(cat /sys/class/net/"$TUN_NAME"/statistics/rx_packets 2>/dev/null)" >&2
 code=""
 for _ in $(seq 1 20); do
     code=$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
