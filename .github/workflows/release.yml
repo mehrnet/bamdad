@@ -85,6 +85,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: ./scripts/build-desktop-ovpn.sh target/release
+      - name: Keep the OpenVPN core linker map for crash reports
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: bamdad-ovpn-core-map
+          path: .native-deps/openvpn3-desktop/build/**/*.map
+          if-no-files-found: warn
       - name: Package macOS app and DMG
         if: runner.os == 'macOS'
         shell: bash
@@ -261,6 +268,10 @@ jobs:
 
       - name: List artifacts
         run: find artifacts -type f | sort
+
+      - name: Drop debug-only artifacts
+        # The linker map is attached to the workflow run, not published.
+        run: rm -rf artifacts/bamdad-ovpn-core-map
 
       - name: Generate checksums
         run: |
