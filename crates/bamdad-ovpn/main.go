@@ -299,8 +299,7 @@ func main() {
 			if *nativeTun {
 				var settings tunSettings
 				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "TUN ")), &settings); err == nil {
-					log.Printf("native tun settings: addresses=%d routes=%d mtu=%d",
-						len(settings.Addresses), len(settings.Routes), settings.MTU)
+					log.Printf("native tun settings: %+v", settings)
 				}
 				_, _ = fmt.Fprintln(stdin, "TUN_OK")
 				break

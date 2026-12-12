@@ -184,5 +184,6 @@ jobs:
             /tmp/server-native-test.log
             /tmp/bamdad-ovpn/native.log
             /tmp/bamdad-ovpn/native.state
+            /tmp/bamdad-ovpn/server.log
             /tmp/bamdad-ovpn/server-native.log
           if-no-files-found: warn

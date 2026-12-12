@@ -93,6 +93,8 @@ fi
 # Only the test target goes through the TUN; the runner's default route stays
 # untouched so a failed tunnel cannot cut the CI agent's own connection.
 ip route replace 1.1.1.1/32 dev "$TUN_NAME"
+echo "tun address: $(ip -4 addr show dev "$TUN_NAME" | tr '\n' ' ')" >&2
+echo "tun route: $(ip route get 1.1.1.1)" >&2
 code=""
 for _ in $(seq 1 20); do
     code=$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
