@@ -292,6 +292,9 @@ func main() {
 		log.Printf("OpenVPN core failed to start: %v%s", err, describeCoreExit(err))
 		log.Printf("OpenVPN core directory %s: %s", filepath.Dir(*corePath),
 			joinNames(filepath.Dir(*corePath)))
+		if *authFile != "" {
+			_ = os.Remove(*authFile)
+		}
 		os.Exit(1)
 	} else if version := strings.TrimSpace(string(output)); version != "" {
 		log.Printf("OpenVPN core: %s", strings.SplitN(version, "\n", 2)[0])
