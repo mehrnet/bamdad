@@ -68,6 +68,25 @@ helper-owned TUN -> OpenVPN/WireGuard engine -> physical socket
 Keep the SOCKS path for app-selective proxying and latency probes, but do not
 use it as the tunnel-mode data plane for native transports.
 
+### Native TUN status
+
+The plumbing is in place:
+
+- the helper opens the TUN, clears `FD_CLOEXEC` after `dup2`, and passes it as
+  fd 3 (`--exec`);
+- the Go supervisor accepts `--native-tun`, passes the descriptor to the core
+  as `--tun-fd`, and skips the netstack/SOCKS path;
+- the core duplicates the descriptor and lets `TunBuilderClient` read/write it;
+- the CI smoke verifies that the core connects, reads IPv4 packets from the
+  kernel, and that the server receives and decrypts them.
+
+**Open blocker:** in the same-host CI setup the client does not decrypt the
+server's return data packets (`data_decrypt size=0`), so `curl` through the TUN
+does not complete. The send direction is proven (server `tun` rx grows); the
+receive direction needs a focused look at key direction/epoch handling and the
+same-host routing. The job is non-blocking until that is fixed; the userspace
+SOCKS path remains the default.
+
 ## Target selection order
 
 For each profile, prefer the first available backend:

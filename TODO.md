@@ -122,6 +122,11 @@ Android TunnelController
 - [x] Recreate the netstack when a reconnect pushes a different tunnel address.
 - [x] Throughput benchmark workflow comparing the official OpenVPN client
       (kernel tun) with Bamdad's userspace netstack.
+- [ ] OpenVPN native TUN data path: helper fd plumbing, `--tun-fd`, and
+      `--native-tun` are in place and the send direction works; the client's
+      return-path decryption in the same-host smoke still fails. The job is
+      non-blocking until fixed. Then wire tunnel mode to the native path and
+      read traffic counters from the interface.
 
 ## Desktop tunnel
 
