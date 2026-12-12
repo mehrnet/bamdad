@@ -5112,7 +5112,9 @@ fn setup_callbacks(
                 );
                 match std::env::current_exe() {
                     Ok(executable) => match std::process::Command::new(&executable).spawn() {
-                        Ok(_) => ui.window().hide(),
+                        Ok(_) => {
+                            let _ = ui.window().hide();
+                        }
                         Err(error) => {
                             push_log(
                                 &ui,

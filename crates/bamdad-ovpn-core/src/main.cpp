@@ -116,7 +116,7 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS *info) {
     }
 
     const std::string report = text.str();
-    std::cerr << report << std::flush;
+    // Persist first: a damaged heap can make even the stderr write fatal.
     char temp[MAX_PATH] = {};
     if (GetTempPathA(MAX_PATH, temp) > 0) {
         const std::string path = std::string(temp) + "bamdad-ovpn-crash.log";
@@ -129,6 +129,7 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS *info) {
                  << report;
         }
     }
+    std::cerr << report << std::flush;
     // Let Windows terminate the process as usual.
     return EXCEPTION_CONTINUE_SEARCH;
 }

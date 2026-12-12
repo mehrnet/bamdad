@@ -5,7 +5,6 @@
 
 use std::collections::HashMap;
 
-use base64::Engine as _;
 use serde_json::Value;
 
 use crate::config::{new_id, Profile};

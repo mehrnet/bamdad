@@ -304,6 +304,12 @@ func main() {
 	} else if version := strings.TrimSpace(string(output)); version != "" {
 		log.Printf("OpenVPN core: %s", strings.SplitN(version, "\n", 2)[0])
 	}
+	// The Windows core writes crash reports here; clear an old one so a report
+	// read after this run always belongs to this core process.
+	crashReport := crashReportPath()
+	if crashReport != "" {
+		_ = os.Remove(crashReport)
+	}
 	core := exec.Command(*corePath, args...)
 	// The app has no console on Windows; without CREATE_NO_WINDOW the core
 	// would open a terminal window for every connection.
@@ -521,6 +527,11 @@ func main() {
 	}
 	if err := core.Wait(); err != nil {
 		log.Printf("OpenVPN core exited: %v%s", err, describeCoreExit(err))
+		if crashReport != "" {
+			if data, readErr := os.ReadFile(crashReport); readErr == nil && len(data) > 0 {
+				log.Printf("OpenVPN crash report:\n%s", strings.TrimSpace(string(data)))
+			}
+		}
 		if isMissingDLL(err) {
 			// A loader failure leaves no other trace: the process dies
 			// before main(). List what is installed so the next report
@@ -569,6 +580,17 @@ func describeCoreExit(err error) string {
 		return " (terminated by a stack/security check)"
 	}
 	return ""
+}
+
+func crashReportPath() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	temp := os.Getenv("TEMP")
+	if temp == "" {
+		temp = os.TempDir()
+	}
+	return filepath.Join(temp, "bamdad-ovpn-crash.log")
 }
 
 func isMissingDLL(err error) bool {
