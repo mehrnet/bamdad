@@ -108,6 +108,9 @@ echo "tun address: $(ip -4 addr show dev "$TUN_NAME" | tr '\n' ' ')" >&2
 echo "tun route: $(ip route get 1.1.1.1)" >&2
 sleep 1
 echo "tun packets tx=$(cat /sys/class/net/"$TUN_NAME"/statistics/tx_packets 2>/dev/null) rx=$(cat /sys/class/net/"$TUN_NAME"/statistics/rx_packets 2>/dev/null)" >&2
+if [[ -n "$SERVER_TUN" ]]; then
+    echo "server tun packets rx=$(cat /sys/class/net/"$SERVER_TUN"/statistics/rx_packets 2>/dev/null) tx=$(cat /sys/class/net/"$SERVER_TUN"/statistics/tx_packets 2>/dev/null)" >&2
+fi
 code=""
 for _ in $(seq 1 20); do
     code=$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
@@ -118,6 +121,10 @@ for _ in $(seq 1 20); do
 done
 if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "302" ]]; then
     echo "native-tun-probe-failed: $code" >&2
+    echo "final tun packets tx=$(cat /sys/class/net/"$TUN_NAME"/statistics/tx_packets 2>/dev/null) rx=$(cat /sys/class/net/"$TUN_NAME"/statistics/rx_packets 2>/dev/null)" >&2
+    if [[ -n "${SERVER_TUN:-}" ]]; then
+        echo "final server tun packets rx=$(cat /sys/class/net/"$SERVER_TUN"/statistics/rx_packets 2>/dev/null) tx=$(cat /sys/class/net/"$SERVER_TUN"/statistics/tx_packets 2>/dev/null)" >&2
+    fi
     cat "$LOG" >&2 || true
     for pid in $(pgrep -f 'dist/bamdad-ovpn' 2>/dev/null || true); do
         echo "--- $pid $(tr '\0' ' ' </proc/$pid/cmdline 2>/dev/null) ---" >&2
