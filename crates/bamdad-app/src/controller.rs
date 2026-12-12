@@ -8867,6 +8867,10 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
         guard.settings.allow_lan
     ));
     out.push_str(&format!(
+        "acceleration: {}\n",
+        bamdad_core::capabilities::detect().summary()
+    ));
+    out.push_str(&format!(
         "custom DNS: {}\nbypass CIDRs: {}\ntunnel routes: {}\nsplit mode: {}\n",
         guard.settings.custom_dns,
         guard.settings.bypass_cidrs,

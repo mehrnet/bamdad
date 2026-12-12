@@ -66,16 +66,20 @@ STATE="$WORK/native.state"
 STOP="$WORK/native.stop"
 rm -f "$LOG" "$STATE" "$STOP"
 
-ip netns exec "$NS" "$HELPER" up --name "$TUN_NAME" --address 10.255.0.1/24 \
-    --mtu 1400 --no-ipv6 --no-default \
-    --state "$STATE" --stop-file "$STOP" --parent-pid $$ \
-    --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
-    --uid "$RUN_UID" --gid "$RUN_GID" \
-    --exec "$BIN" --native-tun --core "$CORE" \
+# Bound the helper log (256 MiB) so a chatty run cannot fill /tmp.
+# ulimit -f is in 1024-byte blocks; on overflow the helper gets SIGXFSZ.
+(
+    ulimit -f 262144 2>/dev/null || true
+    exec ip netns exec "$NS" "$HELPER" up --name "$TUN_NAME" --address 10.255.0.1/24 \
+        --mtu 1400 --no-ipv6 --no-default \
+        --state "$STATE" --stop-file "$STOP" --parent-pid $$ \
         --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
-        --config "$WORK/client-native-host.ovpn" \
-        --auth-file "$AUTH" \
-    >"$LOG" 2>&1 &
+        --uid "$RUN_UID" --gid "$RUN_GID" \
+        --exec "$BIN" --native-tun --core "$CORE" \
+            --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
+            --config "$WORK/client-native-host.ovpn" \
+            --auth-file "$AUTH"
+) >"$LOG" 2>&1 &
 HELPER_PID=$!
 stop_helper() {
     echo stop >"$STOP" 2>/dev/null || true
