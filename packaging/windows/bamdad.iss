@@ -90,7 +90,7 @@ begin
   Script :=
     '$root = [System.IO.Path]::GetFullPath(' + Quote + AppPath + Quote + '); ' +
     'Get-Process -ErrorAction SilentlyContinue | ' +
-    'Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) } | ' +
+    'Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) -and $_.ProcessName -notlike ''unins*'' } | ' +
     'Stop-Process -Force -ErrorAction SilentlyContinue';
   Exec(PowerShell,
     '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command "' + Script + '"',

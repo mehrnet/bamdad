@@ -334,6 +334,7 @@ fn parse_wireguard_uri(
     let public_key = params
         .get("publickey")
         .or_else(|| params.get("public_key"))
+        .or_else(|| params.get("public-key"))
         .filter(|value| !value.is_empty())?
         .clone();
 
@@ -374,6 +375,7 @@ fn parse_wireguard_uri(
     if let Some(preshared) = params
         .get("presharedkey")
         .or_else(|| params.get("preshared_key"))
+        .or_else(|| params.get("preshared-key"))
         .filter(|value| !value.is_empty())
     {
         config.push_str(&format!("PresharedKey = {preshared}\n"));
