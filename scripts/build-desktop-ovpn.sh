@@ -262,6 +262,36 @@ new_send = """                        const bool sent = transport->transport_sen
                             return;"""
 if old_send in text and "transport_send first=" not in text:
     text = text.replace(old_send, new_send, 1)
+
+old_recv = """                proto_context.data_decrypt(pt, buf);
+                if (buf.size())"""
+new_recv = """                proto_context.data_decrypt(pt, buf);
+                {
+                    static int logged_data = 0;
+                    if (logged_data < 10)
+                    {
+                        ++logged_data;
+                        OPENVPN_LOG("data_decrypt #" << logged_data << " size=" << buf.size());
+                    }
+                }
+                if (buf.size())"""
+if old_recv in text and "data_decrypt #" not in text:
+    text = text.replace(old_recv, new_recv, 1)
+old_tun_send = """                        OPENVPN_LOG_CLIPROTO("TUN send, size=" << buf.size());
+                        tun->tun_send(buf);"""
+new_tun_send = """                        OPENVPN_LOG_CLIPROTO("TUN send, size=" << buf.size());
+                        {
+                            static int logged_tun_send = 0;
+                            if (logged_tun_send < 10)
+                            {
+                                ++logged_tun_send;
+                                OPENVPN_LOG("tun_send #" << logged_tun_send
+                                            << " size=" << buf.size());
+                            }
+                        }
+                        tun->tun_send(buf);"""
+if old_tun_send in text and "tun_send #" not in text:
+    text = text.replace(old_tun_send, new_tun_send, 1)
 cliproto.write_text(text)
 PY
 fi
