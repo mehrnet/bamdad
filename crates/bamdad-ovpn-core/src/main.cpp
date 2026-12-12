@@ -36,6 +36,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -312,6 +313,15 @@ class Client final : public OpenVPNClient {
             if (native_fd < 0) {
                 emit_log("could not duplicate the native tun fd");
                 return -1;
+            }
+            struct stat info{};
+            if (::fstat(native_fd, &info) == 0) {
+                std::ostringstream details;
+                details << "native tun fd=" << native_fd << " mode=0" << std::oct
+                        << info.st_mode << " chr=" << S_ISCHR(info.st_mode)
+                        << " sock=" << S_ISSOCK(info.st_mode)
+                        << " fifo=" << S_ISFIFO(info.st_mode);
+                emit_log(details.str());
             }
             return native_fd;
         }

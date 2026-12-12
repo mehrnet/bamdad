@@ -101,6 +101,10 @@ done
 if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "302" ]]; then
     echo "native-tun-probe-failed: $code" >&2
     cat "$LOG" >&2 || true
+    for pid in $(pgrep -f 'dist/bamdad-ovpn' 2>/dev/null || true); do
+        echo "--- $pid $(tr '\0' ' ' </proc/$pid/cmdline 2>/dev/null) ---" >&2
+        ls -l /proc/"$pid"/fd 2>/dev/null | head -20 >&2 || true
+    done
     exit 1
 fi
 

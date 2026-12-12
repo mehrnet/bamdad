@@ -244,6 +244,9 @@ func main() {
 		if tunFile == nil {
 			log.Fatalf("invalid tun fd %d", *tunFD)
 		}
+		if info, err := tunFile.Stat(); err == nil {
+			log.Printf("native tun fd %d mode=%v", *tunFD, info.Mode())
+		}
 		// exec.Cmd maps ExtraFiles to fd 3 in the child, which is what the
 		// core's --tun-fd expects.
 		core.ExtraFiles = []*os.File{tunFile}
