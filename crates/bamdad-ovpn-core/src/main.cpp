@@ -70,7 +70,6 @@ std::atomic<OpenVPNClient *> g_client{nullptr};
 std::atomic<bool> g_stopping{false};
 int g_packet_port = 0;
 int g_tun_fd = -1;
-std::atomic<bool> g_stats_stop{false};
 
 std::string json_escape(const std::string &text) {
     std::ostringstream out;
@@ -560,26 +559,10 @@ int main(int argc, char **argv) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    // In native-TUN mode the Go packet bridge is not in the data path, so the
-    // core reports the tunnel byte counters itself. The supervisor converts
-    // these cumulative totals into the per-poll deltas used by /traffic.
-    std::thread stats_thread;
-    if (g_tun_fd >= 0) {
-        stats_thread = std::thread([&client] {
-            while (!g_stats_stop.load()) {
-                const auto stats = client.tun_stats();
-                std::cout << "TRAFFIC " << stats.bytesOut << " " << stats.bytesIn
-                          << std::endl;
-                std::this_thread::sleep_for(std::chrono::seconds(1));
-            }
-        });
-    }
-
+    // The native TUN counters are collected from the interface (or a future
+    // safe stats path); polling tun_stats() from another thread while the data
+    // channel runs is not safe enough to keep in the hot path.
     Status status = client.connect();
-    g_stats_stop.store(true);
-    if (stats_thread.joinable()) {
-        stats_thread.join();
-    }
     emit_event("EXIT", status.message, status.error, false);
     g_client.store(nullptr);
     return status.error ? 1 : 0;

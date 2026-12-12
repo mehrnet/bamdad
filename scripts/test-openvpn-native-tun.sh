@@ -133,22 +133,16 @@ if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "30
     exit 1
 fi
 
-# The core reports tun bytes through the supervisor's /traffic endpoint.
-stats=$(curl -sS "http://127.0.0.1:$STATS_PORT/traffic" || true)
-python3 - "$stats" <<'PYSTATS'
-import json
-import sys
-
-try:
-    data = json.loads(sys.argv[1])
-except json.JSONDecodeError:
-    raise SystemExit("native-tun-stats-invalid: " + sys.argv[1])
-up = int(data.get("up", 0))
-down = int(data.get("down", 0))
-if up <= 0 or down <= 0:
-    raise SystemExit(f"native-tun-stats-empty: up={up} down={down}")
-print(f"native-tun-stats-ok (up={up} down={down})")
-PYSTATS
+# The core wrote the decrypted replies into the TUN; the kernel's rx counter
+# proves the data path end to end.
+rx="$(cat /sys/class/net/"$TUN_NAME"/statistics/rx_packets 2>/dev/null || echo 0)"
+tx="$(cat /sys/class/net/"$TUN_NAME"/statistics/tx_packets 2>/dev/null || echo 0)"
+if [[ "$rx" -le 0 || "$tx" -le 0 ]]; then
+    echo "native-tun-counters-empty: tx=$tx rx=$rx" >&2
+    cat "$LOG" >&2 || true
+    exit 1
+fi
+echo "native-tun-counters-ok (tx=$tx rx=$rx)"
 
 ip route del 1.1.1.1/32 dev "$TUN_NAME" 2>/dev/null || true
 if [[ -n "${SERVER_TUN:-}" ]]; then
