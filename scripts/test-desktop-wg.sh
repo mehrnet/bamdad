@@ -14,11 +14,13 @@ CONF="${2:-${BAMDAD_WG_CLIENT_CONF:-/tmp/bamdad-wg/client.conf}}"
 
 WORK=$(mktemp -d)
 LOG="$WORK/sidecar.log"
+HTTP_PORT="${BAMDAD_WG_HTTP_PORT:-18090}"
 DESKTOP_CONF="$WORK/client.conf"
 sed -e 's/^Endpoint = 10\.0\.2\.2:/Endpoint = 127.0.0.1:/' "$CONF" > "$DESKTOP_CONF"
 trap 'rm -rf "$WORK"; kill "$PID" ${ECHO_PID:-} 2>/dev/null || true' EXIT
 
-"$BIN" --config "$DESKTOP_CONF" --socks-port 0 --stats-port 0 > "$LOG" 2>&1 &
+"$BIN" --config "$DESKTOP_CONF" --socks-port 0 --http-port "$HTTP_PORT" \
+    --stats-port 0 > "$LOG" 2>&1 &
 PID=$!
 
 SOCKS=""
@@ -44,6 +46,16 @@ CODE=$(curl --socks5-hostname "127.0.0.1:$SOCKS" -fsS -o /dev/null -w '%{http_co
     --max-time 15 https://www.gstatic.com/generate_204)
 [[ "$CODE" == "204" ]] || {
     echo "desktop-wg-http-failed: $CODE" >&2
+    cat "$LOG" >&2
+    exit 1
+}
+
+# The mixed HTTP proxy is what the Windows system proxy and the macOS/Linux
+# web proxy settings point at.
+PROXY_CODE=$(curl --proxy "http://127.0.0.1:$HTTP_PORT" -fsS -o /dev/null \
+    -w '%{http_code}' --max-time 15 https://www.gstatic.com/generate_204 || true)
+[[ "$PROXY_CODE" == "204" ]] || {
+    echo "desktop-wg-proxy-http-failed: $PROXY_CODE" >&2
     cat "$LOG" >&2
     exit 1
 }
@@ -105,4 +117,4 @@ PY
 
 kill "$ECHO_PID" 2>/dev/null || true
 
-echo "desktop-wg-ok socks=$SOCKS stats=$STATS http=$CODE"
+echo "desktop-wg-ok socks=$SOCKS http=$CODE proxy-http=$PROXY_CODE stats=$STATS"

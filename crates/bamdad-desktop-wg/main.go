@@ -62,6 +62,7 @@ type tunnelConfig struct {
 func main() {
 	configPath := flag.String("config", "", "WireGuard/AmneziaWG .conf file (stdin when empty)")
 	socksPort := flag.Int("socks-port", 0, "loopback SOCKS5 port (0 chooses one)")
+	httpPort := flag.Int("http-port", 0, "loopback HTTP proxy port (0 disables)")
 	statsPort := flag.Int("stats-port", 0, "loopback stats HTTP port (0 chooses one)")
 	flag.Parse()
 
@@ -94,6 +95,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("SOCKS listener: %v", err)
 	}
+	// Windows has one manual proxy field; expose the HTTP proxy on the same
+	// port Xray/sing-box use for their mixed listener. It must be listening
+	// before READY because the app enables the system proxy on readiness.
+	var httpListener net.Listener
+	if *httpPort > 0 {
+		httpListener, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *httpPort))
+		if err != nil {
+			_ = socksListener.Close()
+			log.Fatalf("HTTP proxy listener: %v", err)
+		}
+	}
 	socksPortValue := socksListener.Addr().(*net.TCPAddr).Port
 	fmt.Printf("READY %d\n", socksPortValue)
 	_ = os.Stdout.Sync()
@@ -101,6 +113,9 @@ func main() {
 	statsListener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *statsPort))
 	if err != nil {
 		_ = socksListener.Close()
+		if httpListener != nil {
+			_ = httpListener.Close()
+		}
 		log.Fatalf("stats listener: %v", err)
 	}
 	statsPortValue := statsListener.Addr().(*net.TCPAddr).Port
@@ -112,6 +127,9 @@ func main() {
 	stats := &byteCounters{device: dev}
 	go serveStats(ctx, statsListener, stats)
 	go serveSocks(ctx, socksListener, tnet)
+	if httpListener != nil {
+		go serveHTTPProxy(ctx, httpListener, tnet)
+	}
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
@@ -119,6 +137,95 @@ func main() {
 	cancel()
 	_ = statsListener.Close()
 	_ = socksListener.Close()
+	if httpListener != nil {
+		_ = httpListener.Close()
+	}
+}
+
+// serveHTTPProxy exposes CONNECT and absolute-form HTTP for the Windows system
+// proxy and for macOS/Linux web/secure-web proxy settings.
+func serveHTTPProxy(ctx context.Context, listener net.Listener, tnet *netstack.Net) {
+	transport := &http.Transport{
+		Proxy: nil,
+		DialContext: func(dialCtx context.Context, network, address string) (net.Conn, error) {
+			return tnet.DialContext(dialCtx, network, address)
+		},
+		ForceAttemptHTTP2: false,
+		DisableKeepAlives: true,
+	}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodConnect {
+			handleHTTPConnect(writer, request, tnet)
+			return
+		}
+		if !request.URL.IsAbs() {
+			http.Error(writer, "proxy requires an absolute URI", http.StatusBadRequest)
+			return
+		}
+		outbound := request.Clone(request.Context())
+		outbound.RequestURI = ""
+		if outbound.URL.Scheme == "" {
+			outbound.URL.Scheme = "http"
+		}
+		outbound.Host = outbound.URL.Host
+		outbound.Header.Del("Proxy-Connection")
+		outbound.Header.Del("Proxy-Authorization")
+		outbound.Close = true
+		response, err := transport.RoundTrip(outbound)
+		if err != nil {
+			http.Error(writer, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer response.Body.Close()
+		for key, values := range response.Header {
+			for _, value := range values {
+				writer.Header().Add(key, value)
+			}
+		}
+		writer.WriteHeader(response.StatusCode)
+		_, _ = io.Copy(writer, response.Body)
+	})
+	server := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: socksTimeout,
+	}
+	go func() {
+		<-ctx.Done()
+		_ = server.Close()
+	}()
+	_ = server.Serve(listener)
+}
+
+func handleHTTPConnect(writer http.ResponseWriter, request *http.Request, tnet *netstack.Net) {
+	hijacker, ok := writer.(http.Hijacker)
+	if !ok {
+		http.Error(writer, "CONNECT is not supported", http.StatusInternalServerError)
+		return
+	}
+	client, _, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	remote, err := tnet.DialContext(request.Context(), "tcp", request.Host)
+	if err != nil {
+		_, _ = client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
+		return
+	}
+	defer remote.Close()
+	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		return
+	}
+	done := make(chan struct{}, 2)
+	go func() {
+		_, _ = io.Copy(remote, client)
+		done <- struct{}{}
+	}()
+	go func() {
+		_, _ = io.Copy(client, remote)
+		done <- struct{}{}
+	}()
+	<-done
 }
 
 func readConfig(path string) (string, error) {

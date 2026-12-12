@@ -8037,6 +8037,8 @@ fn start_connection(
                         extra_args: vec![
                             "--socks-port".to_string(),
                             settings.socks_port.to_string(),
+                            "--http-port".to_string(),
+                            settings.http_port.to_string(),
                             "--stats-port".to_string(),
                             stats_port.to_string(),
                         ],
