@@ -22,6 +22,14 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.3
+
+- **WireGuard/AmneziaWG HTTP proxy.** The desktop WG sidecar now serves the
+  mixed HTTP proxy on the configured HTTP port, matching Xray/sing-box and
+  OpenVPN. The Windows single manual proxy and the macOS/Linux web proxy
+  settings no longer point at a closed port. The desktop WG smoke asserts
+  `proxy-http=204` through the sidecar.
+
 ## v1.9.2
 
 - **OpenVPN hardening.** Credentials move to a mode-0600 file instead of argv;
