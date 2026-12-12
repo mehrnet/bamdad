@@ -263,6 +263,20 @@ new_send = """                        const bool sent = transport->transport_sen
 if old_send in text and "transport_send first=" not in text:
     text = text.replace(old_send, new_send, 1)
 
+old_recv_type = """            ProtoContext::PacketType pt = proto_context.packet_type(buf);"""
+new_recv_type = """            ProtoContext::PacketType pt = proto_context.packet_type(buf);
+            {
+                static int logged_recv_type = 0;
+                if (logged_recv_type < 10)
+                {
+                    ++logged_recv_type;
+                    OPENVPN_LOG("transport_recv #" << logged_recv_type << " size=" << buf.size()
+                                << " data=" << pt.is_data());
+                }
+            }"""
+if old_recv_type in text and "transport_recv #" not in text:
+    text = text.replace(old_recv_type, new_recv_type, 1)
+
 old_recv = """                proto_context.data_decrypt(pt, buf);
                 if (buf.size())"""
 new_recv = """                proto_context.data_decrypt(pt, buf);
