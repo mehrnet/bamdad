@@ -22,7 +22,7 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
-## v1.10.0
+## v1.9.2
 
 - **OpenVPN hardening.** Credentials move to a mode-0600 file instead of argv;
   static challenges are detected; `auth-user-pass` file references are inlined
