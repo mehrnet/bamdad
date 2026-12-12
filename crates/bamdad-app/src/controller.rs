@@ -7668,8 +7668,6 @@ fn start_connection(
     // A new session invalidates any native-tunnel pollers and the previous
     // helper. Starting the native path below re-creates the helper.
     NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
-    #[cfg(not(target_os = "android"))]
-    stop_desktop_tunnel_async();
     if switching {
         SWITCHING.store(true, Ordering::SeqCst);
     }
@@ -7693,6 +7691,14 @@ fn start_connection(
     ui.set_active_profile(profile.name.clone().into());
     set_active_profile_name(&profile.name);
     set_active_profile_id(&profile.id);
+
+    // A SOCKS-only profile no longer needs the previous native/tunnel helper.
+    // Tunnel-mode starts stop the old helper inside their own start path, so
+    // they do not race this thread.
+    #[cfg(not(target_os = "android"))]
+    if !settings.tunnel_mode {
+        stop_desktop_tunnel_async();
+    }
 
     // OpenVPN profiles that need auth-user-pass but have neither an inline
     // block nor saved credentials ask before anything starts; the bar falls
