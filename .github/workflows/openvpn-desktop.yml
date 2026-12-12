@@ -157,7 +157,13 @@ jobs:
         env:
           BAMDAD_OVPN_TCP: "0"
           BAMDAD_OVPN_NATIVE: "1"
-        run: ./scripts/openvpn-test-server.sh
+        run: |
+          if ! timeout 8m bash -x ./scripts/openvpn-test-server.sh \
+              >/tmp/server-native-test.log 2>&1; then
+            cat /tmp/server-native-test.log >&2
+            exit 1
+          fi
+          cat /tmp/server-native-test.log
       - name: Run through a helper-owned TUN
         run: |
           chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \
@@ -177,6 +183,8 @@ jobs:
           name: openvpn-native-tun
           path: |
             /tmp/native-test.log
+            /tmp/server-native-test.log
             /tmp/bamdad-ovpn/native.log
             /tmp/bamdad-ovpn/native.state
+            /tmp/bamdad-ovpn/server-native.log
           if-no-files-found: warn
