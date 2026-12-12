@@ -156,14 +156,7 @@ jobs:
       - name: Start the OpenVPN test server
         env:
           BAMDAD_OVPN_TCP: "0"
-          BAMDAD_OVPN_NATIVE: "1"
-        run: |
-          if ! timeout 8m bash -x ./scripts/openvpn-test-server.sh \
-              >/tmp/server-native-test.log 2>&1; then
-            cat /tmp/server-native-test.log >&2
-            exit 1
-          fi
-          cat /tmp/server-native-test.log
+        run: ./scripts/openvpn-test-server.sh
       - name: Run through a helper-owned TUN
         run: |
           chmod +x dist/bamdad-ovpn dist/bamdad-ovpn-core \

@@ -28,8 +28,8 @@ if [[ "$(id -u)" -ne 0 ]]; then
     exit 1
 fi
 
-sed -e 's|^remote .*|remote 127.0.0.1 1195|' \
-    "$WORK/client-native.ovpn" > "$WORK/client-native-host.ovpn"
+sed -e 's|^remote .*|remote 127.0.0.1 1194|' \
+    "$WORK/client.ovpn" > "$WORK/client-native-host.ovpn"
 AUTH="$WORK/native-auth.txt"
 printf 'bamdad\novpn-secret\n' > "$AUTH"
 chmod 600 "$AUTH"
@@ -44,7 +44,7 @@ LOG="$WORK/native.log"
 rm -f "$STATE" "$STOP" "$LOG"
 default_before="$(ip route show default)"
 
-"$HELPER" up --name "$TUN_NAME" --address 10.255.0.2/24 --mtu 1400 \
+"$HELPER" up --name "$TUN_NAME" --address 10.8.0.2/24 --mtu 1400 \
     --no-ipv6 \
     --state "$STATE" --stop-file "$STOP" --parent-pid $$ \
     --uid "$RUN_UID" --gid "$RUN_GID" \
