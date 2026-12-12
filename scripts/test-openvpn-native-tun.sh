@@ -68,6 +68,9 @@ stop_helper() {
 }
 cleanup() {
     ip route del 1.1.1.1/32 dev "$TUN_NAME" 2>/dev/null || true
+    if [[ -n "${SERVER_TUN:-}" ]]; then
+        ip route del 10.8.0.2/32 dev "$SERVER_TUN" 2>/dev/null || true
+    fi
     stop_helper
     wait "$HELPER_PID" 2>/dev/null || true
 }
@@ -92,7 +95,15 @@ fi
 
 # Only the test target goes through the TUN; the runner's default route stays
 # untouched so a failed tunnel cannot cut the CI agent's own connection.
+# The server and client run on the same host in CI, so the server's reply to
+# 10.8.0.2 would otherwise follow the client's connected route back into its
+# own TUN. Pin the server's virtual peer to the server's tun device.
+SERVER_TUN="$(ip -4 -o addr show | awk '$4 ~ /^10\.8\.0\.1\// {print $2; exit}')"
+if [[ -n "$SERVER_TUN" ]]; then
+    ip route replace 10.8.0.2/32 dev "$SERVER_TUN"
+fi
 ip route replace 1.1.1.1/32 dev "$TUN_NAME"
+echo "server tun: ${SERVER_TUN:-unknown}" >&2
 echo "tun address: $(ip -4 addr show dev "$TUN_NAME" | tr '\n' ' ')" >&2
 echo "tun route: $(ip route get 1.1.1.1)" >&2
 sleep 1
@@ -133,6 +144,9 @@ print(f"native-tun-stats-ok (up={up} down={down})")
 PYSTATS
 
 ip route del 1.1.1.1/32 dev "$TUN_NAME" 2>/dev/null || true
+if [[ -n "${SERVER_TUN:-}" ]]; then
+    ip route del 10.8.0.2/32 dev "$SERVER_TUN" 2>/dev/null || true
+fi
 stop_helper
 wait "$HELPER_PID" 2>/dev/null || true
 trap - EXIT
