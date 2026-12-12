@@ -24,6 +24,8 @@ pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
 
 static VPN_SOCKS_PORT: AtomicU16 = AtomicU16::new(10808);
+static NATIVE_RUNTIME: Mutex<Option<tokio::runtime::Handle>> = Mutex::new(None);
+static NATIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicBool = AtomicBool::new(false);
 static NATIVE_TUNNEL_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -2366,6 +2368,7 @@ pub(crate) fn init_attached(
     snapshot: Arc<Mutex<SessionSnapshot>>,
     events: Receiver<EngineEvent>,
 ) {
+    *NATIVE_RUNTIME.lock().unwrap() = Some(runtime.clone());
     let store = Arc::new(Mutex::new(load_store()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
@@ -7428,6 +7431,99 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
     });
 }
 
+/// Writes a native-tunnel profile or credentials file with user-only access.
+#[cfg(not(target_os = "android"))]
+fn write_private_text(path: &std::path::Path, text: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|error| error.to_string())?;
+    file.write_all(text.as_bytes())
+        .map_err(|error| error.to_string())
+}
+
+/// Polls the OpenVPN sidecar's /traffic endpoint while a native TUN session is
+/// active. The endpoint returns per-poll deltas.
+#[cfg(not(target_os = "android"))]
+fn start_native_telemetry(ui: Weak<AppWindow>, port: u16, generation: u64) {
+    let runtime = NATIVE_RUNTIME.lock().unwrap().clone();
+    let Some(runtime) = runtime else {
+        return;
+    };
+    runtime.spawn(async move {
+        let mut total_up = 0u64;
+        let mut total_down = 0u64;
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if NATIVE_GENERATION.load(Ordering::SeqCst) != generation {
+                break;
+            }
+            if let Ok((up, down)) =
+                bamdad_core::stats::query_clash_traffic("127.0.0.1", port).await
+            {
+                total_up = total_up.saturating_add(up);
+                total_down = total_down.saturating_add(down);
+                let weak = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        set_traffic_totals(&ui, total_up, total_down);
+                    }
+                });
+            }
+        }
+    });
+}
+
+/// Tails the helper log (which includes the OpenVPN core log) into the UI log.
+#[cfg(not(target_os = "android"))]
+fn start_native_log_tail(ui: Weak<AppWindow>, logs: LogBuffer, generation: u64) {
+    std::thread::spawn(move || {
+        use std::io::{Read, Seek, SeekFrom};
+        let path = paths::run_dir().join("tun.log");
+        let mut offset = 0u64;
+        let mut partial = String::new();
+        loop {
+            if NATIVE_GENERATION.load(Ordering::SeqCst) != generation {
+                break;
+            }
+            if let Ok(mut file) = std::fs::File::open(&path) {
+                if file.seek(SeekFrom::Start(offset)).is_ok() {
+                    let mut text = String::new();
+                    if file.read_to_string(&mut text).is_ok() && !text.is_empty() {
+                        offset = offset.saturating_add(text.len() as u64);
+                        partial.push_str(&text);
+                        let mut lines = Vec::new();
+                        while let Some(index) = partial.find('\n') {
+                            let line: String = partial.drain(..=index).collect();
+                            let line = line.trim_end().to_string();
+                            if !line.is_empty() {
+                                lines.push(line);
+                            }
+                        }
+                        if !lines.is_empty() {
+                            let weak = ui.clone();
+                            let logs = logs.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(ui) = weak.upgrade() {
+                                    for line in lines {
+                                        push_log(&ui, &logs, line);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
 /// Restores desktop routing when the tunnel is no longer wanted.
 #[cfg(not(target_os = "android"))]
 fn stop_desktop_tunnel() {
@@ -7569,6 +7665,11 @@ fn start_connection(
     // or doing any engine work: the click must be acknowledged on the next
     // frame even when another thread holds the store lock.
     let was_connected = ui.get_connected();
+    // A new session invalidates any native-tunnel pollers and the previous
+    // helper. Starting the native path below re-creates the helper.
+    NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
+    #[cfg(not(target_os = "android"))]
+    stop_desktop_tunnel_async();
     if switching {
         SWITCHING.store(true, Ordering::SeqCst);
     }
@@ -7673,6 +7774,146 @@ fn start_connection(
                 if let Err(error) = paths::ensure_layout() {
                     push_log(ui, logs, format!("could not create data directory: {error}"));
                     cancel_starting(ui, was_connected);
+                    return;
+                }
+                // Experimental: let the official core own a helper-created
+                // kernel TUN. Gated by an env until the lifecycle is exercised
+                // on real desktops; the SOCKS path remains the default.
+                if settings.tunnel_mode
+                    && cfg!(any(target_os = "linux", target_os = "macos"))
+                    && std::env::var("BAMDAD_NATIVE_OPENVPN").is_ok()
+                {
+                    let stats_port = match config::free_port() {
+                        Ok(port) => port,
+                        Err(error) => {
+                            push_log(ui, logs, format!("could not reserve stats port: {error}"));
+                            cancel_starting(ui, was_connected);
+                            return;
+                        }
+                    };
+                    let config_path = paths::run_dir()
+                        .join(format!("ovpn-native-{}.ovpn", config::new_id()));
+                    if let Err(error) = write_private_text(&config_path, &raw) {
+                        push_log(ui, logs, format!("could not write OpenVPN config: {error}"));
+                        cancel_starting(ui, was_connected);
+                        return;
+                    }
+                    let user = profile.auth_user.as_deref().unwrap_or_default();
+                    let pass = profile.auth_pass.as_deref().unwrap_or_default();
+                    let auth_path = if !user.is_empty() || !pass.is_empty() {
+                        match write_ovpn_auth_file(&paths::run_dir(), user, pass, "") {
+                            Ok(path) => Some(path),
+                            Err(error) => {
+                                push_log(ui, logs, format!("could not store credentials: {error}"));
+                                cancel_starting(ui, was_connected);
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let mut bypass = effective_bypass(&settings);
+                    for cidr in crate::desktop_tun::bypass_for(&profile.address, profile.port) {
+                        if !bypass.contains(&cidr) {
+                            bypass.push(cidr);
+                        }
+                    }
+                    // Loopback is already local; a host route via the physical
+                    // gateway would break the OpenVPN transport itself.
+                    bypass.retain(|cidr| {
+                        !cidr.starts_with("127.") && !cidr.starts_with("::1")
+                    });
+                    let mut dns: Vec<String> = settings
+                        .custom_dns
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(ToOwned::to_owned)
+                        .collect();
+                    if dns.is_empty() {
+                        dns = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
+                    }
+                    let routes: Vec<String> = settings
+                        .tunnel_routes
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(ToOwned::to_owned)
+                        .collect();
+                    push_log(
+                        ui,
+                        logs,
+                        format!(
+                            "starting {} via native OpenVPN TUN (experimental)",
+                            profile.name
+                        ),
+                    );
+                    let generation = NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+                    let weak = ui.as_weak();
+                    let logs = logs.clone();
+                    let started = session();
+                    let sidecar = sidecar.clone();
+                    std::thread::spawn(move || {
+                        let result = crate::desktop_tun::start_native_openvpn(
+                            &sidecar,
+                            &config_path,
+                            auth_path.as_deref(),
+                            stats_port,
+                            &bypass,
+                            &dns,
+                            &routes,
+                        );
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if session() != started {
+                                return;
+                            }
+                            let Some(ui) = weak.upgrade() else { return };
+                            match result {
+                                Ok(message) => {
+                                    ui.set_connected(true);
+                                    ui.set_busy(false);
+                                    ui.set_status_text("Connected".into());
+                                    *BUSY_SINCE.lock().unwrap() = None;
+                                    clear_last_network();
+                                    ui.set_total_down_text("0 B".into());
+                                    ui.set_total_up_text("0 B".into());
+                                    start_spark_animation(ui.as_weak());
+                                    if let Ok(text) = std::fs::read_to_string(
+                                        paths::run_dir().join("ovpn-native.control"),
+                                    ) {
+                                        if let Some(address) = text
+                                            .lines()
+                                            .find_map(|line| line.strip_prefix("replace-addr "))
+                                        {
+                                            let address = address
+                                                .split_whitespace()
+                                                .next()
+                                                .unwrap_or(address);
+                                            let ip =
+                                                address.split('/').next().unwrap_or(address);
+                                            ui.set_tunnel_ip(ip.into());
+                                        }
+                                    }
+                                    push_log(&ui, &logs, message);
+                                    start_native_telemetry(ui.as_weak(), stats_port, generation);
+                                    start_native_log_tail(
+                                        ui.as_weak(),
+                                        logs.clone(),
+                                        generation,
+                                    );
+                                }
+                                Err(error) => {
+                                    push_log(
+                                        &ui,
+                                        &logs,
+                                        format!("native OpenVPN tunnel: {error}"),
+                                    );
+                                    ui.set_busy(false);
+                                    ui.set_status_text("Native tunnel failed".into());
+                                }
+                            }
+                        });
+                    });
                     return;
                 }
                 let stats_port = match config::free_port() {
@@ -7986,6 +8227,7 @@ fn stop_connection(
     engine: &EngineHandle,
     logs: &LogBuffer,
 ) {
+    NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
     let _ = new_session();
     *BUSY_SINCE.lock().unwrap() = None;
     SWITCHING.store(false, Ordering::SeqCst);

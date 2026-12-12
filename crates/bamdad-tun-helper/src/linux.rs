@@ -288,7 +288,7 @@ fn up(options: Options) -> Result<(), String> {
     let mut child = if options.exec.is_empty() {
         None
     } else {
-        Some(spawn_payload(&options.exec, fd, options.uid, options.gid)?)
+        Some(spawn_payload(&options.exec, fd, &options.name, options.uid, options.gid)?)
     };
     let mut applied_control = String::new();
 
@@ -659,11 +659,12 @@ fn apply_control(options: &Options, last: &mut String) -> Result<(), String> {
             // exists. Replace the placeholder so outbound packets use the
             // address the server's pool expects.
             "replace-addr" => {
-                if !argument.contains('/') {
-                    return Err(format!("bad address: {argument}"));
+                let address = argument.split_whitespace().next().unwrap_or(argument);
+                if !address.contains('/') {
+                    return Err(format!("bad address: {address}"));
                 }
                 run_ip(&["addr", "flush", "dev", &options.name])?;
-                run_ip(&["addr", "add", argument, "dev", &options.name])?;
+                run_ip(&["addr", "add", address, "dev", &options.name])?;
                 run_ip(&["link", "set", "dev", &options.name, "up"])?;
             }
             "mtu" => {
@@ -688,6 +689,7 @@ fn apply_control(options: &Options, last: &mut String) -> Result<(), String> {
 fn spawn_payload(
     argv: &[String],
     tun_fd: i32,
+    tun_name: &str,
     uid: Option<u32>,
     gid: Option<u32>,
 ) -> Result<std::process::Child, String> {
@@ -699,6 +701,7 @@ fn spawn_payload(
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .env("BAMDAD_TUN_FD", "3")
+            .env("BAMDAD_TUN_NAME", tun_name)
             // Move the tun descriptor to fd 3. CLOEXEC is cleared by the dup.
             .pre_exec(move || {
                 if libc::dup2(tun_fd, 3) < 0 {

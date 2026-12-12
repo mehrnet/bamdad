@@ -78,6 +78,8 @@ struct Options {
     parent_pid: Option<i32>,
     uid: Option<u32>,
     gid: Option<u32>,
+    control_file: Option<PathBuf>,
+    control_ack: Option<PathBuf>,
     exec: Vec<String>,
 }
 
@@ -115,6 +117,8 @@ impl Options {
                 }
                 "--uid" => options.uid = Some(value()?.parse().map_err(|_| "bad --uid")?),
                 "--gid" => options.gid = Some(value()?.parse().map_err(|_| "bad --gid")?),
+                "--control-file" => options.control_file = Some(PathBuf::from(value()?)),
+                "--control-ack" => options.control_ack = Some(PathBuf::from(value()?)),
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -273,10 +277,12 @@ fn up(options: Options) -> Result<(), String> {
         Some(start_header_adapter(fd)?)
     };
 
+    let mut applied_control = String::new();
     let mut child = match payload_fd {
         Some(payload_fd) => Some(spawn_payload(
             &options.exec,
             payload_fd,
+            &device,
             options.uid,
             options.gid,
         )?),
@@ -284,6 +290,9 @@ fn up(options: Options) -> Result<(), String> {
     };
 
     while !STOP.load(Ordering::SeqCst) {
+        if let Err(error) = apply_control(&options, &device, &mut applied_control) {
+            eprintln!("bamdad-tun-helper: control: {error}");
+        }
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
             eprintln!("bamdad-tun-helper: stop file appeared, stopping");
             break;
@@ -461,9 +470,70 @@ fn gateway_for(args: &[&str]) -> Option<String> {
         .map(|value| value.trim().to_string())
 }
 
+fn apply_control(options: &Options, device: &str, last: &mut String) -> Result<(), String> {
+    let Some(path) = &options.control_file else {
+        return Ok(());
+    };
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(_) => return Ok(()),
+    };
+    if text.trim().is_empty() || text == *last {
+        return Ok(());
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((command, argument)) = line.split_once(char::is_whitespace) else {
+            return Err(format!("bad control line: {line}"));
+        };
+        let mut parts = argument.split_whitespace();
+        let first = parts.next().unwrap_or("");
+        match command {
+            "replace-addr" => {
+                let Some((address, prefix)) = first.split_once('/') else {
+                    return Err(format!("bad address: {first}"));
+                };
+                let prefix: u8 = prefix.parse().map_err(|_| "bad prefix")?;
+                let peer = parts.next().unwrap_or(address);
+                let mask = prefix_to_mask(prefix);
+                exec_command(
+                    "ifconfig",
+                    &[device, "inet", address, peer, "netmask", &mask, "up"],
+                )?;
+            }
+            "mtu" => {
+                exec_command("ifconfig", &[device, "mtu", first])?;
+            }
+            "route" => {
+                add_route(first, device)?;
+            }
+            "dns" => {}
+            other => return Err(format!("unknown control command: {other}")),
+        }
+    }
+    *last = text;
+    if let Some(ack) = &options.control_ack {
+        fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
+    }
+    Ok(())
+}
+
+fn prefix_to_mask(prefix: u8) -> String {
+    let mask = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - u32::from(prefix.min(32)))
+    };
+    std::net::Ipv4Addr::from(mask).to_string()
+}
+
 fn spawn_payload(
     argv: &[String],
     tun_fd: i32,
+    tun_name: &str,
     uid: Option<u32>,
     gid: Option<u32>,
 ) -> Result<std::process::Child, String> {
@@ -475,6 +545,7 @@ fn spawn_payload(
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .env("BAMDAD_TUN_FD", "3")
+            .env("BAMDAD_TUN_NAME", tun_name)
             .pre_exec(move || {
                 if libc::dup2(tun_fd, 3) < 0 {
                     return Err(std::io::Error::last_os_error());

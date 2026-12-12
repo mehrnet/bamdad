@@ -297,6 +297,160 @@ pub fn start(
     }
 }
 
+/// Starts the OpenVPN sidecar with the helper-owned TUN instead of
+/// tun2socks. The sidecar writes a ready file after CONNECTED; this waits for
+/// both the helper state and that file.
+#[allow(clippy::too_many_arguments)]
+pub fn start_native_openvpn(
+    sidecar: &Path,
+    config: &Path,
+    auth: Option<&Path>,
+    stats_port: u16,
+    bypass: &[String],
+    dns: &[String],
+    routes: &[String],
+) -> Result<String, String> {
+    let _lifecycle = LIFECYCLE.lock().unwrap();
+    stop_locked();
+
+    if !supported() {
+        return Err("tunnel mode is not implemented on this platform".to_string());
+    }
+    if cfg!(target_os = "windows") {
+        return Err("native TUN is not implemented on Windows yet".to_string());
+    }
+    let helper = helper_path()?;
+    if let Err(error) = fs::create_dir_all(paths::run_dir()) {
+        return Err(format!("create {}: {error}", paths::run_dir().display()));
+    }
+
+    let state = state_path();
+    let stop = stop_path();
+    let bypass_file = bypass_path();
+    let control = paths::run_dir().join("ovpn-native.control");
+    let ack = paths::run_dir().join("ovpn-native.ack");
+    let ready = paths::run_dir().join("ovpn-native.ready");
+    for path in [&state, &stop, &bypass_file, &control, &ack, &ready] {
+        let _ = fs::remove_file(path);
+    }
+
+    let mut args: Vec<String> = vec!["up".into()];
+    #[cfg(not(target_os = "macos"))]
+    {
+        args.push("--name".into());
+        args.push("bamdad0".into());
+    }
+    args.extend([
+        "--address".into(),
+        "10.255.0.1/24".into(),
+        "--mtu".into(),
+        "1400".into(),
+        "--state".into(),
+        state.display().to_string(),
+        "--stop-file".into(),
+        stop.display().to_string(),
+        "--parent-pid".into(),
+        std::process::id().to_string(),
+        "--control-file".into(),
+        control.display().to_string(),
+        "--control-ack".into(),
+        ack.display().to_string(),
+    ]);
+    #[cfg(unix)]
+    {
+        args.push("--uid".into());
+        args.push(unsafe { libc::geteuid() }.to_string());
+        args.push("--gid".into());
+        args.push(unsafe { libc::getegid() }.to_string());
+    }
+    for cidr in routes {
+        args.push("--route".into());
+        args.push(cidr.clone());
+    }
+    if routes.is_empty() {
+        #[cfg(target_os = "macos")]
+        args.push("--default".into());
+        if !bypass.is_empty() {
+            let mut text = String::new();
+            for cidr in bypass {
+                text.push_str(cidr);
+                text.push('\n');
+            }
+            fs::write(&bypass_file, text)
+                .map_err(|error| format!("write {}: {error}", bypass_file.display()))?;
+            args.push("--bypass-file".into());
+            args.push(bypass_file.display().to_string());
+        }
+    }
+    for server in dns {
+        args.push("--dns".into());
+        args.push(server.clone());
+    }
+    args.push("--exec".into());
+    args.push(sidecar.display().to_string());
+    args.extend([
+        "--native-tun".into(),
+        "--config".into(),
+        config.display().to_string(),
+        "--stats-port".into(),
+        stats_port.to_string(),
+        "--control-file".into(),
+        control.display().to_string(),
+        "--control-ack".into(),
+        ack.display().to_string(),
+        "--ready-file".into(),
+        ready.display().to_string(),
+    ]);
+    if let Some(auth) = auth {
+        args.push("--auth-file".into());
+        args.push(auth.display().to_string());
+    }
+
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(log_path())
+        .map_err(|error| format!("open {}: {error}", log_path().display()))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|error| format!("clone tunnel log: {error}"))?;
+
+    let mut child = launch(&helper, &args, log, log_err)?;
+    let deadline = Instant::now() + READY_TIMEOUT;
+    let mut state_ready = false;
+    loop {
+        if !state_ready && state.is_file() {
+            state_ready = true;
+        }
+        if state_ready && ready.is_file() {
+            *ACTIVE.lock().unwrap() = Some(child);
+            return Ok(format!(
+                "native OpenVPN tunnel up via helper TUN (stats 127.0.0.1:{stats_port})"
+            ));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return Err(format!("tunnel helper exited with {status}{}", log_tail()));
+                }
+            }
+            Ok(None) => {}
+            Err(error) => return Err(format!("tunnel helper: {error}")),
+        }
+        if Instant::now() >= deadline {
+            let _ = fs::write(&stop, b"stop");
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "native OpenVPN did not become ready{}",
+                log_tail()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Stops the helper (which restores routing) and the sidecar.
 pub fn stop() {
     let _lifecycle = LIFECYCLE.lock().unwrap();

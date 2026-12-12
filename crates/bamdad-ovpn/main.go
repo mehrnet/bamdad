@@ -65,6 +65,35 @@ type coreEvent struct {
 	Fatal bool   `json:"fatal"`
 }
 
+// pollTunCounters feeds /traffic from the kernel TUN counters. From the host's
+// point of view rx_bytes are packets the core wrote into the kernel (download)
+// and tx_bytes are packets the kernel handed to the core (upload).
+func pollTunCounters(ctx context.Context, name string, counters *byteCounters) {
+	base := filepath.Join("/sys/class/net", name, "statistics")
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		counters.down.Store(readCounter(filepath.Join(base, "rx_bytes")))
+		counters.up.Store(readCounter(filepath.Join(base, "tx_bytes")))
+		time.Sleep(time.Second)
+	}
+}
+
+func readCounter(path string) uint64 {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	value, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
 type byteCounters struct {
 	up   atomic.Uint64
 	down atomic.Uint64
@@ -156,6 +185,7 @@ func main() {
 	tunFD := flag.Int("tun-fd", 3, "inherited TUN descriptor for --native-tun")
 	controlFile := flag.String("control-file", "", "helper control file for --native-tun")
 	controlAck := flag.String("control-ack", "", "helper control acknowledgement file")
+	readyFile := flag.String("ready-file", "", "write this file once --native-tun is connected")
 	dnsOverride := flag.String("dns", "", "comma-separated DNS override")
 	corePath := flag.String("core", "", "bamdad-ovpn-core binary")
 	flag.Parse()
@@ -217,6 +247,11 @@ func main() {
 	defer cancel()
 	counters := &byteCounters{}
 	go serveStats(ctx, statsListener, counters)
+	if *nativeTun {
+		if name := os.Getenv("BAMDAD_TUN_NAME"); name != "" {
+			go pollTunCounters(ctx, name, counters)
+		}
+	}
 
 	args := []string{"--config", *configPath}
 	nativeFD := *tunFD
@@ -293,7 +328,8 @@ func main() {
 					if *controlFile != "" {
 						var control strings.Builder
 						for _, address := range settings.Addresses {
-							fmt.Fprintf(&control, "replace-addr %s/%d\n", address.Addr, address.Prefix)
+							fmt.Fprintf(&control, "replace-addr %s/%d %s\n",
+								address.Addr, address.Prefix, address.Gateway)
 						}
 						mtu := settings.MTU
 						if mtu <= 0 || mtu > defaultMTU {
@@ -386,6 +422,9 @@ func main() {
 					// tunnel startup is driven by the helper state instead.
 					fmt.Printf("READY 0\n")
 					_ = os.Stdout.Sync()
+					if *readyFile != "" {
+						_ = os.WriteFile(*readyFile, []byte("ready\n"), 0600)
+					}
 					log.Printf("OpenVPN connected on the helper-owned tun")
 					continue
 				}
