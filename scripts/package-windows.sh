@@ -47,6 +47,10 @@ fi
 cp "$ROOT/assets/icons/bamdad.ico" "$PACKAGE/bamdad.ico"
 
 "$PACKAGE/bamdad.exe" --version
+if [[ -f "$PACKAGE/bin/bamdad-ovpn-core.exe" ]]; then
+    "$PACKAGE/bin/bamdad-ovpn-core.exe" --version
+    "$PACKAGE/bin/bamdad-ovpn.exe" --config "$PACKAGE/does-not-exist.ovpn"         --socks-port 0 --stats-port 0 >/dev/null 2>&1 || true
+fi
 
 echo "--- building the portable zip"
 powershell -NoProfile -Command \

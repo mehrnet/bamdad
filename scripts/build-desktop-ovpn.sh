@@ -25,11 +25,15 @@ EXE=""
 LIB_SUFFIX="a"
 MBEDTLS_PREFIX="lib"
 CMAKE_CONFIG_ARG=""
+MSVC_RUNTIME_ARG=""
 if [[ "$WINDOWS" == "1" ]]; then
     EXE=".exe"
     LIB_SUFFIX="lib"
     MBEDTLS_PREFIX=""
     CMAKE_CONFIG_ARG="Release"
+    # Build every static dependency with the static CRT too, so the sidecar
+    # does not depend on the Visual C++ redistributable on user machines.
+    MSVC_RUNTIME_ARG="-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
 fi
 
 O3="$ROOT/crates/bamdad-app/android/vendor/openvpn3"
@@ -101,6 +105,7 @@ if [[ ! -d "$DEPS/mbedtls" ]]; then
 fi
 if [[ ! -f "$DEPS/mbedtls-install/lib/${MBEDTLS_PREFIX}mbedtls.$LIB_SUFFIX" ]]; then
     cmake -S "$DEPS/mbedtls" -B "$DEPS/mbedtls-build" \
+        $MSVC_RUNTIME_ARG \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
@@ -135,6 +140,7 @@ if [[ "$WINDOWS" == "1" ]]; then
             LZ4_SOURCE="$LZ4_SOURCE/contrib/cmake_unofficial"
         fi
         cmake -S "$LZ4_SOURCE" -B "$DEPS/lz4-build" \
+            $MSVC_RUNTIME_ARG \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DBUILD_SHARED_LIBS=OFF \
@@ -331,6 +337,7 @@ PY
 BUILD="$DEPS/build"
 mkdir -p "$BUILD"
 cmake -S "$CORE_SRC" -B "$BUILD" \
+    $MSVC_RUNTIME_ARG \
     -DCMAKE_BUILD_TYPE=Release \
     -DOPENVPN3_SOURCE="$O3" \
     -DASIO_INCLUDE_DIR="$DEPS/asio/asio/include" \

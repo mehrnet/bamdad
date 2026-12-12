@@ -22,6 +22,35 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.10.0
+
+- **OpenVPN hardening.** Credentials move to a mode-0600 file instead of argv;
+  static challenges are detected; `auth-user-pass` file references are inlined
+  for ZIP imports; `auth-retry` is supported; TAP profiles are rejected with a
+  clear message; TCP transport, rekey, and a reconnect with a different tunnel
+  subnet are covered by CI.
+- **Windows OpenVPN ships.** The userspace sidecar now builds with the MSVC
+  toolchain, links all static dependencies with the static CRT, and is included
+  in the Windows installer/portable zip. The release workflow builds it and the
+  package smoke starts both binaries.
+- **Native TUN groundwork.** The helper passes a kernel TUN to the official
+  OpenVPN 3 core (fd 3, `FD_CLOEXEC` fixed), the sidecar accepts
+  `--native-tun`, and a helper control file applies the pushed address/routes
+  on Linux and macOS. A veth/netns smoke completes HTTP through the TUN. The
+  app wiring is experimental behind `BAMDAD_NATIVE_OPENVPN=1`; the userspace
+  SOCKS path remains the default.
+- **System proxy is on by default on desktop**, applied only after a connection
+  is ready. Windows points WinINET at the mixed HTTP/SOCKS listener on the HTTP
+  port instead of writing `socks=...` into the address field.
+- **Frameless windows at every breakpoint.** Tablet and phone layouts honor the
+  custom-frame option, have a close control, and the empty gutters/title strip
+  move the window.
+- **Acceleration diagnostics.** A read-only capability probe reports kernel
+  WireGuard, WireGuardNT, OpenVPN DCO, Wintun, native TUN and NetworkExtension
+  availability.
+- **Benchmarks.** A CI workflow compares the official OpenVPN client with DCO,
+  without DCO, and Bamdad's userspace netstack.
+
 ## v1.9.1
 
 - **OpenVPN transfer counters.** The packet bridge counted the OpenVPN→netstack
