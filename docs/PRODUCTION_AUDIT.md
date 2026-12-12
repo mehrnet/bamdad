@@ -22,6 +22,25 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.4
+
+- **Windows OpenVPN is exercised end to end.** The OpenVPN desktop workflow
+  installs the official OpenVPN server on a Windows runner, starts a `dev tun`
+  server on a generated PKI, serves HTTP from the tunnel address, and completes
+  requests through `bamdad-ovpn.exe` over both SOCKS5 and the HTTP proxy. The
+  Windows userspace backend is no longer build/package-only coverage.
+- **OpenVPN failures explain themselves.** The sidecar now logs every core
+  event, the core version, its exit status, and a hint for Windows loader codes
+  (`0xC0000135` missing DLL, `0xC0000139` missing export, `0xC000007B` wrong
+  architecture). A `--version` probe before connecting turns a missing Visual
+  C++ runtime into an explicit message instead of "did not connect".
+- **Fast failure.** The engine stops waiting for a sidecar's readiness port as
+  soon as the process exits, instead of leaving the UI in "connecting" for the
+  full 120 s timeout.
+- **Packet bridge.** The `BAMDAD` handshake datagram is filtered before the IP
+  version check ('B' looks like an IPv4 version nibble), and multi-line core
+  logs are emitted one record per line.
+
 ## v1.9.3
 
 - **WireGuard/AmneziaWG HTTP proxy.** The desktop WG sidecar now serves the

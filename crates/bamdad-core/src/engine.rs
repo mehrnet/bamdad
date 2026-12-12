@@ -318,6 +318,11 @@ async fn run_session(
         LaunchMode::Core => (Duration::from_secs(5), false),
     };
     let mut ready = spec.ready_port.is_none();
+    // A sidecar can exit during the readiness wait (a missing DLL, a rejected
+    // profile, a port already in use). Stop waiting for the port as soon as the
+    // process is gone; otherwise the UI stays on "connecting" for the full
+    // timeout after the sidecar has already explained the failure.
+    let mut exited_early: Option<std::io::Result<std::process::ExitStatus>> = None;
     if let Some(port) = spec.ready_port {
         let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
         let deadline = Instant::now() + ready_timeout;
@@ -326,8 +331,29 @@ async fn run_session(
                 ready = true;
                 break;
             }
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    exited_early = Some(Ok(status));
+                    break;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    exited_early = Some(Err(error));
+                    break;
+                }
+            }
             tokio::time::sleep(Duration::from_millis(80)).await;
         }
+    }
+    if let Some(status) = exited_early {
+        remove_config(&config_file);
+        let message = match status {
+            Ok(status) => format!("{display} exited before it became ready ({status})"),
+            Err(error) => format!("failed while waiting for {display}: {error}"),
+        };
+        log(&events, LogStream::App, message.clone());
+        send_state(&events, EngineState::Error(message));
+        return;
     }
     if !ready && require_ready {
         let message = format!("{display} did not become ready in time");

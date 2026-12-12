@@ -79,10 +79,11 @@ mkdir -p "$WORK/www"
 SIDECAR_PID=""
 SERVER_PID=""
 HTTP_PID=""
+CLEANING=0
 
 cleanup() {
+    CLEANING=1
     set +e
-    trap - ERR
     [ -n "$SIDECAR_PID" ] && kill "$SIDECAR_PID" 2>/dev/null
     [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
     [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null
@@ -91,7 +92,7 @@ cleanup() {
     done
 }
 trap cleanup EXIT
-trap 'echo "test-openvpn-windows: command failed: $BASH_COMMAND" >&2' ERR
+trap '[[ "$CLEANING" == 0 ]] && echo "test-openvpn-windows: command failed: $BASH_COMMAND" >&2' ERR
 
 echo '--- generating a throwaway PKI'
 cat > "$WORK/server-ext.cnf" <<'EOF'
