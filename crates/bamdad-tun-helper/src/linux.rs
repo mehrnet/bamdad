@@ -61,7 +61,7 @@ fn usage() -> String {
         [--dns-method auto|resolved|file] \
         [--resolv-conf FILE] \
         [--state FILE] [--stop-file FILE] [--parent-pid PID] \
-        [--uid UID] [--gid GID] [--exec PROGRAM [ARGS...]]
+        [--uid UID] [--gid GID] [--no-default] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE
 
 'up' configures a TUN device, routes the default through it, keeps the
@@ -86,6 +86,7 @@ struct Options {
     parent_pid: Option<i32>,
     uid: Option<u32>,
     gid: Option<u32>,
+    no_default: bool,
     exec: Vec<String>,
 }
 
@@ -127,6 +128,7 @@ impl Options {
                 }
                 "--uid" => options.uid = Some(value(&mut rest)?.parse().map_err(|_| "bad --uid")?),
                 "--gid" => options.gid = Some(value(&mut rest)?.parse().map_err(|_| "bad --gid")?),
+                "--no-default" => options.no_default = true,
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -192,7 +194,7 @@ fn up(options: Options) -> Result<(), String> {
     if let Some(address6) = options
         .address6
         .as_ref()
-        .filter(|_| options.routes.is_empty())
+        .filter(|_| options.routes.is_empty() && !options.no_default)
     {
         if run_ip(&["-6", "addr", "add", address6, "dev", &options.name]).is_ok() {
             run_ip(&["-6", "route", "replace", "default", "dev", &options.name])?;
@@ -231,8 +233,11 @@ fn up(options: Options) -> Result<(), String> {
             );
         }
         // Prefer the tunnel for everything else. `replace` keeps the old route
-        // in the snapshot only; it is restored on the way down.
-        run_ip(&["route", "replace", "default", "dev", &options.name])?;
+        // in the snapshot only; it is restored on the way down. `--no-default`
+        // leaves the host route alone (used by the isolated smoke test).
+        if !options.no_default {
+            run_ip(&["route", "replace", "default", "dev", &options.name])?;
+        }
     } else {
         // Split tunnelling: only the listed prefixes go through the tunnel, so
         // the default route and the DNS setup stay untouched.

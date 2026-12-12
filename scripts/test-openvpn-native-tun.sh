@@ -45,7 +45,7 @@ rm -f "$STATE" "$STOP" "$LOG"
 default_before="$(ip route show default)"
 
 "$HELPER" up --name "$TUN_NAME" --address 10.8.0.2/24 --mtu 1400 \
-    --no-ipv6 \
+    --no-ipv6 --no-default \
     --state "$STATE" --stop-file "$STOP" --parent-pid $$ \
     --uid "$RUN_UID" --gid "$RUN_GID" \
     --exec "$BIN" --native-tun --core "$CORE" \
@@ -67,6 +67,7 @@ stop_helper() {
     kill -9 "$HELPER_PID" 2>/dev/null || true
 }
 cleanup() {
+    ip route del 1.1.1.1/32 dev "$TUN_NAME" 2>/dev/null || true
     stop_helper
     wait "$HELPER_PID" 2>/dev/null || true
 }
@@ -89,7 +90,9 @@ if ! $ready; then
     exit 1
 fi
 
-# Traffic must go through the TUN directly: no SOCKS, no proxy flags.
+# Only the test target goes through the TUN; the runner's default route stays
+# untouched so a failed tunnel cannot cut the CI agent's own connection.
+ip route replace 1.1.1.1/32 dev "$TUN_NAME"
 code=""
 for _ in $(seq 1 20); do
     code=$(curl --max-time 10 -sS -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
@@ -125,6 +128,7 @@ if up <= 0 or down <= 0:
 print(f"native-tun-stats-ok (up={up} down={down})")
 PYSTATS
 
+ip route del 1.1.1.1/32 dev "$TUN_NAME" 2>/dev/null || true
 stop_helper
 wait "$HELPER_PID" 2>/dev/null || true
 trap - EXIT
