@@ -125,9 +125,13 @@ Android TunnelController
 - [x] OpenVPN native TUN data path: helper fd plumbing, `--tun-fd`,
       `--native-tun`, a veth/netns smoke, and a helper control file for the
       pushed address. HTTP through the TUN passes in CI.
-- [ ] Wire OpenVPN tunnel mode to the native path in the app (`ready_port:
-      None`, helper-owned TUN, interface counters) and add the macOS control
-      file.
+- [x] macOS helper control file (`ifconfig`/`route`) for the pushed address.
+- [x] Experimental app wiring: `BAMDAD_NATIVE_OPENVPN=1` + tunnel mode on
+      Linux/macOS, ready file, TUN interface telemetry, helper log tail.
+- [x] Read-only acceleration capability probe in diagnostics.
+- [ ] Enable the native OpenVPN path by default after real-desktop validation.
+- [ ] Linux kernel WireGuard backend (in-tree module + netlink; userspace
+      fallback). This is the next phase.
 
 ## Desktop tunnel
 

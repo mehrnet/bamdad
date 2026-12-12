@@ -82,9 +82,20 @@ The plumbing is in place:
 
 The same-host routing ambiguity is gone: the client now runs in a network
 namespace behind a veth, the server stays on the host, and the smoke completes
-an HTTP request through the native TUN. The helper also accepts a control file
-so the pushed tunnel address replaces its placeholder; that is covered by the
-smoke (`10.255.0.1` placeholder → `10.8.0.2` pushed).
+an HTTP request through the native TUN. The helper accepts a control file so
+the pushed tunnel address replaces its placeholder (Linux `ip` and macOS
+`ifconfig`); the smoke covers `10.255.0.1` → `10.8.0.2`.
+
+The app has an experimental wiring behind `BAMDAD_NATIVE_OPENVPN=1` plus
+Settings → Tunnel mode on Linux/macOS. The OpenVPN sidecar writes a ready file
+after CONNECTED, the helper owns the TUN/routes/DNS, `/traffic` comes from the
+kernel interface counters, and the helper log is tailed into the UI. Windows
+still needs the Wintun-handle native path. The user-space SOCKS path remains
+the default until this is exercised on real desktops.
+
+`bamdad-core` now exposes a read-only `capabilities::detect()` probe
+(`kernel-wg`, `wireguard-nt`, `ovpn-dco`, `wintun`, `openvpn-tun`,
+`network-extension`) and includes it in the diagnostics export.
 
 ## Target selection order
 
