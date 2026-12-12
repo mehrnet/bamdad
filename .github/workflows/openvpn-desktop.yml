@@ -176,6 +176,11 @@ jobs:
             exit 1
           fi
           cat /tmp/native-test.log
+      - name: Make native logs readable
+        if: always()
+        run: |
+          sudo chmod -R a+rX /tmp/bamdad-ovpn 2>/dev/null || true
+          sudo chmod a+r /tmp/native-test.log /tmp/server-native-test.log 2>/dev/null || true
       - name: Upload native TUN logs
         if: always()
         uses: actions/upload-artifact@v7
