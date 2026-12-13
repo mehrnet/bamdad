@@ -4030,7 +4030,6 @@ pub(crate) struct SubscriptionDisplay {
     pub usage_ratio: f32,
     pub usage_known: bool,
     pub expire_text: String,
-    pub reset_text: String,
     pub web: String,
     pub support: String,
     pub announce: String,
@@ -4055,11 +4054,6 @@ pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> Subscript
         usage_ratio,
         usage_known,
         expire_text: meta.expire.map(expiry_label).unwrap_or_default(),
-        reset_text: meta
-            .reset_day
-            .filter(|day| (1..=31).contains(day))
-            .map(|day| reset_label(day, unix_now() as i64))
-            .unwrap_or_default(),
         web: meta.web_page.clone().unwrap_or_default(),
         support: meta.support.clone().unwrap_or_default(),
         announce: meta.announce.clone().unwrap_or_default(),
@@ -4068,7 +4062,7 @@ pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> Subscript
 }
 
 /// Remaining time in whole hours or days. Subscription clients deliberately
-/// avoid months and years: "60 days" is easier to compare than "2 months".
+/// avoid months and years: "60 Days Left" is easier to compare than "2 months".
 fn expiry_label(expire: i64) -> String {
     let remaining = expire - unix_now() as i64;
     if remaining <= 0 {
@@ -4077,87 +4071,15 @@ fn expiry_label(expire: i64) -> String {
     if remaining < 86_400 {
         let hours = ((remaining + 3_599) / 3_600).max(1);
         if hours >= 24 {
-            return "1 day".to_string();
+            return "1 Day Left".to_string();
         }
-        return format!("{hours} hour{}", if hours == 1 { "" } else { "s" });
+        return format!(
+            "{hours} Hour{} Left",
+            if hours == 1 { "" } else { "s" }
+        );
     }
     let days = (remaining + 86_399) / 86_400;
-    format!("{days} day{}", if days == 1 { "" } else { "s" })
-}
-
-/// Civil date for a Unix timestamp (UTC). Howard Hinnant's algorithm, so no
-/// date crate is needed for a few labels.
-fn civil_from_unix(timestamp: i64) -> (i64, u32, u32) {
-    let days = timestamp.div_euclid(86_400);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { year + 1 } else { year };
-    (year, month as u32, day as u32)
-}
-
-fn days_in_month(year: i64, month: u32) -> u32 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 30,
-    }
-}
-
-/// Whole days until the next occurrence of a monthly reset day, clamped to
-/// the month's last day so day 31 in February becomes the 28th/29th. The
-/// provider resets at the start of that day, so 33 hours reads "1 day", not
-/// the two calendar dates it touches.
-fn days_until_reset(reset_day: u32, now: i64) -> i64 {
-    let (year, month, day) = civil_from_unix(now);
-    let mut target_year = year;
-    let mut target_month = month;
-    let mut target_day = reset_day.min(days_in_month(target_year, target_month));
-    if target_day <= day {
-        if target_month == 12 {
-            target_year += 1;
-            target_month = 1;
-        } else {
-            target_month += 1;
-        }
-        target_day = reset_day.min(days_in_month(target_year, target_month));
-    }
-    let reset_at = days_from_civil(target_year, target_month, target_day) * 86_400;
-    (reset_at - now).div_euclid(86_400)
-}
-
-fn reset_label(reset_day: u32, now: i64) -> String {
-    let days = days_until_reset(reset_day, now);
-    match days {
-        days if days <= 0 => "Resets today".to_string(),
-        1 => "Resets in 1 day".to_string(),
-        days => format!("Resets in {days} days"),
-    }
-}
-
-/// Inverse of [`civil_from_unix`], using the same era arithmetic.
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month_index = (if month > 2 { month - 3 } else { month + 9 }) as i64;
-    let day_of_year = (153 * month_index + 2) / 5 + day as i64 - 1;
-    let day_of_era =
-        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    format!("{days} Day{} Left", if days == 1 { "" } else { "s" })
 }
 
 fn empty_profile_row() -> ProfileRow {
@@ -4414,11 +4336,6 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             expire_text: display
                 .as_ref()
                 .map(|meta| meta.expire_text.clone())
-                .unwrap_or_default()
-                .into(),
-            reset_text: display
-                .as_ref()
-                .map(|meta| meta.reset_text.clone())
                 .unwrap_or_default()
                 .into(),
             web: display
@@ -6050,15 +5967,6 @@ fn setup_callbacks(
             if weak.upgrade().is_some() {
                 #[cfg(target_os = "android")]
                 crate::scan_qr();
-            }
-        });
-    }
-
-    {
-        let weak = ui.as_weak();
-        ui.on_toggle_ip(move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_show_ip(!ui.get_show_ip());
             }
         });
     }
@@ -10515,11 +10423,12 @@ mod tests {
     fn expiry_labels_are_relative_days_and_hours() {
         let now = super::unix_now() as i64;
         assert_eq!(super::expiry_label(now - 60), "Expired");
-        assert_eq!(super::expiry_label(now + 22 * 86_400 - 60), "22 days");
-        assert_eq!(super::expiry_label(now + 60 * 86_400 - 60), "60 days");
-        assert_eq!(super::expiry_label(now + 400 * 86_400 - 60), "400 days");
-        assert_eq!(super::expiry_label(now + 4 * 3_600 + 1_800), "5 hours");
-        assert_eq!(super::expiry_label(now + 60), "1 hour");
+        assert_eq!(super::expiry_label(now + 22 * 86_400 - 60), "22 Days Left");
+        assert_eq!(super::expiry_label(now + 60 * 86_400 - 60), "60 Days Left");
+        assert_eq!(super::expiry_label(now + 400 * 86_400 - 60), "400 Days Left");
+        assert_eq!(super::expiry_label(now + 4 * 3_600 + 1_800), "5 Hours Left");
+        assert_eq!(super::expiry_label(now + 60), "1 Hour Left");
+        assert_eq!(super::expiry_label(now + 86_399), "1 Day Left");
     }
 
     #[test]
@@ -10539,26 +10448,6 @@ mod tests {
         let display = super::subscription_display(&meta);
         assert_eq!(display.usage_text, "2.0 KB / 2.0 KB");
         assert!(display.usage_known);
-    }
-
-    #[test]
-    fn reset_labels_are_relative_and_clamp_to_month_end() {
-        // 2026-02-10 -> 2026-02-28 (February clamps day 31).
-        assert_eq!(super::days_until_reset(31, 1_770_681_600), 18);
-        assert_eq!(
-            super::reset_label(31, 1_770_681_600),
-            "Resets in 18 days"
-        );
-        // 2024-02-15 -> 2024-02-29 (leap year).
-        assert_eq!(super::days_until_reset(31, 1_707_955_200), 14);
-        // 2026-12-10 -> 2026-12-15.
-        assert_eq!(super::reset_label(15, 1_796_860_800), "Resets in 5 days");
-        // The reset day already passed this month: roll over to January.
-        assert_eq!(super::days_until_reset(15, 1_797_724_800), 26);
-        // 2026-12-13 15:09 UTC -> 2026-12-15 00:00 UTC is 33 hours, so a
-        // floor countdown must say one day rather than two calendar dates.
-        assert_eq!(super::days_until_reset(15, 1_797_174_540), 1);
-        assert_eq!(super::reset_label(15, 1_797_174_540), "Resets in 1 day");
     }
 
     #[test]

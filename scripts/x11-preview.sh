@@ -139,6 +139,9 @@ capture_window() {
 }
 
 capture_window network 1280 BAMDAD_PREVIEW_PAGE=1
+capture_window settings-phone 420 BAMDAD_PREVIEW_PAGE=1
+capture_window connecting 420 BAMDAD_PREVIEW_CONNECTING=1
+capture_window connecting-wide 900 BAMDAD_PREVIEW_CONNECTING=1
 capture_window subscription 1280 BAMDAD_PREVIEW_SELECT=preview-sub-premium BAMDAD_PREVIEW_EXPAND=sub-premium
 capture_window close 1280 BAMDAD_PREVIEW_CLOSE=1
 capture_window github 1280 BAMDAD_PREVIEW_GITHUB=1

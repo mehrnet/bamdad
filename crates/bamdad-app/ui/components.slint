@@ -1,4 +1,4 @@
-import { ScrollView, Spinner } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { GroupRow, HighlightLine, ProfileRow } from "models.slint";
 
@@ -9,6 +9,42 @@ component Icon inherits Image {
     width: icon-size;
     height: icon-size;
     colorize: tint;
+}
+
+export component LoadingSpinner inherits Rectangle {
+    in property <length> spinner-size: 16px;
+    in property <color> tint: Theme.accent;
+    private property <angle> angle: 0deg;
+
+    width: root.spinner-size;
+    height: root.spinner-size;
+    background: transparent;
+
+    Timer {
+        interval: 16ms;
+        running: root.visible;
+        triggered => {
+            root.angle += 9deg;
+            if root.angle >= 360deg {
+                root.angle = 0deg;
+            }
+        }
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.border;
+        background: transparent;
+    }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("icons/loading-spinner.svg");
+        colorize: root.tint;
+        transform-rotation: root.angle;
+    }
 }
 
 export component MenuItem inherits Rectangle {
@@ -831,10 +867,8 @@ export component ProfileRowView inherits Rectangle {
             if root.row-data.placeholder : HorizontalLayout {
                 spacing: 8px;
                 cross-axis-alignment: center;
-                if root.row-data.loading : Spinner {
-                    width: 16px;
-                    height: 16px;
-                    indeterminate: true;
+                if root.row-data.loading : LoadingSpinner {
+                    spinner-size: 16px;
                 }
                 if root.row-data.failed : Rectangle {
                     width: 16px;
@@ -1120,21 +1154,19 @@ export component GroupCard inherits Rectangle {
             cross-axis-alignment: center;
 
             if root.group-data.subscription : Rectangle {
-                width: 26px;
-                height: 26px;
+                width: 22px;
+                height: 22px;
                 background: transparent;
 
-                if root.group-data.update-state == 1 : Spinner {
-                    x: 5px;
-                    y: 5px;
-                    width: 16px;
-                    height: 16px;
-                    indeterminate: true;
+                if root.group-data.update-state == 1 : LoadingSpinner {
+                    x: 3px;
+                    y: 3px;
+                    spinner-size: 16px;
                 }
                 if root.group-data.update-state != 1 : HeaderButton {
-                    width: 26px;
-                    height: 26px;
-                    button-size: 26px;
+                    width: 22px;
+                    height: 22px;
+                    button-size: 22px;
                     icon: @image-url("icons/reload.svg");
                     label: "Refresh subscription";
                     tint: root.group-data.update-state == 2 ? Theme.success
@@ -1160,10 +1192,8 @@ export component GroupCard inherits Rectangle {
                 horizontal-stretch: 1;
                 horizontal-alignment: root.group-data.rtl ? right : left;
             }
-            if root.group-data.loading : Spinner {
-                width: 16px;
-                height: 16px;
-                indeterminate: true;
+            if root.group-data.loading : LoadingSpinner {
+                spinner-size: 16px;
             }
             if root.group-data.failed : Rectangle {
                 width: 10px;
@@ -1188,7 +1218,7 @@ export component GroupCard inherits Rectangle {
         }
 
         if root.group-data.subscription : VerticalLayout {
-            padding-left: 12px;
+            padding-left: 10px;
             padding-right: 8px;
             padding-bottom: 6px;
             spacing: 4px;
@@ -1212,12 +1242,11 @@ export component GroupCard inherits Rectangle {
 
             HorizontalLayout {
                 height: 22px;
-                padding-left: 10px;
                 spacing: 4px;
                 cross-axis-alignment: center;
 
                 HeaderButton {
-                    button-size: 20px;
+                    button-size: 22px;
                     icon: root.group-data.expanded
                         ? @image-url("icons/chevron-down.svg")
                         : @image-url("icons/chevron-right.svg");
@@ -1226,9 +1255,7 @@ export component GroupCard inherits Rectangle {
                     clicked => { root.toggle(root.group-data.id); }
                 }
                 Text {
-                    text: root.group-data.reset-text == ""
-                        ? root.group-data.usage-text
-                        : root.group-data.usage-text + " · " + root.group-data.reset-text;
+                    text: root.group-data.usage-text;
                     color: Theme.text-2;
                     font-size: 10px;
                     horizontal-stretch: 1;
@@ -1497,7 +1524,6 @@ export component IpRow inherits Rectangle {
     in property <string> country-code;
     in property <int> flag-x: -1;
     in property <int> flag-y: 0;
-    in property <bool> revealed;
 
     property <int> dot-count: 0;
     Timer {
@@ -1545,7 +1571,7 @@ export component IpRow inherits Rectangle {
                 alignment: start;
                 cross-axis-alignment: center;
                 if root.ipv4 != "" : Text {
-                    text: root.revealed ? root.ipv4 : root.ipv4-mask;
+                    text: root.ipv4-mask;
                     color: Theme.text;
                     font-size: 12px;
                     font-family: "monospace";
@@ -1559,7 +1585,7 @@ export component IpRow inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if root.ipv6 != "" : Text {
-                    text: root.revealed ? root.ipv6 : root.ipv6-mask;
+                    text: root.ipv6-mask;
                     color: Theme.text;
                     font-size: 12px;
                     font-family: "monospace";

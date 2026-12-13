@@ -68,8 +68,8 @@ component TopBar inherits Rectangle {
             clicked => { root.add(self.absolute-position.x, self.absolute-position.y); }
         }
         if root.settings : HeaderButton {
-            icon: @image-url("icons/close.svg");
-            label: "Close settings";
+            icon: @image-url("icons/back.svg");
+            label: "Back to profiles";
             clicked => { root.close-settings(); }
         }
         if !root.settings : HeaderButton {
@@ -107,11 +107,9 @@ component ConnectionBar inherits Rectangle {
     in property <string> country-code;
     in property <int> flag-x: -1;
     in property <int> flag-y: 0;
-    in property <bool> revealed;
     in property <string> status;
     in property <string> uptime;
     callback toggle-connect();
-    callback toggle-ip();
     callback open-sheet();
 
     private property <string> status-current: "";
@@ -157,13 +155,11 @@ component ConnectionBar inherits Rectangle {
         spacing: 10px;
         cross-axis-alignment: center;
 
-        Rectangle {
+        if root.connected : Rectangle {
             horizontal-stretch: 1;
-            visible: root.connected;
             background: transparent;
 
             VerticalLayout {
-                padding-right: 26px;
                 spacing: 3px;
                 TransferRow {
                     down: root.down;
@@ -178,35 +174,11 @@ component ConnectionBar inherits Rectangle {
                     country-code: root.country-code;
                     flag-x: root.flag-x;
                     flag-y: root.flag-y;
-                    revealed: root.revealed;
                 }
             }
             TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.open-sheet(); }
-            }
-            Rectangle {
-                x: parent.width - 24px;
-                y: (parent.height - 22px) / 2;
-                width: 20px;
-                height: 20px;
-                border-radius: 10px;
-                background: transparent;
-
-                Image {
-                    x: 2px;
-                    y: 2px;
-                    width: 16px;
-                    height: 16px;
-                    source: root.revealed
-                        ? @image-url("icons/eye-off.svg")
-                        : @image-url("icons/eye.svg");
-                    colorize: Theme.muted;
-                }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.toggle-ip(); }
-                }
             }
         }
         if !root.connected && !root.busy : Rectangle {
@@ -3570,7 +3542,6 @@ export component AppWindow inherits Window {
     callback close-rename();
     callback save-rename(string, string);
     callback delete-config(string);
-    callback toggle-ip();
 
     // Width breakpoints drive the shell. The window width is controlled by
     // the compositor, so reading it here does not create a layout loop.
@@ -3846,11 +3817,9 @@ export component AppWindow inherits Window {
                                 country-code: root.outbound-country-code;
                                 flag-x: root.outbound-flag-x;
                                 flag-y: root.outbound-flag-y;
-                                revealed: root.show-ip;
                                 status: root.status-text;
                                 uptime: root.uptime_text();
                                 toggle-connect => { root.toggle-connect(); }
-                                toggle-ip => { root.toggle-ip(); }
                                 open-sheet => { root.inspector-sheet = true; }
                             }
                         }

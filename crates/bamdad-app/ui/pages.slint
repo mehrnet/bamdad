@@ -520,7 +520,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    VerticalLayout {
+                    if root.mobile : VerticalLayout {
                         spacing: 5px;
                         FieldLabel { text: "SPLIT TUNNELING"; }
                         HorizontalLayout {
