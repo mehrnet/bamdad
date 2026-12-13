@@ -4,6 +4,7 @@
 import json
 import os
 import sys
+import time
 
 path = sys.argv[1]
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -154,7 +155,7 @@ store = {
             "upload": 1073741824,
             "download": 34359738368,
             "total": 107374182400,
-            "expire": 1893456000,
+            "expire": int(time.time()) + 60 * 86400,
             "reset_day": 15,
             "announce": "EU nodes restart for maintenance at 02:00 UTC.",
             "announce_url": "https://premium.example.com/status",
