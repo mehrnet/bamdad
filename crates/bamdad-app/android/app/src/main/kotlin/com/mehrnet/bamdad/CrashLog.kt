@@ -1,6 +1,7 @@
 package com.mehrnet.bamdad
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
@@ -96,18 +97,18 @@ object CrashLog {
     }
 
     private fun reasonName(reason: Int): String = when (reason) {
-        ActivityManager.REASON_ANR -> "ANR"
-        ActivityManager.REASON_CRASH -> "Java crash"
-        ActivityManager.REASON_CRASH_NATIVE -> "native crash"
-        ActivityManager.REASON_LOW_MEMORY -> "low memory"
-        ActivityManager.REASON_SIGNALED -> "signal"
-        ActivityManager.REASON_EXIT_SELF -> "exit"
-        ActivityManager.REASON_INITIALIZATION_FAILURE -> "initialization failure"
-        ActivityManager.REASON_PERMISSION_CHANGE -> "permission change"
-        ActivityManager.REASON_EXCESSIVE_RESOURCE_USAGE -> "excessive resource usage"
-        ActivityManager.REASON_USER_REQUESTED -> "user requested"
-        ActivityManager.REASON_USER_STOPPED -> "user stopped"
-        ActivityManager.REASON_DEPENDENCY_DIED -> "dependency died"
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_CRASH -> "Java crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "low memory"
+        ApplicationExitInfo.REASON_SIGNALED -> "signal"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "exit"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "initialization failure"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "permission change"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "excessive resource usage"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "user requested"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "user stopped"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "dependency died"
         else -> "reason $reason"
     }
 
