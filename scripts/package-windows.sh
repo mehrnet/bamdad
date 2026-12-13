@@ -57,15 +57,25 @@ if [[ -d "$PACKAGE/assets" ]]; then
 fi
 cp "$ROOT/assets/icons/bamdad.ico" "$PACKAGE/bamdad.ico"
 
-"$PACKAGE/bamdad.exe" --version
-if [[ -f "$PACKAGE/bin/bamdad-ovpn-core.exe" ]]; then
-    "$PACKAGE/bin/bamdad-ovpn-core.exe" --version
-    "$PACKAGE/bin/bamdad-ovpn.exe" --config "$PACKAGE/does-not-exist.ovpn"         --socks-port 0 --stats-port 0 >/dev/null 2>&1 || true
-fi
-
 echo "--- building the portable zip"
-powershell -NoProfile -Command \
-    "Compress-Archive -Force -Path '$(cygpath -w "$PACKAGE")\*' -DestinationPath '$(cygpath -w "$DIST/bamdad-${VERSION}-windows-x86_64.zip")'"
+ZIP="$DIST/bamdad-${VERSION}-windows-x86_64.zip"
+# Windows Defender/indexers can hold a freshly downloaded core for a moment.
+# Retry instead of publishing a release without its portable archive.
+zip_ok=0
+for attempt in 1 2 3 4; do
+    rm -f "$ZIP"
+    if powershell -NoProfile -NonInteractive -Command \
+        "Compress-Archive -Force -ErrorAction Stop -Path '$(cygpath -w "$PACKAGE")\*' -DestinationPath '$(cygpath -w "$ZIP")'"; then
+        zip_ok=1
+        break
+    fi
+    echo "package-windows: zip attempt $attempt failed; retrying" >&2
+    sleep 3
+done
+if [[ "$zip_ok" != 1 || ! -s "$ZIP" ]]; then
+    echo "package-windows: could not build $ZIP" >&2
+    exit 1
+fi
 
 echo "--- building the Inno Setup installer"
 ISCC="${ISCC:-/c/Program Files (x86)/Inno Setup 6/ISCC.exe}"
@@ -84,6 +94,15 @@ MSYS2_ARG_CONV_EXCL='*' "$ISCC" \
     "/DSourceDir=$SOURCE_WIN" \
     "/DOutputDir=$DIST_WIN" \
     "$SCRIPT"
+
+# Smoke after packaging: running the binaries earlier can leave them locked by
+# an antivirus scan when Compress-Archive reads them.
+"$PACKAGE/bamdad.exe" --version
+if [[ -f "$PACKAGE/bin/bamdad-ovpn-core.exe" ]]; then
+    "$PACKAGE/bin/bamdad-ovpn-core.exe" --version
+    "$PACKAGE/bin/bamdad-ovpn.exe" --config "$PACKAGE/does-not-exist.ovpn" \
+        --socks-port 0 --stats-port 0 >/dev/null 2>&1 || true
+fi
 
 rm -rf "$PACKAGE"
 ls -lh "$DIST"/bamdad-"${VERSION}"-windows-x86_64*

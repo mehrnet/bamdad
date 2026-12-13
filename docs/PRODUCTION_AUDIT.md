@@ -22,6 +22,15 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.10
+
+- **Portable Windows zip is reliable.** `Compress-Archive` failed when an
+  antivirus scan briefly held a freshly downloaded core, and the release was
+  published without the portable zip. Packaging retries four times, requires a
+  non-empty archive, and runs the binary smoke after packaging instead of
+  before. This release also carries the 1.9.9 profile-list, announcement,
+  expiry and frame-control changes.
+
 ## v1.9.9
 
 - **Subscription list polish.** The group header keeps a visible quota track,
