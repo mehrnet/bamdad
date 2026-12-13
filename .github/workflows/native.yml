@@ -35,12 +35,6 @@ jobs:
         # Subscription parsing, link/date helpers, linting and UI-model tests.
         # Builds the Slint UI, so it lives in the job that installs X11 headers.
         run: cargo test -p bamdad-app --lib
-      - name: Upload the resolved lockfile
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: cargo-lock-ci
-          path: Cargo.lock
       - name: Verify probe connection reuse
         env:
           BAMBAD_PROBE_LIVE: "1"

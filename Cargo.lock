@@ -547,7 +547,7 @@ dependencies = [
 
 [[package]]
 name = "bamdad-app"
-version = "1.9.7"
+version = "1.9.8"
 dependencies = [
  "anyhow",
  "arboard",
@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "bamdad-core"
-version = "1.9.7"
+version = "1.9.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -596,11 +596,11 @@ dependencies = [
 
 [[package]]
 name = "bamdad-netcheck"
-version = "1.9.7"
+version = "1.9.8"
 
 [[package]]
 name = "bamdad-tun-helper"
-version = "1.9.7"
+version = "1.9.8"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
@@ -4626,6 +4626,7 @@ dependencies = [
  "i-slint-backend-android-activity",
  "i-slint-backend-linuxkms",
  "i-slint-backend-selector",
+ "i-slint-backend-winit",
  "i-slint-common",
  "i-slint-core",
  "i-slint-core-macros",

@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.8
+
+- **Subscription metadata in the profile list.** Traffic bar, used/total,
+  expiry, monthly reset date, refresh interval and provider/support links now
+  live in each subscription group header; provider announcements appear as a
+  single card above all configs. The Inspector keeps only the profile, traffic
+  and route panes.
+- **Live window-frame switching.** The window frame toggle now flips the native
+  decorations immediately through the winit window instead of restarting the
+  app, so custom controls no longer appear together with the native close
+  button.
+- **Lockfile.** Added the `i-slint-backend-winit` edge activated by the winit
+  accessor feature.
+
 ## v1.9.7
 
 - **Windows OpenVPN crash fixed.** The package picked the first Visual C++
