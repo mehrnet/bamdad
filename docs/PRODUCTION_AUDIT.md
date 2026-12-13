@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.2
+
+- **Subscription header cleanup.** The refresh arrow and the expand/collapse
+  chevron share one aligned column; the reset text is gone; expiry reads
+  "60 Days Left". The refresh control becomes a smoothly rotating arc while
+  the subscription updates, and the old loading strip is removed.
+- **Connection bar.** The state line now starts at the left edge because the
+  hidden connected-stats block no longer participates in layout. The eye
+  reveal action was removed; addresses stay masked in the bar.
+- **Phone Settings close.** The Settings header uses a back chevron instead of
+  a second X, leaving one actual close button next to it.
+- **Split tunneling is Android-only.** Desktop builds no longer show a
+  per-app split-tunneling control that the platform cannot honor.
+
 ## v2.0.1
 
 - **Two-row subscription card.** A refresh button now sits before the
