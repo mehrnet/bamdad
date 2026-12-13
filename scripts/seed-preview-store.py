@@ -155,6 +155,9 @@ store = {
             "download": 34359738368,
             "total": 107374182400,
             "expire": 1893456000,
+            "reset_day": 15,
+            "announce": "EU nodes restart for maintenance at 02:00 UTC.",
+            "announce_url": "https://premium.example.com/status",
             "updated_at": 4102444800,
         }
     },

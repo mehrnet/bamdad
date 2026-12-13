@@ -2952,7 +2952,9 @@ fn system_prefers_dark() -> bool {
 
 #[cfg(target_os = "windows")]
 fn system_prefers_dark() -> bool {
-    let Ok(output) = std::process::Command::new("reg")
+    let mut command = std::process::Command::new("reg");
+    bamdad_core::process::hide_console(&mut command);
+    let Ok(output) = command
         .args([
             "query",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
@@ -3692,17 +3694,17 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_active_profile(active_profile.clone().into());
     set_active_profile_name(&active_profile);
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    ui.set_xray_version(core_version_name(CoreKind::Xray).into());
-    {
-        let xray = core_version_name(CoreKind::Xray);
-        let singbox = core_version_name(CoreKind::SingBox);
-        ui.set_licenses(ModelRc::new(VecModel::from(crate::licenses::rows(
-            env!("CARGO_PKG_VERSION"),
-            &xray,
-            &singbox,
-        ))));
-    }
-    ui.set_singbox_version(core_version_name(CoreKind::SingBox).into());
+    // Query each core once: every call starts a console process, and four of
+    // them made Windows flash several terminal windows at launch.
+    let xray_version = core_version_name(CoreKind::Xray);
+    let singbox_version = core_version_name(CoreKind::SingBox);
+    ui.set_xray_version(xray_version.clone().into());
+    ui.set_singbox_version(singbox_version.clone().into());
+    ui.set_licenses(ModelRc::new(VecModel::from(crate::licenses::rows(
+        env!("CARGO_PKG_VERSION"),
+        &xray_version,
+        &singbox_version,
+    ))));
     #[cfg(target_os = "android")]
     {
         ui.set_wireguard_version(crate::android_wireguard_version().into());
@@ -3740,13 +3742,23 @@ fn short_version(text: &str) -> String {
 }
 
 fn core_version_name(kind: CoreKind) -> String {
-    match binary::resolve_kind(kind) {
-        Some(path) => match binary::version(&path) {
-            Ok(version) => short_version(&version),
-            Err(error) => format!("error ({error})"),
-        },
-        None => "not installed".to_string(),
-    }
+    use std::sync::OnceLock;
+    static XRAY: OnceLock<String> = OnceLock::new();
+    static SINGBOX: OnceLock<String> = OnceLock::new();
+
+    let cached = match kind {
+        CoreKind::Xray => &XRAY,
+        CoreKind::SingBox => &SINGBOX,
+    };
+    cached
+        .get_or_init(|| match binary::resolve_kind(kind) {
+            Some(path) => match binary::version(&path) {
+                Ok(version) => short_version(&version),
+                Err(error) => format!("error ({error})"),
+            },
+            None => "not installed".to_string(),
+        })
+        .clone()
 }
 
 thread_local! {
@@ -3972,7 +3984,13 @@ fn publish_subscription_meta(ui: &AppWindow, store: &Store) {
             (used as f32 / total as f32).clamp(0.0, 1.0),
             true,
         ),
-        _ => (format!("{} used · unlimited", format_bytes(used)), 0.0, false),
+        // A missing or zero total means unmetered; never print "0 B / 0 B".
+        _ if used > 0 => (
+            format!("{} used · Unlimited Data", format_bytes(used)),
+            0.0,
+            false,
+        ),
+        _ => ("Unlimited Data".to_string(), 0.0, false),
     };
     ui.set_subscription_visible(true);
     ui.set_subscription_title(
@@ -3988,22 +4006,35 @@ fn publish_subscription_meta(ui: &AppWindow, store: &Store) {
     ui.set_subscription_expire_text(
         meta.expire
             .map(|timestamp| format!("Expires {}", format_unix_date(timestamp)))
+            .unwrap_or_else(|| "Never Expires".to_string())
+            .into(),
+    );
+    ui.set_subscription_reset_text(
+        meta.reset_day
+            .filter(|day| (1..=31).contains(day))
+            .map(|day| format!("Resets on {}", next_reset_date(day, unix_now() as i64)))
             .unwrap_or_default()
             .into(),
     );
+    let interval = meta
+        .interval_override_hours
+        .or(meta.update_interval_hours)
+        .filter(|hours| *hours > 0);
     ui.set_subscription_update_text(
-        meta.update_interval_hours
+        interval
             .map(|hours| format!("Updates every {hours} h"))
             .unwrap_or_default()
             .into(),
     );
+    ui.set_subscription_announce(meta.announce.unwrap_or_default().into());
+    ui.set_subscription_announce_url(meta.announce_url.unwrap_or_default().into());
     ui.set_subscription_web(meta.web_page.unwrap_or_default().into());
     ui.set_subscription_support(meta.support.unwrap_or_default().into());
 }
 
-/// `YYYY-MM-DD` for a Unix timestamp (UTC). Howard Hinnant's civil algorithm,
-/// so no date crate is needed for one label.
-pub(crate) fn format_unix_date(timestamp: i64) -> String {
+/// Civil date for a Unix timestamp (UTC). Howard Hinnant's algorithm, so no
+/// date crate is needed for a few labels.
+fn civil_from_unix(timestamp: i64) -> (i64, u32, u32) {
     let days = timestamp.div_euclid(86_400);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -4015,6 +4046,42 @@ pub(crate) fn format_unix_date(timestamp: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if month <= 2 { year + 1 } else { year };
+    (year, month as u32, day as u32)
+}
+
+pub(crate) fn format_unix_date(timestamp: i64) -> String {
+    let (year, month, day) = civil_from_unix(timestamp);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+/// Next occurrence of a monthly reset day, clamped to the month's last day so
+/// day 31 in February becomes the 28th/29th.
+fn next_reset_date(reset_day: u32, now: i64) -> String {
+    let (year, month, day) = civil_from_unix(now);
+    let this_month = reset_day.min(days_in_month(year, month));
+    let (year, month) = if this_month >= day {
+        (year, month)
+    } else if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let day = reset_day.min(days_in_month(year, month));
     format!("{year:04}-{month:02}-{day:02}")
 }
 
@@ -4370,7 +4437,7 @@ fn schedule_subscription_refresh(
                     let Some(meta) = guard.subscription_meta(url) else {
                         continue;
                     };
-                    let Some(hours) = meta.update_interval_hours else {
+                    let Some(hours) = meta.interval_override_hours.or(meta.update_interval_hours) else {
                         continue;
                     };
                     let interval = u64::from(hours) * 3600;
@@ -6419,7 +6486,7 @@ fn setup_callbacks(
             if id.as_str() == "default" {
                 return;
             }
-            let (name, url) = {
+            let (name, url, interval) = {
                 let guard = store.lock().unwrap();
                 let Some(node) = guard
                     .profiles
@@ -6428,14 +6495,18 @@ fn setup_callbacks(
                 else {
                     return;
                 };
-                (
-                    node.group_title(),
-                    node.group_url.clone().unwrap_or_default(),
-                )
+                let url = node.group_url.clone().unwrap_or_default();
+                let interval = guard
+                    .subscription_meta(&url)
+                    .and_then(|meta| meta.interval_override_hours)
+                    .map(|hours| hours.to_string())
+                    .unwrap_or_default();
+                (node.group_title(), url, interval)
             };
             ui.set_edit_group_id(id.clone());
             ui.set_edit_name(name.into());
             ui.set_edit_url(url.into());
+            ui.set_edit_interval(interval.into());
             ui.set_group_menu_open(false);
             ui.set_edit_open(true);
         });
@@ -6455,14 +6526,25 @@ fn setup_callbacks(
         let store = store.clone();
         let pings = pings.clone();
         let logs = logs.clone();
-        ui.on_save_group(move |id, name, url| {
+        ui.on_save_group(move |id, name, url, interval| {
             let Some(ui) = weak.upgrade() else { return };
             let name = name.trim();
             if name.is_empty() {
                 return;
             }
             let url = url.trim();
+            let interval = interval.trim();
+            let interval_override = if interval.is_empty() {
+                None
+            } else {
+                interval.parse::<u32>().ok().filter(|hours| *hours > 0)
+            };
             let mut guard = store.lock().unwrap();
+            let existing_url = guard
+                .profiles
+                .iter()
+                .find(|profile| profile.group_key() == id.as_str())
+                .and_then(|profile| profile.group_url.clone());
             let renamed = guard
                 .profiles
                 .iter()
@@ -6481,6 +6563,20 @@ fn setup_callbacks(
             }
             if renamed {
                 guard.group_name_customized.insert(id.to_string());
+            }
+            let effective_url = if url.is_empty() {
+                existing_url
+            } else {
+                Some(url.to_string())
+            };
+            if let Some(url) = effective_url.filter(|url| !url.is_empty()) {
+                let key = config::subscription_key(&url);
+                guard
+                    .subscriptions
+                    .entry(key)
+                    .or_default()
+                    .interval_override_hours = interval_override;
+                changed = true;
             }
             if changed {
                 crate::persist::save(&guard);
@@ -6708,20 +6804,37 @@ fn fetch_subscription(
         }
         None => ureq::agent(),
     };
+    // Providers increasingly gate the payload on device identity. Compute it
+    // on this background thread: the model lookup can start a hidden `reg` or
+    // `sysctl` process on the first request.
+    let hwid = bamdad_core::device::hardware_id();
+    let device_os = bamdad_core::device::os_name();
+    let os_release = bamdad_core::device::os_version();
+    let device_model = bamdad_core::device::model();
     let response = agent
         .get(&request_url)
         // Panels choose the payload by client; identify Bamdad explicitly.
         .set("User-Agent", user_agent)
+        .set("x-hwid", &hwid)
+        .set("x-device-os", device_os)
+        .set("x-ver-os", &os_release)
+        .set("x-device-model", &device_model)
         .timeout(Duration::from_secs(25))
         .call()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let meta = subscription_meta_from_headers(&response);
+    let header_meta = subscription_meta_from_headers(&response);
     let title = response
         .header("profile-title")
         .and_then(subscription_title);
     let body = response
         .into_string()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
+
+    // Comments can carry the same metadata for panels that cannot set
+    // headers. HTTP headers always win.
+    let body_meta = subscription_body_meta(&body);
+    let mut meta = merge_subscription_meta(header_meta, body_meta);
+    meta.updated_at = unix_now();
 
     let nodes = parse_subscription_body(url, &body);
 
@@ -6787,6 +6900,12 @@ fn parse_subscription_userinfo(value: &str, meta: &mut config::SubscriptionMeta)
             "download" => meta.download = value.parse().ok().filter(|value| *value > 0),
             "total" => meta.total = value.parse().ok().filter(|value| *value > 0),
             "expire" => meta.expire = value.parse::<i64>().ok().filter(|value| *value > 0),
+            "reset_day" | "reset-day" => {
+                meta.reset_day = value
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|day| (1..=31).contains(day))
+            }
             _ => {}
         }
     }
@@ -6801,15 +6920,127 @@ fn subscription_meta_from_headers(response: &ureq::Response) -> config::Subscrip
             .header("profile-update-interval")
             .and_then(|value| header_text(value).parse::<u32>().ok())
             .filter(|hours| *hours > 0),
+        announce: response.header("announce").map(header_text).filter(|text| !text.is_empty()),
+        announce_url: response.header("announce-url").and_then(provider_url),
         ..Default::default()
     };
     if let Some(userinfo) = response.header("subscription-userinfo") {
-        parse_subscription_userinfo(userinfo, &mut meta);
+        parse_subscription_userinfo(&header_text(userinfo), &mut meta);
     }
-    meta.updated_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
+    meta
+}
+
+/// Header values override the corresponding `#key: value` comments.
+fn merge_subscription_meta(
+    primary: config::SubscriptionMeta,
+    fallback: config::SubscriptionMeta,
+) -> config::SubscriptionMeta {
+    config::SubscriptionMeta {
+        title: primary.title.or(fallback.title),
+        web_page: primary.web_page.or(fallback.web_page),
+        support: primary.support.or(fallback.support),
+        update_interval_hours: primary
+            .update_interval_hours
+            .or(fallback.update_interval_hours),
+        upload: primary.upload.or(fallback.upload),
+        download: primary.download.or(fallback.download),
+        total: primary.total.or(fallback.total),
+        expire: primary.expire.or(fallback.expire),
+        reset_day: primary.reset_day.or(fallback.reset_day),
+        announce: primary.announce.or(fallback.announce),
+        announce_url: primary.announce_url.or(fallback.announce_url),
+        interval_override_hours: fallback.interval_override_hours,
+        updated_at: 0,
+    }
+}
+
+/// The text form of a link-list response, decoded from base64 when needed.
+fn subscription_body_text(body: &str) -> Option<String> {
+    let text = body
+        .trim_start_matches(['\u{feff}', '\u{200b}'])
+        .trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.starts_with('#')
+        || text.lines().any(|line| {
+            let line = line.trim();
+            line.starts_with("vless://")
+                || line.starts_with("vmess://")
+                || line.starts_with("trojan://")
+                || line.starts_with("ss://")
+                || line.starts_with("awg://")
+                || line.starts_with("wg://")
+                || line.starts_with("wireguard://")
+                || line.starts_with("ovpn://")
+        })
+    {
+        return Some(text.to_string());
+    }
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    for engine in [
+        base64::engine::general_purpose::STANDARD,
+        base64::engine::general_purpose::STANDARD_NO_PAD,
+        base64::engine::general_purpose::URL_SAFE,
+        base64::engine::general_purpose::URL_SAFE_NO_PAD,
+    ] {
+        if let Ok(decoded) = base64::Engine::decode(&engine, cleaned.as_bytes()) {
+            if let Ok(decoded) = String::from_utf8(decoded) {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+/// Metadata from the leading `#key: value` comments of a link list. Values may
+/// be `base64:`-prefixed UTF-8, and the same keys as the response headers are
+/// accepted case-insensitively.
+fn subscription_body_meta(body: &str) -> config::SubscriptionMeta {
+    let mut meta = config::SubscriptionMeta::default();
+    let Some(text) = subscription_body_text(body) else {
+        return meta;
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some(rest) = line.strip_prefix('#') else {
+            break;
+        };
+        let Some((key, value)) = rest.trim().split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim().to_ascii_lowercase().as_str() {
+            "profile-title" => {
+                let text = header_text(value);
+                if !text.is_empty() {
+                    meta.title = Some(text);
+                }
+            }
+            "profile-web-page-url" => meta.web_page = provider_url(value),
+            "support-url" => meta.support = provider_url(value),
+            "profile-update-interval" => {
+                meta.update_interval_hours = header_text(value)
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|hours| *hours > 0)
+            }
+            "subscription-userinfo" => {
+                parse_subscription_userinfo(&header_text(value), &mut meta)
+            }
+            "announce" => {
+                let text = header_text(value);
+                if !text.is_empty() {
+                    meta.announce = Some(text);
+                }
+            }
+            "announce-url" => meta.announce_url = provider_url(value),
+            _ => {}
+        }
+    }
     meta
 }
 
@@ -9309,7 +9540,10 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
         }
     ));
     out.push_str(&format!(
-        "subscription UA: {}\nrenderer: {}\nwindow: {}x{}\n",
+        "device: {} {} · {}\nsubscription UA: {}\nrenderer: {}\nwindow: {}x{}\n",
+        bamdad_core::device::os_name(),
+        bamdad_core::device::os_version(),
+        bamdad_core::device::model(),
         config::subscription_user_agent(&guard.settings),
         std::env::var("SLINT_BACKEND").unwrap_or_else(|_| "default".to_string()),
         ui.window().size().width,
@@ -10100,6 +10334,94 @@ mod tests {
     fn unix_dates_render_as_iso() {
         assert_eq!(super::format_unix_date(0), "1970-01-01");
         assert_eq!(super::format_unix_date(1_893_456_000), "2030-01-01");
+    }
+
+    #[test]
+    fn subscription_body_comments_supply_metadata() {
+        let title = base64::engine::general_purpose::STANDARD.encode("Сервер VPN 🇩🇪");
+        let body = format!(
+            "#profile-title: base64:{title}\n\
+             #subscription-userinfo: upload=1024; download=2048; total=10737418240; expire=1893456000; reset_day=15\n\
+             #profile-web-page-url: https://example.com\n\
+             #support-url: https://example.com/support\n\
+             #profile-update-interval: 12\n\
+             #announce: Maintenance tonight\n\
+             #announce-url: https://example.com/news\n\
+             vless://00000000-0000-0000-0000-000000000000@example.com:443#Node\n"
+        );
+        let meta = super::subscription_body_meta(&body);
+        assert_eq!(meta.title.as_deref(), Some("Сервер VPN 🇩🇪"));
+        assert_eq!(meta.upload, Some(1024));
+        assert_eq!(meta.download, Some(2048));
+        assert_eq!(meta.total, Some(10737418240));
+        assert_eq!(meta.expire, Some(1_893_456_000));
+        assert_eq!(meta.reset_day, Some(15));
+        assert_eq!(meta.web_page.as_deref(), Some("https://example.com"));
+        assert_eq!(meta.support.as_deref(), Some("https://example.com/support"));
+        assert_eq!(meta.update_interval_hours, Some(12));
+        assert_eq!(meta.announce.as_deref(), Some("Maintenance tonight"));
+        assert_eq!(meta.announce_url.as_deref(), Some("https://example.com/news"));
+
+        // The same comments survive the base64 body form.
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&body);
+        let decoded = super::subscription_body_meta(&encoded);
+        assert_eq!(decoded.title, meta.title);
+        assert_eq!(decoded.reset_day, Some(15));
+    }
+
+    #[test]
+    fn subscription_headers_override_body_comments() {
+        let header = config::SubscriptionMeta {
+            title: Some("Header title".into()),
+            total: Some(100),
+            ..Default::default()
+        };
+        let body = config::SubscriptionMeta {
+            title: Some("Body title".into()),
+            total: Some(200),
+            support: Some("https://support.example".into()),
+            ..Default::default()
+        };
+        let merged = super::merge_subscription_meta(header, body);
+        assert_eq!(merged.title.as_deref(), Some("Header title"));
+        assert_eq!(merged.total, Some(100));
+        assert_eq!(
+            merged.support.as_deref(),
+            Some("https://support.example")
+        );
+    }
+
+    #[test]
+    fn userinfo_parses_reset_day_and_rejects_out_of_range() {
+        let mut meta = config::SubscriptionMeta::default();
+        super::parse_subscription_userinfo(
+            "upload=0; download=0; total=0; expire=0; reset_day=31",
+            &mut meta,
+        );
+        assert_eq!(meta.reset_day, Some(31));
+        let mut invalid = config::SubscriptionMeta::default();
+        super::parse_subscription_userinfo("reset_day=32", &mut invalid);
+        assert_eq!(invalid.reset_day, None);
+    }
+
+    #[test]
+    fn reset_dates_clamp_to_month_end() {
+        assert_eq!(
+            super::next_reset_date(31, 1_770_681_600),
+            "2026-02-28"
+        );
+        assert_eq!(
+            super::next_reset_date(31, 1_707_955_200),
+            "2024-02-29"
+        );
+        assert_eq!(
+            super::next_reset_date(15, 1_796_860_800),
+            "2026-12-15"
+        );
+        assert_eq!(
+            super::next_reset_date(15, 1_797_724_800),
+            "2027-01-15"
+        );
     }
 
     #[test]

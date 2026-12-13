@@ -197,7 +197,9 @@ pub fn make_executable(path: &std::path::Path) -> Result<()> {
 
 /// Best-effort version probe used by the settings screen.
 pub fn version(binary: &std::path::Path) -> Result<String> {
-    let output = Command::new(binary)
+    let mut command = Command::new(binary);
+    crate::process::hide_console(&mut command);
+    let output = command
         .arg("version")
         .output()
         .map_err(|e| CoreError::Spawn(format!("{}: {e}", binary.display())))?;

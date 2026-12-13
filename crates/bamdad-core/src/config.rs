@@ -115,10 +115,11 @@ pub fn platform_name() -> &'static str {
 }
 
 /// Default `User-Agent` for subscription requests, for example
-/// `Bamdad/<version> (Windows)`. Providers use it to serve platform-appropriate
-/// formats and to identify the client in their dashboards.
+/// `Bamdad/<version> (Windows 10.0.26100)`. Providers use it to serve
+/// platform-appropriate formats and to identify the client in their
+/// dashboards.
 pub fn default_subscription_user_agent() -> String {
-    format!("Bamdad/{} ({})", env!("CARGO_PKG_VERSION"), platform_name())
+    crate::device::user_agent()
 }
 
 /// The UA to send: the user's override when set, otherwise the default.
@@ -444,6 +445,18 @@ pub struct SubscriptionMeta {
     /// Unix seconds, from `Subscription-Userinfo expire=`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expire: Option<i64>,
+    /// Day of month (1-31) when the provider resets the traffic counters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reset_day: Option<u32>,
+    /// Provider announcement shown on the subscription card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announce: Option<String>,
+    /// Optional link opened by the announcement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub announce_url: Option<String>,
+    /// User override for the automatic refresh interval, in hours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval_override_hours: Option<u32>,
     /// When this response was fetched (Unix seconds).
     #[serde(default)]
     pub updated_at: u64,
@@ -585,9 +598,14 @@ impl Store {
         self.subscriptions.get(&subscription_key(url))
     }
 
-    /// Stores provider metadata for a subscription URL.
-    pub fn set_subscription_meta(&mut self, url: &str, meta: SubscriptionMeta) {
-        self.subscriptions.insert(subscription_key(url), meta);
+    /// Stores provider metadata for a subscription URL. A user's refresh
+    /// interval override survives provider refreshes.
+    pub fn set_subscription_meta(&mut self, url: &str, mut meta: SubscriptionMeta) {
+        let key = subscription_key(url);
+        if let Some(previous) = self.subscriptions.get(&key) {
+            meta.interval_override_hours = previous.interval_override_hours;
+        }
+        self.subscriptions.insert(key, meta);
     }
 
     pub fn ensure_defaults(&mut self) {

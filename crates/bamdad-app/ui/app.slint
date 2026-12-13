@@ -886,8 +886,9 @@ component EditGroupDialog inherits Rectangle {
     in property <string> group-id;
     in-out property <string> name;
     in-out property <string> url;
+    in-out property <string> interval;
     callback close();
-    callback save(string, string, string);
+    callback save(string, string, string, string);
 
     width: 100%;
     height: 100%;
@@ -898,7 +899,7 @@ component EditGroupDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 520px;
-        height: 314px;
+        height: 392px;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
@@ -932,6 +933,16 @@ component EditGroupDialog inherits Rectangle {
                 text <=> root.url;
                 placeholder: "https://example.com/sub";
             }
+            Text {
+                text: "AUTO UPDATE (HOURS)";
+                color: Theme.muted;
+                font-size: 10px;
+                font-weight: 700;
+            }
+            TextField {
+                text <=> root.interval;
+                placeholder: "Provider default";
+            }
             HorizontalLayout {
                 spacing: 7px;
                 Rectangle { horizontal-stretch: 1; }
@@ -945,7 +956,7 @@ component EditGroupDialog inherits Rectangle {
                     text: "Save";
                     enabled: root.name != "";
                     clicked => {
-                        root.save(root.group-id, root.name, root.url);
+                        root.save(root.group-id, root.name, root.url, root.interval);
                     }
                 }
             }
@@ -2880,7 +2891,10 @@ component ProfileInspector inherits Rectangle {
     in property <float> subscription-usage-ratio;
     in property <bool> subscription-usage-known;
     in property <string> subscription-expire-text;
+    in property <string> subscription-reset-text;
     in property <string> subscription-update-text;
+    in property <string> subscription-announce;
+    in property <string> subscription-announce-url;
     in property <string> subscription-web;
     in property <string> subscription-support;
     callback connect();
@@ -3137,6 +3151,28 @@ component ProfileInspector inherits Rectangle {
                         }
                     }
 
+                    if root.subscription-announce != "" : Rectangle {
+                        border-radius: 8px;
+                        background: Theme.accent-soft;
+                        height: announce-text.preferred-height + 12px;
+
+                        announce-text := Text {
+                            x: 8px;
+                            y: 6px;
+                            width: parent.width - 16px;
+                            text: root.subscription-announce;
+                            color: Theme.text;
+                            font-size: 11px;
+                            wrap: word-wrap;
+                        }
+                        if root.subscription-announce-url != "" : TouchArea {
+                            width: parent.width;
+                            height: parent.height;
+                            mouse-cursor: pointer;
+                            clicked => { root.open-url(root.subscription-announce-url); }
+                        }
+                    }
+
                     if root.subscription-usage-known : Rectangle {
                         height: 6px;
                         border-radius: 3px;
@@ -3161,7 +3197,7 @@ component ProfileInspector inherits Rectangle {
                             overflow: elide;
                             vertical-alignment: center;
                         }
-                        if root.subscription-expire-text != "" : Text {
+                        Text {
                             text: root.subscription-expire-text;
                             color: Theme.muted;
                             font-size: 11px;
@@ -3179,6 +3215,12 @@ component ProfileInspector inherits Rectangle {
                             button-size: 26px;
                             clicked => { root.open-url(root.subscription-support); }
                         }
+                    }
+                    if root.subscription-reset-text != "" : Text {
+                        text: root.subscription-reset-text;
+                        color: Theme.muted;
+                        font-size: 10px;
+                        horizontal-alignment: right;
                     }
                 }
             }
@@ -3376,7 +3418,10 @@ export component AppWindow inherits Window {
     in-out property <float> subscription-usage-ratio: 0.0;
     in-out property <bool> subscription-usage-known: false;
     in-out property <string> subscription-expire-text: "";
+    in-out property <string> subscription-reset-text: "";
     in-out property <string> subscription-update-text: "";
+    in-out property <string> subscription-announce: "";
+    in-out property <string> subscription-announce-url: "";
     in-out property <string> subscription-web: "";
     in-out property <string> subscription-support: "";
     in-out property <string> split-mode: "off";
@@ -3460,6 +3505,7 @@ export component AppWindow inherits Window {
     in-out property <string> edit-group-id: "";
     in-out property <string> edit-name: "";
     in-out property <string> edit-url: "";
+    in-out property <string> edit-interval: "";
     in-out property <bool> group-menu-open: false;
     in-out property <length> group-menu-x: 0px;
     in-out property <length> group-menu-y: 0px;
@@ -3573,7 +3619,7 @@ export component AppWindow inherits Window {
     callback edit-group(string);
     callback refresh-group(string);
     callback close-edit();
-    callback save-group(string, string, string);
+    callback save-group(string, string, string, string);
     callback open-group-menu(string);
     callback close-group-menu();
     callback clear-group(string);
@@ -3934,7 +3980,10 @@ export component AppWindow inherits Window {
                             subscription-usage-ratio: root.subscription-usage-ratio;
                             subscription-usage-known: root.subscription-usage-known;
                             subscription-expire-text: root.subscription-expire-text;
+                            subscription-reset-text: root.subscription-reset-text;
                             subscription-update-text: root.subscription-update-text;
+                            subscription-announce: root.subscription-announce;
+                            subscription-announce-url: root.subscription-announce-url;
                             subscription-web: root.subscription-web;
                             subscription-support: root.subscription-support;
                             connect => { root.toggle-connect(); }
@@ -4210,8 +4259,9 @@ export component AppWindow inherits Window {
             group-id: root.edit-group-id;
             name <=> root.edit-name;
             url <=> root.edit-url;
+            interval <=> root.edit-interval;
             close => { root.close-edit(); }
-            save(id, name, url) => { root.save-group(id, name, url); }
+            save(id, name, url, interval) => { root.save-group(id, name, url, interval); }
         }
 
         if root.group-menu-open : TouchArea {

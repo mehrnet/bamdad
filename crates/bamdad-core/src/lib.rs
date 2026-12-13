@@ -5,6 +5,7 @@
 pub mod binary;
 pub mod capabilities;
 pub mod config;
+pub mod device;
 pub mod engine;
 pub mod error;
 pub mod httpprobe;

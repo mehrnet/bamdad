@@ -136,6 +136,14 @@ jobs:
         with:
           name: bamdad-ovpn-windows-x86_64
           path: dist
+      - name: Bundle the matching MSVC runtime
+        # Run the smoke against the exact runtime the package ships, not the
+        # runner's System32 copy. An older msvcp140 than the core toolset
+        # crashes every client on another machine.
+        shell: bash
+        run: |
+          chmod +x scripts/fetch-msvc-runtime.sh
+          ./scripts/fetch-msvc-runtime.sh dist dist/bamdad-ovpn-core.exe
       - name: Install the official OpenVPN server
         shell: pwsh
         timeout-minutes: 10

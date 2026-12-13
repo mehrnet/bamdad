@@ -22,6 +22,29 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.7
+
+- **Windows OpenVPN crash fixed.** The package picked the first Visual C++
+  redistributable found on the build machine (14.29) while the core was built
+  with the 14.52 toolset. Creating the OpenVPN client then crashed inside
+  `MSVCP140.dll`'s mutex code. The packager now selects the newest
+  redistributable and fails when it is older than the core's linker version;
+  the Windows OpenVPN smoke runs against the bundled runtime instead of the
+  runner's System32 copy.
+- **No console flashes on Windows.** The Xray/sing-box version probes (four
+  process starts at launch) are hidden and cached, and the theme registry query
+  is hidden. Restarting to apply a window frame no longer flashes terminals.
+- **Device telemetry headers.** Subscription requests send `x-hwid` (persistent
+  installation id), `x-device-os`, `x-ver-os` and `x-device-model`; the default
+  User-Agent includes the OS version.
+- **Subscription metadata.** Response headers and leading `#key: value` body
+  comments are parsed (headers win), including `announce`, `announce-url` and
+  `reset_day`. The Inspector shows Unlimited Data / Never Expires without
+  bogus zero values, a clickable announcement banner, the monthly reset date
+  (clamped for February and short months), provider/support links and the
+  refresh interval. The edit dialog can override the interval, and due
+  subscriptions refresh after startup.
+
 ## v1.9.6
 
 - **OpenVPN crash diagnostics.** The Windows OpenVPN core installs an
