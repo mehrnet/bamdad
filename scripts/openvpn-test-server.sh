@@ -50,6 +50,9 @@ cat > "$WORK/server.conf" <<EOF
 port $PORT
 proto udp
 dev tun
+# OpenVPN 2.7 defaults to DCO on Linux; the userspace client test only needs a
+# plain tun server, and DCO initialization on runners can take half a minute.
+disable-dco
 topology subnet
 ca $PKI/ca.crt
 cert $PKI/issued/server.crt
@@ -169,7 +172,7 @@ if [[ "${BAMDAD_OVPN_NATIVE:-0}" == "1" ]]; then
 fi
 
 udp_ready=false
-for _ in $(seq 1 30); do
+for _ in $(seq 1 90); do
   sudo grep -q 'Initialization Sequence Completed' "$WORK/server.log" 2>/dev/null && udp_ready=true
   if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
     sudo grep -q 'Initialization Sequence Completed' "$WORK/server-tcp.log" 2>/dev/null && tcp_ready=true

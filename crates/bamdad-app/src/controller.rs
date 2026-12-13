@@ -6843,7 +6843,9 @@ fn fetch_subscription(
     // A fragment in the URL is an explicit name chosen by the user, so it wins
     // over the provider's `profile-title` header. The fragment is not sent to
     // the server.
-    let title = fragment.or(title).or_else(|| {
+    // A URL fragment is an explicit local name; then the header title, then a
+    // `#profile-title:` body comment, then the provider host.
+    let title = fragment.or(title).or_else(|| meta.title.clone()).or_else(|| {
         parsed
             .as_ref()
             .and_then(|url| url.host_str().map(ToOwned::to_owned))
