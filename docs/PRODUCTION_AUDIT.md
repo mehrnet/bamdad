@@ -30,7 +30,8 @@ closed when there is a test or a reproducible CI check for it.
   "Unlimited Data", and there is no "Never Expires" placeholder. The refresh
   interval moved from the listing into the Modify profile/subscription dialog,
   which shows the provider's default in the placeholder.
-- **Announcements** are labelled and remain a single card above all configs.
+- **Announcements** are labelled and shown inside their own subscription
+  group, above that group's configs, with the announcement URL clickable.
 - **One close button.** The duplicate in-app close at the tablet breakpoint on
   custom controls was removed; the floating window control (or the system
   title bar) is the only one.

@@ -139,7 +139,7 @@ capture_window() {
 }
 
 capture_window network 1280 BAMDAD_PREVIEW_PAGE=1
-capture_window subscription 1280 BAMDAD_PREVIEW_SELECT=preview-sub-premium
+capture_window subscription 1280 BAMDAD_PREVIEW_SELECT=preview-sub-premium BAMDAD_PREVIEW_EXPAND=sub-premium
 capture_window close 1280 BAMDAD_PREVIEW_CLOSE=1
 capture_window github 1280 BAMDAD_PREVIEW_GITHUB=1
 capture_window hop 1280 BAMDAD_PREVIEW_HOP=1

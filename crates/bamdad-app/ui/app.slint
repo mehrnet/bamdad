@@ -3302,8 +3302,6 @@ export component AppWindow inherits Window {
     in-out property <string> custom-dns: "";
     in-out property <string> subscription-ua: "";
     in-out property <string> subscription-ua-default: "";
-    in-out property <string> subscription-announce: "";
-    in-out property <string> subscription-announce-url: "";
     in-out property <string> split-mode: "off";
     in-out property <string> split-apps-text: "";
     in-out property <[SplitApp]> split-apps;
@@ -3677,8 +3675,6 @@ export component AppWindow inherits Window {
                             ProfilesPage {
                                 phone: root.phone;
                                 desktop: root.desktop;
-                                announce: root.subscription-announce;
-                                announce-url: root.subscription-announce-url;
                                 open-url(url) => { root.open-url(url); }
                                 groups: root.groups;
                                 selected-id: root.selected-id;

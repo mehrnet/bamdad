@@ -2163,6 +2163,17 @@ pub fn init(
     if let Ok(apps) = std::env::var("BAMDAD_PREVIEW_SPLIT_APPS") {
         split_apps_selected(apps, String::new());
     }
+    if let Ok(id) = std::env::var("BAMDAD_PREVIEW_EXPAND") {
+        GROUP_STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            for part in id.split(',') {
+                let part = part.trim();
+                if !part.is_empty() {
+                    state.insert(part.to_string(), true);
+                }
+            }
+        });
+    }
     if let Ok(id) = std::env::var("BAMDAD_PREVIEW_SELECT") {
         let id = id.trim().to_string();
         let mut guard = store.lock().unwrap();
@@ -3955,7 +3966,6 @@ fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     let built = group_model(store, pings);
     ui.set_groups(built.model.clone());
     ui.set_selected_profile(built.selected.clone().unwrap_or_else(empty_profile_row));
-    publish_subscription_meta(ui, store);
     if let Some(profile) = store.selected_profile().cloned() {
         resolve_endpoint_async(ui, &profile);
     } else {
@@ -3977,6 +3987,8 @@ pub(crate) struct SubscriptionDisplay {
     pub reset_text: String,
     pub web: String,
     pub support: String,
+    pub announce: String,
+    pub announce_url: String,
 }
 
 pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> SubscriptionDisplay {
@@ -4004,6 +4016,8 @@ pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> Subscript
             .unwrap_or_default(),
         web: meta.web_page.clone().unwrap_or_default(),
         support: meta.support.clone().unwrap_or_default(),
+        announce: meta.announce.clone().unwrap_or_default(),
+        announce_url: meta.announce_url.clone().unwrap_or_default(),
     }
 }
 
@@ -4027,25 +4041,6 @@ fn expiry_label(expire: i64) -> String {
     }
     let years = days / 365;
     format!("{years} year{}", if years == 1 { "" } else { "s" })
-}
-
-/// Publishes the provider announcement for the selected profile's
-/// subscription. It is shown above the profile list, not inside the Inspector.
-fn publish_subscription_meta(ui: &AppWindow, store: &Store) {
-    let meta = store
-        .selected_profile()
-        .and_then(|profile| profile.group_url.as_deref())
-        .and_then(|url| store.subscription_meta(url));
-    ui.set_subscription_announce(
-        meta.and_then(|meta| meta.announce.clone())
-            .unwrap_or_default()
-            .into(),
-    );
-    ui.set_subscription_announce_url(
-        meta.and_then(|meta| meta.announce_url.clone())
-            .unwrap_or_default()
-            .into(),
-    );
 }
 
 /// Civil date for a Unix timestamp (UTC). Howard Hinnant's algorithm, so no
@@ -4370,6 +4365,16 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             support: display
                 .as_ref()
                 .map(|meta| meta.support.clone())
+                .unwrap_or_default()
+                .into(),
+            announce: display
+                .as_ref()
+                .map(|meta| meta.announce.clone())
+                .unwrap_or_default()
+                .into(),
+            announce_url: display
+                .as_ref()
+                .map(|meta| meta.announce_url.clone())
                 .unwrap_or_default()
                 .into(),
         });

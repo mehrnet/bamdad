@@ -1085,7 +1085,10 @@ export component GroupCard inherits Rectangle {
     accessible-expandable: true;
     accessible-expanded: root.group-data.expanded;
     height: 58px + (root.group-data.subscription ? 40px : 0px)
-        + (root.group-data.expanded ? root.group-data.nodes.length * (Theme.row-height + Theme.row-gap) : 0px);
+        + (root.group-data.expanded
+            ? root.group-data.nodes.length * (Theme.row-height + Theme.row-gap)
+                + (root.group-data.announce != "" ? 64px : 0px)
+            : 0px);
     border-radius: Theme.radius-sm;
     background: root.group-data.contains-selected ? Theme.surface : Theme.bg-raised;
     border-width: 1px;
@@ -1227,6 +1230,35 @@ export component GroupCard inherits Rectangle {
             padding-right: 8px;
             padding-bottom: 4px;
             spacing: 6px;
+            if root.group-data.announce != "" : Rectangle {
+                height: 58px;
+                border-radius: 8px;
+                background: Theme.accent-soft;
+
+                ann-label := Text {
+                    x: 8px;
+                    y: 6px;
+                    text: "ANNOUNCEMENT";
+                    color: Theme.accent;
+                    font-size: 9px;
+                    font-weight: 800;
+                }
+                ann-text := Text {
+                    x: 8px;
+                    y: 6px + ann-label.preferred-height + 2px;
+                    width: parent.width - 16px;
+                    text: root.group-data.announce;
+                    color: Theme.text;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                    max-lines: 2;
+                    overflow: elide;
+                }
+                if root.group-data.announce-url != "" : TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.open-url(root.group-data.announce-url); }
+                }
+            }
             for node[index] in root.group-data.nodes : ProfileRowView {
                 row-data: node;
                 index: index;
