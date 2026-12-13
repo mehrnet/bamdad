@@ -887,6 +887,7 @@ component EditGroupDialog inherits Rectangle {
     in-out property <string> name;
     in-out property <string> url;
     in-out property <string> interval;
+    in property <string> interval-provider;
     callback close();
     callback save(string, string, string, string);
 
@@ -908,7 +909,7 @@ component EditGroupDialog inherits Rectangle {
             spacing: 9px;
 
             Text {
-                text: "Edit profile";
+                text: "Modify profile";
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 700;
@@ -941,7 +942,9 @@ component EditGroupDialog inherits Rectangle {
             }
             TextField {
                 text <=> root.interval;
-                placeholder: "Provider default";
+                placeholder: root.interval-provider == ""
+                    ? "Provider default"
+                    : "Provider default (" + root.interval-provider + " h)";
             }
             HorizontalLayout {
                 spacing: 7px;
@@ -992,7 +995,7 @@ component GroupActionsMenu inherits Rectangle {
 
             MenuItem {
                 icon: @image-url("icons/pencil.svg");
-                text: root.subscription ? "Rename subscription" : "Rename profile";
+                text: root.subscription ? "Modify subscription" : "Modify profile";
                 clicked => { root.rename(); }
             }
             if root.subscription : MenuItem {
@@ -3383,6 +3386,7 @@ export component AppWindow inherits Window {
     in-out property <string> edit-name: "";
     in-out property <string> edit-url: "";
     in-out property <string> edit-interval: "";
+    in-out property <string> edit-interval-provider: "";
     in-out property <bool> group-menu-open: false;
     in-out property <length> group-menu-x: 0px;
     in-out property <length> group-menu-y: 0px;
@@ -3676,7 +3680,6 @@ export component AppWindow inherits Window {
                                 announce: root.subscription-announce;
                                 announce-url: root.subscription-announce-url;
                                 open-url(url) => { root.open-url(url); }
-                                show-close: !root.mobile && !root.desktop && root.custom-csd;
                                 groups: root.groups;
                                 selected-id: root.selected-id;
                                 status-text: root.status-text;
@@ -4127,6 +4130,7 @@ export component AppWindow inherits Window {
             name <=> root.edit-name;
             url <=> root.edit-url;
             interval <=> root.edit-interval;
+            interval-provider: root.edit-interval-provider;
             close => { root.close-edit(); }
             save(id, name, url, interval) => { root.save-group(id, name, url, interval); }
         }

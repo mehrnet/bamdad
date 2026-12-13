@@ -3975,7 +3975,6 @@ pub(crate) struct SubscriptionDisplay {
     pub usage_known: bool,
     pub expire_text: String,
     pub reset_text: String,
-    pub update_text: String,
     pub web: String,
     pub support: String,
 }
@@ -3988,37 +3987,46 @@ pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> Subscript
             (used as f32 / total as f32).clamp(0.0, 1.0),
             true,
         ),
-        // A missing or zero total means unmetered; never print "0 B / 0 B".
-        _ if used > 0 => (
-            format!("{} used · Unlimited Data", format_bytes(used)),
-            0.0,
-            false,
-        ),
-        _ => ("Unlimited Data".to_string(), 0.0, false),
+        // A missing or zero total means unmetered. Show usage (when any) over
+        // an infinity glyph instead of an "Unlimited Data" text label.
+        _ if used > 0 => (format!("{} / ∞", format_bytes(used)), 0.0, false),
+        _ => ("∞".to_string(), 0.0, false),
     };
-    let interval = meta
-        .interval_override_hours
-        .or(meta.update_interval_hours)
-        .filter(|hours| *hours > 0);
     SubscriptionDisplay {
         usage_text,
         usage_ratio,
         usage_known,
-        expire_text: meta
-            .expire
-            .map(|timestamp| format!("Expires {}", format_unix_date(timestamp)))
-            .unwrap_or_else(|| "Never Expires".to_string()),
+        expire_text: meta.expire.map(expiry_label).unwrap_or_default(),
         reset_text: meta
             .reset_day
             .filter(|day| (1..=31).contains(day))
             .map(|day| format!("Resets on {}", next_reset_date(day, unix_now() as i64)))
             .unwrap_or_default(),
-        update_text: interval
-            .map(|hours| format!("Updates every {hours} h"))
-            .unwrap_or_default(),
         web: meta.web_page.clone().unwrap_or_default(),
         support: meta.support.clone().unwrap_or_default(),
     }
+}
+
+/// Relative remaining time, the way subscription clients usually show it
+/// ("22 days", "3 months") instead of a date that needs mental math.
+fn expiry_label(expire: i64) -> String {
+    let now = unix_now() as i64;
+    if expire <= now {
+        return "Expired".to_string();
+    }
+    let days = (expire - now) / 86_400;
+    if days < 1 {
+        return "1 day".to_string();
+    }
+    if days < 31 {
+        return format!("{days} day{}", if days == 1 { "" } else { "s" });
+    }
+    let months = days / 30;
+    if days < 365 {
+        return format!("{months} month{}", if months == 1 { "" } else { "s" });
+    }
+    let years = days / 365;
+    format!("{years} year{}", if years == 1 { "" } else { "s" })
 }
 
 /// Publishes the provider announcement for the selected profile's
@@ -4352,11 +4360,6 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             reset_text: display
                 .as_ref()
                 .map(|meta| meta.reset_text.clone())
-                .unwrap_or_default()
-                .into(),
-            update_text: display
-                .as_ref()
-                .map(|meta| meta.update_text.clone())
                 .unwrap_or_default()
                 .into(),
             web: display
@@ -6496,7 +6499,7 @@ fn setup_callbacks(
             if id.as_str() == "default" {
                 return;
             }
-            let (name, url, interval) = {
+            let (name, url, interval, provider_interval) = {
                 let guard = store.lock().unwrap();
                 let Some(node) = guard
                     .profiles
@@ -6506,17 +6509,22 @@ fn setup_callbacks(
                     return;
                 };
                 let url = node.group_url.clone().unwrap_or_default();
-                let interval = guard
-                    .subscription_meta(&url)
+                let meta = guard.subscription_meta(&url);
+                let interval = meta
                     .and_then(|meta| meta.interval_override_hours)
                     .map(|hours| hours.to_string())
                     .unwrap_or_default();
-                (node.group_title(), url, interval)
+                let provider_interval = meta
+                    .and_then(|meta| meta.update_interval_hours)
+                    .map(|hours| hours.to_string())
+                    .unwrap_or_default();
+                (node.group_title(), url, interval, provider_interval)
             };
             ui.set_edit_group_id(id.clone());
             ui.set_edit_name(name.into());
             ui.set_edit_url(url.into());
             ui.set_edit_interval(interval.into());
+            ui.set_edit_interval_provider(provider_interval.into());
             ui.set_group_menu_open(false);
             ui.set_edit_open(true);
         });
@@ -10414,6 +10422,35 @@ mod tests {
         let mut invalid = config::SubscriptionMeta::default();
         super::parse_subscription_userinfo("reset_day=32", &mut invalid);
         assert_eq!(invalid.reset_day, None);
+    }
+
+    #[test]
+    fn expiry_labels_are_relative() {
+        let now = super::unix_now() as i64;
+        assert_eq!(super::expiry_label(now - 60), "Expired");
+        assert_eq!(super::expiry_label(now + 22 * 86_400 + 60), "22 days");
+        assert_eq!(super::expiry_label(now + 45 * 86_400 + 60), "1 month");
+        assert_eq!(super::expiry_label(now + 90 * 86_400 + 60), "3 months");
+        assert_eq!(super::expiry_label(now + 400 * 86_400 + 60), "1 year");
+    }
+
+    #[test]
+    fn unlimited_quotas_use_an_infinity_glyph() {
+        let mut meta = config::SubscriptionMeta::default();
+        let display = super::subscription_display(&meta);
+        assert_eq!(display.usage_text, "∞");
+        assert!(!display.usage_known);
+        assert_eq!(display.expire_text, "");
+
+        meta.upload = Some(1024);
+        let display = super::subscription_display(&meta);
+        assert_eq!(display.usage_text, "1.0 KB / ∞");
+
+        meta.total = Some(2048);
+        meta.download = Some(1024);
+        let display = super::subscription_display(&meta);
+        assert_eq!(display.usage_text, "2.0 KB / 2.0 KB");
+        assert!(display.usage_known);
     }
 
     #[test]

@@ -135,11 +135,19 @@ export component ProfilesPage inherits Rectangle {
                 if root.announce != "" : Rectangle {
                     border-radius: 10px;
                     background: Theme.accent-soft;
-                    height: announce-text.preferred-height + 16px;
+                    height: announce-label.preferred-height + announce-text.preferred-height + 24px;
 
-                    announce-text := Text {
+                    announce-label := Text {
                         x: 10px;
                         y: 8px;
+                        text: "ANNOUNCEMENT";
+                        color: Theme.accent;
+                        font-size: 9px;
+                        font-weight: 800;
+                    }
+                    announce-text := Text {
+                        x: 10px;
+                        y: 8px + announce-label.preferred-height + 3px;
                         width: parent.width - 20px;
                         text: root.announce;
                         color: Theme.text;

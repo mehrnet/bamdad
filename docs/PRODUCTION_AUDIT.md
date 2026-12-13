@@ -22,6 +22,19 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v1.9.9
+
+- **Subscription list polish.** The group header keeps a visible quota track,
+  `used / total` with the reset date on the same line, and a relative expiry
+  ("22 days", "3 months"); unlimited quotas show an infinity glyph instead of
+  "Unlimited Data", and there is no "Never Expires" placeholder. The refresh
+  interval moved from the listing into the Modify profile/subscription dialog,
+  which shows the provider's default in the placeholder.
+- **Announcements** are labelled and remain a single card above all configs.
+- **One close button.** The duplicate in-app close at the tablet breakpoint on
+  custom controls was removed; the floating window control (or the system
+  title bar) is the only one.
+
 ## v1.9.8
 
 - **Subscription metadata in the profile list.** Traffic bar, used/total,
