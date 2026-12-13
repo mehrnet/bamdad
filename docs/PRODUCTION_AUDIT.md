@@ -22,6 +22,21 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.3
+
+- **Theme-aware map.** Ocean, land, coastlines, grid, hop cards, the map
+  backdrop, and the zoom chrome now use theme surfaces, borders, and the
+  active accent instead of hard-coded navy values. Land uses `surface-3` so it
+  stays legible in every accent and in light mode.
+- **Header controls swapped and simplified.** Collapse/expand is back before
+  the subscription name and refresh moved to the usage row. Both are
+  borderless icon buttons with the same 22 px footprint, matching the profile
+  `...` menu.
+- **Phone layout alignment.** The connection bar now uses the same 16 px side
+  gutter as the profiles list, so the bar and cards share one width.
+- **Log timestamps.** Every UI/export log line is prefixed with local
+  `HH:MM:SS`, making copied logs easier to correlate with provider events.
+
 ## v2.0.2
 
 - **Subscription header cleanup.** The refresh arrow and the expand/collapse
