@@ -814,6 +814,10 @@ mod android {
         string_activity_call("configureTunnel", json);
     }
 
+    pub(super) fn open_external_url(url: &str) {
+        string_activity_call("openUrl", url);
+    }
+
     pub(super) fn edit_config_native(id: &str, name: &str, text: &str, accent: &str, theme: &str) {
         let payload = serde_json::json!({
             "id": id,
@@ -1142,6 +1146,14 @@ pub fn configure_tunnel(json: &str) {
 
 #[cfg(not(target_os = "android"))]
 pub fn configure_tunnel(_json: &str) {}
+
+#[cfg(target_os = "android")]
+pub fn open_external_url(url: &str) {
+    android::open_external_url(url);
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn open_external_url(_url: &str) {}
 
 #[cfg(target_os = "android")]
 pub fn pick_split_apps(current: &str, accent: &str, theme: &str) {

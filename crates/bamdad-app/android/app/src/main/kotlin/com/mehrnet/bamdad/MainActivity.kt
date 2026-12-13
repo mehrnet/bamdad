@@ -13,6 +13,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
@@ -571,6 +572,17 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         fun configureTunnel(json: String) {
             TunnelOptions.configure(json)
+        }
+
+        /** Opens provider/support links from the subscription cards. */
+        @JvmStatic
+        fun openUrl(url: String) {
+            val activity = instance ?: return
+            Handler(Looper.getMainLooper()).post {
+                runCatching {
+                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }.onFailure { Log.w(TAG, "openUrl failed: $it") }
+            }
         }
 
         @JvmStatic

@@ -5454,8 +5454,8 @@ fn setup_callbacks(
             }
             #[cfg(target_os = "android")]
             {
-                let _ = (&ui, url);
-                push_log(&ui, &logs, "opening links is desktop-only".to_string());
+                let _ = &ui;
+                crate::open_external_url(&url);
             }
         });
     }
