@@ -4050,13 +4050,13 @@ fn expiry_label(expire: i64) -> String {
         return "Expired".to_string();
     }
     if remaining < 86_400 {
-        let hours = remaining.div_ceil(3_600).max(1);
+        let hours = ((remaining + 3_599) / 3_600).max(1);
         if hours >= 24 {
             return "1 day".to_string();
         }
         return format!("{hours} hour{}", if hours == 1 { "" } else { "s" });
     }
-    let days = remaining.div_ceil(86_400);
+    let days = (remaining + 86_399) / 86_400;
     format!("{days} day{}", if days == 1 { "" } else { "s" })
 }
 
