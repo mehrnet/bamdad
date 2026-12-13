@@ -9616,12 +9616,37 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
     out.push_str("\nlogs (redacted)\n");
     out.push_str(&redacted_log_text(logs));
     out.push('\n');
+    #[cfg(target_os = "android")]
+    {
+        // The in-memory view is empty after a process kill/restart. The
+        // persistent tail covers that gap.
+        if let Ok(text) =
+            std::fs::read_to_string(bamdad_core::paths::data_dir().join("bamdad.log"))
+        {
+            let lines: Vec<String> = text.lines().map(redact_log_line).collect();
+            if !lines.is_empty() {
+                out.push_str("\npersistent log tail (redacted)\n");
+                let start = lines.len().saturating_sub(200);
+                out.push_str(&lines[start..].join("\n"));
+                out.push('\n');
+            }
+        }
+    }
     if let Ok(crash) = std::fs::read_to_string(bamdad_core::paths::data_dir().join("crash.log")) {
         if !crash.trim().is_empty() {
-            out.push_str("\nrecent crashes (redacted)\n");
+            out.push_str("\nrecent crashes and exits (redacted)\n");
             let lines: Vec<String> = crash.lines().map(redact_log_line).collect();
-            let start = lines.len().saturating_sub(80);
-            out.push_str(&lines[start..].join("\n"));
+            // Show both ends: a Rust panic starts with the panic message and
+            // its backtrace, while a Java/native exit recorded by Android is
+            // appended later. Truncating only the tail hid the actual cause
+            // behind repeated diagnostics.
+            if lines.len() <= 160 {
+                out.push_str(&lines.join("\n"));
+            } else {
+                out.push_str(&lines[..80].join("\n"));
+                out.push_str("\n… crash log truncated …\n");
+                out.push_str(&lines[lines.len() - 80..].join("\n"));
+            }
             out.push('\n');
         }
     }
@@ -9754,11 +9779,56 @@ fn publish_logs(ui: &AppWindow, logs: &LogBuffer) {
 
 /// Publish the log model at a bounded rate. Rebuilding a large model on every
 /// single line makes the settings ScrollView jump while the user scrolls it.
+/// Android loses the in-memory log buffer when the process is killed. Keep a
+/// bounded file copy so the next diagnostics export can show what happened
+/// before a crash or system kill.
+#[cfg(target_os = "android")]
+fn persistent_log(line: &str) {
+    use std::sync::{mpsc, OnceLock};
+
+    static SINK: OnceLock<mpsc::Sender<String>> = OnceLock::new();
+    let tx = SINK.get_or_init(|| {
+        let path = paths::data_dir().join("bamdad.log");
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            const LIMIT: u64 = 512 * 1024;
+            while let Ok(line) = rx.recv() {
+                let too_large = std::fs::metadata(&path)
+                    .map(|meta| meta.len() > LIMIT)
+                    .unwrap_or(false);
+                if too_large {
+                    if let Ok(text) = std::fs::read_to_string(&path) {
+                        let half = text.len() / 2;
+                        let keep_from = text
+                            .char_indices()
+                            .map(|(index, _)| index)
+                            .find(|index| *index >= half)
+                            .unwrap_or(text.len());
+                        let _ = std::fs::write(&path, &text[keep_from..]);
+                    }
+                }
+                if let Ok(mut file) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                {
+                    let _ = writeln!(file, "{line}");
+                }
+            }
+        });
+        tx
+    });
+    let _ = tx.send(line.to_string());
+}
+
 fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
     // Wall-clock local time makes copied logs useful for correlating with a
     // provider's server-side events. The session date is not repeated.
     let stamp = chrono::Local::now().format("%H:%M:%S");
     let line = format!("[{stamp}] {}", line.into());
+    #[cfg(target_os = "android")]
+    persistent_log(&line);
     // Caged runs cannot scroll the log view, so mirror every line to a file
     // when the preview flag is set.
     if std::env::var("BAMDAD_PREVIEW_LOG_FILE").is_ok() {

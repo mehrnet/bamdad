@@ -42,10 +42,15 @@ class MainActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         instance = this
-        ensureGeoAssets()
-        AnrWatchdog.start(this)
+        CrashLog.install(this)
         Log.i(TAG, "onCreate")
         super.onCreate(savedInstanceState)
+        // geoip/geosite can be tens of megabytes on first launch. Copying
+        // them before super.onCreate blocked the Android main thread long
+        // enough to look like an ANR.
+        Thread({
+            ensureGeoAssets()
+        }, "bamdad-geo-assets").apply { isDaemon = true }.start()
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
