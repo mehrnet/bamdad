@@ -553,6 +553,7 @@ dependencies = [
  "arboard",
  "bamdad-core",
  "base64 0.22.1",
+ "chrono",
  "jni 0.21.1",
  "libc",
  "percent-encoding",

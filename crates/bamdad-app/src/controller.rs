@@ -9755,7 +9755,10 @@ fn publish_logs(ui: &AppWindow, logs: &LogBuffer) {
 /// Publish the log model at a bounded rate. Rebuilding a large model on every
 /// single line makes the settings ScrollView jump while the user scrolls it.
 fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
-    let line = line.into();
+    // Wall-clock local time makes copied logs useful for correlating with a
+    // provider's server-side events. The session date is not repeated.
+    let stamp = chrono::Local::now().format("%H:%M:%S");
+    let line = format!("[{stamp}] {}", line.into());
     // Caged runs cannot scroll the log view, so mirror every line to a file
     // when the preview flag is set.
     if std::env::var("BAMDAD_PREVIEW_LOG_FILE").is_ok() {

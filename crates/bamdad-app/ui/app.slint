@@ -2149,9 +2149,9 @@ component HopGroup inherits Rectangle {
     width: 140px;
     height: root.count == 3 ? 122px : 81px;
     border-radius: 9px;
-    background: #0b1622eb;
+    background: Theme.bg-raised;
     border-width: 1px;
-    border-color: #2a4055;
+    border-color: Theme.border-strong;
     drop-shadow-blur: 14px;
     drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000099;
@@ -2184,9 +2184,9 @@ component HopCallout inherits Rectangle {
     width: 140px;
     height: 46px;
     border-radius: 9px;
-    background: #0b1622eb;
+    background: Theme.bg-raised;
     border-width: 1px;
-    border-color: #2a4055;
+    border-color: Theme.border-strong;
     drop-shadow-blur: 14px;
     drop-shadow-offset-y: 4px;
     drop-shadow-color: #00000099;
@@ -2353,9 +2353,9 @@ component ProjectionLayer inherits Rectangle {
         width: parent.width - 6px;
         height: parent.height - 6px;
         border-radius: 8px;
-        background: #0a151f;
+        background: Theme.bg;
         border-width: 1px;
-        border-color: #243b50;
+        border-color: Theme.border;
     }
 
     if root.data.ocean != "" : Path {
@@ -2369,8 +2369,8 @@ component ProjectionLayer inherits Rectangle {
         viewbox-height: root.eff-height;
         commands: root.data.ocean;
         fit: contain;
-        fill: #0d1b28;
-        stroke: #36506a;
+        fill: Theme.bg;
+        stroke: Theme.border;
         stroke-width: 1px;
     }
 
@@ -2385,7 +2385,7 @@ component ProjectionLayer inherits Rectangle {
         viewbox-height: root.eff-height;
         commands: root.data.grid;
         fit: contain;
-        stroke: #38546e;
+        stroke: Theme.border;
         stroke-width: 0.7px;
         fill: transparent;
     }
@@ -2401,9 +2401,9 @@ component ProjectionLayer inherits Rectangle {
         viewbox-height: root.eff-height;
         commands: root.data.land;
         fit: contain;
-        fill: #b7cadb44;
+        fill: Theme.surface-2;
         fill-rule: evenodd;
-        stroke: #eaf3fb59;
+        stroke: Theme.border-strong;
         stroke-width: 0.6px;
     }
 
@@ -2418,7 +2418,7 @@ component ProjectionLayer inherits Rectangle {
         viewbox-height: root.eff-height;
         commands: root.data.coast;
         fit: contain;
-        stroke: #eaf3fb5c;
+        stroke: Theme.border-strong;
         stroke-width: 0.6px;
         fill: transparent;
     }
@@ -2702,34 +2702,6 @@ component RoutePath inherits Rectangle {
             hop-clicked(role) => { root.hop-clicked(role); }
         }
 
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 100%;
-            height: 26px;
-            background: @linear-gradient(180deg, #0d1b28d9 0%, #0d1b2800 100%);
-        }
-        Rectangle {
-            x: 0px;
-            y: parent.height - 26px;
-            width: 100%;
-            height: 26px;
-            background: @linear-gradient(0deg, #0d1b28d9 0%, #0d1b2800 100%);
-        }
-        Rectangle {
-            x: 0px;
-            y: 0px;
-            width: 26px;
-            height: 100%;
-            background: @linear-gradient(90deg, #0d1b28d9 0%, #0d1b2800 100%);
-        }
-        Rectangle {
-            x: parent.width - 26px;
-            y: 0px;
-            width: 26px;
-            height: 100%;
-            background: @linear-gradient(270deg, #0d1b28d9 0%, #0d1b2800 100%);
-        }
 
         Rectangle {
             x: parent.width - 158px;
@@ -2737,9 +2709,9 @@ component RoutePath inherits Rectangle {
             width: 150px;
             height: 30px;
             border-radius: 8px;
-            background: #0a1622f5;
+            background: Theme.bg-raised;
             border-width: 1px;
-            border-color: #3a5570;
+            border-color: Theme.border;
             clip: true;
 
             Text {
@@ -2783,7 +2755,7 @@ component RoutePath inherits Rectangle {
                 y: 6px;
                 width: 1px;
                 height: 18px;
-                background: #2a4055;
+                background: Theme.border;
             }
             Image {
                 x: 123px;
@@ -3798,8 +3770,10 @@ export component AppWindow inherits Window {
 
                         if root.page == 0 && !root.desktop : HorizontalLayout {
                             height: root.phone ? 74px : 72px;
-                            padding-left: root.phone ? 8px : 0px;
-                            padding-right: root.phone ? 8px : 0px;
+                            // Match the ProfilesPage list gutter (16px) so the
+                            // connection bar and the cards share one width.
+                            padding-left: root.phone ? 16px : 0px;
+                            padding-right: root.phone ? 16px : 0px;
                             cross-axis-alignment: center;
 
                             ConnectionBar {

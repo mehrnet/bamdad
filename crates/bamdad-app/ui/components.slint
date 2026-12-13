@@ -1109,6 +1109,33 @@ export component InfoRow inherits Rectangle {
 }
 
 
+export component PlainIconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label: "Button";
+    in property <color> tint: Theme.muted;
+    in property <length> button-size: 22px;
+    in property <length> icon-size: 16px;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    width: root.button-size;
+    height: root.button-size;
+    background: transparent;
+
+    Icon {
+        source: root.icon;
+        tint: root.tint;
+        icon-size: root.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component GroupCard inherits Rectangle {
     in property <GroupRow> group-data;
     in property <bool> compact: false;
@@ -1153,34 +1180,14 @@ export component GroupCard inherits Rectangle {
             spacing: 7px;
             cross-axis-alignment: center;
 
-            if root.group-data.subscription : Rectangle {
-                width: 22px;
-                height: 22px;
-                background: transparent;
-
-                if root.group-data.update-state == 1 : LoadingSpinner {
-                    x: 3px;
-                    y: 3px;
-                    spinner-size: 16px;
-                }
-                if root.group-data.update-state != 1 : HeaderButton {
-                    width: 22px;
-                    height: 22px;
-                    button-size: 22px;
-                    icon: @image-url("icons/reload.svg");
-                    label: "Refresh subscription";
-                    tint: root.group-data.update-state == 2 ? Theme.success
-                        : root.group-data.update-state == 3 ? Theme.danger
-                        : Theme.text-2;
-                    clicked => { root.refresh-group(root.group-data.id); }
-                }
-            }
-            if !root.group-data.subscription : Icon {
-                source: root.group-data.expanded
+            PlainIconButton {
+                icon: root.group-data.expanded
                     ? @image-url("icons/chevron-down.svg")
                     : @image-url("icons/chevron-right.svg");
+                label: root.group-data.expanded ? "Collapse" : "Expand";
                 tint: Theme.muted;
                 icon-size: 13px;
+                clicked => { root.toggle(root.group-data.id); }
             }
             Text {
                 text: root.group-data.name;
@@ -1245,14 +1252,24 @@ export component GroupCard inherits Rectangle {
                 spacing: 4px;
                 cross-axis-alignment: center;
 
-                HeaderButton {
-                    button-size: 22px;
-                    icon: root.group-data.expanded
-                        ? @image-url("icons/chevron-down.svg")
-                        : @image-url("icons/chevron-right.svg");
-                    label: root.group-data.expanded ? "Collapse subscription" : "Expand subscription";
-                    tint: Theme.muted;
-                    clicked => { root.toggle(root.group-data.id); }
+                if root.group-data.update-state == 1 : Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    background: transparent;
+                    LoadingSpinner {
+                        x: 3px;
+                        y: 3px;
+                        spinner-size: 16px;
+                    }
+                }
+                if root.group-data.update-state != 1 : PlainIconButton {
+                    icon: @image-url("icons/reload.svg");
+                    label: "Refresh subscription";
+                    icon-size: 15px;
+                    tint: root.group-data.update-state == 2 ? Theme.success
+                        : root.group-data.update-state == 3 ? Theme.danger
+                        : Theme.text-2;
+                    clicked => { root.refresh-group(root.group-data.id); }
                 }
                 Text {
                     text: root.group-data.usage-text;
@@ -1268,23 +1285,23 @@ export component GroupCard inherits Rectangle {
                     font-size: 10px;
                     vertical-alignment: center;
                 }
-                if root.group-data.web != "" : HeaderButton {
+                if root.group-data.web != "" : PlainIconButton {
                     icon: @image-url("icons/info.svg");
                     label: "Provider page";
-                    button-size: 22px;
+                    icon-size: 15px;
                     clicked => { root.open-url(root.group-data.web); }
                 }
-                if root.group-data.support != "" && root.group-data.support-telegram : HeaderButton {
+                if root.group-data.support != "" && root.group-data.support-telegram : PlainIconButton {
                     icon: @image-url("icons/telegram.svg");
                     label: "Telegram support";
                     tint: #29a9eb;
-                    button-size: 22px;
+                    icon-size: 15px;
                     clicked => { root.open-url(root.group-data.support); }
                 }
-                if root.group-data.support != "" && !root.group-data.support-telegram : HeaderButton {
+                if root.group-data.support != "" && !root.group-data.support-telegram : PlainIconButton {
                     icon: @image-url("icons/link.svg");
                     label: "Support";
-                    button-size: 22px;
+                    icon-size: 15px;
                     clicked => { root.open-url(root.group-data.support); }
                 }
             }
@@ -1321,10 +1338,11 @@ export component GroupCard inherits Rectangle {
                     max-lines: 2;
                     overflow: elide;
                 }
-                if root.group-data.announce-url != "" : HeaderButton {
+                if root.group-data.announce-url != "" : PlainIconButton {
                     x: parent.width - 32px;
                     y: (parent.height - 22px) / 2;
                     button-size: 22px;
+                    icon-size: 15px;
                     icon: @image-url("icons/link.svg");
                     label: "Open announcement";
                     tint: Theme.accent;

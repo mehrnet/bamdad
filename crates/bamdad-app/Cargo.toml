@@ -19,6 +19,7 @@ path = "src/main.rs"
 [dependencies]
 bamdad-core = { path = "../bamdad-core" }
 anyhow.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
