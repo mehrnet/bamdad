@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.4
+
+- **Android crash diagnostics fixed.** The old Handler-based ANR watchdog was
+  removed: Slint's native activity loop keeps the Java main looper in
+  `nativePollOnce`, so the watchdog produced false "UI thread blocked"
+  entries every minute and flooded `crash.log`, hiding real failures. The app
+  now records uncaught Java/Kotlin exceptions and Android's own
+  `ApplicationExitInfo` reasons (ANR, Java/native crash, low memory, freezer)
+  instead.
+- **Diagnostics show both ends of the crash log** (first and last 80 lines)
+  and include a bounded persistent Android log tail, so a crash followed by a
+  process restart no longer exports empty logs.
+- **Geo assets no longer block startup.** `geoip.dat`/`geosite.dat` are copied
+  on a background thread after the activity is created instead of before
+  `super.onCreate`.
+
 ## v2.0.3
 
 - **Theme-aware map.** Ocean, land, coastlines, grid, hop cards, the map
