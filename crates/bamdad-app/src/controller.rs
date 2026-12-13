@@ -2306,13 +2306,6 @@ pub fn init(
         );
         std::mem::forget(timer);
     }
-    if std::env::var("BAMDAD_PREVIEW_CONNECTING").is_ok() {
-        ui.set_connected(false);
-        ui.set_busy(true);
-        ui.set_status_text("Connecting…".into());
-        ui.set_total_down_text("0 B".into());
-        ui.set_total_up_text("0 B".into());
-    }
     if std::env::var("BAMDAD_PREVIEW_SHEET").is_ok() {
         ui.set_inspector_sheet(true);
     }
@@ -2370,6 +2363,25 @@ pub fn init(
     }
     if let Ok(code) = std::env::var("BAMDAD_PREVIEW_COUNTRY") {
         set_outbound_location(ui, Some(&code));
+    }
+    if let Ok(group) = std::env::var("BAMDAD_PREVIEW_UPDATING") {
+        group_updates().lock().unwrap().insert(
+            group.trim().to_string(),
+            GroupUpdateState {
+                state: 1,
+                message: "Updating…".to_string(),
+                generation: 0,
+            },
+        );
+        let guard = store.lock().unwrap();
+        publish_groups(&ui, &guard, &pings);
+    }
+    if std::env::var("BAMDAD_PREVIEW_CONNECTING").is_ok() {
+        ui.set_connected(false);
+        ui.set_busy(true);
+        ui.set_status_text("Connecting…".into());
+        ui.set_total_down_text("0 B".into());
+        ui.set_total_up_text("0 B".into());
     }
     if let Ok(id) = std::env::var("BAMDAD_PREVIEW_QR") {
         let profile = store.lock().unwrap().profile_by_id(id.trim()).cloned();
