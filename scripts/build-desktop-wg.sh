@@ -21,6 +21,13 @@ fi
 (
     cd "$SRC"
     go mod tidy
+    # Counter accounting is payload-sensitive; keep the unit test in the build
+    # gate so a direction regression cannot ship. Cross-compilation cannot run
+    # the target's test binary, so only test when host == target.
+    host_goos="$(go env GOHOSTOS)"
+    if [[ "${GOOS:-$host_goos}" == "$host_goos" ]]; then
+        go test ./...
+    fi
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/bamdad-wg$EXT" .
 )
 

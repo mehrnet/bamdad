@@ -60,10 +60,34 @@ PROXY_CODE=$(curl --proxy "http://127.0.0.1:$HTTP_PORT" -fsS -o /dev/null \
     exit 1
 }
 
-curl -fsS --max-time 5 "http://127.0.0.1:$STATS/traffic" | grep -q '"up"' || {
-    echo 'desktop-wg-stats-failed' >&2
-    exit 1
-}
+stats=$(curl -fsS --max-time 5 "http://127.0.0.1:$STATS/traffic" || true)
+python3 - "$stats" <<'PYSTATS'
+import json
+import sys
+
+try:
+    data = json.loads(sys.argv[1])
+except json.JSONDecodeError:
+    raise SystemExit("desktop-wg-stats-invalid: " + sys.argv[1])
+up = int(data.get("up", 0))
+down = int(data.get("down", 0))
+if down <= 0 or up <= 0:
+    raise SystemExit(f"desktop-wg-stats-empty: up={up} down={down}")
+if down <= up:
+    raise SystemExit(f"desktop-wg-stats-reversed: up={up} down={down}")
+print(f"desktop-wg-stats-ok (up={up} down={down})")
+PYSTATS
+sleep 1
+stats2=$(curl -fsS --max-time 5 "http://127.0.0.1:$STATS/traffic" || true)
+python3 - "$stats" "$stats2" <<'PYSTATS'
+import json
+import sys
+
+first = json.loads(sys.argv[1])
+second = json.loads(sys.argv[2])
+if int(second.get("up", 0)) >= int(first.get("up", 0)) and int(first.get("up", 0)) > 0:
+    raise SystemExit(f"desktop-wg-stats-cumulative: first={first} second={second}")
+PYSTATS
 
 # A UDP echo server on the test server's tunnel address proves SOCKS5 UDP
 # ASSOCIATE works through the userspace netstack without depending on internet

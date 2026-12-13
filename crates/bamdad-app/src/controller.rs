@@ -2097,12 +2097,18 @@ pub fn init(
     }
     {
         // Window-manager close (title-bar button, Alt+F4, compositor shortcut)
-        // goes through the same confirmation as the in-app close control.
+        // follows the same rule as the in-app control: an idle app closes
+        // immediately, a live/pending tunnel gets the confirmation dialog.
         let weak = ui.as_weak();
         ui.window().on_close_requested(move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_close_open(true);
+            let Some(ui) = weak.upgrade() else {
+                return slint::CloseRequestResponse::HideWindow;
+            };
+            if !ui.get_connected() && !ui.get_busy() {
+                slint::quit_event_loop().ok();
+                return slint::CloseRequestResponse::HideWindow;
             }
+            ui.set_close_open(true);
             slint::CloseRequestResponse::KeepWindowShown
         });
     }
@@ -2529,8 +2535,11 @@ fn clear_last_network() {
 
 fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
     let flag = code.map(country_flag).unwrap_or_default();
+    let (flag_x, flag_y) = flag_atlas(code);
     ui.set_country_flag(flag.clone());
     ui.set_outbound_flag(flag);
+    ui.set_outbound_flag_x(flag_x);
+    ui.set_outbound_flag_y(flag_y);
     ui.set_outbound_country(
         code.and_then(crate::country_names::short_name)
             .map(slint::SharedString::from)
@@ -2546,7 +2555,10 @@ fn set_outbound_location(ui: &AppWindow, code: Option<&str>) {
 }
 
 fn set_user_location(ui: &AppWindow, code: Option<&str>) {
+    let (flag_x, flag_y) = flag_atlas(code);
     ui.set_user_flag(code.map(country_flag).unwrap_or_default());
+    ui.set_user_flag_x(flag_x);
+    ui.set_user_flag_y(flag_y);
     ui.set_user_country_code(code.unwrap_or_default().into());
     ui.set_user_country(
         code.and_then(crate::country_names::short_name)
@@ -2671,7 +2683,10 @@ fn set_endpoint_location(
     let code = ip.and_then(crate::country::lookup).unwrap_or_default();
     let (lat, lon) = crate::country_coords::capital(code).unwrap_or((0.0, 0.0));
     ui.set_endpoint_resolving(false);
+    let (flag_x, flag_y) = flag_atlas((!code.is_empty()).then_some(code));
     ui.set_endpoint_flag(country_flag(code));
+    ui.set_endpoint_flag_x(flag_x);
+    ui.set_endpoint_flag_y(flag_y);
     let (endpoint_v4, endpoint_v6) = match ip {
         Some(std::net::IpAddr::V4(v4)) => (v4.to_string(), String::new()),
         Some(std::net::IpAddr::V6(v6)) => (String::new(), v6.to_string()),
@@ -2853,6 +2868,12 @@ fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
             set_endpoint_location(&ui, ip, fallback, port);
         });
     });
+}
+
+/// Pixel position of a country's cell in the bundled flag atlas, or -1 when
+/// the database has no downloaded artwork for that code.
+fn flag_atlas(code: Option<&str>) -> (i32, i32) {
+    code.map(crate::flags::atlas_position).unwrap_or((-1, -1))
 }
 
 fn country_flag(code: &str) -> slint::SharedString {
@@ -4012,7 +4033,7 @@ pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> Subscript
         reset_text: meta
             .reset_day
             .filter(|day| (1..=31).contains(day))
-            .map(|day| format!("Resets on {}", next_reset_date(day, unix_now() as i64)))
+            .map(|day| reset_label(day, unix_now() as i64))
             .unwrap_or_default(),
         web: meta.web_page.clone().unwrap_or_default(),
         support: meta.support.clone().unwrap_or_default(),
@@ -4021,26 +4042,22 @@ pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> Subscript
     }
 }
 
-/// Relative remaining time, the way subscription clients usually show it
-/// ("22 days", "3 months") instead of a date that needs mental math.
+/// Remaining time in whole hours or days. Subscription clients deliberately
+/// avoid months and years: "60 days" is easier to compare than "2 months".
 fn expiry_label(expire: i64) -> String {
-    let now = unix_now() as i64;
-    if expire <= now {
+    let remaining = expire - unix_now() as i64;
+    if remaining <= 0 {
         return "Expired".to_string();
     }
-    let days = (expire - now) / 86_400;
-    if days < 1 {
-        return "1 day".to_string();
+    if remaining < 86_400 {
+        let hours = remaining.div_ceil(3_600).max(1);
+        if hours >= 24 {
+            return "1 day".to_string();
+        }
+        return format!("{hours} hour{}", if hours == 1 { "" } else { "s" });
     }
-    if days < 31 {
-        return format!("{days} day{}", if days == 1 { "" } else { "s" });
-    }
-    let months = days / 30;
-    if days < 365 {
-        return format!("{months} month{}", if months == 1 { "" } else { "s" });
-    }
-    let years = days / 365;
-    format!("{years} year{}", if years == 1 { "" } else { "s" })
+    let days = remaining.div_ceil(86_400);
+    format!("{days} day{}", if days == 1 { "" } else { "s" })
 }
 
 /// Civil date for a Unix timestamp (UTC). Howard Hinnant's algorithm, so no
@@ -4060,11 +4077,6 @@ fn civil_from_unix(timestamp: i64) -> (i64, u32, u32) {
     (year, month as u32, day as u32)
 }
 
-pub(crate) fn format_unix_date(timestamp: i64) -> String {
-    let (year, month, day) = civil_from_unix(timestamp);
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
 fn days_in_month(year: i64, month: u32) -> u32 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -4080,20 +4092,46 @@ fn days_in_month(year: i64, month: u32) -> u32 {
     }
 }
 
-/// Next occurrence of a monthly reset day, clamped to the month's last day so
-/// day 31 in February becomes the 28th/29th.
-fn next_reset_date(reset_day: u32, now: i64) -> String {
+/// Days until the next occurrence of a monthly reset day, clamped to the
+/// month's last day so day 31 in February becomes the 28th/29th. Counted in
+/// calendar days, so a reset tomorrow reads "1 day" at any time of day.
+fn days_until_reset(reset_day: u32, now: i64) -> i64 {
     let (year, month, day) = civil_from_unix(now);
-    let this_month = reset_day.min(days_in_month(year, month));
-    let (year, month) = if this_month >= day {
-        (year, month)
-    } else if month == 12 {
-        (year + 1, 1)
-    } else {
-        (year, month + 1)
-    };
-    let day = reset_day.min(days_in_month(year, month));
-    format!("{year:04}-{month:02}-{day:02}")
+    let today = days_from_civil(year, month, day);
+    let mut target_year = year;
+    let mut target_month = month;
+    let mut target_day = reset_day.min(days_in_month(target_year, target_month));
+    if target_day <= day {
+        if target_month == 12 {
+            target_year += 1;
+            target_month = 1;
+        } else {
+            target_month += 1;
+        }
+        target_day = reset_day.min(days_in_month(target_year, target_month));
+    }
+    days_from_civil(target_year, target_month, target_day) - today
+}
+
+fn reset_label(reset_day: u32, now: i64) -> String {
+    let days = days_until_reset(reset_day, now);
+    match days {
+        days if days <= 0 => "Resets today".to_string(),
+        1 => "Resets in 1 day".to_string(),
+        days => format!("Resets in {days} days"),
+    }
+}
+
+/// Inverse of [`civil_from_unix`], using the same era arithmetic.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_index = (if month > 2 { month - 3 } else { month + 9 }) as i64;
+    let day_of_year = (153 * month_index + 2) / 5 + day as i64 - 1;
+    let day_of_era =
+        year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn empty_profile_row() -> ProfileRow {
@@ -5217,7 +5255,7 @@ fn setup_callbacks(
             // explicitly so the frame and the in-app controls never disagree
             // (the double close button came from a native frame that was
             // still there while custom controls were drawn).
-            if !crate::apply_window_decorations(&ui.window(), custom) {
+            if !crate::apply_window_decorations(&ui, custom) {
                 push_log(
                     &ui,
                     &logs,
@@ -5415,9 +5453,15 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         ui.on_request_close(move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.set_close_open(true);
+            let Some(ui) = weak.upgrade() else { return };
+            // Nothing to disconnect: closing can be immediate. Only the
+            // possibility of tearing down a live tunnel is worth a prompt.
+            if !ui.get_connected() && !ui.get_busy() {
+                let _ = ui.window().hide();
+                slint::quit_event_loop().ok();
+                return;
             }
+            ui.set_close_open(true);
         });
     }
 
@@ -10356,12 +10400,6 @@ mod tests {
     }
 
     #[test]
-    fn unix_dates_render_as_iso() {
-        assert_eq!(super::format_unix_date(0), "1970-01-01");
-        assert_eq!(super::format_unix_date(1_893_456_000), "2030-01-01");
-    }
-
-    #[test]
     fn subscription_body_comments_supply_metadata() {
         let title = base64::engine::general_purpose::STANDARD.encode("Сервер VPN 🇩🇪");
         let body = format!(
@@ -10430,13 +10468,14 @@ mod tests {
     }
 
     #[test]
-    fn expiry_labels_are_relative() {
+    fn expiry_labels_are_relative_days_and_hours() {
         let now = super::unix_now() as i64;
         assert_eq!(super::expiry_label(now - 60), "Expired");
-        assert_eq!(super::expiry_label(now + 22 * 86_400 + 60), "22 days");
-        assert_eq!(super::expiry_label(now + 45 * 86_400 + 60), "1 month");
-        assert_eq!(super::expiry_label(now + 90 * 86_400 + 60), "3 months");
-        assert_eq!(super::expiry_label(now + 400 * 86_400 + 60), "1 year");
+        assert_eq!(super::expiry_label(now + 22 * 86_400 - 60), "22 days");
+        assert_eq!(super::expiry_label(now + 60 * 86_400 - 60), "60 days");
+        assert_eq!(super::expiry_label(now + 400 * 86_400 - 60), "400 days");
+        assert_eq!(super::expiry_label(now + 4 * 3_600 + 1_800), "5 hours");
+        assert_eq!(super::expiry_label(now + 60), "1 hour");
     }
 
     #[test]
@@ -10459,23 +10498,19 @@ mod tests {
     }
 
     #[test]
-    fn reset_dates_clamp_to_month_end() {
+    fn reset_labels_are_relative_and_clamp_to_month_end() {
+        // 2026-02-10 -> 2026-02-28 (February clamps day 31).
+        assert_eq!(super::days_until_reset(31, 1_770_681_600), 18);
         assert_eq!(
-            super::next_reset_date(31, 1_770_681_600),
-            "2026-02-28"
+            super::reset_label(31, 1_770_681_600),
+            "Resets in 18 days"
         );
-        assert_eq!(
-            super::next_reset_date(31, 1_707_955_200),
-            "2024-02-29"
-        );
-        assert_eq!(
-            super::next_reset_date(15, 1_796_860_800),
-            "2026-12-15"
-        );
-        assert_eq!(
-            super::next_reset_date(15, 1_797_724_800),
-            "2027-01-15"
-        );
+        // 2024-02-15 -> 2024-02-29 (leap year).
+        assert_eq!(super::days_until_reset(31, 1_707_955_200), 14);
+        // 2026-12-10 -> 2026-12-15.
+        assert_eq!(super::reset_label(15, 1_796_860_800), "Resets in 5 days");
+        // The reset day already passed this month: roll over to January.
+        assert_eq!(super::days_until_reset(15, 1_797_724_800), 26);
     }
 
     #[test]

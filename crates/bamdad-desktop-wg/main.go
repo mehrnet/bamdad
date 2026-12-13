@@ -27,11 +27,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/amnezia-vpn/amneziawg-go/conn"
 	"github.com/amnezia-vpn/amneziawg-go/device"
+	"github.com/amnezia-vpn/amneziawg-go/tun"
 	"github.com/amnezia-vpn/amneziawg-go/tun/netstack"
 )
 
@@ -75,10 +77,16 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 
-	tunDev, tnet, err := netstack.CreateNetTUN(config.addresses, config.dns, config.mtu)
+	netDev, tnet, err := netstack.CreateNetTUN(config.addresses, config.dns, config.mtu)
 	if err != nil {
 		log.Fatalf("netstack: %v", err)
 	}
+	// Count decrypted IP traffic at the TUN boundary. The device's UAPI
+	// tx_bytes/rx_bytes counters measure encrypted WireGuard packets, so they
+	// include transport overhead, padding and retransmissions; users expect
+	// the same payload numbers as the OpenVPN/kernel paths.
+	traffic := &trafficCounters{}
+	tunDev := &countingTun{Device: netDev, counters: traffic}
 	logger := device.NewLogger(device.LogLevelError, "bamdad-wg")
 	dev := device.NewDevice(tunDev, conn.NewStdNetBind(), logger)
 	if err := dev.IpcSet(config.uapi()); err != nil {
@@ -124,7 +132,7 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stats := &byteCounters{device: dev}
+	stats := &byteCounters{counters: traffic}
 	go serveStats(ctx, statsListener, stats)
 	go serveSocks(ctx, socksListener, tnet)
 	if httpListener != nil {
@@ -396,36 +404,58 @@ func (config tunnelConfig) uapi() string {
 	return out.String()
 }
 
+type trafficCounters struct {
+	up   atomic.Uint64
+	down atomic.Uint64
+}
+
+// countingTun wraps the gVisor netstack device. WireGuard reads packets that
+// applications sent (upload) and writes the decrypted replies back into the
+// stack (download), so the byte totals stay payload-accurate in both
+// directions on every platform.
+type countingTun struct {
+	tun.Device
+	counters *trafficCounters
+}
+
+func (counter *countingTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	n, err := counter.Device.Read(bufs, sizes, offset)
+	var bytes uint64
+	for index := 0; index < n && index < len(sizes); index++ {
+		bytes += uint64(sizes[index])
+	}
+	if bytes > 0 {
+		counter.counters.up.Add(bytes)
+	}
+	return n, err
+}
+
+func (counter *countingTun) Write(bufs [][]byte, offset int) (int, error) {
+	n, err := counter.Device.Write(bufs, offset)
+	var bytes uint64
+	for index := 0; index < n && index < len(bufs); index++ {
+		if length := len(bufs[index]) - offset; length > 0 {
+			bytes += uint64(length)
+		}
+	}
+	if bytes > 0 {
+		counter.counters.down.Add(bytes)
+	}
+	return n, err
+}
+
 type byteCounters struct {
-	device *device.Device
-	mu     sync.Mutex
-	lastUp uint64
+	counters *trafficCounters
+	mu       sync.Mutex
+	lastUp   uint64
 	lastDown uint64
 }
 
 func (counters *byteCounters) sample() (up, down uint64) {
 	counters.mu.Lock()
 	defer counters.mu.Unlock()
-	config, err := counters.device.IpcGet()
-	if err != nil {
-		return 0, 0
-	}
-	for _, line := range strings.Split(config, "\n") {
-		key, value, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		parsed, err := strconv.ParseUint(value, 10, 64)
-		if err != nil {
-			continue
-		}
-		switch key {
-		case "tx_bytes":
-			up += parsed
-		case "rx_bytes":
-			down += parsed
-		}
-	}
+	up = counters.counters.up.Load()
+	down = counters.counters.down.Load()
 	if up < counters.lastUp {
 		counters.lastUp = 0
 	}

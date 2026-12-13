@@ -7,6 +7,7 @@ import {
     ChoicePill,
     CodeView,
     ConnectSquare,
+    CountryFlag,
     FieldLabel,
     FormField,
     HeaderButton,
@@ -103,6 +104,9 @@ component ConnectionBar inherits Rectangle {
     in property <string> ipv4-mask;
     in property <string> ipv6-mask;
     in property <string> country;
+    in property <string> country-code;
+    in property <int> flag-x: -1;
+    in property <int> flag-y: 0;
     in property <bool> revealed;
     in property <string> status;
     in property <string> uptime;
@@ -145,6 +149,9 @@ component ConnectionBar inherits Rectangle {
                     ipv4-mask: root.ipv4-mask;
                     ipv6-mask: root.ipv6-mask;
                     country: root.country;
+                    country-code: root.country-code;
+                    flag-x: root.flag-x;
+                    flag-y: root.flag-y;
                     revealed: root.revealed;
                 }
             }
@@ -837,11 +844,11 @@ component SubscriptionDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 520px;
-        height: 226px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
             spacing: 10px;
 
@@ -900,11 +907,11 @@ component EditGroupDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 520px;
-        height: 392px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
             spacing: 9px;
 
@@ -1300,11 +1307,11 @@ component CredentialsDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 420px;
-        height: 300px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
             spacing: 9px;
             Text {
@@ -1357,11 +1364,11 @@ component RenameDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 420px;
-        height: 218px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
             spacing: 9px;
             Text {
@@ -1418,11 +1425,11 @@ component WarningDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 440px;
-        height: 310px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
             spacing: 9px;
             Text {
@@ -1500,13 +1507,13 @@ component CloseDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 430px;
-        height: 244px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
-            spacing: 10px;
+            spacing: 12px;
 
             Text {
                 text: "Close Bamdad?";
@@ -1591,6 +1598,9 @@ component HopDetailsDialog inherits Rectangle {
     in property <int> role: 0;
     in property <string> label;
     in property <string> flag;
+    in property <int> flag-x: -1;
+    in property <int> flag-y: 0;
+    in property <string> code;
     in property <string> country;
     in property <string> ipv4;
     in property <string> ipv6;
@@ -1611,11 +1621,11 @@ component HopDetailsDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 24px : 440px;
-        height: 360px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
             spacing: 9px;
 
@@ -1647,10 +1657,12 @@ component HopDetailsDialog inherits Rectangle {
             HorizontalLayout {
                 spacing: 7px;
                 cross-axis-alignment: center;
-                Text {
-                    text: root.flag;
-                    font-size: 16px;
-                    vertical-alignment: center;
+                CountryFlag {
+                    flag-width: 20px;
+                    flag-height: 13px;
+                    atlas-x: root.flag-x;
+                    atlas-y: root.flag-y;
+                    code: root.code;
                 }
                 Text {
                     text: root.country == "" ? "Location unknown" : root.country;
@@ -1717,11 +1729,11 @@ component GithubDialog inherits Rectangle {
     Card {
         ModalBlocker {}
         width: root.phone ? parent.width - 32px : 470px;
-        height: 252px;
+        height: Math.min(content.preferred-height, parent.height - 24px);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
 
-        VerticalLayout {
+        content := VerticalLayout {
             padding: 18px;
             spacing: 10px;
 
@@ -1952,53 +1964,6 @@ component FloatingPane inherits Rectangle {
     clip: true;
 }
 
-component WindowControlButton inherits Rectangle {
-    in property <string> glyph;
-    in property <string> label;
-    in property <bool> danger: false;
-    in property <bool> round: false;
-    callback clicked();
-
-    accessible-role: button;
-    accessible-label: root.label;
-    width: root.round ? 30px : 34px;
-    height: root.round ? 30px : 28px;
-    border-radius: root.round ? 15px : 7px;
-    background: touch.has-hover
-        ? (root.danger ? #e81123 : Theme.surface-2)
-        : transparent;
-
-    Text {
-        text: root.glyph;
-        color: touch.has-hover && root.danger ? #ffffff : Theme.text-2;
-        font-size: root.danger ? 18px : 15px;
-        font-weight: 600;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        width: 100%;
-        height: 100%;
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component WindowControls inherits HorizontalLayout {
-    spacing: 0px;
-
-    WindowControlButton {
-        glyph: "×";
-        label: "Close";
-        danger: true;
-        round: true;
-        clicked => { root.close(); }
-    }
-
-    callback close();
-}
-
 component LeftRail inherits FloatingPane {
     in property <int> page;
     in property <string> version;
@@ -2130,15 +2095,14 @@ component HopRow inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    Text {
-        x: 8px;
-        y: 22px;
-        width: 14px;
-        height: 14px;
-        text: root.hop.flag;
-        font-size: 11px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    CountryFlag {
+        x: 6px;
+        y: 23px;
+        flag-width: 18px;
+        flag-height: 11px;
+        atlas-x: root.hop.flag-x;
+        atlas-y: root.hop.flag-y;
+        code: root.hop.code;
     }
     Text {
         x: 26px;
@@ -2187,6 +2151,8 @@ component HopCallout inherits Rectangle {
     in property <image> icon;
     in property <color> accent: Theme.accent;
     in property <string> flag;
+    in property <int> flag-x: -1;
+    in property <int> flag-y: 0;
     in property <string> code;
     in property <string> label;
     in property <string> value;
@@ -2239,15 +2205,14 @@ component HopCallout inherits Rectangle {
         overflow: elide;
     }
 
-    Text {
-        x: 8px;
-        y: 25px;
-        width: 16px;
-        height: 16px;
-        text: root.flag;
-        font-size: 12px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    CountryFlag {
+        x: 6px;
+        y: 27px;
+        flag-width: 18px;
+        flag-height: 11px;
+        atlas-x: root.flag-x;
+        atlas-y: root.flag-y;
+        code: root.code;
     }
     Text {
         x: 26px;
@@ -2536,6 +2501,8 @@ component ProjectionLayer inherits Rectangle {
         icon: root.user-hop.icon;
         accent: root.user-hop.accent;
         flag: root.user-hop.flag;
+        flag-x: root.user-hop.flag-x;
+        flag-y: root.user-hop.flag-y;
         code: root.user-hop.code;
         label: root.user-hop.label;
         value: root.user-hop.value;
@@ -2552,6 +2519,8 @@ component ProjectionLayer inherits Rectangle {
         icon: root.endpoint-hop.icon;
         accent: root.endpoint-hop.accent;
         flag: root.endpoint-hop.flag;
+        flag-x: root.endpoint-hop.flag-x;
+        flag-y: root.endpoint-hop.flag-y;
         code: root.endpoint-hop.code;
         label: root.endpoint-hop.label;
         value: root.endpoint-hop.value;
@@ -2568,6 +2537,8 @@ component ProjectionLayer inherits Rectangle {
         icon: root.outbound-hop.icon;
         accent: root.outbound-hop.accent;
         flag: root.outbound-hop.flag;
+        flag-x: root.outbound-hop.flag-x;
+        flag-y: root.outbound-hop.flag-y;
         code: root.outbound-hop.code;
         label: root.outbound-hop.label;
         value: root.outbound-hop.value;
@@ -2857,9 +2828,13 @@ component ProfileInspector inherits Rectangle {
     in property <string> user-country;
     in property <string> user-country-code;
     in property <string> user-flag;
+    in property <int> user-flag-x: -1;
+    in property <int> user-flag-y: 0;
     in property <string> endpoint-country-code;
     in property <string> endpoint-country;
     in property <string> endpoint-flag;
+    in property <int> endpoint-flag-x: -1;
+    in property <int> endpoint-flag-y: 0;
     in property <string> endpoint-ip;
     in property <string> endpoint-mask;
     in property <string> ipv4-mask;
@@ -2869,6 +2844,8 @@ component ProfileInspector inherits Rectangle {
     in property <bool> endpoint-resolving;
     in property <string> outbound-country-code;
     in property <string> outbound-flag;
+    in property <int> outbound-flag-x: -1;
+    in property <int> outbound-flag-y: 0;
     in property <RouteLayerData> globe-layer;
     in property <RouteLayerData> map-layer;
     in property <float> map-blend;
@@ -2888,7 +2865,9 @@ component ProfileInspector inherits Rectangle {
     in property <string> outbound-ip;
     in property <string> outbound-country;
     in property <length> top-inset: 14px;
+    in property <bool> show-close: false;
     callback connect();
+    callback close();
     callback edit();
     callback rename();
     callback share();
@@ -2907,6 +2886,18 @@ component ProfileInspector inherits Rectangle {
             padding-top: root.top-inset;
             padding-bottom: 14px;
             spacing: 12px;
+
+            if root.show-close : HorizontalLayout {
+                height: 28px;
+                Rectangle { horizontal-stretch: 1; }
+                HeaderButton {
+                    icon: @image-url("icons/close.svg");
+                    label: "Close";
+                    tint: #ff6470;
+                    button-size: 28px;
+                    clicked => { root.close(); }
+                }
+            }
 
             if root.profile.placeholder : Text {
                 text: "Select a profile to inspect its route.";
@@ -3127,6 +3118,8 @@ component ProfileInspector inherits Rectangle {
                             icon: @image-url("icons/avatar.svg"),
                             accent: Theme.text,
                             flag: root.user-flag,
+                            flag-x: root.user-flag-x,
+                            flag-y: root.user-flag-y,
                             code: root.user-country-code,
                             label: "USER",
                             value: root.show-ip
@@ -3141,6 +3134,8 @@ component ProfileInspector inherits Rectangle {
                             icon: @image-url("icons/server.svg"),
                             accent: Theme.accent,
                             flag: root.endpoint-flag,
+                            flag-x: root.endpoint-flag-x,
+                            flag-y: root.endpoint-flag-y,
                             code: root.endpoint-country-code,
                             label: "SERVER",
                             value: root.endpoint-resolving ? "Resolving…"
@@ -3157,6 +3152,8 @@ component ProfileInspector inherits Rectangle {
                             icon: @image-url("icons/exit.svg"),
                             accent: Theme.success,
                             flag: root.outbound-flag,
+                            flag-x: root.outbound-flag-x,
+                            flag-y: root.outbound-flag-y,
                             code: root.outbound-country-code,
                             label: "EXIT",
                             value: root.show-ip
@@ -3350,6 +3347,12 @@ export component AppWindow inherits Window {
     in-out property <bool> endpoint-resolving: false;
     in-out property <string> outbound-country-code: "";
     in-out property <string> outbound-flag: "";
+    in-out property <int> user-flag-x: -1;
+    in-out property <int> user-flag-y: 0;
+    in-out property <int> endpoint-flag-x: -1;
+    in-out property <int> endpoint-flag-y: 0;
+    in-out property <int> outbound-flag-x: -1;
+    in-out property <int> outbound-flag-y: 0;
     in-out property <RouteLayerData> globe-layer;
     in-out property <RouteLayerData> map-layer;
     in-out property <float> map-blend: 0.0;
@@ -3627,8 +3630,8 @@ export component AppWindow inherits Window {
 
             if root.phone : TopBar {
                 settings: root.page != 0;
-                // With the system frame the native title bar already has a
-                // close control; drawing another red one is a duplicate.
+                // Phone uses the profiles header for close, exactly like the
+                // tablet list header. The system frame already has its own.
                 show-close: !root.mobile && root.custom-csd;
                 draggable: root.custom-frame;
                 add(x, y) => {
@@ -3675,6 +3678,7 @@ export component AppWindow inherits Window {
                             ProfilesPage {
                                 phone: root.phone;
                                 desktop: root.desktop;
+                                show-close: root.tablet && root.custom-csd && !root.mobile;
                                 open-url(url) => { root.open-url(url); }
                                 groups: root.groups;
                                 selected-id: root.selected-id;
@@ -3789,6 +3793,9 @@ export component AppWindow inherits Window {
                                 ipv4-mask: root.ipv4-mask;
                                 ipv6-mask: root.ipv6-mask;
                                 country: root.country-flag;
+                                country-code: root.outbound-country-code;
+                                flag-x: root.outbound-flag-x;
+                                flag-y: root.outbound-flag-y;
                                 revealed: root.show-ip;
                                 status: root.status-text;
                                 uptime: root.uptime_text();
@@ -3822,9 +3829,13 @@ export component AppWindow inherits Window {
                             user-country: root.user-country;
                             user-country-code: root.user-country-code;
                             user-flag: root.user-flag;
+                            user-flag-x: root.user-flag-x;
+                            user-flag-y: root.user-flag-y;
                             endpoint-country-code: root.endpoint-country-code;
                             endpoint-country: root.endpoint-country;
                             endpoint-flag: root.endpoint-flag;
+                            endpoint-flag-x: root.endpoint-flag-x;
+                            endpoint-flag-y: root.endpoint-flag-y;
                             endpoint-ip: root.endpoint-ip;
                             endpoint-mask: root.endpoint-mask;
                             ipv4-mask: root.ipv4-mask;
@@ -3834,6 +3845,8 @@ export component AppWindow inherits Window {
                             endpoint-resolving: root.endpoint-resolving;
                             outbound-country-code: root.outbound-country-code;
                             outbound-flag: root.outbound-flag;
+                    outbound-flag-x: root.outbound-flag-x;
+                    outbound-flag-y: root.outbound-flag-y;
                             globe-layer: root.globe-layer;
                             map-layer: root.map-layer;
                             map-blend: root.map-blend;
@@ -3852,8 +3865,10 @@ export component AppWindow inherits Window {
                             outbound-lon: root.outbound-lon;
                             outbound-ip: root.ipv4-text == "" ? root.ipv6-text : root.ipv4-text;
                             outbound-country: root.outbound-country;
-                            top-inset: root.custom-csd ? 46px : 16px;
+                            top-inset: 14px;
+                            show-close: root.custom-csd && !root.mobile;
                             connect => { root.toggle-connect(); }
+                            close => { root.request-close(); }
                             hop-clicked(role) => { root.open-hop(role); }
                             edit => {
                                 if (root.selected-profile.id != "") {
@@ -3898,26 +3913,25 @@ export component AppWindow inherits Window {
         if root.desktop && root.custom-csd : WindowMoveArea {
             x: root.workspace-x + root.workspace-width - root.workspace-pad - root.inspector-width;
             y: root.inset-top + root.workspace-pad;
-            width: root.inspector-width;
+            width: root.inspector-width - 52px;
             height: 42px;
 
             TouchArea {
                 double-clicked => { root.maximized = !root.maximized; }
             }
         }
-        if root.desktop && !root.mobile && root.custom-csd : WindowControls {
-            x: root.workspace-x + root.workspace-width - root.workspace-pad - 34px;
-            y: root.inset-top + root.workspace-pad;
-            width: 34px;
-            height: 28px;
-            close => { root.request-close(); }
-        }
-        if root.custom-frame && !root.desktop && !root.phone : WindowControls {
-            x: root.width - root.inset-right - 40px;
-            y: root.inset-top + 8px;
-            width: 34px;
-            height: 28px;
-            close => { root.request-close(); }
+        // Profiles owns the close control in its header (tablet) or in the
+        // inspector (desktop). Settings has no such header, so keep one
+        // identical button available there instead of stranding custom-frame
+        // users with no way to quit.
+        if root.page != 0 && !root.phone && root.custom-csd && !root.mobile : HeaderButton {
+            x: root.workspace-x + root.workspace-width - root.workspace-pad - 30px;
+            y: root.inset-top + root.workspace-pad + 4px;
+            icon: @image-url("icons/close.svg");
+            label: "Close";
+            tint: #ff6470;
+            button-size: 28px;
+            clicked => { root.request-close(); }
         }
         // The centered workspace leaves empty gutters on wide windows. Let
         // those move the window too, without covering the panes themselves.
@@ -3996,9 +4010,13 @@ export component AppWindow inherits Window {
                     user-country: root.user-country;
                     user-country-code: root.user-country-code;
                     user-flag: root.user-flag;
+                    user-flag-x: root.user-flag-x;
+                    user-flag-y: root.user-flag-y;
                     endpoint-country-code: root.endpoint-country-code;
                     endpoint-country: root.endpoint-country;
                     endpoint-flag: root.endpoint-flag;
+                    endpoint-flag-x: root.endpoint-flag-x;
+                    endpoint-flag-y: root.endpoint-flag-y;
                     endpoint-ip: root.endpoint-ip;
                     endpoint-mask: root.endpoint-mask;
                     ipv4-mask: root.ipv4-mask;
@@ -4008,6 +4026,8 @@ export component AppWindow inherits Window {
                     endpoint-resolving: root.endpoint-resolving;
                     outbound-country-code: root.outbound-country-code;
                     outbound-flag: root.outbound-flag;
+                    outbound-flag-x: root.outbound-flag-x;
+                    outbound-flag-y: root.outbound-flag-y;
                     globe-layer: root.globe-layer;
                     map-layer: root.map-layer;
                     map-blend: root.map-blend;
@@ -4299,6 +4319,12 @@ export component AppWindow inherits Window {
                 : root.hop-dialog-role == 1 ? "SERVER" : "EXIT";
             flag: root.hop-dialog-role == 0 ? root.user-flag
                 : root.hop-dialog-role == 1 ? root.endpoint-flag : root.outbound-flag;
+            flag-x: root.hop-dialog-role == 0 ? root.user-flag-x
+                : root.hop-dialog-role == 1 ? root.endpoint-flag-x : root.outbound-flag-x;
+            flag-y: root.hop-dialog-role == 0 ? root.user-flag-y
+                : root.hop-dialog-role == 1 ? root.endpoint-flag-y : root.outbound-flag-y;
+            code: root.hop-dialog-role == 0 ? root.user-country-code
+                : root.hop-dialog-role == 1 ? root.endpoint-country-code : root.outbound-country-code;
             country: root.hop-dialog-role == 0 ? root.user-country
                 : root.hop-dialog-role == 1 ? root.endpoint-country : root.outbound-country;
             ipv4: root.hop-dialog-role == 0 ? root.user-ipv4

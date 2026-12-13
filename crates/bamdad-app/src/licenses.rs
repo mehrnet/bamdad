@@ -87,6 +87,12 @@ const ENTRIES: &[Entry] = &[
         note: "Password-protected ZIP import on Android.",
     },
     Entry {
+        name: "flagcdn",
+        version: "",
+        license: "Public domain",
+        note: "Country flag artwork in the bundled flag atlas (ui/flags.png).",
+    },
+    Entry {
         name: "Noto Color Emoji",
         version: "",
         license: "OFL-1.1",

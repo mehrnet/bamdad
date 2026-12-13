@@ -648,8 +648,9 @@ export component ConnectOrb inherits Rectangle {
     callback clicked();
 
     accessible-role: button;
-    accessible-label: root.busy ? "Connecting" : (root.connected ? "Disconnect" : "Connect");
-    accessible-enabled: !root.busy;
+    accessible-label: root.busy
+        ? "Cancel connection"
+        : (root.connected ? "Disconnect" : "Connect");
     width: orb-size;
     height: orb-size;
     border-radius: orb-size / 2;
@@ -658,15 +659,18 @@ export component ConnectOrb inherits Rectangle {
     border-color: connected ? Theme.success : Theme.border-strong;
 
     Icon {
-        source: root.connected ? @image-url("icons/stop.svg") : @image-url("icons/power.svg");
-        tint: root.busy ? Theme.muted : Theme.accent-ink;
+        // While connecting/switching the same button cancels the attempt, so
+        // it must keep the stop glyph and stay clickable.
+        source: root.connected || root.busy
+            ? @image-url("icons/stop.svg")
+            : @image-url("icons/power.svg");
+        tint: Theme.accent-ink;
         icon-size: root.orb-size * 0.42;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
     }
 
     touch := TouchArea {
-        enabled: !root.busy;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -924,8 +928,9 @@ export component ConnectSquare inherits Rectangle {
     callback clicked();
 
     accessible-role: button;
-    accessible-label: root.busy ? "Connecting" : (root.connected ? "Disconnect" : "Connect");
-    accessible-enabled: !root.busy;
+    accessible-label: root.busy
+        ? "Cancel connection"
+        : (root.connected ? "Disconnect" : "Connect");
     width: button-size;
     height: button-size;
     border-radius: button-size * 0.24;
@@ -934,8 +939,12 @@ export component ConnectSquare inherits Rectangle {
     border-color: root.busy ? Theme.warn : (root.connected ? Theme.success : Theme.border-strong);
 
     Icon {
-        source: root.connected ? @image-url("icons/stop.svg") : @image-url("icons/power.svg");
-        tint: root.busy ? Theme.muted : Theme.accent-ink;
+        // Keep the stop glyph while connecting so the square reads as a cancel
+        // action and not a dead, disabled button.
+        source: root.connected || root.busy
+            ? @image-url("icons/stop.svg")
+            : @image-url("icons/power.svg");
+        tint: Theme.accent-ink;
         icon-size: root.button-size * 0.38;
         x: (parent.width - self.width) / 2;
         y: root.connected && root.time != ""
@@ -957,7 +966,6 @@ export component ConnectSquare inherits Rectangle {
     }
 
     touch := TouchArea {
-        enabled: !root.busy;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -1087,7 +1095,7 @@ export component GroupCard inherits Rectangle {
     height: 58px + (root.group-data.subscription ? 40px : 0px)
         + (root.group-data.expanded
             ? root.group-data.nodes.length * (Theme.row-height + Theme.row-gap)
-                + (root.group-data.announce != "" ? 64px : 0px)
+                + (root.group-data.announce != "" ? 68px : 0px)
             : 0px);
     border-radius: Theme.radius-sm;
     background: root.group-data.contains-selected ? Theme.surface : Theme.bg-raised;
@@ -1231,9 +1239,11 @@ export component GroupCard inherits Rectangle {
             padding-bottom: 4px;
             spacing: 6px;
             if root.group-data.announce != "" : Rectangle {
-                height: 58px;
+                height: 64px;
                 border-radius: 8px;
                 background: Theme.accent-soft;
+                border-width: 1px;
+                border-color: Theme.accent;
 
                 ann-label := Text {
                     x: 8px;
@@ -1245,7 +1255,7 @@ export component GroupCard inherits Rectangle {
                 }
                 ann-text := Text {
                     x: 8px;
-                    y: 6px + ann-label.preferred-height + 2px;
+                    y: 30px;
                     width: parent.width - 16px;
                     text: root.group-data.announce;
                     color: Theme.text;
@@ -1254,9 +1264,28 @@ export component GroupCard inherits Rectangle {
                     max-lines: 2;
                     overflow: elide;
                 }
-                if root.group-data.announce-url != "" : TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.open-url(root.group-data.announce-url); }
+                if root.group-data.announce-url != "" : Rectangle {
+                    x: parent.width - 60px;
+                    y: 5px;
+                    width: 52px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: Theme.accent;
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "Open";
+                        color: Theme.accent-ink;
+                        font-size: 10px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-url(root.group-data.announce-url); }
+                    }
                 }
             }
             for node[index] in root.group-data.nodes : ProfileRowView {
@@ -1410,12 +1439,67 @@ export component TransferStack inherits Rectangle {
     }
 }
 
+export component CountryFlag inherits Rectangle {
+    in property <int> atlas-x: -1;
+    in property <int> atlas-y: 0;
+    in property <string> code: "";
+    in property <length> flag-width: 18px;
+    in property <length> flag-height: 11px;
+
+    width: root.flag-width;
+    height: root.flag-height;
+    background: transparent;
+    clip: true;
+    border-radius: 2px;
+
+    // Cells are 80x48 in the atlas generated by scripts/build-flag-atlas.py.
+    if root.atlas-x >= 0 : Image {
+        width: 100%;
+        height: 100%;
+        source: @image-url("flags.png");
+        source-clip-x: root.atlas-x;
+        source-clip-y: root.atlas-y;
+        source-clip-width: 80;
+        source-clip-height: 48;
+    }
+    if root.atlas-x >= 0 : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        border-width: 1px;
+        border-color: #ffffff38;
+        border-radius: 2px;
+    }
+    // Windows does not shape regional-indicator emoji into flags. The atlas
+    // covers every ISO code in the bundled database; legacy/private codes fall
+    // back to a compact code badge rather than an empty box.
+    if root.atlas-x < 0 && root.code != "" : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.surface-3;
+        border-radius: 2px;
+        Text {
+            width: 100%;
+            height: 100%;
+            text: root.code;
+            color: Theme.text-2;
+            font-size: 8px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component IpRow inherits Rectangle {
     in property <string> ipv4;
     in property <string> ipv6;
     in property <string> ipv4-mask;
     in property <string> ipv6-mask;
     in property <string> country;
+    in property <string> country-code;
+    in property <int> flag-x: -1;
+    in property <int> flag-y: 0;
     in property <bool> revealed;
 
     property <int> dot-count: 0;
@@ -1438,13 +1522,14 @@ export component IpRow inherits Rectangle {
             width: 18px;
             height: 18px;
             background: transparent;
-            if root.country != "" : Text {
-                text: root.country;
-                width: 18px;
-                height: 18px;
-                font-size: 14px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            if root.country != "" : CountryFlag {
+                x: 0px;
+                y: 3px;
+                flag-width: 18px;
+                flag-height: 12px;
+                atlas-x: root.flag-x;
+                atlas-y: root.flag-y;
+                code: root.country-code;
             }
             if root.country == "" : ColoredIcon {
                 source: @image-url("icons/ip.svg");

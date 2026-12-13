@@ -12,6 +12,7 @@ mod backup;
 pub mod controller;
 pub(crate) mod country;
 pub(crate) mod country_coords;
+mod flags;
 pub(crate) mod globe;
 pub(crate) mod country_names;
 #[cfg(not(target_os = "android"))]
@@ -169,39 +170,90 @@ fn configure_window(ui: &AppWindow) {
     // The timer must outlive `run()`; the app owns it for its whole lifetime.
     std::mem::forget(timer);
 
-    // Re-apply the persisted frame once the native window exists. Slint's
-    // frameless property is creation-time only; the winit accessor makes it
-    // match the saved setting at every launch.
+    // The saved `custom-csd` is applied before the event loop shows the
+    // window, so the created frame already matches it. Record that state
+    // instead of calling `set_decorations` again: a redundant style change
+    // while the surface is being presented is what produced the stale paint.
     #[cfg(windows)]
-    {
-        let weak = ui.as_weak();
-        let frame_timer = slint::Timer::default();
-        frame_timer.start(
-            slint::TimerMode::SingleShot,
-            std::time::Duration::from_millis(150),
-            move || {
-                if let Some(ui) = weak.upgrade() {
-                    apply_window_decorations(&ui.window(), ui.get_custom_csd());
-                }
-            },
-        );
-        std::mem::forget(frame_timer);
-    }
+    mark_window_created(ui);
 }
 
-/// Applies the native window frame on Windows. Slint's `no-frame` is only
-/// honored when the window is created, so live switching uses the winit
-/// window directly. Returns false before the native window exists.
+/// The last decoration state applied to the live window: 0 unknown, 1 native,
+/// 2 custom. Initialized from the persisted setting so a launch never issues a
+/// redundant `set_decorations` call (DWM resizing the surface for no reason is
+/// what produced the stale custom-frame paint on Windows).
 #[cfg(windows)]
-pub(crate) fn apply_window_decorations(window: &slint::Window, custom: bool) -> bool {
+static FRAME_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Slint builds the native window from the persisted `custom-csd` value at
+/// `show()` time. Store that state so a later toggle knows whether it needs a
+/// real `set_decorations` call.
+#[cfg(windows)]
+fn mark_window_created(ui: &AppWindow) {
+    let state = if ui.get_custom_csd() { 2 } else { 1 };
+    FRAME_STATE.store(state, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Applies the native window frame on Windows. Live switching uses the winit
+/// window directly so the frame and the in-app controls can never disagree.
+/// Returns false before the native window exists.
+#[cfg(windows)]
+pub(crate) fn apply_window_decorations(ui: &AppWindow, custom: bool) -> bool {
+    use std::sync::atomic::Ordering;
     use slint::winit_030::WinitWindowAccessor;
-    window
+
+    let desired = if custom { 2 } else { 1 };
+    if FRAME_STATE.swap(desired, Ordering::SeqCst) == desired {
+        return true;
+    }
+    let applied = ui
+        .window()
         .with_winit_window(|winit_window| winit_window.set_decorations(!custom))
-        .is_some()
+        .is_some();
+    if applied {
+        nudge_window_surface(ui);
+    } else {
+        // The native window is not there yet; let the next call retry.
+        FRAME_STATE.store(0, Ordering::SeqCst);
+    }
+    applied
+}
+
+/// A decoration change resizes the client area behind Slint's back. Some
+/// Windows GL drivers keep the old surface size and paint stale content, so
+/// resize by one pixel and back after winit/DWM has processed the style.
+#[cfg(windows)]
+fn nudge_window_surface(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    let size = ui.window().size();
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_millis(60),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.window()
+                .set_size(slint::PhysicalSize::new(size.width + 1, size.height));
+            let weak = ui.as_weak();
+            let timer = slint::Timer::default();
+            timer.start(
+                slint::TimerMode::SingleShot,
+                std::time::Duration::from_millis(40),
+                move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.window().set_size(size);
+                        ui.window().request_redraw();
+                    }
+                },
+            );
+            std::mem::forget(timer);
+        },
+    );
+    std::mem::forget(timer);
 }
 
 #[cfg(not(windows))]
-pub(crate) fn apply_window_decorations(_window: &slint::Window, _custom: bool) -> bool {
+pub(crate) fn apply_window_decorations(_ui: &AppWindow, _custom: bool) -> bool {
     true
 }
 
