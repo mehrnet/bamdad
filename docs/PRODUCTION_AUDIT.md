@@ -22,6 +22,30 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.1
+
+- **Two-row subscription card.** A refresh button now sits before the
+  subscription name; the expand/collapse chevron moved below it onto the
+  usage/expiry/links row. The refresh button turns into a spinner while the
+  subscription updates, replacing the progress strip that overlapped the
+  profile content.
+- **Reset countdown fixed.** `reset_day=15` queried at 2026-12-13 15:09 UTC now
+  reads "Resets in 1 day" (33 hours) instead of counting two calendar dates.
+- **Better provider/support icons.** `profile-web-page-url` uses the information
+  icon; a Telegram support URL uses a Telegram glyph, and other support links
+  use a link icon.
+- **Announcement link icon.** The announcement card's "Open" text button is now
+  a vertically centered link icon.
+- **Profile endpoints are masked.** Config lists and the connection pane hide
+  the last label/octet (`example.ir:1234` → `example.***:1234`,
+  `91.107.162.214:51820` → `91.107.162.***:51820`), including IPv6.
+- **Animated connection steps.** Connection-bar status changes rise from the
+  bottom while the previous step fades upward.
+- **One close button in Settings.** The Windows frame code now inspects the
+  native Win32 caption before changing decorations, so a persisted custom frame
+  cannot leave the title-bar close behind next to the in-app close. Only a real
+  mismatch triggers `set_decorations` plus the surface nudge.
+
 ## v2.0.0
 
 - **Windows custom frame repaints correctly.** The decorated/frameless state
