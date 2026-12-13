@@ -41,6 +41,7 @@ slint = { version = "1.18", default-features = false, features = [
     "renderer-software",
     "accessibility",
     "unstable-fontique-011",
+    "unstable-winit-030",
 ] }
 
 [target.'cfg(target_os = "android")'.dependencies]

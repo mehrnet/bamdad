@@ -58,7 +58,10 @@ export component ProfilesPage inherits Rectangle {
     in property <[GroupRow]> groups;
     in property <string> selected-id;
     in property <string> status-text: "Disconnected";
+    in property <string> announce: "";
+    in property <string> announce-url: "";
     callback close();
+    callback open-url(string);
     callback select(string);
     callback ping(string);
     callback toggle-group(string);
@@ -129,10 +132,31 @@ export component ProfilesPage inherits Rectangle {
                 padding-bottom: 10px;
                 spacing: 8px;
 
+                if root.announce != "" : Rectangle {
+                    border-radius: 10px;
+                    background: Theme.accent-soft;
+                    height: announce-text.preferred-height + 16px;
+
+                    announce-text := Text {
+                        x: 10px;
+                        y: 8px;
+                        width: parent.width - 20px;
+                        text: root.announce;
+                        color: Theme.text;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    if root.announce-url != "" : TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-url(root.announce-url); }
+                    }
+                }
+
                 for group in root.groups : GroupCard {
                     group-data: group;
                     compact: root.phone || root.desktop;
                     show-row-menu: !root.desktop;
+                    open-url(url) => { root.open-url(url); }
                     toggle(id) => { root.toggle-group(id); }
                     ping-group(id) => { root.ping-group(id); }
                     open-menu(id, x, y) => { root.open-group-menu(id, x, y); }

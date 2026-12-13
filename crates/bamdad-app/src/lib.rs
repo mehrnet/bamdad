@@ -168,6 +168,41 @@ fn configure_window(ui: &AppWindow) {
     );
     // The timer must outlive `run()`; the app owns it for its whole lifetime.
     std::mem::forget(timer);
+
+    // Re-apply the persisted frame once the native window exists. Slint's
+    // frameless property is creation-time only; the winit accessor makes it
+    // match the saved setting at every launch.
+    #[cfg(windows)]
+    {
+        let weak = ui.as_weak();
+        let frame_timer = slint::Timer::default();
+        frame_timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(150),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    apply_window_decorations(&ui.window(), ui.get_custom_csd());
+                }
+            },
+        );
+        std::mem::forget(frame_timer);
+    }
+}
+
+/// Applies the native window frame on Windows. Slint's `no-frame` is only
+/// honored when the window is created, so live switching uses the winit
+/// window directly. Returns false before the native window exists.
+#[cfg(windows)]
+pub(crate) fn apply_window_decorations(window: &slint::Window, custom: bool) -> bool {
+    use slint::winit_030::WinitWindowAccessor;
+    window
+        .with_winit_window(|winit_window| winit_window.set_decorations(!custom))
+        .is_some()
+}
+
+#[cfg(not(windows))]
+pub(crate) fn apply_window_decorations(_window: &slint::Window, _custom: bool) -> bool {
+    true
 }
 
 #[cfg(windows)]

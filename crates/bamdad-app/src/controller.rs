@@ -3967,18 +3967,22 @@ fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
 /// Shows the provider metadata of the selected profile's subscription
 /// (`Subscription-Userinfo`, `Profile-Title`, web/support links, update
 /// interval) in the Inspector.
-fn publish_subscription_meta(ui: &AppWindow, store: &Store) {
-    let meta = store
-        .selected_profile()
-        .and_then(|profile| profile.group_url.as_deref())
-        .and_then(|url| store.subscription_meta(url))
-        .cloned();
-    let Some(meta) = meta else {
-        ui.set_subscription_visible(false);
-        return;
-    };
+/// Display strings for a subscription's traffic, expiry, reset and links.
+/// Shared by the Inspector and the profile-list group headers.
+pub(crate) struct SubscriptionDisplay {
+    pub usage_text: String,
+    pub usage_ratio: f32,
+    pub usage_known: bool,
+    pub expire_text: String,
+    pub reset_text: String,
+    pub update_text: String,
+    pub web: String,
+    pub support: String,
+}
+
+pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> SubscriptionDisplay {
     let used = meta.upload.unwrap_or(0).saturating_add(meta.download.unwrap_or(0));
-    let (usage_text, ratio, known) = match meta.total {
+    let (usage_text, usage_ratio, usage_known) = match meta.total {
         Some(total) if total > 0 => (
             format!("{} / {}", format_bytes(used), format_bytes(total)),
             (used as f32 / total as f32).clamp(0.0, 1.0),
@@ -3992,44 +3996,48 @@ fn publish_subscription_meta(ui: &AppWindow, store: &Store) {
         ),
         _ => ("Unlimited Data".to_string(), 0.0, false),
     };
-    ui.set_subscription_visible(true);
-    ui.set_subscription_title(
-        meta.title
-            .clone()
-            .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| "Subscription".to_string())
-            .into(),
-    );
-    ui.set_subscription_usage_text(usage_text.into());
-    ui.set_subscription_usage_ratio(ratio);
-    ui.set_subscription_usage_known(known);
-    ui.set_subscription_expire_text(
-        meta.expire
-            .map(|timestamp| format!("Expires {}", format_unix_date(timestamp)))
-            .unwrap_or_else(|| "Never Expires".to_string())
-            .into(),
-    );
-    ui.set_subscription_reset_text(
-        meta.reset_day
-            .filter(|day| (1..=31).contains(day))
-            .map(|day| format!("Resets on {}", next_reset_date(day, unix_now() as i64)))
-            .unwrap_or_default()
-            .into(),
-    );
     let interval = meta
         .interval_override_hours
         .or(meta.update_interval_hours)
         .filter(|hours| *hours > 0);
-    ui.set_subscription_update_text(
-        interval
+    SubscriptionDisplay {
+        usage_text,
+        usage_ratio,
+        usage_known,
+        expire_text: meta
+            .expire
+            .map(|timestamp| format!("Expires {}", format_unix_date(timestamp)))
+            .unwrap_or_else(|| "Never Expires".to_string()),
+        reset_text: meta
+            .reset_day
+            .filter(|day| (1..=31).contains(day))
+            .map(|day| format!("Resets on {}", next_reset_date(day, unix_now() as i64)))
+            .unwrap_or_default(),
+        update_text: interval
             .map(|hours| format!("Updates every {hours} h"))
+            .unwrap_or_default(),
+        web: meta.web_page.clone().unwrap_or_default(),
+        support: meta.support.clone().unwrap_or_default(),
+    }
+}
+
+/// Publishes the provider announcement for the selected profile's
+/// subscription. It is shown above the profile list, not inside the Inspector.
+fn publish_subscription_meta(ui: &AppWindow, store: &Store) {
+    let meta = store
+        .selected_profile()
+        .and_then(|profile| profile.group_url.as_deref())
+        .and_then(|url| store.subscription_meta(url));
+    ui.set_subscription_announce(
+        meta.and_then(|meta| meta.announce.clone())
             .unwrap_or_default()
             .into(),
     );
-    ui.set_subscription_announce(meta.announce.unwrap_or_default().into());
-    ui.set_subscription_announce_url(meta.announce_url.unwrap_or_default().into());
-    ui.set_subscription_web(meta.web_page.unwrap_or_default().into());
-    ui.set_subscription_support(meta.support.unwrap_or_default().into());
+    ui.set_subscription_announce_url(
+        meta.and_then(|meta| meta.announce_url.clone())
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 /// Civil date for a Unix timestamp (UTC). Howard Hinnant's algorithm, so no
@@ -4307,6 +4315,11 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             .and_then(|updates| updates.get(&key).map(|update| update.state))
             .unwrap_or(0);
         let contains_selected = node_rows.iter().any(|row| row.selected);
+        let meta = nodes
+            .iter()
+            .find_map(|profile| profile.group_url.as_deref())
+            .and_then(|url| store.subscription_meta(url));
+        let display = meta.map(subscription_display);
         let row_model: ModelRc<ProfileRow> = ModelRc::new(VecModel::from(node_rows));
         row_models.push(row_model.clone());
         rows.push(GroupRow {
@@ -4323,6 +4336,39 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             failed,
             update_state,
             contains_selected,
+            subscription: display.is_some(),
+            usage_known: display.as_ref().is_some_and(|meta| meta.usage_known),
+            usage_text: display
+                .as_ref()
+                .map(|meta| meta.usage_text.clone())
+                .unwrap_or_default()
+                .into(),
+            usage_ratio: display.as_ref().map_or(0.0, |meta| meta.usage_ratio),
+            expire_text: display
+                .as_ref()
+                .map(|meta| meta.expire_text.clone())
+                .unwrap_or_default()
+                .into(),
+            reset_text: display
+                .as_ref()
+                .map(|meta| meta.reset_text.clone())
+                .unwrap_or_default()
+                .into(),
+            update_text: display
+                .as_ref()
+                .map(|meta| meta.update_text.clone())
+                .unwrap_or_default()
+                .into(),
+            web: display
+                .as_ref()
+                .map(|meta| meta.web.clone())
+                .unwrap_or_default()
+                .into(),
+            support: display
+                .as_ref()
+                .map(|meta| meta.support.clone())
+                .unwrap_or_default()
+                .into(),
         });
     }
 
@@ -5153,59 +5199,23 @@ fn setup_callbacks(
                 return;
             }
 
-            #[cfg(windows)]
             {
-                // winit cannot add or remove a native frame on an existing
-                // window. Restart the app to recreate it; changing it live
-                // leaves the surface mismatched with the client area.
-                if ui.get_connected() || ui.get_busy() {
-                    push_log(
-                        &ui,
-                        &logs,
-                        "disconnect before changing the window frame".to_string(),
-                    );
-                    ui.set_status_text("Disconnect first".into());
-                    return;
-                }
-                {
-                    let mut guard = store.lock().unwrap();
-                    guard.settings.custom_csd = custom;
-                    crate::persist::save(&guard);
-                }
+                let mut guard = store.lock().unwrap();
+                guard.settings.custom_csd = custom;
+                crate::persist::save(&guard);
+            }
+            ui.set_custom_csd(custom);
+            // winit can switch decorations on a live Windows window; do it
+            // explicitly so the frame and the in-app controls never disagree
+            // (the double close button came from a native frame that was
+            // still there while custom controls were drawn).
+            if !crate::apply_window_decorations(&ui.window(), custom) {
                 push_log(
                     &ui,
                     &logs,
-                    "restarting to apply the window frame".to_string(),
+                    "window frame saved; restart Bamdad to apply it".to_string(),
                 );
-                match std::env::current_exe() {
-                    Ok(executable) => match std::process::Command::new(&executable).spawn() {
-                        Ok(_) => {
-                            let _ = ui.window().hide();
-                        }
-                        Err(error) => {
-                            push_log(
-                                &ui,
-                                &logs,
-                                format!("could not restart for the window frame: {error}"),
-                            );
-                            ui.set_status_text("Restart to apply the window frame".into());
-                        }
-                    },
-                    Err(error) => {
-                        push_log(&ui, &logs, format!("could not locate Bamdad: {error}"));
-                        ui.set_status_text("Restart to apply the window frame".into());
-                    }
-                }
-            }
-
-            #[cfg(not(windows))]
-            {
-                {
-                    let mut guard = store.lock().unwrap();
-                    guard.settings.custom_csd = custom;
-                    crate::persist::save(&guard);
-                }
-                ui.set_custom_csd(custom);
+                ui.set_status_text("Restart to apply the window frame".into());
             }
         });
     }

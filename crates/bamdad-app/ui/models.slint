@@ -127,6 +127,15 @@ export struct GroupRow {
     failed: bool,
     update-state: int,
     contains-selected: bool,
+    subscription: bool,
+    usage-known: bool,
+    usage-text: string,
+    usage-ratio: float,
+    expire-text: string,
+    reset-text: string,
+    update-text: string,
+    web: string,
+    support: string,
 }
 
 /// One configuration problem reported by the editor linter. `severity` is

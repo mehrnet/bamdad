@@ -1078,12 +1078,14 @@ export component GroupCard inherits Rectangle {
     callback select(string);
     callback ping(string);
     callback reorder(string, int);
+    callback open-url(string);
 
     accessible-role: groupbox;
     accessible-label: root.group-data.name;
     accessible-expandable: true;
     accessible-expanded: root.group-data.expanded;
-    height: 58px + (root.group-data.expanded ? root.group-data.nodes.length * (Theme.row-height + Theme.row-gap) : 0px);
+    height: 58px + (root.group-data.subscription ? 42px : 0px)
+        + (root.group-data.expanded ? root.group-data.nodes.length * (Theme.row-height + Theme.row-gap) : 0px);
     border-radius: Theme.radius-sm;
     background: root.group-data.contains-selected ? Theme.surface : Theme.bg-raised;
     border-width: 1px;
@@ -1162,6 +1164,77 @@ export component GroupCard inherits Rectangle {
             }
         }
 
+        if root.group-data.subscription : VerticalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            padding-bottom: 5px;
+            spacing: 3px;
+
+            if root.group-data.usage-known : Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.surface-2;
+
+                Rectangle {
+                    width: Math.max(0px, Math.min(parent.width, parent.width * root.group-data.usage-ratio));
+                    height: 100%;
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                Text {
+                    text: root.group-data.usage-text;
+                    color: Theme.text-2;
+                    font-size: 10px;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if root.group-data.expire-text != "" : Text {
+                    text: root.group-data.expire-text;
+                    color: Theme.muted;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+                if root.group-data.web != "" : HeaderButton {
+                    icon: @image-url("icons/globe.svg");
+                    label: "Provider page";
+                    button-size: 22px;
+                    clicked => { root.open-url(root.group-data.web); }
+                }
+                if root.group-data.support != "" : HeaderButton {
+                    icon: @image-url("icons/info.svg");
+                    label: "Support";
+                    button-size: 22px;
+                    clicked => { root.open-url(root.group-data.support); }
+                }
+            }
+
+            if root.group-data.reset-text != "" || root.group-data.update-text != "" : HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    text: root.group-data.reset-text;
+                    color: Theme.muted;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.group-data.update-text;
+                    color: Theme.muted;
+                    font-size: 10px;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
         if root.group-data.expanded : VerticalLayout {
             padding-left: 8px;
             padding-right: 8px;
@@ -1183,7 +1256,7 @@ export component GroupCard inherits Rectangle {
     Rectangle {
         visible: root.group-data.update-state != 0;
         x: 1px;
-        y: 54px;
+        y: 54px + (root.group-data.subscription ? 42px : 0px);
         width: parent.width - 2px;
         height: 3px;
         border-radius: 2px;
