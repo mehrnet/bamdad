@@ -198,29 +198,38 @@ fn configure_window(ui: &AppWindow) {
 /// window directly so the frame and the in-app controls can never disagree.
 /// Returns false before the native window exists.
 #[cfg(windows)]
-pub(crate) fn apply_window_decorations(ui: &AppWindow, custom: bool) -> bool {
-    use slint::winit_030::winit::rwh_06::{HasWindowHandle, RawWindowHandle};
-    use slint::winit_030::WinitWindowAccessor;
+fn app_hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetWindowThreadProcessId,
+    };
 
-    let frameless = ui
-        .window()
-        .with_winit_window(|winit_window| {
-            let Ok(handle) = winit_window.window_handle() else {
-                return custom;
-            };
-            let RawWindowHandle::Win32(handle) = handle.as_raw() else {
-                return custom;
-            };
-            use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GetWindowLongW, GWL_STYLE, WS_CAPTION,
-            };
-            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
-            let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
-            style & WS_CAPTION as i32 == 0
-        });
-    let Some(frameless) = frameless else {
+    // Slint owns exactly one top-level window, titled "Bamdad". Looking it up
+    // by title avoids depending on winit's optional raw-window-handle feature.
+    let title: Vec<u16> = "Bamdad\0".encode_utf16().collect();
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+    (pid == std::process::id()).then_some(hwnd)
+}
+
+/// Applies the native window frame on Windows. Live switching uses the winit
+/// window directly so the frame and the in-app controls can never disagree.
+/// Returns false before the native window exists.
+#[cfg(windows)]
+pub(crate) fn apply_window_decorations(ui: &AppWindow, custom: bool) -> bool {
+    use slint::winit_030::WinitWindowAccessor;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, GWL_STYLE, WS_CAPTION,
+    };
+
+    let Some(hwnd) = app_hwnd() else {
         return false;
     };
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    let frameless = style & WS_CAPTION as i32 == 0;
     // Slint may already have honored `no-frame`; touching the style again is
     // what leaves a stale client surface on some Windows GL drivers.
     if frameless == custom {
