@@ -66,6 +66,7 @@ export component ProfilesPage inherits Rectangle {
     callback ping-group(string);
     callback open-group-menu(string, length, length);
     callback open-config-menu(string, length, length);
+    callback refresh-group(string);
     callback add(length, length);
 
     width: 100%;
@@ -138,6 +139,7 @@ export component ProfilesPage inherits Rectangle {
                     toggle(id) => { root.toggle-group(id); }
                     ping-group(id) => { root.ping-group(id); }
                     open-menu(id, x, y) => { root.open-group-menu(id, x, y); }
+                    refresh-group(id) => { root.refresh-group(id); }
                     open-config-menu(id, x, y) => { root.open-config-menu(id, x, y); }
                     select(id) => { root.select(id); }
                     ping(id) => { root.ping(id); }

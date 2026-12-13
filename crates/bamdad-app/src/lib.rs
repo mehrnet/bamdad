@@ -170,28 +170,28 @@ fn configure_window(ui: &AppWindow) {
     // The timer must outlive `run()`; the app owns it for its whole lifetime.
     std::mem::forget(timer);
 
-    // The saved `custom-csd` is applied before the event loop shows the
-    // window, so the created frame already matches it. Record that state
-    // instead of calling `set_decorations` again: a redundant style change
-    // while the surface is being presented is what produced the stale paint.
+    // Slint's `no-frame` is applied when the window is shown, but on Windows
+    // a persisted frame switch can leave the native caption behind. Check the
+    // real Win32 style after the first frame is presented and remove/add the
+    // decorations only when they actually disagree. A conditional change
+    // avoids the redundant DWM resize that caused the stale custom-frame
+    // paint, and guarantees the title bar (and its second close button) is
+    // gone before the user sees the workspace.
     #[cfg(windows)]
-    mark_window_created(ui);
-}
-
-/// The last decoration state applied to the live window: 0 unknown, 1 native,
-/// 2 custom. Initialized from the persisted setting so a launch never issues a
-/// redundant `set_decorations` call (DWM resizing the surface for no reason is
-/// what produced the stale custom-frame paint on Windows).
-#[cfg(windows)]
-static FRAME_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Slint builds the native window from the persisted `custom-csd` value at
-/// `show()` time. Store that state so a later toggle knows whether it needs a
-/// real `set_decorations` call.
-#[cfg(windows)]
-fn mark_window_created(ui: &AppWindow) {
-    let state = if ui.get_custom_csd() { 2 } else { 1 };
-    FRAME_STATE.store(state, std::sync::atomic::Ordering::SeqCst);
+    {
+        let weak = ui.as_weak();
+        let frame_timer = slint::Timer::default();
+        frame_timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(150),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    apply_window_decorations(&ui, ui.get_custom_csd());
+                }
+            },
+        );
+        std::mem::forget(frame_timer);
+    }
 }
 
 /// Applies the native window frame on Windows. Live switching uses the winit
@@ -199,11 +199,31 @@ fn mark_window_created(ui: &AppWindow) {
 /// Returns false before the native window exists.
 #[cfg(windows)]
 pub(crate) fn apply_window_decorations(ui: &AppWindow, custom: bool) -> bool {
-    use std::sync::atomic::Ordering;
+    use slint::winit_030::winit::rwh_06::{HasWindowHandle, RawWindowHandle};
     use slint::winit_030::WinitWindowAccessor;
 
-    let desired = if custom { 2 } else { 1 };
-    if FRAME_STATE.swap(desired, Ordering::SeqCst) == desired {
+    let frameless = ui
+        .window()
+        .with_winit_window(|winit_window| {
+            let Ok(handle) = winit_window.window_handle() else {
+                return custom;
+            };
+            let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+                return custom;
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetWindowLongW, GWL_STYLE, WS_CAPTION,
+            };
+            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+            style & WS_CAPTION as i32 == 0
+        });
+    let Some(frameless) = frameless else {
+        return false;
+    };
+    // Slint may already have honored `no-frame`; touching the style again is
+    // what leaves a stale client surface on some Windows GL drivers.
+    if frameless == custom {
         return true;
     }
     let applied = ui
@@ -212,9 +232,6 @@ pub(crate) fn apply_window_decorations(ui: &AppWindow, custom: bool) -> bool {
         .is_some();
     if applied {
         nudge_window_surface(ui);
-    } else {
-        // The native window is not there yet; let the next call retry.
-        FRAME_STATE.store(0, Ordering::SeqCst);
     }
     applied
 }

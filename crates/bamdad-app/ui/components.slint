@@ -1087,6 +1087,7 @@ export component GroupCard inherits Rectangle {
     callback ping(string);
     callback reorder(string, int);
     callback open-url(string);
+    callback refresh-group(string);
 
     accessible-role: groupbox;
     accessible-label: root.group-data.name;
@@ -1101,19 +1102,6 @@ export component GroupCard inherits Rectangle {
     background: root.group-data.contains-selected ? Theme.surface : Theme.bg-raised;
     border-width: 1px;
     border-color: root.group-data.contains-selected ? Theme.accent : Theme.border;
-
-    private property <length> update-bar: Math.max(48px, root.width * 0.30);
-    private property <length> update-sweep: -root.update-bar;
-    Timer {
-        interval: 16ms;
-        running: root.group-data.update-state == 1;
-        triggered => {
-            root.update-sweep += 8px;
-            if root.update-sweep > root.width {
-                root.update-sweep = -root.update-bar;
-            }
-        }
-    }
 
     TouchArea {
         mouse-cursor: pointer;
@@ -1131,7 +1119,31 @@ export component GroupCard inherits Rectangle {
             spacing: 7px;
             cross-axis-alignment: center;
 
-            Icon {
+            if root.group-data.subscription : Rectangle {
+                width: 26px;
+                height: 26px;
+                background: transparent;
+
+                if root.group-data.update-state == 1 : Spinner {
+                    x: 5px;
+                    y: 5px;
+                    width: 16px;
+                    height: 16px;
+                    indeterminate: true;
+                }
+                if root.group-data.update-state != 1 : HeaderButton {
+                    width: 26px;
+                    height: 26px;
+                    button-size: 26px;
+                    icon: @image-url("icons/reload.svg");
+                    label: "Refresh subscription";
+                    tint: root.group-data.update-state == 2 ? Theme.success
+                        : root.group-data.update-state == 3 ? Theme.danger
+                        : Theme.text-2;
+                    clicked => { root.refresh-group(root.group-data.id); }
+                }
+            }
+            if !root.group-data.subscription : Icon {
                 source: root.group-data.expanded
                     ? @image-url("icons/chevron-down.svg")
                     : @image-url("icons/chevron-right.svg");
@@ -1199,9 +1211,20 @@ export component GroupCard inherits Rectangle {
             }
 
             HorizontalLayout {
-                spacing: 6px;
+                height: 22px;
+                padding-left: 10px;
+                spacing: 4px;
                 cross-axis-alignment: center;
 
+                HeaderButton {
+                    button-size: 20px;
+                    icon: root.group-data.expanded
+                        ? @image-url("icons/chevron-down.svg")
+                        : @image-url("icons/chevron-right.svg");
+                    label: root.group-data.expanded ? "Collapse subscription" : "Expand subscription";
+                    tint: Theme.muted;
+                    clicked => { root.toggle(root.group-data.id); }
+                }
                 Text {
                     text: root.group-data.reset-text == ""
                         ? root.group-data.usage-text
@@ -1219,13 +1242,20 @@ export component GroupCard inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if root.group-data.web != "" : HeaderButton {
-                    icon: @image-url("icons/globe.svg");
+                    icon: @image-url("icons/info.svg");
                     label: "Provider page";
                     button-size: 22px;
                     clicked => { root.open-url(root.group-data.web); }
                 }
-                if root.group-data.support != "" : HeaderButton {
-                    icon: @image-url("icons/info.svg");
+                if root.group-data.support != "" && root.group-data.support-telegram : HeaderButton {
+                    icon: @image-url("icons/telegram.svg");
+                    label: "Telegram support";
+                    tint: #29a9eb;
+                    button-size: 22px;
+                    clicked => { root.open-url(root.group-data.support); }
+                }
+                if root.group-data.support != "" && !root.group-data.support-telegram : HeaderButton {
+                    icon: @image-url("icons/link.svg");
                     label: "Support";
                     button-size: 22px;
                     clicked => { root.open-url(root.group-data.support); }
@@ -1256,7 +1286,7 @@ export component GroupCard inherits Rectangle {
                 ann-text := Text {
                     x: 8px;
                     y: 30px;
-                    width: parent.width - 16px;
+                    width: parent.width - 44px;
                     text: root.group-data.announce;
                     color: Theme.text;
                     font-size: 11px;
@@ -1264,28 +1294,14 @@ export component GroupCard inherits Rectangle {
                     max-lines: 2;
                     overflow: elide;
                 }
-                if root.group-data.announce-url != "" : Rectangle {
-                    x: parent.width - 60px;
-                    y: 5px;
-                    width: 52px;
-                    height: 20px;
-                    border-radius: 10px;
-                    background: Theme.accent;
-
-                    Text {
-                        width: 100%;
-                        height: 100%;
-                        text: "Open";
-                        color: Theme.accent-ink;
-                        font-size: 10px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.open-url(root.group-data.announce-url); }
-                    }
+                if root.group-data.announce-url != "" : HeaderButton {
+                    x: parent.width - 32px;
+                    y: (parent.height - 22px) / 2;
+                    button-size: 22px;
+                    icon: @image-url("icons/link.svg");
+                    label: "Open announcement";
+                    tint: Theme.accent;
+                    clicked => { root.open-url(root.group-data.announce-url); }
                 }
             }
             for node[index] in root.group-data.nodes : ProfileRowView {
@@ -1301,25 +1317,6 @@ export component GroupCard inherits Rectangle {
         }
     }
 
-    Rectangle {
-        visible: root.group-data.update-state != 0;
-        x: 1px;
-        y: 54px + (root.group-data.subscription ? 40px : 0px);
-        width: parent.width - 2px;
-        height: 3px;
-        border-radius: 2px;
-        clip: true;
-        background: root.group-data.update-state == 2 ? Theme.success
-            : root.group-data.update-state == 3 ? Theme.danger
-            : Theme.surface-3;
-        if root.group-data.update-state == 1 : Rectangle {
-            x: root.update-sweep;
-            width: root.update-bar;
-            height: 3px;
-            border-radius: 2px;
-            background: #facc15;
-        }
-    }
 }
 
 

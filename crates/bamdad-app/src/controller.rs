@@ -2930,6 +2930,27 @@ fn mask_ipv6(ip: &str) -> String {
     format!("{}:***", visible.join(":"))
 }
 
+/// Hides the last label/octet of a profile endpoint in identity views, while
+/// keeping the port and enough of the host to recognize the server.
+fn masked_endpoint(address: &str, port: u16) -> String {
+    if address.is_empty() || port == 0 {
+        return address.to_string();
+    }
+    let host = match address.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => mask_ipv4(&ip.to_string()),
+        Ok(std::net::IpAddr::V6(ip)) => mask_ipv6(&ip.to_string()),
+        Err(_) => match address.rsplit_once('.') {
+            Some((prefix, _)) if !prefix.is_empty() => format!("{prefix}.***"),
+            _ => "***".to_string(),
+        },
+    };
+    if address.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 fn set_network_text(ui: &AppWindow, ipv4: &str, ipv6: &str) {
     ui.set_ipv4_text(ipv4.into());
     ui.set_ipv6_text(ipv6.into());
@@ -3873,7 +3894,11 @@ fn node_row(
     // Every name uses Slint's native bidi/text layout. The bundled Noto Color
     // Emoji font renders country flags consistently, and native layout
     // measures the real shaped widths.
-    let endpoint = profile.endpoint();
+    let endpoint = if profile.address.is_empty() || profile.port == 0 {
+        profile.endpoint()
+    } else {
+        masked_endpoint(&profile.address, profile.port)
+    };
     let address = profile.address.clone();
     let country_code = profile
         .address
@@ -4092,12 +4117,12 @@ fn days_in_month(year: i64, month: u32) -> u32 {
     }
 }
 
-/// Days until the next occurrence of a monthly reset day, clamped to the
-/// month's last day so day 31 in February becomes the 28th/29th. Counted in
-/// calendar days, so a reset tomorrow reads "1 day" at any time of day.
+/// Whole days until the next occurrence of a monthly reset day, clamped to
+/// the month's last day so day 31 in February becomes the 28th/29th. The
+/// provider resets at the start of that day, so 33 hours reads "1 day", not
+/// the two calendar dates it touches.
 fn days_until_reset(reset_day: u32, now: i64) -> i64 {
     let (year, month, day) = civil_from_unix(now);
-    let today = days_from_civil(year, month, day);
     let mut target_year = year;
     let mut target_month = month;
     let mut target_day = reset_day.min(days_in_month(target_year, target_month));
@@ -4110,7 +4135,8 @@ fn days_until_reset(reset_day: u32, now: i64) -> i64 {
         }
         target_day = reset_day.min(days_in_month(target_year, target_month));
     }
-    days_from_civil(target_year, target_month, target_day) - today
+    let reset_at = days_from_civil(target_year, target_month, target_day) * 86_400;
+    (reset_at - now).div_euclid(86_400)
 }
 
 fn reset_label(reset_day: u32, now: i64) -> String {
@@ -4405,6 +4431,9 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
                 .map(|meta| meta.support.clone())
                 .unwrap_or_default()
                 .into(),
+            support_telegram: display
+                .as_ref()
+                .is_some_and(|meta| is_telegram_url(&meta.support)),
             announce: display
                 .as_ref()
                 .map(|meta| meta.announce.clone())
@@ -6956,6 +6985,21 @@ fn provider_url(value: &str) -> Option<String> {
     let text = header_text(value);
     let parsed = url::Url::parse(&text).ok()?;
     matches!(parsed.scheme(), "http" | "https").then_some(text)
+}
+
+fn is_telegram_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    host == "t.me"
+        || host == "telegram.me"
+        || host == "telegram.dog"
+        || host == "telegram.org"
+        || host.ends_with(".telegram.org")
 }
 
 fn parse_subscription_userinfo(value: &str, meta: &mut config::SubscriptionMeta) {
@@ -10511,6 +10555,10 @@ mod tests {
         assert_eq!(super::reset_label(15, 1_796_860_800), "Resets in 5 days");
         // The reset day already passed this month: roll over to January.
         assert_eq!(super::days_until_reset(15, 1_797_724_800), 26);
+        // 2026-12-13 15:09 UTC -> 2026-12-15 00:00 UTC is 33 hours, so a
+        // floor countdown must say one day rather than two calendar dates.
+        assert_eq!(super::days_until_reset(15, 1_797_174_540), 1);
+        assert_eq!(super::reset_label(15, 1_797_174_540), "Resets in 1 day");
     }
 
     #[test]
@@ -11255,6 +11303,31 @@ mod tests {
             "2001:db8::1"
         );
         assert!(super::parse_doh_answer(&value, 16).is_none());
+    }
+
+    #[test]
+    fn telegram_support_urls_are_recognized() {
+        assert!(super::is_telegram_url("https://t.me/bamdad"));
+        assert!(super::is_telegram_url("https://telegram.me/bamdad"));
+        assert!(!super::is_telegram_url("https://example.com/support"));
+        assert!(!super::is_telegram_url("not a url"));
+    }
+
+    #[test]
+    fn endpoints_are_masked_in_identity_views() {
+        assert_eq!(
+            super::masked_endpoint("example.ir", 1234),
+            "example.***:1234"
+        );
+        assert_eq!(
+            super::masked_endpoint("91.107.162.214", 51820),
+            "91.107.162.***:51820"
+        );
+        assert_eq!(
+            super::masked_endpoint("2001:db8::1", 443),
+            "[2001:db8::***]:443"
+        );
+        assert_eq!(super::masked_endpoint("localhost", 8080), "***:8080");
     }
 
     #[test]
