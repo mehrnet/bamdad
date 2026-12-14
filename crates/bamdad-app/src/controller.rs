@@ -4462,6 +4462,14 @@ fn update_notice(text: String, tone: i32) {
     });
 }
 
+#[cfg(target_os = "android")]
+fn update_asset_name(_version: &str) -> Option<String> {
+    // Android updates go through the browser/release page; the app never
+    // downloads or installs APKs itself.
+    None
+}
+
+#[cfg(not(target_os = "android"))]
 fn update_asset_name(version: &str) -> Option<String> {
     let arch = std::env::consts::ARCH;
     let suffix = if cfg!(target_os = "windows") {
@@ -4472,11 +4480,6 @@ fn update_asset_name(version: &str) -> Option<String> {
         } else {
             return None;
         }
-    } else if cfg!(target_os = "android") {
-        format!(
-            "android-{}.apk",
-            if arch == "aarch64" { "arm64" } else { arch }
-        )
     } else {
         format!("linux-{arch}.tar.gz")
     };

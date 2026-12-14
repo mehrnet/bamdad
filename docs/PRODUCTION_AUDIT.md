@@ -22,6 +22,23 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.1.1
+
+- **Play Protect warning fixed.** 2.0.10/2.1.0 added
+  `REQUEST_INSTALL_PACKAGES`, `FileProvider` update paths, and an Android APK
+  package-installer intent. Google Play Protect flags that combination as a
+  self-updating APK installer. Android builds no longer request the permission
+  or contain the APK installer; Android update checks open the release page
+  for a user-installed browser download. Desktop self-update remains in-app.
+- **Resumable update downloads (desktop).** The About update card now exposes
+  Download, Pause, Resume, Cancel, Retry, and Install actions with a progress
+  bar and byte/percent text. Downloads use HTTP Range requests, retry network
+  failures with exponential backoff (up to six attempts, 2-30 s), verify
+  SHA-256 on completion, persist state in `update-download.json`, and resume
+  automatically on next launch unless the user paused or cancelled.
+- **Checksum-verified installs.** Windows setup, macOS DMG, and Linux portable
+  replacement remain; Android opens the browser release page.
+
 ## v2.1.0
 
 - **First self-updatable release.** No functional changes from 2.0.10; this
