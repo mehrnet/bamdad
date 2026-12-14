@@ -3689,7 +3689,7 @@ export component AppWindow inherits Window {
                         width: root.rail-width;
                         page: root.page;
                         version: root.app-version;
-                        movable: true;
+                        movable: !root.mobile;
                         navigate(id) => { root.page = id; }
                         open-github => { root.github-open = true; }
                         toggle-maximized => { root.maximized = !root.maximized; }
