@@ -3833,6 +3833,14 @@ fn run_update_check(logs: LogBuffer, manual: bool) {
         };
         match result {
             UpdateCheck::Newer(version, url) => {
+                let stale = UPDATE_DOWNLOAD
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|record| record.version != version);
+                if stale {
+                    cancel_update_download();
+                }
                 ui.set_update_available(true);
                 ui.set_update_version(version.as_str().into());
                 ui.set_update_url(url.as_str().into());
