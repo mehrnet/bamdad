@@ -47,9 +47,12 @@ class MainActivity : NativeActivity() {
         super.onCreate(savedInstanceState)
         // geoip/geosite can be tens of megabytes on first launch. Copying
         // them before super.onCreate blocked the Android main thread long
-        // enough to look like an ANR.
+        // enough to look like an ANR. The debug APK can request a simulated
+        // slow copy so CI proves the UI stays responsive.
+        val slowGeo = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+            intent?.getBooleanExtra("bamdad_slow_geo", false) == true
         Thread({
-            ensureGeoAssets()
+            ensureGeoAssets(slowGeo)
         }, "bamdad-geo-assets").apply { isDaemon = true }.start()
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             val receiver = object : BroadcastReceiver() {
@@ -80,8 +83,12 @@ class MainActivity : NativeActivity() {
     /** Xray reads geodata from <data>/assets. The APK ships the files under
      * assets/geo; copy them once so custom routing rules using geosite/geoip
      * and ext: geoip files can load. */
-    private fun ensureGeoAssets() {
+    private fun ensureGeoAssets(slow: Boolean = false) {
         try {
+            if (slow) {
+                Log.w(TAG, "simulating a slow geo asset copy")
+                runCatching { Thread.sleep(20_000) }
+            }
             val target = File(filesDir, "assets")
             target.mkdirs()
             var copied = 0
