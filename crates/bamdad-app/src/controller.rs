@@ -4186,6 +4186,7 @@ struct GroupsModel {
     /// Profile id -> (group index, row index) in [model].
     positions: HashMap<String, (usize, usize)>,
     selected: Option<ProfileRow>,
+    focus_y: Option<f32>,
 }
 
 thread_local! {
@@ -4202,6 +4203,11 @@ fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
         resolve_endpoint_async(ui, &profile);
     } else {
         set_endpoint_location(ui, None, String::new(), 0);
+    }
+    if INITIAL_FOCUS_PENDING.swap(false, Ordering::SeqCst) {
+        if let Some(focus_y) = built.focus_y {
+            ui.set_profiles_focus_y(focus_y);
+        }
     }
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
 }
@@ -4575,15 +4581,12 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
         });
     }
 
-    if INITIAL_FOCUS_PENDING.swap(false, Ordering::SeqCst) && focus_y >= 0.0 {
-        ui.set_profiles_focus_y(focus_y);
-    }
-
     GroupsModel {
         model: ModelRc::new(VecModel::from(rows)),
         rows: row_models,
         positions,
         selected: selected_row,
+        focus_y: (focus_y >= 0.0).then_some(focus_y),
     }
 }
 
