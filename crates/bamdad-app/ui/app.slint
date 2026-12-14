@@ -22,6 +22,7 @@ import {
     TextField,
     TransferRow,
     TransferStack,
+    UpdatePill,
 } from "components.slint";
 import { ProfilesPage, SettingsPage } from "pages.slint";
 
@@ -30,10 +31,15 @@ component TopBar inherits Rectangle {
     in property <bool> settings;
     in property <bool> show-close: false;
     in property <bool> draggable: false;
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <int> update-download-state: 0;
+    in property <float> update-download-progress: 0.0;
     callback add(length, length);
     callback open-settings();
     callback close-settings();
     callback close();
+    callback update-clicked();
 
     height: 56px;
     background: Theme.bg-raised;
@@ -53,14 +59,27 @@ component TopBar inherits Rectangle {
         spacing: 10px;
         cross-axis-alignment: center;
 
-        Text {
-            text: root.settings ? "Settings" : "Profiles";
-            color: Theme.text;
-            font-size: Theme.font-brand;
-            font-weight: 700;
+        HorizontalLayout {
             horizontal-stretch: 1;
-            vertical-alignment: center;
-            overflow: elide;
+            spacing: 8px;
+            cross-axis-alignment: center;
+            alignment: start;
+
+            Text {
+                text: root.settings ? "Settings" : "Profiles";
+                color: Theme.text;
+                font-size: Theme.font-brand;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if !root.settings && root.update-available : UpdatePill {
+                compact: root.width < 390px || Theme.font-scale > 1.15;
+                version: root.update-version;
+                state: root.update-download-state;
+                progress: root.update-download-progress;
+                clicked => { root.update-clicked(); }
+            }
         }
         if !root.settings : HeaderButton {
             icon: @image-url("icons/plus.svg");
@@ -3668,6 +3687,10 @@ export component AppWindow inherits Window {
                 // tablet list header. The system frame already has its own.
                 show-close: !root.mobile && root.custom-csd;
                 draggable: root.custom-frame;
+                update-available: root.update-available;
+                update-version: root.update-version;
+                update-download-state: root.update-download-state;
+                update-download-progress: root.update-download-progress;
                 add(x, y) => {
                     root.menu-x = x;
                     root.menu-y = y;
@@ -3676,6 +3699,12 @@ export component AppWindow inherits Window {
                 open-settings => { root.page = 1; }
                 close-settings => { root.page = 0; }
                 close => { root.request-close(); }
+                update-clicked => {
+                    if root.update-download-state == 4 { root.install-update(); }
+                    else if root.update-download-state == 1 { root.pause-update-download(); }
+                    else if root.update-download-state == 2 { root.resume-update-download(); }
+                    else if root.update-download-state != 3 { root.start-update-download(); }
+                }
             }
 
             Rectangle {
@@ -3717,6 +3746,16 @@ export component AppWindow inherits Window {
                                 show-close: root.tablet && root.custom-csd && !root.mobile;
                                 bottom-inset: root.phone ? 96px : 0px;
                                 focus-y <=> root.profiles-focus-y;
+                                update-available: root.update-available;
+                                update-version: root.update-version;
+                                update-download-state: root.update-download-state;
+                                update-download-progress: root.update-download-progress;
+                                update-clicked => {
+                                    if root.update-download-state == 4 { root.install-update(); }
+                                    else if root.update-download-state == 1 { root.pause-update-download(); }
+                                    else if root.update-download-state == 2 { root.resume-update-download(); }
+                                    else if root.update-download-state != 3 { root.start-update-download(); }
+                                }
                                 open-url(url) => { root.open-url(url); }
                                 groups: root.groups;
                                 selected-id: root.selected-id;

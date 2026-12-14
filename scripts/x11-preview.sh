@@ -143,6 +143,11 @@ capture_window settings-phone 420 BAMDAD_PREVIEW_PAGE=1
 capture_window settings-about 420 BAMDAD_PREVIEW_PAGE=5 BAMDAD_PREVIEW_SETTINGS_SCROLL=-600
 capture_window settings-about-2 420 BAMDAD_PREVIEW_PAGE=5 BAMDAD_PREVIEW_SETTINGS_SCROLL=-1400
 capture_window font-scale 420 BAMDAD_PREVIEW_FONT_SCALE=1.3
+capture_window fonts 1280 BAMDAD_PREVIEW_SELECT=preview-fonts
+capture_window fonts-phone 420 BAMDAD_PREVIEW_SELECT=preview-fonts
+capture_window update-header 1280 BAMDAD_PREVIEW_UPDATE_STATE=0
+capture_window update-header-progress 1280 BAMDAD_PREVIEW_UPDATE_STATE=1
+capture_window update-header-ready 420 BAMDAD_PREVIEW_UPDATE_STATE=4
 capture_window update-download 420 BAMDAD_PREVIEW_PAGE=5 BAMDAD_PREVIEW_SETTINGS_SCROLL=-1400 BAMDAD_PREVIEW_UPDATE_STATE=1
 capture_window update-paused 420 BAMDAD_PREVIEW_PAGE=5 BAMDAD_PREVIEW_SETTINGS_SCROLL=-1400 BAMDAD_PREVIEW_UPDATE_STATE=2
 capture_window connecting 420 BAMDAD_PREVIEW_CONNECTING=1

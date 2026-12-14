@@ -146,11 +146,13 @@ credentials, subscription URLs, or raw configs. Rust panics are appended to
 tail of that file; nothing is uploaded automatically. The About card
 uses dedicated SVG marks for Bamdad, Xray, sing-box, WireGuard and OpenVPN.
 Navigation uses SVG icons (including the moon app mark), and profile names/emoji
-use bundled fallback fonts: Noto Color Emoji (including country flags), Noto
-Sans Math for stylised mathematical letters, and Vazirmatn for Farsi/Arabic.
-Every name uses Slint's native bidi/text layout, so the same color emoji font
-is used for LTR and RTL names. Farsi/Arabic names get a leading RTL mark so
-leading flags stay on the right; long names wrap to two lines with `...`.
+use bundled fonts: Noto Emoji on desktop and Noto Color Emoji on Android
+(including country flags), Noto Sans Math for stylised mathematical letters,
+and Vazirmatn for Farsi/Arabic. The bundled families are selected explicitly
+instead of relying on system fallbacks, and are registered from memory even
+when a system font has the same name. Farsi/Arabic names get a leading RTL
+mark so leading flags stay on the right; long names wrap to two lines with
+`...`.
 
 ## Backup and restore
 

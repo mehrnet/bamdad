@@ -16,6 +16,7 @@ import {
     SectionIcon,
     Switch,
     TextField,
+    UpdatePill,
 } from "components.slint";
 
 component ProgramRow inherits HorizontalLayout {
@@ -60,7 +61,12 @@ export component ProfilesPage inherits Rectangle {
     in property <[GroupRow]> groups;
     in property <string> selected-id;
     in property <string> status-text: "Disconnected";
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <int> update-download-state: 0;
+    in property <float> update-download-progress: 0.0;
     callback close();
+    callback update-clicked();
     callback open-url(string);
     callback select(string);
     callback ping(string);
@@ -88,13 +94,26 @@ export component ProfilesPage inherits Rectangle {
                 spacing: 8px;
                 cross-axis-alignment: center;
 
-                Text {
-                    text: "Profiles";
-                    color: Theme.text;
-                    font-size: 20px * Theme.font-scale;
-                    font-weight: 700;
-                    vertical-alignment: center;
+                HorizontalLayout {
                     horizontal-stretch: 1;
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    alignment: start;
+
+                    Text {
+                        text: "Profiles";
+                        color: Theme.text;
+                        font-size: 20px * Theme.font-scale;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.update-available : UpdatePill {
+                        version: root.update-version;
+                        state: root.update-download-state;
+                        progress: root.update-download-progress;
+                        clicked => { root.update-clicked(); }
+                    }
                 }
                 add-button := HeaderButton {
                     icon: @image-url("icons/plus.svg");

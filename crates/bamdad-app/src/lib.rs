@@ -27,87 +27,125 @@ slint::include_modules!();
 pub(crate) fn register_bundled_fonts() {
     use slint::fontique_011::fontique;
 
-    fn add(collection: &mut fontique::Collection, bytes: &[u8]) -> Vec<fontique::FamilyId> {
-        let blob = fontique::Blob::new(std::sync::Arc::new(bytes.to_vec()));
-        collection
-            .register_fonts(blob, None)
-            .into_iter()
-            .map(|family| family.0)
-            .collect()
+    /// Register a bundled family only when our in-memory copy is not already
+    /// present. Checking the family name alone is not enough: Android and
+    /// some desktop systems expose a system family with the same name, but the
+    /// text renderer may not be able to load it (or may not render its color
+    /// bitmap glyphs). Memory sources are the copies registered here.
+    fn bundled_family(
+        collection: &mut fontique::Collection,
+        family_name: &str,
+        files: &[&[u8]],
+    ) -> Vec<fontique::FamilyId> {
+        let already_registered = collection
+            .family_by_name(family_name)
+            .is_some_and(|family| {
+                family
+                    .fonts()
+                    .iter()
+                    .filter(|font| {
+                        matches!(font.source().kind(), fontique::SourceKind::Memory(_))
+                    })
+                    .count()
+                    >= files.len()
+            });
+        if already_registered {
+            return collection.family_id(family_name).into_iter().collect();
+        }
+
+        let mut families = Vec::new();
+        for bytes in files {
+            let blob = fontique::Blob::new(std::sync::Arc::new((*bytes).to_vec()));
+            families.extend(
+                collection
+                    .register_fonts(
+                        blob,
+                        Some(fontique::FontInfoOverride {
+                            family_name: Some(family_name),
+                            ..Default::default()
+                        }),
+                    )
+                    .into_iter()
+                    .map(|family| family.0),
+            );
+        }
+        families.sort_unstable();
+        families.dedup();
+        if families.is_empty() {
+            families.extend(collection.family_id(family_name));
+        }
+        families
     }
 
     let mut collection = slint::fontique_011::shared_collection();
 
-    // A color emoji font is required on Android, where Slint cannot reach the
-    // system emoji font. Noto Color Emoji also shapes regional-indicator pairs
-    // into real flags instead of the boxed "IR"/"CH" letters from the old
-    // monochrome fallback.
-    let emoji = match collection.family_id("Noto Color Emoji") {
-        Some(family) => vec![family],
-        None => add(
-            &mut collection,
-            include_bytes!("../assets/NotoColorEmoji.ttf"),
-        ),
-    };
+    // Desktop Slint renders with FemtoVG or the software renderer, which draw
+    // vector outlines and cannot rasterize Noto Color Emoji's CBDT bitmaps.
+    // Noto Emoji has the same emoji and regional-indicator flag ligatures as
+    // outline glyphs, so flags render consistently everywhere. Android's Skia
+    // renderer supports color emoji, so keep the bundled color font there.
+    #[cfg(target_os = "android")]
+    let (emoji_family, emoji_bytes): (&str, &[u8]) = (
+        "Noto Color Emoji",
+        include_bytes!("../assets/NotoColorEmoji.ttf"),
+    );
+    #[cfg(not(target_os = "android"))]
+    let (emoji_family, emoji_bytes): (&str, &[u8]) =
+        ("Noto Emoji", include_bytes!("../assets/NotoEmoji.ttf"));
+    let emoji = bundled_family(&mut collection, emoji_family, &[emoji_bytes]);
+
+    // Farsi/Arabic names use Vazirmatn as their primary family and fallback;
+    // the bundle keeps them independent of the system font lookup.
+    let arabic_regular: &[u8] = include_bytes!("../assets/Vazirmatn-Regular.ttf");
+    let arabic_semibold: &[u8] = include_bytes!("../assets/Vazirmatn-SemiBold.ttf");
+    let arabic = bundled_family(
+        &mut collection,
+        "Vazirmatn",
+        &[arabic_regular, arabic_semibold],
+    );
+
+    // Stylised provider names use mathematical alphanumerics (for example
+    // "𝔾𝔼ℝ𝕄𝔸ℕ𝕐"), which the UI font does not cover.
+    let math = bundled_family(
+        &mut collection,
+        "Noto Sans Math",
+        &[include_bytes!("../assets/NotoSansMath-Regular.ttf")],
+    );
+
     if !emoji.is_empty() {
         collection.set_generic_families(fontique::GenericFamily::Emoji, emoji.iter().copied());
         collection.set_fallbacks(
             fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zsye"), None),
             emoji.iter().copied(),
         );
-        collection.append_fallbacks(
-            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zyyy"), None),
-            emoji.iter().copied(),
-        );
     }
 
-    // Farsi/Arabic names must not depend on the Android system font lookup,
-    // which is unavailable to Slint; without this every Farsi glyph is tofu.
-    let mut arabic = match collection.family_id("Vazirmatn") {
-        Some(family) => vec![family],
-        None => {
-            let mut families = add(
-                &mut collection,
-                include_bytes!("../assets/Vazirmatn-Regular.ttf"),
-            );
-            families.extend(add(
-                &mut collection,
-                include_bytes!("../assets/Vazirmatn-SemiBold.ttf"),
-            ));
-            families
-        }
-    };
-    arabic.sort_unstable();
-    arabic.dedup();
+    // Common-script symbols include both emoji flags and mathematical
+    // alphanumerics. Keep emoji first so regional-indicator pairs shape as
+    // flags before the math font is considered.
+    let mut common: Vec<_> = emoji.iter().chain(math.iter()).copied().collect();
+    common.sort_unstable();
+    common.dedup();
+    if !common.is_empty() {
+        collection.set_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zyyy"), None),
+            common.iter().copied(),
+        );
+    }
+    if !math.is_empty() {
+        collection.set_fallbacks(
+            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zmth"), None),
+            math.iter().copied(),
+        );
+    }
     if !arabic.is_empty() {
         collection.set_fallbacks(
             fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Arab"), None),
             arabic.iter().copied(),
         );
-        collection.append_fallbacks(
+        collection.set_fallbacks(
             fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zinh"), None),
             arabic.iter().copied(),
-        );
-    }
-
-    // Stylised provider names use mathematical alphanumerics (for example
-    // "𝔾𝔼ℝ𝕄𝔸ℕ𝕐"). The UI font lacks those Code points, so keep a math
-    // fallback instead of degrading the name to plain ASCII.
-    let math = match collection.family_id("Noto Sans Math") {
-        Some(family) => vec![family],
-        None => add(
-            &mut collection,
-            include_bytes!("../assets/NotoSansMath-Regular.ttf"),
-        ),
-    };
-    if !math.is_empty() {
-        collection.append_fallbacks(
-            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zyyy"), None),
-            math.iter().copied(),
-        );
-        collection.append_fallbacks(
-            fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zmth"), None),
-            math.iter().copied(),
         );
     }
 }

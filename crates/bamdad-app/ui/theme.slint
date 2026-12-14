@@ -62,6 +62,14 @@ export global Theme {
     out property <color> warn-soft: deep ? #fbbf2455 : #b4530955;
     out property <color> accent-ink: light ? #ffffff : #08111b;
 
+    // Dedicated blue for update controls. This intentionally does not follow
+    // the user's accent choice so "update" always reads as the same action.
+    out property <color> update: deep ? #60a5fa : #2563eb;
+    out property <color> update-strong: deep ? #3b82f6 : #1d4ed8;
+    out property <color> update-soft: deep ? #60a5fa26 : #2563eb1c;
+    out property <color> update-border: deep ? #60a5fa66 : #2563eb55;
+    out property <color> update-ink: deep ? #08111b : #ffffff;
+
     out property <length> radius: 16px;
     out property <length> radius-sm: 10px;
     out property <length> sidebar-width: 236px;

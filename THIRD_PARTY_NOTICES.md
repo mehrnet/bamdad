@@ -52,12 +52,20 @@ SOFTWARE.
   `scripts/build-flag-atlas.py`) so country flags render on every platform,
   including Windows where regional-indicator emoji are not shaped into flags.
 
+## Noto Emoji
+
+- Project: https://github.com/googlefonts/noto-emoji
+- License: SIL Open Font License 1.1
+- Embedded at `crates/bamdad-app/assets/NotoEmoji.ttf` as the outline emoji and
+  country-flag fallback for desktop renderers, which cannot rasterize CBDT
+  color bitmap glyphs.
+
 ## Noto Color Emoji
 
 - Project: https://github.com/googlefonts/noto-emoji
 - License: SIL Open Font License 1.1
 - Embedded at `crates/bamdad-app/assets/NotoColorEmoji.ttf` for color emoji and
-  country-flag fallback.
+  country-flag fallback on Android's Skia renderer.
 
 ## Vazirmatn
 

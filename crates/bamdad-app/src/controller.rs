@@ -2273,8 +2273,8 @@ pub fn init(
     if let Ok(state) = std::env::var("BAMDAD_PREVIEW_UPDATE_STATE") {
         if let Ok(state) = state.trim().parse::<i32>() {
             ui.set_update_available(true);
-            ui.set_update_version("2.1.1".into());
-            ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.1.1".into());
+            ui.set_update_version("2.2.0".into());
+            ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.2.0".into());
             ui.set_update_download_state(state);
             ui.set_update_download_progress(if state == 0 { 0.0 } else if state == 4 { 1.0 } else { 0.4 });
             ui.set_update_download_text(
@@ -4933,22 +4933,42 @@ fn display_name(name: &str) -> String {
     out
 }
 
+fn is_arabic_char(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x0590..=0x05FF
+            | 0x0600..=0x06FF
+            | 0x0750..=0x077F
+            | 0x08A0..=0x08FF
+            | 0xFB50..=0xFDFF
+            | 0xFE70..=0xFEFF
+    )
+}
+
 fn is_rtl_name(name: &str) -> bool {
-    for ch in name.chars() {
-        if ch.is_alphabetic() {
-            let code = ch as u32;
-            return matches!(
-                code,
-                0x0590..=0x05FF
-                    | 0x0600..=0x06FF
-                    | 0x0750..=0x077F
-                    | 0x08A0..=0x08FF
-                    | 0xFB50..=0xFDFF
-                    | 0xFE70..=0xFEFF
-            );
-        }
+    name.chars()
+        .find(|character| character.is_alphabetic())
+        .is_some_and(is_arabic_char)
+}
+
+fn uses_math_alphanumerics(name: &str) -> bool {
+    name.chars().any(|character| {
+        let code = character as u32;
+        (0x1D400..=0x1D7FF).contains(&code) || (0x2100..=0x214F).contains(&code)
+    })
+}
+
+/// Select the bundled font that should render a display name. Relying on
+/// fallback alone lets system fonts with broad coverage (for example a system
+/// Arabic face or regional-indicator letters) win before the bundled fonts.
+fn name_font_family(name: &str) -> &'static str {
+    if name.chars().any(is_arabic_char) {
+        "Vazirmatn"
+    } else if uses_math_alphanumerics(name) {
+        "Noto Sans Math"
+    } else {
+        ""
     }
-    false
 }
 
 fn node_row(
@@ -5031,10 +5051,7 @@ fn node_row(
         ping_state,
         selected: selected_id == Some(profile.id.as_str()),
         rtl,
-        math_name: plain_name.chars().any(|character| {
-            let code = character as u32;
-            (0x1D400..=0x1D7FF).contains(&code) || (0x2100..=0x214F).contains(&code)
-        }),
+        font_family: name_font_family(&profile.name).into(),
         loading,
         failed,
         placeholder,
@@ -5191,7 +5208,7 @@ fn empty_profile_row() -> ProfileRow {
         ping_state: 0,
         selected: false,
         rtl: false,
-        math_name: false,
+        font_family: "".into(),
         loading: false,
         failed: false,
         placeholder: true,
@@ -5439,6 +5456,7 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             ping_state,
             nodes: row_model,
             rtl,
+            font_family: name_font_family(&title).into(),
             loading,
             failed,
             update_state,
@@ -11247,6 +11265,20 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use slint::Model;
+
+    #[test]
+    fn names_select_the_bundled_font_family() {
+        assert_eq!(super::name_font_family("🇩🇪 Germany"), "");
+        assert_eq!(
+            super::name_font_family("🇩🇪 𝔾𝔼ℝ𝕄𝔸ℕ𝕐 𝗧𝘂𝗻"),
+            "Noto Sans Math"
+        );
+        assert_eq!(super::name_font_family("🇮🇷 تهران | سرور"), "Vazirmatn");
+        // Arabic takes priority when a name also contains mathematical letters
+        // so the Arabic run is shaped by Vazirmatn; math characters then use
+        // the bundled math fallback.
+        assert_eq!(super::name_font_family("𝔾𝔼ℝ𝕄𝔸ℕ𝕐 تهران"), "Vazirmatn");
+    }
 
     #[test]
     fn keeps_math_alphanumerics_and_superscripts() {

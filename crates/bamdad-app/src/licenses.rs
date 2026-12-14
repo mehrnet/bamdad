@@ -93,10 +93,16 @@ const ENTRIES: &[Entry] = &[
         note: "Country flag artwork in the bundled flag atlas (ui/flags.png).",
     },
     Entry {
+        name: "Noto Emoji",
+        version: "",
+        license: "OFL-1.1",
+        note: "Outline emoji and country-flag fallback font on desktop.",
+    },
+    Entry {
         name: "Noto Color Emoji",
         version: "",
         license: "OFL-1.1",
-        note: "Color emoji and country-flag fallback font.",
+        note: "Color emoji and country-flag fallback font on Android.",
     },
     Entry {
         name: "Vazirmatn",

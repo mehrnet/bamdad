@@ -256,6 +256,121 @@ export component PrimaryButton inherits Rectangle {
     }
 }
 
+export component UpdatePill inherits Rectangle {
+    in property <string> version: "";
+    in property <int> state: 0;
+    in property <float> progress: 0.0;
+    in property <bool> compact: false;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-enabled: root.state != 3;
+    accessible-label: root.state == 0
+        ? "Bamdad " + root.version + " update available; download update"
+        : root.state == 1
+            ? "Downloading update " + root.percent + " percent; pause download"
+            : root.state == 2
+                ? "Update download paused at " + root.percent + " percent; resume download"
+                : root.state == 3
+                    ? "Verifying update"
+                    : root.state == 4
+                        ? "Install update " + root.version
+                        : root.state == 5
+                            ? "Update download failed; retry"
+                            : "";
+
+    private property <int> percent: Math.round(root.progress * 100);
+    private property <string> label: root.state == 0
+        ? (root.compact ? "Update" : "New update")
+        : root.state == 1
+            ? (root.compact ? root.percent + "%" : "Downloading " + root.percent + "%")
+            : root.state == 2
+                ? (root.compact ? "Paused" : "Paused " + root.percent + "%")
+                : root.state == 3
+                    ? (root.compact ? "Verify" : "Verifying...")
+                    : root.state == 4
+                        ? (root.compact ? "Install" : "Install update")
+                        : root.state == 5
+                            ? (root.compact ? "Retry" : "Retry update")
+                            : "";
+    private property <length> full-width: root.state == 0 ? 112px
+        : root.state == 1 ? 144px
+        : root.state == 2 ? 114px
+        : root.state == 3 ? 120px
+        : root.state == 4 ? 138px
+        : 126px;
+    private property <length> compact-width: root.state == 0 ? 88px
+        : root.state == 1 ? 58px
+        : root.state == 2 ? 68px
+        : root.state == 3 ? 76px
+        : root.state == 4 ? 82px
+        : 74px;
+    private property <color> tone: root.state == 4 ? Theme.update-ink
+        : root.state == 5 ? Theme.danger
+        : Theme.update;
+
+    width: (root.compact ? root.compact-width : root.full-width) * Theme.font-scale;
+    height: 34px;
+    border-radius: 17px;
+    background: root.state == 4 ? (touch.pressed ? Theme.update-strong : Theme.update)
+        : root.state == 5 ? Theme.danger-soft
+        : Theme.update-soft;
+    border-width: 1px;
+    border-color: root.state == 4 ? Theme.update
+        : root.state == 5 ? Theme.danger
+        : Theme.update-border;
+
+    if root.state == 1 || root.state == 2 : Rectangle {
+        x: 1px;
+        y: 1px;
+        height: parent.height - 2px;
+        width: Math.max(0px, Math.min(parent.width - 2px, (parent.width - 2px) * root.progress));
+        border-radius: 16px;
+        background: Theme.update-border;
+    }
+
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 5px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.state == 3 : LoadingSpinner {
+            spinner-size: 12px;
+            tint: Theme.update;
+        }
+        if root.state == 0 || root.state == 4 : Image {
+            width: 13px;
+            height: 13px;
+            source: @image-url("icons/download.svg");
+            colorize: root.tone;
+        }
+        if root.state == 5 : Image {
+            width: 13px;
+            height: 13px;
+            source: @image-url("icons/reload.svg");
+            colorize: root.tone;
+        }
+        Text {
+            text: root.label;
+            color: root.tone;
+            font-size: 12px * Theme.font-scale;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.state != 3;
+        mouse-cursor: root.state == 3 ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component SecondaryButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
@@ -891,6 +1006,7 @@ export component ProfileRowView inherits Rectangle {
                     color: root.row-data.failed ? #ef4444 : Theme.text;
                     font-size: 15px * Theme.font-scale;
                     font-weight: 600;
+                    font-family: root.row-data.font-family;
                     vertical-alignment: center;
                     overflow: elide;
                     horizontal-stretch: 1;
@@ -910,7 +1026,7 @@ export component ProfileRowView inherits Rectangle {
                     color: root.row-data.selected ? Theme.text : Theme.text-2;
                     font-size: 15px * Theme.font-scale;
                     font-weight: 600;
-                    font-family: root.row-data.math-name ? "Noto Sans Math" : "sans-serif";
+                    font-family: root.row-data.font-family;
                     vertical-alignment: center;
                     horizontal-alignment: root.row-data.rtl ? right : left;
                     wrap: word-wrap;
@@ -1197,6 +1313,7 @@ export component GroupCard inherits Rectangle {
                 color: Theme.text;
                 font-size: 15px * Theme.font-scale;
                 font-weight: 700;
+                font-family: root.group-data.font-family;
                 vertical-alignment: center;
                 overflow: elide;
                 horizontal-stretch: 1;
