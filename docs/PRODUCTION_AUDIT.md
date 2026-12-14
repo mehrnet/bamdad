@@ -22,6 +22,15 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.8
+
+- **Phone bar depth without a backdrop pass.** A single 148 px linear-gradient
+  scrim fades the list into the background behind the floating connection bar,
+  and the bar's phone-only drop shadow is deeper. This gives the frosted
+  separation effect without reading or blurring the framebuffer each frame,
+  which would be expensive on mobile GPUs. Tablet and desktop keep the lighter
+  shadow.
+
 ## v2.0.7
 
 - **Phone uses the full screen again.** The profiles list is full-bleed with
