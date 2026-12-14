@@ -3322,6 +3322,9 @@ export component AppWindow inherits Window {
     in-out property <bool> update-available: false;
     in-out property <string> update-version: "";
     in-out property <string> update-url: "";
+    in-out property <int> update-download-state: 0;
+    in-out property <float> update-download-progress: 0.0;
+    in-out property <string> update-download-text: "";
     in-out property <string> custom-dns: "";
     in-out property <string> subscription-ua: "";
     in-out property <string> subscription-ua-default: "";
@@ -3498,6 +3501,10 @@ export component AppWindow inherits Window {
     callback diagnostics();
     callback check-updates();
     callback install-update();
+    callback start-update-download();
+    callback pause-update-download();
+    callback resume-update-download();
+    callback cancel-update-download();
     callback export-backup();
     callback import-backup();
     callback warn-confirm();
@@ -3771,6 +3778,13 @@ export component AppWindow inherits Window {
                                 open-update => { root.open-url(root.update-url); }
                                 check-updates => { root.check-updates(); }
                                 install-update => { root.install-update(); }
+                                update-download-state: root.update-download-state;
+                                update-download-progress: root.update-download-progress;
+                                update-download-text: root.update-download-text;
+                                start-update-download => { root.start-update-download(); }
+                                pause-update-download => { root.pause-update-download(); }
+                                resume-update-download => { root.resume-update-download(); }
+                                cancel-update-download => { root.cancel-update-download(); }
                                 xray-version: root.xray-version;
                                 singbox-version: root.singbox-version;
                                 wireguard-version: root.wireguard-version;

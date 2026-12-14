@@ -687,31 +687,6 @@ class MainActivity : NativeActivity() {
         fun fontScale(): Float =
             instance?.resources?.configuration?.fontScale ?: 1f
 
-        /** Opens the downloaded APK in the system package installer. */
-        @JvmStatic
-        fun installUpdate(path: String): String {
-            val activity = instance ?: return "the app window is gone"
-            return try {
-                val file = File(path)
-                if (!file.isFile) return "the downloaded APK is missing"
-                val uri = FileProvider.getUriForFile(
-                    activity,
-                    "${activity.packageName}.fileprovider",
-                    file,
-                )
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                activity.startActivity(intent)
-                ""
-            } catch (error: Throwable) {
-                Log.e(TAG, "could not open the package installer", error)
-                "could not open the package installer: ${error.message}"
-            }
-        }
-
         /** Resolves the current Android system theme for the appearance setting. */
         @JvmStatic
         fun systemTheme(): String {

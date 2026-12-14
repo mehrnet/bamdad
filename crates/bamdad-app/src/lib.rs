@@ -848,15 +848,6 @@ mod android {
             .clamp(0.85, 1.5)
     }
 
-    pub(super) fn install_update(path: &std::path::Path) -> Result<(), String> {
-        let path = path.display().to_string();
-        match android_string_arg_call("installUpdate", &path) {
-            Some(message) if message.is_empty() => Ok(()),
-            Some(message) => Err(message),
-            None => Err("could not open the Android package installer".to_string()),
-        }
-    }
-
     pub(super) fn logcat(line: &str) {
         with_activity(|env, class| {
             let method_id = env

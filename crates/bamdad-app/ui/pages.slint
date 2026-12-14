@@ -169,9 +169,16 @@ export component SettingsPage inherits Rectangle {
     in property <string> app-version;
     in property <bool> update-available: false;
     in property <string> update-version;
+    in property <int> update-download-state: 0;
+    in property <float> update-download-progress: 0.0;
+    in property <string> update-download-text: "";
     callback open-update();
     callback check-updates();
     callback install-update();
+    callback start-update-download();
+    callback pause-update-download();
+    callback resume-update-download();
+    callback cancel-update-download();
     in property <string> xray-version;
     in property <string> singbox-version;
     in property <string> wireguard-version;
@@ -903,7 +910,7 @@ export component SettingsPage inherits Rectangle {
                         version: root.openvpn-version;
                     }
                     if root.update-available : Rectangle {
-                        height: 76px;
+                        height: root.mobile || root.update-download-state == 0 ? 76px : 124px;
                         border-radius: 8px;
                         background: Theme.accent-soft;
                         border-width: 1px;
@@ -921,17 +928,76 @@ export component SettingsPage inherits Rectangle {
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            HorizontalLayout {
+                            if root.mobile : SecondaryButton {
+                                text: "Open release page";
+                                horizontal-stretch: 1;
+                                clicked => { root.open-update(); }
+                            }
+                            if !root.mobile && root.update-download-state == 0 : HorizontalLayout {
                                 spacing: 6px;
                                 SecondaryButton {
                                     text: "Download and install";
                                     horizontal-stretch: 1;
-                                    clicked => { root.install-update(); }
+                                    clicked => { root.start-update-download(); }
                                 }
                                 SecondaryButton {
                                     width: 104px;
                                     text: "Release page";
                                     clicked => { root.open-update(); }
+                                }
+                            }
+                            if !root.mobile && root.update-download-state != 0 : VerticalLayout {
+                                spacing: 4px;
+
+                                Rectangle {
+                                    height: 4px;
+                                    border-radius: 2px;
+                                    background: Theme.surface-3;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+
+                                    Rectangle {
+                                        width: Math.max(0px, Math.min(parent.width - 2px, (parent.width - 2px) * root.update-download-progress));
+                                        height: 2px;
+                                        x: 1px;
+                                        y: 1px;
+                                        border-radius: 1px;
+                                        background: Theme.accent;
+                                    }
+                                }
+                                Text {
+                                    text: root.update-download-text;
+                                    color: Theme.text-2;
+                                    font-size: 10px * Theme.font-scale;
+                                    overflow: elide;
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    if root.update-download-state == 1 : SecondaryButton {
+                                        text: "Pause";
+                                        horizontal-stretch: 1;
+                                        clicked => { root.pause-update-download(); }
+                                    }
+                                    if root.update-download-state == 2 : SecondaryButton {
+                                        text: "Resume";
+                                        horizontal-stretch: 1;
+                                        clicked => { root.resume-update-download(); }
+                                    }
+                                    if root.update-download-state == 4 : SecondaryButton {
+                                        text: "Install now";
+                                        horizontal-stretch: 1;
+                                        clicked => { root.install-update(); }
+                                    }
+                                    if root.update-download-state == 5 : SecondaryButton {
+                                        text: "Retry";
+                                        horizontal-stretch: 1;
+                                        clicked => { root.start-update-download(); }
+                                    }
+                                    SecondaryButton {
+                                        width: 84px;
+                                        text: "Cancel";
+                                        clicked => { root.cancel-update-download(); }
+                                    }
                                 }
                             }
                         }

@@ -2082,6 +2082,7 @@ pub fn init(
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
     start_update_check(logs.clone());
+    restore_update_download(ui, logs.clone());
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -2269,6 +2270,23 @@ pub fn init(
             _ => {}
         }
     }
+    if let Ok(state) = std::env::var("BAMDAD_PREVIEW_UPDATE_STATE") {
+        if let Ok(state) = state.trim().parse::<i32>() {
+            ui.set_update_available(true);
+            ui.set_update_version("2.1.1".into());
+            ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.1.1".into());
+            ui.set_update_download_state(state);
+            ui.set_update_download_progress(if state == 0 { 0.0 } else if state == 4 { 1.0 } else { 0.4 });
+            ui.set_update_download_text(match state {
+                1 => "32.0 MB / 80.0 MB · 40%".to_string(),
+                2 => "Paused · 32.0 MB / 80.0 MB · 40%".to_string(),
+                3 => "Verifying update…".to_string(),
+                4 => "Ready to install".to_string(),
+                5 => "Connection dropped. Retry or cancel.".to_string(),
+                _ => String::new(),
+            });
+        }
+    }
     if let Ok(scale) = std::env::var("BAMDAD_PREVIEW_FONT_SCALE") {
         if let Ok(scale) = scale.trim().parse::<f32>() {
             ui.set_font_scale(scale.clamp(0.85, 1.5));
@@ -2438,6 +2456,7 @@ pub(crate) fn init_attached(
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
     start_update_check(logs.clone());
+    restore_update_download(ui, logs.clone());
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -3902,30 +3921,124 @@ fn version_is_newer(remote: &str, current: &str) -> bool {
     false
 }
 
-fn install_update_async(logs: LogBuffer) {
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct UpdateDownloadRecord {
+    version: String,
+    asset: String,
+    url: String,
+    sha256: String,
+    html_url: String,
+    total: u64,
+    paused: bool,
+    completed: bool,
+}
+
+static UPDATE_DOWNLOAD: Mutex<Option<UpdateDownloadRecord>> = Mutex::new(None);
+static UPDATE_DOWNLOAD_PAUSED: AtomicBool = AtomicBool::new(false);
+static UPDATE_DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
+static UPDATE_DOWNLOAD_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn update_download_path() -> std::path::PathBuf {
+    paths::data_dir().join("update-download.json")
+}
+
+fn save_download_record(record: &Option<UpdateDownloadRecord>) {
+    let path = update_download_path();
+    match record {
+        Some(record) => {
+            if let Ok(text) = serde_json::to_string(record) {
+                let _ = std::fs::write(path, text);
+            }
+        }
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn load_download_record() -> Option<UpdateDownloadRecord> {
+    std::fs::read_to_string(update_download_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+}
+
+fn update_download_part_path(asset: &str) -> std::path::PathBuf {
+    paths::data_dir()
+        .join("updates")
+        .join(format!("{asset}.part"))
+}
+
+fn update_download_final_path(asset: &str) -> std::path::PathBuf {
+    paths::data_dir().join("updates").join(asset)
+}
+
+fn publish_download_ui(state: i32, progress: f32, text: String) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
+            ui.set_update_download_state(state);
+            ui.set_update_download_progress(progress.clamp(0.0, 1.0));
+            ui.set_update_download_text(text.into());
+        }
+    });
+}
+
+fn download_progress(downloaded: u64, total: u64) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        (downloaded as f32 / total as f32).clamp(0.0, 1.0)
+    }
+}
+
+fn download_progress_text(downloaded: u64, total: u64, prefix: &str) -> String {
+    if total > 0 {
+        let percent = ((downloaded.min(total) as f64 / total as f64) * 100.0).round() as u32;
+        format!(
+            "{prefix}{} / {} · {percent}%",
+            format_bytes(downloaded),
+            format_bytes(total)
+        )
+    } else {
+        format!("{prefix}{} downloaded", format_bytes(downloaded))
+    }
+}
+
+fn start_update_download_async() {
     std::thread::spawn(move || {
-        let result = download_and_open_update(&logs);
-        let _ = slint::invoke_from_event_loop(move || {
-            let weak = CURRENT_UI.lock().unwrap().clone();
-            let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
-                return;
-            };
-            match result {
-                Ok(message) => {
-                    push_log(&ui, &logs, format!("update install: {message}"));
-                    show_toast(&ui, message, 2);
+        let result = prepare_download();
+        let _ = slint::invoke_from_event_loop(move || match result {
+            Ok(record) => {
+                if let Some(old) = UPDATE_DOWNLOAD.lock().unwrap().as_ref() {
+                    if old.version != record.version {
+                        let _ = std::fs::remove_file(update_download_part_path(&old.asset));
+                        let _ = std::fs::remove_file(update_download_final_path(&old.asset));
+                    }
                 }
-                Err(message) => {
-                    push_log(&ui, &logs, format!("update install failed: {message}"));
-                    show_toast(&ui, format!("Update failed: {message}"), 3);
-                }
+                UPDATE_DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
+                UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+                *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
+                save_download_record(&Some(record.clone()));
+                publish_download_ui(
+                    1,
+                    0.0,
+                    download_progress_text(0, record.total, ""),
+                );
+                spawn_update_download_worker(record);
+            }
+            Err(message) => {
+                publish_download_ui(5, 0.0, message.clone());
+                update_notice(format!("Update failed: {message}"), 3);
             }
         });
     });
 }
 
-fn download_and_open_update(logs: &LogBuffer) -> Result<String, String> {
+fn prepare_download() -> Result<UpdateDownloadRecord, String> {
     let release = fetch_release().ok_or_else(|| "could not read the latest release".to_string())?;
+    if !version_is_newer(&release.version, env!("CARGO_PKG_VERSION")) {
+        return Err("Bamdad is already up to date".to_string());
+    }
     let asset_name = update_asset_name(&release.version)
         .ok_or_else(|| "no update asset for this platform".to_string())?;
     let asset = release
@@ -3938,26 +4051,403 @@ fn download_and_open_update(logs: &LogBuffer) -> Result<String, String> {
         .iter()
         .find(|asset| asset.name == "SHA256SUMS")
         .ok_or_else(|| "release checksums are missing".to_string())?;
-
-    update_notice(format!("Downloading Bamdad {}…", release.version), 1);
-    push_log_via_current(logs, format!("downloading update {}", asset.name));
-
+    let checksums = download_string(&sums.url)?;
+    let sha256 = checksum_for(&checksums, &asset.name)
+        .ok_or_else(|| format!("checksum for {} is missing", asset.name))?;
     let updates = paths::data_dir().join("updates");
     std::fs::create_dir_all(&updates).map_err(|error| error.to_string())?;
-    let destination = updates.join(&asset.name);
-    download_to(&asset.url, &destination)?;
+    Ok(UpdateDownloadRecord {
+        version: release.version,
+        asset: asset.name.clone(),
+        url: asset.url.clone(),
+        sha256,
+        html_url: release.html_url,
+        total: 0,
+        paused: false,
+        completed: false,
+    })
+}
 
-    let checksums = download_string(&sums.url)?;
-    let expected = checksum_for(&checksums, &asset.name)
-        .ok_or_else(|| format!("checksum for {} is missing", asset.name))?;
-    let actual = sha256_file(&destination)?;
-    if !actual.eq_ignore_ascii_case(&expected) {
-        let _ = std::fs::remove_file(&destination);
-        return Err("downloaded file failed checksum verification".to_string());
+fn spawn_update_download_worker(record: UpdateDownloadRecord) {
+    if UPDATE_DOWNLOAD_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
     }
+    std::thread::spawn(move || {
+        run_update_download_worker(record);
+        UPDATE_DOWNLOAD_RUNNING.store(false, Ordering::SeqCst);
+    });
+}
 
-    let message = open_installer(&destination, &release.version)?;
-    Ok(message)
+fn run_update_download_worker(mut record: UpdateDownloadRecord) {
+    let part = update_download_part_path(&record.asset);
+    let final_path = update_download_final_path(&record.asset);
+    if let Some(parent) = part.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut downloaded = std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
+    let mut total = record.total;
+    if total > 0 && downloaded > total {
+        let _ = std::fs::remove_file(&part);
+        downloaded = 0;
+    }
+    let mut last_emit = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+    let mut attempts = 0u32;
+    const MAX_ATTEMPTS: u32 = 6;
+
+    loop {
+        if UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+            let _ = std::fs::remove_file(&part);
+            return;
+        }
+        if UPDATE_DOWNLOAD_PAUSED.load(Ordering::SeqCst) {
+            record.paused = true;
+            record.total = total;
+            *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
+            save_download_record(&Some(record.clone()));
+            publish_download_ui(
+                2,
+                download_progress(downloaded, total),
+                download_progress_text(downloaded, total, "Paused · "),
+            );
+            while UPDATE_DOWNLOAD_PAUSED.load(Ordering::SeqCst)
+                && !UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
+            {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            if UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_file(&part);
+                return;
+            }
+            record.paused = false;
+            *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
+            save_download_record(&Some(record.clone()));
+            publish_download_ui(
+                1,
+                download_progress(downloaded, total),
+                download_progress_text(downloaded, total, ""),
+            );
+            continue;
+        }
+
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(20))
+            .timeout(Duration::from_secs(900))
+            .user_agent(&bamdad_core::device::user_agent())
+            .build();
+        let mut request = agent.get(&record.url);
+        let range = format!("bytes={downloaded}-");
+        if downloaded > 0 {
+            request = request.set("Range", &range);
+        }
+        let failure = match request.call() {
+            Err(error) => Some(format!("connection failed: {error}")),
+            Ok(response) => {
+                let status = response.status();
+                if status != 200 && status != 206 {
+                    Some(format!("server returned HTTP {status}"))
+                } else {
+                    if status == 200 {
+                        downloaded = 0;
+                    }
+                    let response_total = if status == 206 {
+                        response
+                            .header("Content-Range")
+                            .and_then(|value| value.rsplit('/').next())
+                            .and_then(|value| value.trim().parse::<u64>().ok())
+                            .unwrap_or(0)
+                    } else {
+                        response
+                            .header("Content-Length")
+                            .and_then(|value| value.trim().parse::<u64>().ok())
+                            .unwrap_or(0)
+                    };
+                    if response_total > 0 {
+                        total = response_total;
+                        record.total = total;
+                    }
+                    let mut file = match std::fs::OpenOptions::new()
+                        .create(true)
+                        .read(true)
+                        .write(true)
+                        .open(&part)
+                    {
+                        Ok(file) => file,
+                        Err(error) => {
+                            publish_download_ui(5, 0.0, format!("Could not save update: {error}"));
+                            return;
+                        }
+                    };
+                    use std::io::{Seek, SeekFrom, Write};
+                    let seek_result = if status == 200 {
+                        file.set_len(0).and_then(|_| file.seek(SeekFrom::Start(0)))
+                    } else {
+                        file.seek(SeekFrom::Start(downloaded))
+                    };
+                    if let Err(error) = seek_result {
+                        publish_download_ui(5, 0.0, format!("Could not save update: {error}"));
+                        return;
+                    }
+                    let mut reader = response.into_reader();
+                    let mut buffer = [0u8; 64 * 1024];
+                    let mut read_error = None;
+                    loop {
+                        if UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+                            let _ = std::fs::remove_file(&part);
+                            return;
+                        }
+                        if UPDATE_DOWNLOAD_PAUSED.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match std::io::Read::read(&mut reader, &mut buffer) {
+                            Ok(0) => break,
+                            Ok(read) => {
+                                if let Err(error) = file.write_all(&buffer[..read]) {
+                                    read_error = Some(format!("write failed: {error}"));
+                                    break;
+                                }
+                                downloaded = downloaded.saturating_add(read as u64);
+                                attempts = 0;
+                                if last_emit.elapsed() >= Duration::from_millis(100) {
+                                    last_emit = Instant::now();
+                                    publish_download_ui(
+                                        1,
+                                        download_progress(downloaded, total),
+                                        download_progress_text(downloaded, total, ""),
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                read_error = Some(format!("connection dropped: {error}"));
+                                break;
+                            }
+                        }
+                    }
+                    drop(file);
+                    if UPDATE_DOWNLOAD_PAUSED.load(Ordering::SeqCst)
+                        || UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst)
+                    {
+                        continue;
+                    }
+                    if let Some(error) = read_error {
+                        Some(error)
+                    } else if total > 0 && downloaded < total {
+                        Some("connection closed before the download finished".to_string())
+                    } else {
+                        None
+                    }
+                }
+            }
+        };
+
+        if let Some(reason) = failure {
+            if UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+                let _ = std::fs::remove_file(&part);
+                return;
+            }
+            if UPDATE_DOWNLOAD_PAUSED.load(Ordering::SeqCst) {
+                continue;
+            }
+            attempts += 1;
+            if attempts > MAX_ATTEMPTS {
+                record.paused = false;
+                save_download_record(&Some(record.clone()));
+                publish_download_ui(
+                    5,
+                    download_progress(downloaded, total),
+                    format!("{reason}. Retry or cancel."),
+                );
+                return;
+            }
+            let wait = (1u64 << attempts.min(5)).min(30);
+            publish_download_ui(
+                1,
+                download_progress(downloaded, total),
+                format!(
+                    "Retrying in {wait}s · {}",
+                    download_progress_text(downloaded, total, "")
+                ),
+            );
+            for _ in 0..(wait * 4) {
+                if UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+                    let _ = std::fs::remove_file(&part);
+                    return;
+                }
+                if UPDATE_DOWNLOAD_PAUSED.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            continue;
+        }
+
+        // Complete: verify before exposing the installer.
+        publish_download_ui(3, 1.0, "Verifying update…".to_string());
+        let actual = sha256_file(&part).unwrap_or_default();
+        if !actual.eq_ignore_ascii_case(&record.sha256) || actual.is_empty() {
+            let _ = std::fs::remove_file(&part);
+            publish_download_ui(
+                5,
+                0.0,
+                "Checksum verification failed. Retry or cancel.".to_string(),
+            );
+            return;
+        }
+        if let Err(error) = std::fs::rename(&part, &final_path) {
+            publish_download_ui(5, 0.0, format!("Could not save update: {error}"));
+            return;
+        }
+        record.completed = true;
+        record.paused = false;
+        record.total = downloaded;
+        *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
+        save_download_record(&Some(record.clone()));
+        publish_download_ui(4, 1.0, "Ready to install".to_string());
+        return;
+    }
+}
+
+fn pause_update_download() {
+    UPDATE_DOWNLOAD_PAUSED.store(true, Ordering::SeqCst);
+    let record = UPDATE_DOWNLOAD.lock().unwrap().clone();
+    if let Some(mut record) = record {
+        record.paused = true;
+        let part = update_download_part_path(&record.asset);
+        let downloaded = std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
+        *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
+        save_download_record(&Some(record.clone()));
+        publish_download_ui(
+            2,
+            download_progress(downloaded, record.total),
+            download_progress_text(downloaded, record.total, "Paused · "),
+        );
+    }
+}
+
+fn resume_update_download_async() {
+    let record = UPDATE_DOWNLOAD
+        .lock()
+        .unwrap()
+        .clone()
+        .or_else(load_download_record);
+    let Some(mut record) = record else {
+        return;
+    };
+    if record.completed {
+        publish_download_ui(4, 1.0, "Ready to install".to_string());
+        return;
+    }
+    record.paused = false;
+    UPDATE_DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
+    UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+    *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
+    save_download_record(&Some(record.clone()));
+    let part = update_download_part_path(&record.asset);
+    let downloaded = std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
+    publish_download_ui(
+        1,
+        download_progress(downloaded, record.total),
+        download_progress_text(downloaded, record.total, ""),
+    );
+    spawn_update_download_worker(record);
+}
+
+fn cancel_update_download() {
+    UPDATE_DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
+    UPDATE_DOWNLOAD_PAUSED.store(true, Ordering::SeqCst);
+    let record = UPDATE_DOWNLOAD.lock().unwrap().take().or_else(load_download_record);
+    if let Some(record) = record {
+        let _ = std::fs::remove_file(update_download_part_path(&record.asset));
+        let _ = std::fs::remove_file(update_download_final_path(&record.asset));
+    }
+    save_download_record(&None);
+    publish_download_ui(0, 0.0, String::new());
+}
+
+fn install_update_async(logs: LogBuffer) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = logs;
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
+            let url = ui.get_update_url().to_string();
+            if !url.is_empty() {
+                crate::open_external_url(&url);
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::thread::spawn(move || {
+            let record = UPDATE_DOWNLOAD
+                .lock()
+                .unwrap()
+                .clone()
+                .or_else(load_download_record);
+            let result = match record {
+                Some(record) if record.completed => {
+                    let path = update_download_final_path(&record.asset);
+                    if path.is_file() {
+                        open_installer(&path, &record.version)
+                    } else {
+                        Err("the downloaded update file is missing".to_string())
+                    }
+                }
+                Some(_) => Err("the download is not finished yet".to_string()),
+                None => Err("there is no downloaded update".to_string()),
+            };
+            let _ = slint::invoke_from_event_loop(move || {
+                let weak = CURRENT_UI.lock().unwrap().clone();
+                let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
+                    return;
+                };
+                match result {
+                    Ok(message) => {
+                        push_log(&ui, &logs, format!("update install: {message}"));
+                        show_toast(&ui, message, 2);
+                    }
+                    Err(message) => {
+                        push_log(&ui, &logs, format!("update install failed: {message}"));
+                        show_toast(&ui, format!("Update failed: {message}"), 3);
+                    }
+                }
+            });
+        });
+    }
+}
+
+fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
+    let Some(record) = load_download_record() else {
+        return;
+    };
+    *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
+    ui.set_update_available(true);
+    ui.set_update_version(record.version.as_str().into());
+    ui.set_update_url(record.html_url.as_str().into());
+    if record.completed {
+        ui.set_update_download_state(4);
+        ui.set_update_download_progress(1.0);
+        ui.set_update_download_text("Ready to install".into());
+    } else if record.paused {
+        let part = update_download_part_path(&record.asset);
+        let downloaded = std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
+        ui.set_update_download_state(2);
+        ui.set_update_download_progress(download_progress(downloaded, record.total));
+        ui.set_update_download_text(
+            download_progress_text(downloaded, record.total, "Paused · ").into(),
+        );
+    } else {
+        let part = update_download_part_path(&record.asset);
+        let downloaded = std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
+        ui.set_update_download_state(1);
+        ui.set_update_download_progress(download_progress(downloaded, record.total));
+        ui.set_update_download_text(download_progress_text(downloaded, record.total, "").into());
+        push_log(&ui, &logs, "resuming background update download".to_string());
+        UPDATE_DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
+        UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+        spawn_update_download_worker(record);
+    }
 }
 
 fn update_notice(text: String, tone: i32) {
@@ -3988,22 +4478,6 @@ fn update_asset_name(version: &str) -> Option<String> {
         format!("linux-{arch}.tar.gz")
     };
     Some(format!("bamdad-{version}-{suffix}"))
-}
-
-fn download_to(url: &str, path: &std::path::Path) -> Result<(), String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(20))
-        .timeout(Duration::from_secs(900))
-        .user_agent(&bamdad_core::device::user_agent())
-        .build();
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|error| format!("download: {error}"))?;
-    let mut reader = response.into_reader();
-    let mut file = std::fs::File::create(path).map_err(|error| error.to_string())?;
-    std::io::copy(&mut reader, &mut file).map_err(|error| error.to_string())?;
-    Ok(())
 }
 
 fn download_string(url: &str) -> Result<String, String> {
@@ -4048,14 +4522,6 @@ fn open_installer(path: &std::path::Path, version: &str) -> Result<String, Strin
         .map_err(|error| format!("could not open the disk image: {error}"))?;
     Ok(format!(
         "Bamdad {version} downloaded; drag it to Applications to update."
-    ))
-}
-
-#[cfg(target_os = "android")]
-fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
-    crate::android::install_update(path)?;
-    Ok(format!(
-        "Bamdad {version} downloaded; confirm the Android package installer."
     ))
 }
 
@@ -6046,6 +6512,22 @@ fn setup_callbacks(
     {
         let logs = logs.clone();
         ui.on_install_update(move || { install_update_async(logs.clone()); });
+    }
+
+    {
+        ui.on_start_update_download(move || { start_update_download_async(); });
+    }
+
+    {
+        ui.on_pause_update_download(move || { pause_update_download(); });
+    }
+
+    {
+        ui.on_resume_update_download(move || { resume_update_download_async(); });
+    }
+
+    {
+        ui.on_cancel_update_download(move || { cancel_update_download(); });
     }
 
     {
