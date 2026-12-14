@@ -143,9 +143,9 @@ component ConnectionBar inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.bg-raised;
-    drop-shadow-blur: 18px;
-    drop-shadow-offset-y: 0px;
-    drop-shadow-color: #00000033;
+    drop-shadow-blur: root.phone ? 30px : 18px;
+    drop-shadow-offset-y: root.phone ? 6px : 0px;
+    drop-shadow-color: root.phone ? #00000066 : #00000033;
 
     HorizontalLayout {
         padding-left: 14px;
@@ -3890,6 +3890,16 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+
+                if root.page == 0 && root.phone : Rectangle {
+                    x: 0px;
+                    y: parent.height - 148px;
+                    width: 100%;
+                    height: 148px;
+                    background: @linear-gradient(0deg,
+                        Theme.bg.with-alpha(0.96) 0%,
+                        Theme.bg.with-alpha(0.0) 100%);
                 }
 
                 if root.page == 0 && root.phone : HorizontalLayout {
