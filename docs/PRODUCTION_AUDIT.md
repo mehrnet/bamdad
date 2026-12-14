@@ -36,7 +36,9 @@ closed when there is a test or a reproducible CI check for it.
   process restart no longer exports empty logs.
 - **Geo assets no longer block startup.** `geoip.dat`/`geosite.dat` are copied
   on a background thread after the activity is created instead of before
-  `super.onCreate`.
+  `super.onCreate`. The Android smoke workflow now has an API 36 startup-ANR
+  test that simulates a 20 s copy; it must open Settings and leave
+  `dumpsys activity lastanr` clean.
 
 ## v2.0.3
 
