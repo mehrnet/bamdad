@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, HighlightLine, ProfileRow } from "models.slint";
+import { GroupRow, HighlightLine, NameLine, ProfileRow } from "models.slint";
 
 component Icon inherits Image {
     in property <length> icon-size: 18px;
@@ -998,6 +998,50 @@ export component CountryFlag inherits Rectangle {
     }
 }
 
+export component FlagNameLines inherits VerticalLayout {
+    in property <[NameLine]> lines;
+    in property <bool> rtl: false;
+    in property <color> text-color: Theme.text;
+    in property <length> font-size: 15px;
+    in property <int> font-weight: 600;
+    in property <string> font-family: "";
+    in property <length> flag-width: 16px;
+    in property <length> flag-height: 10px;
+
+    width: 100%;
+    height: root.lines.length * root.font-size * 1.4;
+    alignment: center;
+    spacing: 0px;
+
+    for line in root.lines : HorizontalLayout {
+        width: 100%;
+        alignment: root.rtl ? end : start;
+        cross-axis-alignment: center;
+        spacing: 4px;
+
+        for part in line.parts : HorizontalLayout {
+            spacing: 0px;
+            horizontal-stretch: 0;
+            cross-axis-alignment: center;
+            if part.is-flag : CountryFlag {
+                flag-width: root.flag-width;
+                flag-height: root.flag-height;
+                atlas-x: part.flag-x;
+                atlas-y: part.flag-y;
+                code: part.flag-code;
+            }
+            if !part.is-flag : Text {
+                text: part.text;
+                color: root.text-color;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                font-family: root.font-family;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 export component ProfileRowView inherits Rectangle {
     in property <ProfileRow> row-data;
     in property <bool> compact: false;
@@ -1089,37 +1133,14 @@ export component ProfileRowView inherits Rectangle {
                     overflow: elide;
                 }
 
-                if root.row-data.has-flags : VerticalLayout {
-                    width: 100%;
+                if root.row-data.has-flags : FlagNameLines {
                     height: 100%;
-                    alignment: center;
-                    spacing: 0px;
-                    for line in root.row-data.name-lines : HorizontalLayout {
-                        width: 100%;
-                        alignment: root.row-data.rtl ? end : start;
-                        cross-axis-alignment: center;
-                        spacing: 0px;
-                        for part in line.parts : HorizontalLayout {
-                            spacing: 0px;
-                            horizontal-stretch: 0;
-                            cross-axis-alignment: center;
-                            if part.is-flag : CountryFlag {
-                                flag-width: 16px;
-                                flag-height: 10px;
-                                atlas-x: part.flag-x;
-                                atlas-y: part.flag-y;
-                                code: part.flag-code;
-                            }
-                            if !part.is-flag : Text {
-                                text: part.text;
-                                color: root.row-data.selected ? Theme.text : Theme.text-2;
-                                font-size: 15px * Theme.font-scale;
-                                font-weight: 600;
-                                font-family: root.row-data.font-family;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
+                    lines: root.row-data.name-lines;
+                    rtl: root.row-data.rtl;
+                    text-color: root.row-data.selected ? Theme.text : Theme.text-2;
+                    font-size: 15px * Theme.font-scale;
+                    font-weight: 600;
+                    font-family: root.row-data.font-family;
                 }
             }
             Text {
@@ -1396,7 +1417,7 @@ export component GroupCard inherits Rectangle {
                 icon-size: 13px;
                 clicked => { root.toggle(root.group-data.id); }
             }
-            Text {
+            if !root.group-data.has-flags : Text {
                 text: root.group-data.name;
                 color: Theme.text;
                 font-size: 15px * Theme.font-scale;
@@ -1406,6 +1427,15 @@ export component GroupCard inherits Rectangle {
                 overflow: elide;
                 horizontal-stretch: 1;
                 horizontal-alignment: root.group-data.rtl ? right : left;
+            }
+            if root.group-data.has-flags : FlagNameLines {
+                lines: root.group-data.name-lines;
+                rtl: root.group-data.rtl;
+                text-color: Theme.text;
+                font-size: 15px * Theme.font-scale;
+                font-weight: 700;
+                font-family: root.group-data.font-family;
+                horizontal-stretch: 1;
             }
             if root.group-data.loading : LoadingSpinner {
                 spinner-size: 16px;

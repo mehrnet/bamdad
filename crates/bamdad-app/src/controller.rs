@@ -5671,6 +5671,22 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
         };
         let rtl = is_rtl_name(&title);
         let display_title = display_name(&title);
+        let flag_parts = flag_name_parts(&display_title);
+        let has_flags = flag_parts.iter().any(|part| part.is_flag);
+        let (display_title, name_lines) = if has_flags {
+            let mut lines = split_name_lines(flag_parts, 22);
+            if rtl {
+                reverse_name_lines(&mut lines);
+            }
+            (display_title, lines)
+        } else {
+            let display_title = if rtl {
+                format!("\u{200F}{display_title}")
+            } else {
+                display_title
+            };
+            (display_title, Vec::new())
+        };
         let update_state = group_updates()
             .lock()
             .ok()
@@ -5716,6 +5732,8 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             nodes: row_model,
             rtl,
             font_family: name_font_family(&title).into(),
+            name_lines: ModelRc::new(VecModel::from(name_lines)),
+            has_flags,
             loading,
             failed,
             update_state,
@@ -11524,6 +11542,18 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use slint::Model;
+
+    #[test]
+    fn country_flags_become_atlas_name_parts() {
+        let parts = super::flag_name_parts("🇩🇪 Germany 🇮🇷 تهران");
+        assert!(parts[0].is_flag);
+        assert_eq!(parts[0].flag_code.as_str(), "DE");
+        assert!(parts[0].flag_x >= 0);
+        assert!(!parts[1].is_flag);
+        assert!(parts[1].text.contains("Germany"));
+        assert!(parts.iter().any(|part| part.is_flag && part.flag_code == "IR"));
+        assert!(!super::split_name_lines(super::flag_name_parts("🇸🇪 Sweden"), 22).is_empty());
+    }
 
     #[test]
     fn names_select_the_bundled_font_family() {
