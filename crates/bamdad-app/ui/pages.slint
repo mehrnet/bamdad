@@ -55,6 +55,7 @@ export component ProfilesPage inherits Rectangle {
     in property <bool> phone;
     in property <bool> desktop;
     in property <bool> show-close: false;
+    in property <length> bottom-inset: 0px;
     in property <[GroupRow]> groups;
     in property <string> selected-id;
     in property <string> status-text: "Disconnected";
@@ -128,7 +129,7 @@ export component ProfilesPage inherits Rectangle {
                 padding-left: root.phone ? 16px : 12px;
                 padding-right: root.phone ? 16px : 12px;
                 padding-top: 10px;
-                padding-bottom: 10px;
+                padding-bottom: 10px + root.bottom-inset;
                 spacing: 8px;
 
                 for group in root.groups : GroupCard {

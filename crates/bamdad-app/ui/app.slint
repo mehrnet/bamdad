@@ -3533,7 +3533,7 @@ export component AppWindow inherits Window {
     // cap the middle list stays compact and the Inspector absorbs the rest.
     private property <length> usable-width: root.width - root.inset-left - root.inset-right;
     private property <length> workspace-max: 1440px;
-    private property <length> workspace-pad: root.phone ? 16px : 10px;
+    private property <length> workspace-pad: root.phone ? 0px : 10px;
     private property <length> workspace-gap: root.phone ? 0px : 10px;
     private property <length> workspace-width: Math.min(root.usable-width, root.workspace-max);
     private property <length> workspace-x: root.inset-left + (root.usable-width - root.workspace-width) / 2;
@@ -3665,12 +3665,13 @@ export component AppWindow inherits Window {
 
                         if root.page == 0 : FloatingPane {
                             vertical-stretch: 1;
-                            floating: true;
+                            floating: !root.phone;
 
                             ProfilesPage {
                                 phone: root.phone;
                                 desktop: root.desktop;
                                 show-close: root.tablet && root.custom-csd && !root.mobile;
+                                bottom-inset: root.phone ? 96px : 0px;
                                 open-url(url) => { root.open-url(url); }
                                 groups: root.groups;
                                 selected-id: root.selected-id;
@@ -3768,8 +3769,8 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if root.page == 0 && !root.desktop : HorizontalLayout {
-                            height: root.phone ? 74px : 72px;
+                        if root.page == 0 && !root.desktop && !root.phone : HorizontalLayout {
+                            height: 72px;
                             // The Profiles pane and the bar both sit directly
                             // inside the workspace, so their outer edges match.
                             padding-left: 0px;
@@ -3888,6 +3889,34 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+                    }
+                }
+
+                if root.page == 0 && root.phone : HorizontalLayout {
+                    x: 16px;
+                    y: parent.height - 80px;
+                    width: parent.width - 32px;
+                    height: 64px;
+
+                    ConnectionBar {
+                        horizontal-stretch: 1;
+                        phone: true;
+                        connected: root.connected;
+                        busy: root.busy;
+                        down: root.total-down-text;
+                        up: root.total-up-text;
+                        ipv4: root.ipv4-text;
+                        ipv6: root.ipv6-text;
+                        ipv4-mask: root.ipv4-mask;
+                        ipv6-mask: root.ipv6-mask;
+                        country: root.country-flag;
+                        country-code: root.outbound-country-code;
+                        flag-x: root.outbound-flag-x;
+                        flag-y: root.outbound-flag-y;
+                        status: root.status-text;
+                        uptime: root.uptime_text();
+                        toggle-connect => { root.toggle-connect(); }
+                        open-sheet => { root.inspector-sheet = true; }
                     }
                 }
             }
