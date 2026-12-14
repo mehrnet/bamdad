@@ -4377,61 +4377,53 @@ fn cancel_update_download() {
 }
 
 fn install_update_async(logs: LogBuffer) {
-    #[cfg(target_os = "android")]
-    {
-        let _ = logs;
-        let weak = CURRENT_UI.lock().unwrap().clone();
-        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
-            let url = ui.get_update_url().to_string();
-            if !url.is_empty() {
-                crate::open_external_url(&url);
+    std::thread::spawn(move || {
+        let record = UPDATE_DOWNLOAD
+            .lock()
+            .unwrap()
+            .clone()
+            .or_else(load_download_record);
+        let result = match record {
+            Some(record) if record.completed => {
+                let path = update_download_final_path(&record.asset);
+                if path.is_file() {
+                    open_installer(&path, &record.version)
+                } else {
+                    Err("the downloaded update file is missing".to_string())
+                }
             }
-        }
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        std::thread::spawn(move || {
-            let record = UPDATE_DOWNLOAD
-                .lock()
-                .unwrap()
-                .clone()
-                .or_else(load_download_record);
-            let result = match record {
-                Some(record) if record.completed => {
-                    let path = update_download_final_path(&record.asset);
-                    if path.is_file() {
-                        open_installer(&path, &record.version)
-                    } else {
-                        Err("the downloaded update file is missing".to_string())
-                    }
-                }
-                Some(_) => Err("the download is not finished yet".to_string()),
-                None => Err("there is no downloaded update".to_string()),
+            Some(_) => Err("the download is not finished yet".to_string()),
+            None => Err("there is no downloaded update".to_string()),
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            let weak = CURRENT_UI.lock().unwrap().clone();
+            let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
+                return;
             };
-            let _ = slint::invoke_from_event_loop(move || {
-                let weak = CURRENT_UI.lock().unwrap().clone();
-                let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
-                    return;
-                };
-                match result {
-                    Ok(message) => {
-                        push_log(&ui, &logs, format!("update install: {message}"));
-                        show_toast(&ui, message, 2);
-                    }
-                    Err(message) => {
-                        push_log(&ui, &logs, format!("update install failed: {message}"));
-                        show_toast(&ui, format!("Update failed: {message}"), 3);
-                    }
+            match result {
+                Ok(message) => {
+                    push_log(&ui, &logs, format!("update install: {message}"));
+                    show_toast(&ui, message, 2);
                 }
-            });
+                Err(message) => {
+                    push_log(&ui, &logs, format!("update install failed: {message}"));
+                    show_toast(&ui, format!("Update failed: {message}"), 3);
+                }
+            }
         });
-    }
+    });
 }
 
 fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
     let Some(record) = load_download_record() else {
         return;
     };
+    if !version_is_newer(&record.version, env!("CARGO_PKG_VERSION")) {
+        let _ = std::fs::remove_file(update_download_part_path(&record.asset));
+        let _ = std::fs::remove_file(update_download_final_path(&record.asset));
+        save_download_record(&None);
+        return;
+    }
     *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
     ui.set_update_available(true);
     ui.set_update_version(record.version.as_str().into());
@@ -4470,14 +4462,6 @@ fn update_notice(text: String, tone: i32) {
     });
 }
 
-#[cfg(target_os = "android")]
-fn update_asset_name(_version: &str) -> Option<String> {
-    // Android updates go through the browser/release page; the app never
-    // downloads or installs APKs itself.
-    None
-}
-
-#[cfg(not(target_os = "android"))]
 fn update_asset_name(version: &str) -> Option<String> {
     let arch = std::env::consts::ARCH;
     let suffix = if cfg!(target_os = "windows") {
@@ -4488,6 +4472,11 @@ fn update_asset_name(version: &str) -> Option<String> {
         } else {
             return None;
         }
+    } else if cfg!(target_os = "android") {
+        format!(
+            "android-{}.apk",
+            if arch == "aarch64" { "arm64" } else { arch }
+        )
     } else {
         format!("linux-{arch}.tar.gz")
     };
@@ -4525,6 +4514,14 @@ fn open_installer(path: &std::path::Path, version: &str) -> Result<String, Strin
         .map_err(|error| format!("could not start the installer: {error}"))?;
     Ok(format!(
         "Bamdad {version} downloaded; complete the installer to update."
+    ))
+}
+
+#[cfg(target_os = "android")]
+fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
+    crate::android::install_update(path)?;
+    Ok(format!(
+        "Bamdad {version} downloaded; confirm the Android package installer."
     ))
 }
 

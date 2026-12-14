@@ -22,6 +22,21 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.1.2
+
+- **Android self-update restored (standalone build).** The APK asset selection,
+  `REQUEST_INSTALL_PACKAGES`, FileProvider update path, and Kotlin package
+  installer intent are back. Android now shares the resumable download manager
+  with desktop: progress, pause/resume/cancel/retry, Range resume across
+  launches, back-off retries, SHA-256 verification, then "Install now".
+- **Play Protect note.** This restores the same self-APK-install pattern that
+  triggered the scanner warning in 2.0.10/2.1.0. There is no reliable way to
+  self-install APKs without that permission on Android. For a Play-distributed
+  build, use a separate flavor without `REQUEST_INSTALL_PACKAGES` and Play
+  Store updates; keep this self-update path only for the direct APK build.
+  Risk-reduction: explicit user consent, no silent install, HTTPS + SHA-256,
+  system package installer only, stable release signing.
+
 ## v2.1.1
 
 - **Play Protect warning fixed.** 2.0.10/2.1.0 added

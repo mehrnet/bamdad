@@ -910,7 +910,7 @@ export component SettingsPage inherits Rectangle {
                         version: root.openvpn-version;
                     }
                     if root.update-available : Rectangle {
-                        height: root.mobile || root.update-download-state == 0 ? 76px : 124px;
+                        height: root.update-download-state == 0 ? 76px : 124px;
                         border-radius: 8px;
                         background: Theme.accent-soft;
                         border-width: 1px;
@@ -928,12 +928,7 @@ export component SettingsPage inherits Rectangle {
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            if root.mobile : SecondaryButton {
-                                text: "Open release page";
-                                horizontal-stretch: 1;
-                                clicked => { root.open-update(); }
-                            }
-                            if !root.mobile && root.update-download-state == 0 : HorizontalLayout {
+                            if root.update-download-state == 0 : HorizontalLayout {
                                 spacing: 6px;
                                 SecondaryButton {
                                     text: "Download and install";
@@ -946,7 +941,7 @@ export component SettingsPage inherits Rectangle {
                                     clicked => { root.open-update(); }
                                 }
                             }
-                            if !root.mobile && root.update-download-state != 0 : VerticalLayout {
+                            if root.update-download-state != 0 : VerticalLayout {
                                 spacing: 4px;
 
                                 Rectangle {
