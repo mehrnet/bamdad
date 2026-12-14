@@ -22,6 +22,14 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.6
+
+- **Phone layout matches tablet.** The profiles list is now wrapped in the same
+  floating pane as tablet, and the phone workspace uses a 16 px outer gutter.
+  The connection bar sits below on the same outer edge, so Profiles and the bar
+  read as two aligned floating panes instead of a content-sized list with a
+  cut-off gap. Group cards remain inset inside the Profiles pane.
+
 ## v2.0.5
 
 - **Persistent logs on every platform.** The bounded `bamdad.log` tail is no
