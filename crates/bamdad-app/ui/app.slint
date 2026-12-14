@@ -2013,7 +2013,7 @@ component LeftRail inherits FloatingPane {
         padding: 12px;
         spacing: 4px;
 
-        Rectangle { height: 6px; background: transparent; }
+        Rectangle { height: 24px; background: transparent; }
 
         NavItem {
             label: "Profiles";
@@ -2088,6 +2088,17 @@ component LeftRail inherits FloatingPane {
                     clicked => { root.open-github(); }
                 }
             }
+        }
+    }
+
+    if root.movable : WindowMoveArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 36px;
+
+        TouchArea {
+            double-clicked => { root.toggle-maximized(); }
         }
     }
 }
@@ -3485,6 +3496,8 @@ export component AppWindow inherits Window {
     callback set-custom-csd(bool);
     callback share-raw-logs();
     callback diagnostics();
+    callback check-updates();
+    callback install-update();
     callback export-backup();
     callback import-backup();
     callback warn-confirm();
@@ -3676,7 +3689,7 @@ export component AppWindow inherits Window {
                         width: root.rail-width;
                         page: root.page;
                         version: root.app-version;
-                        movable: root.custom-frame;
+                        movable: true;
                         navigate(id) => { root.page = id; }
                         open-github => { root.github-open = true; }
                         toggle-maximized => { root.maximized = !root.maximized; }
@@ -3756,6 +3769,8 @@ export component AppWindow inherits Window {
                                 update-available: root.update-available;
                                 update-version: root.update-version;
                                 open-update => { root.open-url(root.update-url); }
+                                check-updates => { root.check-updates(); }
+                                install-update => { root.install-update(); }
                                 xray-version: root.xray-version;
                                 singbox-version: root.singbox-version;
                                 wireguard-version: root.wireguard-version;
@@ -3824,7 +3839,7 @@ export component AppWindow inherits Window {
                                 open-sheet => { root.inspector-sheet = true; }
                             }
                             ConnectSquare {
-                                button-size: 48px;
+                                button-size: 62px;
                                 connected: root.connected;
                                 busy: root.busy;
                                 time: root.connected ? root.uptime_text() : "";
@@ -3963,7 +3978,7 @@ export component AppWindow inherits Window {
                         open-sheet => { root.inspector-sheet = true; }
                     }
                     ConnectSquare {
-                        button-size: 54px;
+                        button-size: 64px;
                         connected: root.connected;
                         busy: root.busy;
                         time: root.connected ? root.uptime_text() : "";

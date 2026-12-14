@@ -170,6 +170,8 @@ export component SettingsPage inherits Rectangle {
     in property <bool> update-available: false;
     in property <string> update-version;
     callback open-update();
+    callback check-updates();
+    callback install-update();
     in property <string> xray-version;
     in property <string> singbox-version;
     in property <string> wireguard-version;
@@ -901,17 +903,15 @@ export component SettingsPage inherits Rectangle {
                         version: root.openvpn-version;
                     }
                     if root.update-available : Rectangle {
-                        height: 44px;
+                        height: 76px;
                         border-radius: 8px;
                         background: Theme.accent-soft;
                         border-width: 1px;
                         border-color: Theme.accent;
 
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 8px;
-                            spacing: 8px;
-                            cross-axis-alignment: center;
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 6px;
 
                             Text {
                                 text: "Bamdad " + root.update-version + " is available";
@@ -921,12 +921,25 @@ export component SettingsPage inherits Rectangle {
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            SecondaryButton {
-                                width: 112px;
-                                text: "Release page";
-                                clicked => { root.open-update(); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SecondaryButton {
+                                    text: "Download and install";
+                                    horizontal-stretch: 1;
+                                    clicked => { root.install-update(); }
+                                }
+                                SecondaryButton {
+                                    width: 104px;
+                                    text: "Release page";
+                                    clicked => { root.open-update(); }
+                                }
                             }
                         }
+                    }
+                    SecondaryButton {
+                        text: "Check for updates";
+                        horizontal-stretch: 1;
+                        clicked => { root.check-updates(); }
                     }
                     Text {
                         text: "Xray and sing-box are installed separately (scripts/fetch-xray.sh, scripts/fetch-singbox.sh or BAMDAD_XRAY_BIN / BAMDAD_SINGBOX_BIN). WireGuard and OpenVPN 3 are bundled with the Android app.";

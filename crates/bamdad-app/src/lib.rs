@@ -26,12 +26,6 @@ slint::include_modules!();
 
 pub(crate) fn register_bundled_fonts() {
     use slint::fontique_011::fontique;
-    use std::sync::OnceLock;
-
-    static REGISTERED: OnceLock<()> = OnceLock::new();
-    if REGISTERED.set(()).is_err() {
-        return;
-    }
 
     fn add(collection: &mut fontique::Collection, bytes: &[u8]) -> Vec<fontique::FamilyId> {
         let blob = fontique::Blob::new(std::sync::Arc::new(bytes.to_vec()));
@@ -48,10 +42,13 @@ pub(crate) fn register_bundled_fonts() {
     // system emoji font. Noto Color Emoji also shapes regional-indicator pairs
     // into real flags instead of the boxed "IR"/"CH" letters from the old
     // monochrome fallback.
-    let emoji = add(
-        &mut collection,
-        include_bytes!("../assets/NotoColorEmoji.ttf"),
-    );
+    let emoji = match collection.family_id("Noto Color Emoji") {
+        Some(family) => vec![family],
+        None => add(
+            &mut collection,
+            include_bytes!("../assets/NotoColorEmoji.ttf"),
+        ),
+    };
     if !emoji.is_empty() {
         collection.set_generic_families(fontique::GenericFamily::Emoji, emoji.iter().copied());
         collection.set_fallbacks(
@@ -66,14 +63,20 @@ pub(crate) fn register_bundled_fonts() {
 
     // Farsi/Arabic names must not depend on the Android system font lookup,
     // which is unavailable to Slint; without this every Farsi glyph is tofu.
-    let mut arabic = add(
-        &mut collection,
-        include_bytes!("../assets/Vazirmatn-Regular.ttf"),
-    );
-    arabic.extend(add(
-        &mut collection,
-        include_bytes!("../assets/Vazirmatn-SemiBold.ttf"),
-    ));
+    let mut arabic = match collection.family_id("Vazirmatn") {
+        Some(family) => vec![family],
+        None => {
+            let mut families = add(
+                &mut collection,
+                include_bytes!("../assets/Vazirmatn-Regular.ttf"),
+            );
+            families.extend(add(
+                &mut collection,
+                include_bytes!("../assets/Vazirmatn-SemiBold.ttf"),
+            ));
+            families
+        }
+    };
     arabic.sort_unstable();
     arabic.dedup();
     if !arabic.is_empty() {
@@ -90,10 +93,13 @@ pub(crate) fn register_bundled_fonts() {
     // Stylised provider names use mathematical alphanumerics (for example
     // "𝔾𝔼ℝ𝕄𝔸ℕ𝕐"). The UI font lacks those Code points, so keep a math
     // fallback instead of degrading the name to plain ASCII.
-    let math = add(
-        &mut collection,
-        include_bytes!("../assets/NotoSansMath-Regular.ttf"),
-    );
+    let math = match collection.family_id("Noto Sans Math") {
+        Some(family) => vec![family],
+        None => add(
+            &mut collection,
+            include_bytes!("../assets/NotoSansMath-Regular.ttf"),
+        ),
+    };
     if !math.is_empty() {
         collection.append_fallbacks(
             fontique::FallbackKey::new(fontique::Script::from_bytes(*b"Zyyy"), None),
@@ -363,8 +369,8 @@ pub fn run() -> anyhow::Result<()> {
     // enable it again if the user asked for it.
     #[cfg(not(target_os = "android"))]
     let _ = bamdad_core::system_proxy::disable();
-    let ui = AppWindow::new()?;
     register_bundled_fonts();
+    let ui = AppWindow::new()?;
     #[cfg(target_os = "android")]
     {
         android_session::run(ui)
@@ -842,6 +848,15 @@ mod android {
             .clamp(0.85, 1.5)
     }
 
+    pub(super) fn install_update(path: &std::path::Path) -> Result<(), String> {
+        let path = path.display().to_string();
+        match android_string_arg_call("installUpdate", &path) {
+            Some(message) if message.is_empty() => Ok(()),
+            Some(message) => Err(message),
+            None => Err("could not open the Android package installer".to_string()),
+        }
+    }
+
     pub(super) fn logcat(line: &str) {
         with_activity(|env, class| {
             let method_id = env
@@ -1100,8 +1115,8 @@ mod android {
 
         let result = (|| -> anyhow::Result<()> {
             bamdad_core::paths::ensure_layout()?;
-            let ui = AppWindow::new()?;
             register_bundled_fonts();
+            let ui = AppWindow::new()?;
             android_session::run(ui)
         })();
         android_ping_call("contentReady");

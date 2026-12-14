@@ -3713,10 +3713,28 @@ fn apply_system_proxy(ui: &AppWindow, logs: &LogBuffer, enabled: bool, socks: u1
 }
 
 static UPDATE_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
-const UPDATE_CHECK_INTERVAL: u64 = 6 * 3600;
+const UPDATE_CHECK_INTERVAL: u64 = 2 * 3600;
+
+#[derive(Clone)]
+struct ReleaseAsset {
+    name: String,
+    url: String,
+}
+
+struct ReleaseInfo {
+    version: String,
+    html_url: String,
+    assets: Vec<ReleaseAsset>,
+}
+
+enum UpdateCheck {
+    Newer(String, String),
+    Current,
+    Failed,
+}
 
 /// Runs a staggered GitHub release check. Each installation gets one of 16
-/// slots inside the 6-hour window, chosen by the last hex digit of its
+/// slots inside the 2-hour window, chosen by the last hex digit of its
 /// persistent `x-hwid`, so the whole user base does not hit GitHub at once.
 fn start_update_check(logs: LogBuffer) {
     if UPDATE_CHECK_STARTED.swap(true, Ordering::SeqCst) {
@@ -3737,9 +3755,7 @@ fn start_update_check(logs: LogBuffer) {
             .unwrap_or(0) as u64;
         let offset = slot * (UPDATE_CHECK_INTERVAL / 16);
         let path = paths::data_dir().join("update-check");
-        let interval_end = |last: u64| {
-            last.saturating_add(UPDATE_CHECK_INTERVAL)
-        };
+        let interval_end = |last: u64| last.saturating_add(UPDATE_CHECK_INTERVAL);
         let mut next = {
             let last = std::fs::read_to_string(&path)
                 .ok()
@@ -3752,11 +3768,14 @@ fn start_update_check(logs: LogBuffer) {
                 interval_end(last)
             }
         };
-        push_log_via_current(&logs, format!(
-            "update check: slot {} of 16, next in {} min",
-            slot,
-            next.saturating_sub(unix_now()) / 60
-        ));
+        push_log_via_current(
+            &logs,
+            format!(
+                "update check: slot {} of 16, next in {} min",
+                slot,
+                next.saturating_sub(unix_now()) / 60
+            ),
+        );
         loop {
             loop {
                 let now = unix_now();
@@ -3765,35 +3784,48 @@ fn start_update_check(logs: LogBuffer) {
                 }
                 std::thread::sleep(Duration::from_secs((next - now).clamp(1, 60)));
             }
-            if let Some((version, url)) = fetch_latest_release() {
-                if version_is_newer(&version, env!("CARGO_PKG_VERSION")) {
-                    let version_for_ui = version.clone();
-                    let url_for_ui = url.clone();
-                    let logs = logs.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        let weak = CURRENT_UI.lock().unwrap().clone();
-                        let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
-                            return;
-                        };
-                        ui.set_update_available(true);
-                        ui.set_update_version(version_for_ui.as_str().into());
-                        ui.set_update_url(url_for_ui.as_str().into());
-                        push_log(
-                            &ui,
-                            &logs,
-                            format!("update available: Bamdad {version_for_ui}"),
-                        );
-                        show_toast(
-                            &ui,
-                            format!("Bamdad {version_for_ui} is available"),
-                            2,
-                        );
-                    });
-                }
-            }
+            run_update_check(logs.clone(), false);
             let checked = unix_now();
             let _ = std::fs::write(&path, checked.to_string());
             next = checked.saturating_add(UPDATE_CHECK_INTERVAL);
+        }
+    });
+}
+
+fn check_for_updates_async(logs: LogBuffer) {
+    std::thread::spawn(move || run_update_check(logs, true));
+}
+
+fn run_update_check(logs: LogBuffer, manual: bool) {
+    let result = match fetch_release() {
+        Some(release) if version_is_newer(&release.version, env!("CARGO_PKG_VERSION")) => {
+            UpdateCheck::Newer(release.version, release.html_url)
+        }
+        Some(_) => UpdateCheck::Current,
+        None => UpdateCheck::Failed,
+    };
+    let _ = slint::invoke_from_event_loop(move || {
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
+            return;
+        };
+        match result {
+            UpdateCheck::Newer(version, url) => {
+                ui.set_update_available(true);
+                ui.set_update_version(version.as_str().into());
+                ui.set_update_url(url.as_str().into());
+                push_log(&ui, &logs, format!("update available: Bamdad {version}"));
+                show_toast(&ui, format!("Bamdad {version} is available"), 2);
+            }
+            UpdateCheck::Current if manual => {
+                push_log(&ui, &logs, "update check: Bamdad is up to date".to_string());
+                show_toast(&ui, "Bamdad is up to date".to_string(), 2);
+            }
+            UpdateCheck::Failed if manual => {
+                push_log(&ui, &logs, "update check: could not reach GitHub".to_string());
+                show_toast(&ui, "Could not check for updates".to_string(), 3);
+            }
+            _ => {}
         }
     });
 }
@@ -3808,9 +3840,9 @@ fn push_log_via_current(logs: &LogBuffer, line: String) {
     });
 }
 
-fn fetch_latest_release() -> Option<(String, String)> {
+fn fetch_release() -> Option<ReleaseInfo> {
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(20))
         .user_agent(&bamdad_core::device::user_agent())
         .build();
     let response = agent
@@ -3826,11 +3858,26 @@ fn fetch_latest_release() -> Option<(String, String)> {
         .trim()
         .trim_start_matches('v')
         .to_string();
-    let url = value.get("html_url")?.as_str()?.to_string();
-    if version.is_empty() || !url.starts_with("https://") {
+    let html_url = value.get("html_url")?.as_str()?.to_string();
+    if version.is_empty() || !html_url.starts_with("https://") {
         return None;
     }
-    Some((version, url))
+    let assets = value
+        .get("assets")?
+        .as_array()?
+        .iter()
+        .filter_map(|asset| {
+            Some(ReleaseAsset {
+                name: asset.get("name")?.as_str()?.to_string(),
+                url: asset.get("browser_download_url")?.as_str()?.to_string(),
+            })
+        })
+        .collect();
+    Some(ReleaseInfo {
+        version,
+        html_url,
+        assets,
+    })
 }
 
 fn version_is_newer(remote: &str, current: &str) -> bool {
@@ -3853,6 +3900,383 @@ fn version_is_newer(remote: &str, current: &str) -> bool {
         }
     }
     false
+}
+
+fn install_update_async(logs: LogBuffer) {
+    std::thread::spawn(move || {
+        let result = download_and_open_update(&logs);
+        let _ = slint::invoke_from_event_loop(move || {
+            let weak = CURRENT_UI.lock().unwrap().clone();
+            let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
+                return;
+            };
+            match result {
+                Ok(message) => {
+                    push_log(&ui, &logs, format!("update install: {message}"));
+                    show_toast(&ui, message, 2);
+                }
+                Err(message) => {
+                    push_log(&ui, &logs, format!("update install failed: {message}"));
+                    show_toast(&ui, format!("Update failed: {message}"), 3);
+                }
+            }
+        });
+    });
+}
+
+fn download_and_open_update(logs: &LogBuffer) -> Result<String, String> {
+    let release = fetch_release().ok_or_else(|| "could not read the latest release".to_string())?;
+    let asset_name = update_asset_name(&release.version)
+        .ok_or_else(|| "no update asset for this platform".to_string())?;
+    let asset = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == asset_name)
+        .ok_or_else(|| format!("release asset {asset_name} is missing"))?;
+    let sums = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == "SHA256SUMS")
+        .ok_or_else(|| "release checksums are missing".to_string())?;
+
+    update_notice(format!("Downloading Bamdad {}…", release.version), 1);
+    push_log_via_current(logs, format!("downloading update {}", asset.name));
+
+    let updates = paths::data_dir().join("updates");
+    std::fs::create_dir_all(&updates).map_err(|error| error.to_string())?;
+    let destination = updates.join(&asset.name);
+    download_to(&asset.url, &destination)?;
+
+    let checksums = download_string(&sums.url)?;
+    let expected = checksum_for(&checksums, &asset.name)
+        .ok_or_else(|| format!("checksum for {} is missing", asset.name))?;
+    let actual = sha256_file(&destination)?;
+    if !actual.eq_ignore_ascii_case(&expected) {
+        let _ = std::fs::remove_file(&destination);
+        return Err("downloaded file failed checksum verification".to_string());
+    }
+
+    let message = open_installer(&destination, &release.version)?;
+    Ok(message)
+}
+
+fn update_notice(text: String, tone: i32) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
+            show_toast(&ui, text, tone);
+        }
+    });
+}
+
+fn update_asset_name(version: &str) -> Option<String> {
+    let arch = std::env::consts::ARCH;
+    let suffix = if cfg!(target_os = "windows") {
+        "windows-x86_64-setup.exe".to_string()
+    } else if cfg!(target_os = "macos") {
+        if arch == "aarch64" {
+            "macos-aarch64.dmg".to_string()
+        } else {
+            return None;
+        }
+    } else if cfg!(target_os = "android") {
+        format!(
+            "android-{}.apk",
+            if arch == "aarch64" { "arm64" } else { arch }
+        )
+    } else {
+        format!("linux-{arch}.tar.gz")
+    };
+    Some(format!("bamdad-{version}-{suffix}"))
+}
+
+fn download_to(url: &str, path: &std::path::Path) -> Result<(), String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(20))
+        .timeout(Duration::from_secs(900))
+        .user_agent(&bamdad_core::device::user_agent())
+        .build();
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|error| format!("download: {error}"))?;
+    let mut reader = response.into_reader();
+    let mut file = std::fs::File::create(path).map_err(|error| error.to_string())?;
+    std::io::copy(&mut reader, &mut file).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn download_string(url: &str) -> Result<String, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(30))
+        .user_agent(&bamdad_core::device::user_agent())
+        .build();
+    agent
+        .get(url)
+        .call()
+        .map_err(|error| error.to_string())?
+        .into_string()
+        .map_err(|error| error.to_string())
+}
+
+fn checksum_for(checksums: &str, name: &str) -> Option<String> {
+    checksums.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let hash = fields.next()?;
+        let file = fields.next()?.trim_start_matches('*');
+        (file == name).then(|| hash.to_string())
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
+    let mut command = std::process::Command::new(path);
+    bamdad_core::process::hide_console(&mut command);
+    command
+        .spawn()
+        .map_err(|error| format!("could not start the installer: {error}"))?;
+    Ok(format!(
+        "Bamdad {version} downloaded; complete the installer to update."
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
+    std::process::Command::new("open")
+        .arg(path)
+        .spawn()
+        .map_err(|error| format!("could not open the disk image: {error}"))?;
+    Ok(format!(
+        "Bamdad {version} downloaded; drag it to Applications to update."
+    ))
+}
+
+#[cfg(target_os = "android")]
+fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
+    crate::android::install_update(path)?;
+    Ok(format!(
+        "Bamdad {version} downloaded; confirm the Android package installer."
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let Some(install_dir) = exe.parent() else {
+        return Err("could not locate the installation directory".to_string());
+    };
+    let probe = install_dir.join(".bamdad-update-probe");
+    if std::fs::write(&probe, b"").is_err() {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+        return Ok(format!(
+            "Bamdad {version} downloaded; the installation directory is read-only, so the archive was opened."
+        ));
+    }
+    let _ = std::fs::remove_file(&probe);
+
+    let updates = paths::data_dir().join("updates");
+    let extract = updates.join(format!("extract-{version}"));
+    let _ = std::fs::remove_dir_all(&extract);
+    std::fs::create_dir_all(&extract).map_err(|error| error.to_string())?;
+    let status = std::process::Command::new("tar")
+        .args(["-xzf"])
+        .arg(path)
+        .arg("-C")
+        .arg(&extract)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err("could not extract the update archive".to_string());
+    }
+
+    let script = updates.join("apply-update.sh");
+    let pid = std::process::id();
+    let source = shell_quote(&extract.display().to_string());
+    let target = shell_quote(&install_dir.display().to_string());
+    let restart = shell_quote(&install_dir.join("bamdad").display().to_string());
+    let body = format!(
+        "#!/bin/sh\nwhile kill -0 {pid} 2>/dev/null; do sleep 0.2; done\ncp -a {source}/. {target}/\nexec {restart}\n"
+    );
+    std::fs::write(&script, body).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
+    }
+    std::process::Command::new("sh")
+        .arg(&script)
+        .spawn()
+        .map_err(|error| format!("could not start the updater: {error}"))?;
+    let _ = slint::invoke_from_event_loop(|| {
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
+            let _ = ui.window().hide();
+        }
+        slint::quit_event_loop().ok();
+    });
+    Ok(format!(
+        "Bamdad {version} downloaded; the app will restart to finish the update."
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn sha256_file(path: &std::path::Path) -> Result<String, String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finish_hex())
+}
+
+struct Sha256 {
+    state: [u32; 8],
+    block: [u8; 64],
+    block_len: usize,
+    len: u64,
+}
+
+impl Sha256 {
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
+                0x1f83d9ab, 0x5be0cd19,
+            ],
+            block: [0; 64],
+            block_len: 0,
+            len: 0,
+        }
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.len = self.len.wrapping_add(data.len() as u64);
+        if self.block_len > 0 {
+            let take = (64 - self.block_len).min(data.len());
+            self.block[self.block_len..self.block_len + take].copy_from_slice(&data[..take]);
+            self.block_len += take;
+            data = &data[take..];
+            if self.block_len == 64 {
+                self.compress();
+                self.block_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            self.block.copy_from_slice(&data[..64]);
+            self.compress();
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.block[..data.len()].copy_from_slice(data);
+            self.block_len = data.len();
+        }
+    }
+
+    fn finish_hex(mut self) -> String {
+        let bit_len = self.len.wrapping_mul(8);
+        self.block[self.block_len] = 0x80;
+        self.block_len += 1;
+        if self.block_len > 56 {
+            for byte in &mut self.block[self.block_len..] {
+                *byte = 0;
+            }
+            self.compress();
+            self.block_len = 0;
+        }
+        for byte in &mut self.block[self.block_len..56] {
+            *byte = 0;
+        }
+        self.block[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        self.compress();
+        let mut out = String::with_capacity(64);
+        for word in self.state {
+            out.push_str(&format!("{word:08x}"));
+        }
+        out
+    }
+
+    fn compress(&mut self) {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
+            0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+            0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+            0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+            0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+            0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+            0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+            0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        ];
+        let mut w = [0u32; 64];
+        for index in 0..16 {
+            w[index] = u32::from_be_bytes([
+                self.block[index * 4],
+                self.block[index * 4 + 1],
+                self.block[index * 4 + 2],
+                self.block[index * 4 + 3],
+            ]);
+        }
+        for index in 16..64 {
+            let s0 = w[index - 15].rotate_right(7)
+                ^ w[index - 15].rotate_right(18)
+                ^ (w[index - 15] >> 3);
+            let s1 = w[index - 2].rotate_right(17)
+                ^ w[index - 2].rotate_right(19)
+                ^ (w[index - 2] >> 10);
+            w[index] = w[index - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[index - 7])
+                .wrapping_add(s1);
+        }
+        let mut a = self.state[0];
+        let mut b = self.state[1];
+        let mut c = self.state[2];
+        let mut d = self.state[3];
+        let mut e = self.state[4];
+        let mut f = self.state[5];
+        let mut g = self.state[6];
+        let mut h = self.state[7];
+        for index in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ (!e & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[index])
+                .wrapping_add(w[index]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        self.state[0] = self.state[0].wrapping_add(a);
+        self.state[1] = self.state[1].wrapping_add(b);
+        self.state[2] = self.state[2].wrapping_add(c);
+        self.state[3] = self.state[3].wrapping_add(d);
+        self.state[4] = self.state[4].wrapping_add(e);
+        self.state[5] = self.state[5].wrapping_add(f);
+        self.state[6] = self.state[6].wrapping_add(g);
+        self.state[7] = self.state[7].wrapping_add(h);
+    }
 }
 
 fn apply_font_scale(ui: &AppWindow) {
@@ -5612,6 +6036,16 @@ fn setup_callbacks(
             let text = diagnostics_text(&ui, &store, &logs);
             save_diagnostics_file(&ui, &logs, &text);
         });
+    }
+
+    {
+        let logs = logs.clone();
+        ui.on_check_updates(move || { check_for_updates_async(logs.clone()); });
+    }
+
+    {
+        let logs = logs.clone();
+        ui.on_install_update(move || { install_update_async(logs.clone()); });
     }
 
     {
@@ -11478,6 +11912,23 @@ mod tests {
             "2001:db8::1"
         );
         assert!(super::parse_doh_answer(&value, 16).is_none());
+    }
+
+    #[test]
+    fn update_checksums_and_sha256_are_correct() {
+        let mut hasher = super::Sha256::new();
+        hasher.update(b"abc");
+        assert_eq!(
+            hasher.finish_hex(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            super::checksum_for(
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  bamdad.tar.gz\n",
+                "bamdad.tar.gz"
+            ),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string())
+        );
     }
 
     #[test]
