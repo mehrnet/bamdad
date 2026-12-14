@@ -105,7 +105,7 @@ store = {
         ),
         profile(
             id="preview-fonts",
-            name="🇩🇪 𝔾𝔼ℝ𝕄𝔸ℕ𝕐 𝗧𝘂𝗻",
+            name="🇩🇪 𝔾𝔼ℝ𝕄𝔸ℕ𝕐 𝗧𝘂𝗻 😀",
             core="sing-box",
             transport="proxy",
             protocol="shadowsocks",

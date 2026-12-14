@@ -293,12 +293,12 @@ export component UpdatePill inherits Rectangle {
                         : root.state == 5
                             ? (root.compact ? "Retry" : "Retry update")
                             : "";
-    private property <length> full-width: root.state == 0 ? 112px
-        : root.state == 1 ? 144px
-        : root.state == 2 ? 114px
-        : root.state == 3 ? 120px
-        : root.state == 4 ? 138px
-        : 126px;
+    private property <length> full-width: root.state == 0 ? 132px
+        : root.state == 1 ? 154px
+        : root.state == 2 ? 126px
+        : root.state == 3 ? 128px
+        : root.state == 4 ? 144px
+        : 138px;
     private property <length> compact-width: root.state == 0 ? 88px
         : root.state == 1 ? 58px
         : root.state == 2 ? 68px
