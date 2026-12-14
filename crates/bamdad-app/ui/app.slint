@@ -3533,7 +3533,7 @@ export component AppWindow inherits Window {
     // cap the middle list stays compact and the Inspector absorbs the rest.
     private property <length> usable-width: root.width - root.inset-left - root.inset-right;
     private property <length> workspace-max: 1440px;
-    private property <length> workspace-pad: root.phone ? 0px : 10px;
+    private property <length> workspace-pad: root.phone ? 16px : 10px;
     private property <length> workspace-gap: root.phone ? 0px : 10px;
     private property <length> workspace-width: Math.min(root.usable-width, root.workspace-max);
     private property <length> workspace-x: root.inset-left + (root.usable-width - root.workspace-width) / 2;
@@ -3665,7 +3665,7 @@ export component AppWindow inherits Window {
 
                         if root.page == 0 : FloatingPane {
                             vertical-stretch: 1;
-                            floating: !root.phone;
+                            floating: true;
 
                             ProfilesPage {
                                 phone: root.phone;
@@ -3770,10 +3770,10 @@ export component AppWindow inherits Window {
 
                         if root.page == 0 && !root.desktop : HorizontalLayout {
                             height: root.phone ? 74px : 72px;
-                            // Match the ProfilesPage list gutter (16px) so the
-                            // connection bar and the cards share one width.
-                            padding-left: root.phone ? 16px : 0px;
-                            padding-right: root.phone ? 16px : 0px;
+                            // The Profiles pane and the bar both sit directly
+                            // inside the workspace, so their outer edges match.
+                            padding-left: 0px;
+                            padding-right: 0px;
                             cross-axis-alignment: center;
 
                             ConnectionBar {
