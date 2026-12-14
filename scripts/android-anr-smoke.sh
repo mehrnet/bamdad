@@ -19,11 +19,9 @@ adb shell settings put global anr_show_background 1 || true
 adb shell settings put global hide_error_dialogs 0 || true
 adb logcat -c
 
-COMPONENT=$(adb shell cmd package resolve-activity --brief \
-    -a android.intent.action.MAIN \
-    -c android.intent.category.LAUNCHER com.mehrnet.bamdad 2>/dev/null \
-    | tr -d '\r' | tail -1)
-test -n "$COMPONENT"
+# Start MainActivity directly: the launcher alias (LauncherCyan etc.) does
+# not forward the debug extra to the activity.
+COMPONENT=com.mehrnet.bamdad/.MainActivity
 
 adb shell am force-stop com.mehrnet.bamdad
 adb shell am start -W -n "$COMPONENT" --ez bamdad_slow_geo true >/dev/null
@@ -50,6 +48,11 @@ if grep -qiE "isn't responding|is not responding" "$OUT/window.xml" 2>/dev/null;
 fi
 
 adb logcat -d -v threadtime > "$OUT/logcat.txt"
+if ! grep -q 'simulating a slow geo asset copy' "$OUT/logcat.txt"; then
+    echo 'slow-geo-hook-not-active'
+    grep -E 'Bamdad|geo' "$OUT/logcat.txt" | tail -20
+    exit 1
+fi
 if grep -Eq 'ANR in com\.mehrnet\.bamdad|am_anr.*com\.mehrnet\.bamdad' "$OUT/logcat.txt"; then
     echo 'anr-in-logcat'
     grep -E 'ANR in com\.mehrnet\.bamdad|am_anr.*com\.mehrnet\.bamdad' "$OUT/logcat.txt"
