@@ -153,7 +153,7 @@ export component ProfilesPage inherits Rectangle {
             interval: 150ms;
             running: root.focus-y >= 0px;
             triggered => {
-                scroll-view.content-y = Math.max(0px, root.focus-y - scroll-view.height / 2);
+                scroll-view.content-y = -Math.max(0px, root.focus-y - scroll-view.height / 2);
                 root.focus-y = -1px;
             }
         }
