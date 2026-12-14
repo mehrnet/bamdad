@@ -94,10 +94,24 @@ export struct HighlightLine {
     runs: [HighlightRun],
 }
 
+export struct NamePart {
+    text: string,
+    is-flag: bool,
+    flag-code: string,
+    flag-x: int,
+    flag-y: int,
+}
+
+export struct NameLine {
+    parts: [NamePart],
+}
+
 export struct ProfileRow {
     id: string,
     name: string,
     plain-name: string,
+    name-lines: [NameLine],
+    has-flags: bool,
     detail: string,
     endpoint: string,
     address: string,

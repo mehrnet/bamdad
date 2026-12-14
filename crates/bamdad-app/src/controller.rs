@@ -18,7 +18,9 @@ use bamdad_core::httpprobe;
 use bamdad_core::system_proxy::{self, ProxySettings};
 use bamdad_core::{binary, link, paths, probe, CoreKind};
 
-use crate::{AppWindow, GroupRow, HighlightLine, HighlightRun, LintLine, ProfileRow};
+use crate::{
+    AppWindow, GroupRow, HighlightLine, HighlightRun, LintLine, NameLine, NamePart, ProfileRow,
+};
 
 pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
@@ -4971,6 +4973,251 @@ fn name_font_family(name: &str) -> &'static str {
     }
 }
 
+fn regional_indicator_letter(character: char) -> Option<char> {
+    let code = character as u32;
+    (0x1F1E6..=0x1F1FF)
+        .contains(&code)
+        .then(|| char::from_u32(b'A' as u32 + (code - 0x1F1E6)).unwrap())
+}
+
+fn flag_name_parts(name: &str) -> Vec<NamePart> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut parts = Vec::new();
+    let mut text = String::new();
+
+    let push_text = |parts: &mut Vec<NamePart>, text: &mut String| {
+        if text.is_empty() {
+            return;
+        }
+        parts.push(NamePart {
+            text: text.as_str().into(),
+            is_flag: false,
+            flag_code: "".into(),
+            flag_x: -1,
+            flag_y: 0,
+        });
+        text.clear();
+    };
+
+    let mut index = 0;
+    while index < chars.len() {
+        let first = regional_indicator_letter(chars[index]);
+        let second = chars
+            .get(index + 1)
+            .and_then(|&character| regional_indicator_letter(character));
+        if let (Some(first), Some(second)) = (first, second) {
+            let code: String = [first, second].iter().collect();
+            let (flag_x, flag_y) = crate::flags::atlas_position(&code);
+            push_text(&mut parts, &mut text);
+            parts.push(NamePart {
+                text: "".into(),
+                is_flag: true,
+                flag_code: code.as_str().into(),
+                flag_x,
+                flag_y,
+            });
+            index += 2;
+        } else {
+            text.push(chars[index]);
+            index += 1;
+        }
+    }
+    push_text(&mut parts, &mut text);
+    parts
+}
+
+fn is_wide_char(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE4F
+            | 0xFF00..=0xFF60
+            | 0x1F300..=0x1FAFF
+    )
+}
+
+/// Display width in tenths of a Latin character, used only for the two-line
+/// split around inline country-flag sprites.
+fn name_part_width(part: &NamePart) -> usize {
+    if part.is_flag {
+        return 20;
+    }
+    let Some(character) = part.text.chars().next() else {
+        return 0;
+    };
+    if character.is_whitespace() {
+        3
+    } else if character.is_ascii() {
+        10
+    } else if is_arabic_char(character) {
+        10
+    } else if is_wide_char(character) {
+        20
+    } else {
+        8
+    }
+}
+
+fn is_space_name_part(part: &NamePart) -> bool {
+    !part.is_flag && part.text.chars().all(char::is_whitespace)
+}
+
+fn push_name_text(parts: &mut Vec<NamePart>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(last) = parts.last_mut() {
+        if !last.is_flag {
+            last.text = format!("{}{}", last.text, text).into();
+            return;
+        }
+    }
+    parts.push(NamePart {
+        text: text.into(),
+        is_flag: false,
+        flag_code: "".into(),
+        flag_x: -1,
+        flag_y: 0,
+    });
+}
+
+fn name_line_parts(glyphs: &[NamePart], start: usize, end: usize) -> Vec<NamePart> {
+    let mut parts = Vec::new();
+    for glyph in &glyphs[start..end] {
+        if glyph.is_flag {
+            parts.push(glyph.clone());
+        } else {
+            push_name_text(&mut parts, glyph.text.as_str());
+        }
+    }
+    while let Some(last) = parts.last_mut() {
+        if last.is_flag {
+            break;
+        }
+        let trimmed = last.text.as_str().trim_end();
+        if trimmed.len() == last.text.len() {
+            break;
+        }
+        if trimmed.is_empty() {
+            parts.pop();
+        } else {
+            last.text = trimmed.into();
+            break;
+        }
+    }
+    parts
+}
+
+fn take_name_line(glyphs: &[NamePart], start: usize, budget: usize) -> (usize, usize) {
+    let mut used = 0;
+    let mut index = start;
+    let mut last_space = None;
+    while index < glyphs.len() {
+        let width = name_part_width(&glyphs[index]);
+        if used + width > budget {
+            break;
+        }
+        used += width;
+        index += 1;
+        if is_space_name_part(&glyphs[index - 1]) {
+            last_space = Some(index);
+        }
+    }
+    if index < glyphs.len() {
+        if let Some(space_end) = last_space {
+            if space_end > start {
+                return (space_end, space_end);
+            }
+        }
+    }
+    (index, index)
+}
+
+fn skip_name_spaces(glyphs: &[NamePart], mut start: usize) -> usize {
+    while start < glyphs.len() && is_space_name_part(&glyphs[start]) {
+        start += 1;
+    }
+    start
+}
+
+/// Inline flag sprites cannot use Slint's native paragraph wrapping. Split
+/// names that contain flags into at most two natural lines around the flags,
+/// then elide the second line with `...` when the name is still too long.
+fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
+    let budget = budget.max(8) * 10;
+    let mut glyphs = Vec::new();
+    for part in parts {
+        if part.is_flag {
+            glyphs.push(part);
+        } else {
+            for character in part.text.chars() {
+                glyphs.push(NamePart {
+                    text: character.to_string().as_str().into(),
+                    is_flag: false,
+                    flag_code: "".into(),
+                    flag_x: -1,
+                    flag_y: 0,
+                });
+            }
+        }
+    }
+    let start = skip_name_spaces(&glyphs, 0);
+    let total: usize = glyphs[start..].iter().map(name_part_width).sum();
+    if total <= budget || glyphs.len() <= start + 1 {
+        return vec![NameLine {
+            parts: ModelRc::new(VecModel::from(name_line_parts(
+                &glyphs,
+                start,
+                glyphs.len(),
+            ))),
+        }];
+    }
+
+    let (first_end, next) = take_name_line(&glyphs, start, budget);
+    let first = name_line_parts(&glyphs, start, first_end);
+    let rest = skip_name_spaces(&glyphs, next.max(first_end));
+    if rest >= glyphs.len() {
+        return vec![NameLine {
+            parts: ModelRc::new(VecModel::from(first)),
+        }];
+    }
+
+    let remaining: usize = glyphs[rest..].iter().map(name_part_width).sum();
+    let (mut second, elided) = if remaining > budget {
+        let (end, _) = take_name_line(&glyphs, rest, budget.saturating_sub(30).max(10));
+        (
+            name_line_parts(&glyphs, rest, end.max(rest + 1)),
+            true,
+        )
+    } else {
+        (name_line_parts(&glyphs, rest, glyphs.len()), false)
+    };
+    if elided {
+        push_name_text(&mut second, "...");
+    }
+    vec![
+        NameLine {
+            parts: ModelRc::new(VecModel::from(first)),
+        },
+        NameLine {
+            parts: ModelRc::new(VecModel::from(second)),
+        },
+    ]
+}
+
+fn reverse_name_lines(lines: &mut [NameLine]) {
+    for line in lines {
+        let mut parts: Vec<NamePart> = (0..line.parts.row_count())
+            .filter_map(|index| line.parts.row_data(index))
+            .collect();
+        parts.reverse();
+        line.parts = ModelRc::new(VecModel::from(parts));
+    }
+}
+
 fn node_row(
     profile: &config::Profile,
     pings: &HashMap<String, (String, i32)>,
@@ -4988,19 +5235,27 @@ fn node_row(
             .unwrap_or_else(|| (initial_ping(profile), 0))
     };
     let rtl = is_rtl_name(&profile.name);
-    let plain_name = display_name(&profile.name);
-    // Slint derives the paragraph direction from the first strong character,
-    // but a leading bullet/flag run can then be laid out as its own LTR run.
-    // A right-to-left mark after display-name filtering anchors the whole
-    // paragraph so those leading neutrals stay on the right.
-    let plain_name = if rtl {
-        format!("\u{200F}{plain_name}")
+    let display = display_name(&profile.name);
+    let flag_parts = flag_name_parts(&display);
+    let has_flags = flag_parts.iter().any(|part| part.is_flag);
+    let (plain_name, name_lines) = if has_flags {
+        let mut lines = split_name_lines(flag_parts, 22);
+        if rtl {
+            reverse_name_lines(&mut lines);
+        }
+        (display, lines)
     } else {
-        plain_name
+        // Slint derives the paragraph direction from the first strong
+        // character, but a leading bullet/flag run can then be laid out as its
+        // own LTR run. A right-to-left mark anchors the paragraph so leading
+        // neutrals stay on the right.
+        let plain = if rtl {
+            format!("\u{200F}{display}")
+        } else {
+            display
+        };
+        (plain, Vec::new())
     };
-    // Every name uses Slint's native bidi/text layout. The bundled Noto Color
-    // Emoji font renders country flags consistently, and native layout
-    // measures the real shaped widths.
     let endpoint = if profile.address.is_empty() || profile.port == 0 {
         profile.endpoint()
     } else {
@@ -5040,6 +5295,8 @@ fn node_row(
         id: profile.id.as_str().into(),
         name: profile.name.as_str().into(),
         plain_name: plain_name.as_str().into(),
+        name_lines: ModelRc::new(VecModel::from(name_lines)),
+        has_flags,
         detail: detail.into(),
         endpoint: endpoint.into(),
         address: address.into(),
@@ -5197,6 +5454,8 @@ fn empty_profile_row() -> ProfileRow {
         id: "".into(),
         name: "No profile selected".into(),
         plain_name: "No profile selected".into(),
+        name_lines: Default::default(),
+        has_flags: false,
         detail: "Select a profile to see its route".into(),
         endpoint: "".into(),
         address: "".into(),
