@@ -22,6 +22,20 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.5
+
+- **Persistent logs on every platform.** The bounded `bamdad.log` tail is no
+  longer Android-only; Linux, macOS, and Windows keep the same rolling file,
+  and every diagnostics export includes it. A UI crash or process kill no
+  longer leaves the next export with an empty log section.
+- **Richer panic records.** Rust panic entries now include the panicking
+  thread name and are capped/rotated, so repeated crashes cannot grow
+  `crash.log` without bound.
+- **Remaining native-crash gap.** Rust panics and sidecar exits are captured,
+  and Android records OS exit reasons. Hard native faults on desktop
+  (SIGSEGV/access violation) still rely on the OS crash reporter; adding
+  minidumps is the next step if we want those attached to diagnostics.
+
 ## v2.0.4
 
 - **Android crash diagnostics fixed.** The old Handler-based ANR watchdog was

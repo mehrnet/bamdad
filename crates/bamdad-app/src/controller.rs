@@ -9616,20 +9616,17 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
     out.push_str("\nlogs (redacted)\n");
     out.push_str(&redacted_log_text(logs));
     out.push('\n');
-    #[cfg(target_os = "android")]
+    // The in-memory view is empty after a process kill/restart. The
+    // persistent tail covers that gap on every platform.
+    if let Ok(text) =
+        std::fs::read_to_string(bamdad_core::paths::data_dir().join("bamdad.log"))
     {
-        // The in-memory view is empty after a process kill/restart. The
-        // persistent tail covers that gap.
-        if let Ok(text) =
-            std::fs::read_to_string(bamdad_core::paths::data_dir().join("bamdad.log"))
-        {
-            let lines: Vec<String> = text.lines().map(redact_log_line).collect();
-            if !lines.is_empty() {
-                out.push_str("\npersistent log tail (redacted)\n");
-                let start = lines.len().saturating_sub(200);
-                out.push_str(&lines[start..].join("\n"));
-                out.push('\n');
-            }
+        let lines: Vec<String> = text.lines().map(redact_log_line).collect();
+        if !lines.is_empty() {
+            out.push_str("\npersistent log tail (redacted)\n");
+            let start = lines.len().saturating_sub(200);
+            out.push_str(&lines[start..].join("\n"));
+            out.push('\n');
         }
     }
     if let Ok(crash) = std::fs::read_to_string(bamdad_core::paths::data_dir().join("crash.log")) {
@@ -9779,10 +9776,9 @@ fn publish_logs(ui: &AppWindow, logs: &LogBuffer) {
 
 /// Publish the log model at a bounded rate. Rebuilding a large model on every
 /// single line makes the settings ScrollView jump while the user scrolls it.
-/// Android loses the in-memory log buffer when the process is killed. Keep a
+/// A process kill loses the in-memory log buffer on every platform. Keep a
 /// bounded file copy so the next diagnostics export can show what happened
 /// before a crash or system kill.
-#[cfg(target_os = "android")]
 fn persistent_log(line: &str) {
     use std::sync::{mpsc, OnceLock};
 
@@ -9827,7 +9823,6 @@ fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
     // provider's server-side events. The session date is not repeated.
     let stamp = chrono::Local::now().format("%H:%M:%S");
     let line = format!("[{stamp}] {}", line.into());
-    #[cfg(target_os = "android")]
     persistent_log(&line);
     // Caged runs cannot scroll the log view, so mirror every line to a file
     // when the preview flag is set.

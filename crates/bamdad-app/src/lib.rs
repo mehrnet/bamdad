@@ -315,11 +315,28 @@ fn install_crash_log() {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|duration| duration.as_secs())
                 .unwrap_or(0);
-            let mut text = format!("[{stamp}] {info}\n");
+            let thread = std::thread::current();
+            let thread = thread.name().unwrap_or("unnamed");
+            let mut text = format!("[{stamp}] panic on {thread}: {info}\n");
             text.push_str(&format!(
                 "{}\n\n",
                 std::backtrace::Backtrace::force_capture()
             ));
+            // Keep the newest half so a repeated panic cannot grow the file
+            // without bound. The diagnostics view shows both ends.
+            if let Ok(meta) = std::fs::metadata(&path) {
+                if meta.len() > 512 * 1024 {
+                    if let Ok(old) = std::fs::read_to_string(&path) {
+                        let half = old.len() / 2;
+                        let keep_from = old
+                            .char_indices()
+                            .map(|(index, _)| index)
+                            .find(|index| *index >= half)
+                            .unwrap_or(old.len());
+                        let _ = std::fs::write(&path, &old[keep_from..]);
+                    }
+                }
+            }
             if let Ok(mut file) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
