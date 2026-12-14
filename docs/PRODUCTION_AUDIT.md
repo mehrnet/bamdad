@@ -22,6 +22,16 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.7
+
+- **Phone uses the full screen again.** The profiles list is full-bleed with
+  no outer floating pane on phone. The connection bar is now a floating pane
+  over the bottom of the list, with a 96 px scroll inset so the last config can
+  move above it. Tablet keeps its separate Profiles pane and bar.
+- **Phone Settings is full-width.** The workspace gutter returns to zero on
+  phone, so Settings cards use the full width minus their normal 16 px content
+  padding.
+
 ## v2.0.6
 
 - **Phone layout matches tablet.** The profiles list is now wrapped in the same
