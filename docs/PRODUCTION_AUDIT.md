@@ -22,6 +22,26 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.10
+
+- **Update checks every 2 hours.** The 16-slot stagger is now 7.5 minutes per
+  slot (derived from the last hex digit of the local `x-hwid`).
+- **Manual update checks and self-update.** Settings → About has a
+  "Check for updates" button. When a release is available it offers
+  "Download and install": the matching platform asset is downloaded from
+  GitHub, verified against the release `SHA256SUMS`, then opened in the native
+  installer path — Windows setup, macOS DMG, Android package installer, or a
+  portable Linux replacement helper that restarts the app.
+- **Floating island height.** The connection on/off island matches the
+  connection bar height on phone (64 px) and tablet (62 px).
+- **Rail drag handle.** The left rail has a dedicated top drag strip in
+  addition to its background move area, and is movable regardless of window
+  frame mode, including short tablet windows.
+- **Font registration recovery.** Bundled fonts are registered before the
+  Slint window is created and are re-checked against the shared font
+  collection instead of a process-wide one-shot guard, so flags/custom fonts
+  survive close/reopen and activity recreation.
+
 ## v2.0.9
 
 - **Opening position.** The first list paint expands the group that owns the
