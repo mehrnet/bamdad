@@ -22,6 +22,12 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.1.0
+
+- **First self-updatable release.** No functional changes from 2.0.10; this
+  version exists so 2.0.10 clients can exercise Settings → About → Check for
+  updates and download/verify/install 2.1.0 through the new self-update path.
+
 ## v2.0.10
 
 - **Update checks every 2 hours.** The 16-slot stagger is now 7.5 minutes per
