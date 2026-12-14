@@ -22,6 +22,30 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.0.9
+
+- **Opening position.** The first list paint expands the group that owns the
+  saved selection, computes the selected row's center, and scrolls the list so
+  that config starts centered. The saved selection is no longer hidden inside a
+  collapsed subscription.
+- **Android font scale.** `Configuration.fontScale` is passed into Slint and
+  multiplied through the theme font tokens and text sizes. Layout cards grow
+  with the text; no desktop text-size API is available through winit.
+- **Left rail drag.** The rail background is a window-move area behind the
+  navigation controls, so wide/short custom-frame windows can be moved from the
+  empty rail area, not only a 44 px top strip.
+- **About footer.** The phone Settings scroll has a 40 px bottom safe inset and
+  no vertical-stretch spacer, so the final About/license row can scroll clear of
+  the Android navigation area.
+- **Floating connect island.** The on/off control is a separate rounded island
+  beside the connection bar (phone and tablet) with its own shadow. The bar now
+  shows "Disconnected" when idle instead of an empty strip.
+- **Staggered update check.** Once per 6-hour window, but each install uses one
+  of 16 slots selected by the last hex digit of its local `x-hwid` (22.5 min
+  apart). The checker reads GitHub's latest release, compares versions, shows a
+  toast, and adds a Release-page button to About. Checks are skipped in preview
+  builds and can be disabled with `BAMDAD_DISABLE_UPDATE_CHECK`.
+
 ## v2.0.8
 
 - **Phone bar depth without a backdrop pass.** A single 148 px linear-gradient
