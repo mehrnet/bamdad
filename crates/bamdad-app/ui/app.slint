@@ -109,7 +109,6 @@ component ConnectionBar inherits Rectangle {
     in property <int> flag-y: 0;
     in property <string> status;
     in property <string> uptime;
-    callback toggle-connect();
     callback open-sheet();
 
     private property <string> status-current: "";
@@ -184,6 +183,16 @@ component ConnectionBar inherits Rectangle {
         if !root.connected && !root.busy : Rectangle {
             horizontal-stretch: 1;
             background: transparent;
+            Text {
+                text: root.status;
+                color: Theme.muted;
+                font-size: 13px * Theme.font-scale;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+                width: 100%;
+                overflow: elide;
+            }
         }
         if root.busy && !root.connected : Rectangle {
             horizontal-stretch: 1;
@@ -201,7 +210,7 @@ component ConnectionBar inherits Rectangle {
                 text: root.status-previous;
                 opacity: 1.0 - root.status-slide;
                 color: Theme.warn;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
                 horizontal-alignment: left;
@@ -215,20 +224,12 @@ component ConnectionBar inherits Rectangle {
                 text: root.status-current;
                 opacity: root.status-slide;
                 color: Theme.warn;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
                 horizontal-alignment: left;
                 overflow: elide;
             }
-        }
-
-        ConnectSquare {
-            button-size: root.phone ? 54px : 48px;
-            connected: root.connected;
-            busy: root.busy;
-            time: root.connected ? root.uptime : "";
-            clicked => { root.toggle-connect(); }
         }
     }
 }
@@ -322,14 +323,14 @@ component ImportDialog inherits Rectangle {
             Text {
                 text: "Add profile";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 vertical-stretch: 0;
             }
             Text {
                 text: "Paste a share link or subscription URL. Full WireGuard/AmneziaWG/OpenVPN configs and native JSON are also accepted.";
                 color: Theme.muted;
-                font-size: 12px;
+                font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
                 vertical-stretch: 0;
             }
@@ -431,14 +432,14 @@ component CreateManualDialog inherits Rectangle {
             Text {
                 text: "Create profile";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 vertical-stretch: 0;
             }
             Text {
                 text: "Enter the connection details. To paste a whole config instead, use Add from clipboard.";
                 color: Theme.muted;
-                font-size: 12px;
+                font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
                 vertical-stretch: 0;
             }
@@ -691,7 +692,7 @@ component CreateManualDialog inherits Rectangle {
                                     Text {
                                         text: "Allow insecure TLS";
                                         color: Theme.text;
-                                        font-size: 14px;
+                                        font-size: 14px * Theme.font-scale;
                                         horizontal-stretch: 1;
                                         vertical-alignment: center;
                                     }
@@ -729,7 +730,7 @@ component CreateManualDialog inherits Rectangle {
                                 Text {
                                     text: "gRPC multi mode";
                                     color: Theme.text;
-                                    font-size: 14px;
+                                    font-size: 14px * Theme.font-scale;
                                     horizontal-stretch: 1;
                                     vertical-alignment: center;
                                 }
@@ -876,13 +877,13 @@ component SubscriptionDialog inherits Rectangle {
             Text {
                 text: "Add subscription";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
                 text: "Paste a subscription URL. Base64 and plain link lists are supported.";
                 color: Theme.muted;
-                font-size: 12px;
+                font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
             }
             TextField {
@@ -939,13 +940,13 @@ component EditGroupDialog inherits Rectangle {
             Text {
                 text: "Modify profile";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
                 text: "NAME";
                 color: Theme.muted;
-                font-size: 10px;
+                font-size: 10px * Theme.font-scale;
                 font-weight: 700;
             }
             TextField {
@@ -955,7 +956,7 @@ component EditGroupDialog inherits Rectangle {
             Text {
                 text: "SUBSCRIPTION URL";
                 color: Theme.muted;
-                font-size: 10px;
+                font-size: 10px * Theme.font-scale;
                 font-weight: 700;
             }
             TextField {
@@ -965,7 +966,7 @@ component EditGroupDialog inherits Rectangle {
             Text {
                 text: "AUTO UPDATE (HOURS)";
                 color: Theme.muted;
-                font-size: 10px;
+                font-size: 10px * Theme.font-scale;
                 font-weight: 700;
             }
             TextField {
@@ -1121,7 +1122,7 @@ component LintRow inherits Rectangle {
         height: 20px;
         text: root.problem.line == "" ? "·" : root.problem.line;
         color: Theme.muted;
-        font-size: 10px;
+        font-size: 10px * Theme.font-scale;
         font-family: "monospace";
         horizontal-alignment: end;
         vertical-alignment: center;
@@ -1142,7 +1143,7 @@ component LintRow inherits Rectangle {
         text: root.problem.message;
         color: root.problem.severity == 2 ? Theme.danger
             : root.problem.severity == 1 ? Theme.warn : Theme.text-2;
-        font-size: 10px;
+        font-size: 10px * Theme.font-scale;
         font-family: "monospace";
         vertical-alignment: center;
         overflow: elide;
@@ -1187,7 +1188,7 @@ component ConfigEditorDialog inherits Rectangle {
                 Text {
                     text: "Edit config · " + root.name;
                     color: Theme.text;
-                    font-size: 18px;
+                    font-size: 18px * Theme.font-scale;
                     font-weight: 700;
                     overflow: elide;
                     horizontal-stretch: 1;
@@ -1205,7 +1206,7 @@ component ConfigEditorDialog inherits Rectangle {
                         text: root.lint-summary;
                         color: root.lint-errors > 0 ? Theme.danger
                             : root.lint-warnings > 0 ? Theme.warn : Theme.success;
-                        font-size: 10px;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -1226,7 +1227,7 @@ component ConfigEditorDialog inherits Rectangle {
             Text {
                 text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Live checks run against " + root.core + " · " + root.protocol + "; problems update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
                 color: Theme.muted;
-                font-size: 12px;
+                font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
                 vertical-stretch: 0;
             }
@@ -1238,7 +1239,7 @@ component ConfigEditorDialog inherits Rectangle {
                 Text {
                     text: "EDIT";
                     color: Theme.muted;
-                    font-size: 10px;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 700;
                     letter-spacing: 1px;
                     vertical-stretch: 0;
@@ -1259,7 +1260,7 @@ component ConfigEditorDialog inherits Rectangle {
                 Text {
                     text: "PROBLEMS";
                     color: Theme.muted;
-                    font-size: 10px;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 700;
                     letter-spacing: 1px;
                     vertical-alignment: center;
@@ -1268,7 +1269,7 @@ component ConfigEditorDialog inherits Rectangle {
                     text: root.lint-summary;
                     color: root.lint-errors > 0 ? Theme.danger
                         : root.lint-warnings > 0 ? Theme.warn : Theme.success;
-                    font-size: 10px;
+                    font-size: 10px * Theme.font-scale;
                     font-weight: 600;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -1276,7 +1277,7 @@ component ConfigEditorDialog inherits Rectangle {
                 Text {
                     text: root.core + " · " + root.protocol;
                     color: Theme.text-2;
-                    font-size: 10px;
+                    font-size: 10px * Theme.font-scale;
                     vertical-alignment: center;
                 }
             }
@@ -1295,7 +1296,7 @@ component ConfigEditorDialog inherits Rectangle {
                     height: parent.height;
                     text: "No syntax problems detected in this config.";
                     color: Theme.success;
-                    font-size: 11px;
+                    font-size: 11px * Theme.font-scale;
                     vertical-alignment: center;
                 }
                 if root.lint-lines.length > 0 : lint-view := ListView {
@@ -1338,18 +1339,18 @@ component CredentialsDialog inherits Rectangle {
             Text {
                 text: "Credentials · " + root.name;
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 overflow: elide;
             }
             Text {
                 text: "OpenVPN auth-user-pass";
                 color: Theme.muted;
-                font-size: 12px;
+                font-size: 12px * Theme.font-scale;
             }
-            Text { text: "USERNAME"; color: Theme.muted; font-size: 10px; font-weight: 700; }
+            Text { text: "USERNAME"; color: Theme.muted; font-size: 10px * Theme.font-scale; font-weight: 700; }
             TextField { text <=> root.username; placeholder: "Username"; }
-            Text { text: "PASSWORD"; color: Theme.muted; font-size: 10px; font-weight: 700; }
+            Text { text: "PASSWORD"; color: Theme.muted; font-size: 10px * Theme.font-scale; font-weight: 700; }
             TextField { text <=> root.password; placeholder: "Password"; password: true; }
             HorizontalLayout {
                 spacing: 7px;
@@ -1395,13 +1396,13 @@ component RenameDialog inherits Rectangle {
             Text {
                 text: root.title;
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
                 text: "NAME";
                 color: Theme.muted;
-                font-size: 10px;
+                font-size: 10px * Theme.font-scale;
                 font-weight: 700;
             }
             TextField {
@@ -1456,13 +1457,13 @@ component WarningDialog inherits Rectangle {
             Text {
                 text: root.title;
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
                 text: root.body;
                 color: Theme.text-2;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
                 vertical-stretch: 1;
             }
@@ -1492,7 +1493,7 @@ component WarningDialog inherits Rectangle {
                     height: parent.height;
                     text: "Don't show this again";
                     color: Theme.text-2;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
                 }
             }
@@ -1539,13 +1540,13 @@ component CloseDialog inherits Rectangle {
             Text {
                 text: "Close Bamdad?";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
                 text: "Are you sure you want to close this app? The active connection will be disconnected and the system proxy will be restored.";
                 color: Theme.text-2;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
                 vertical-stretch: 1;
             }
@@ -1586,7 +1587,7 @@ component HopIpRow inherits Rectangle {
         height: 14px;
         text: root.label;
         color: Theme.muted;
-        font-size: 10px;
+        font-size: 10px * Theme.font-scale;
         font-weight: 700;
         letter-spacing: 1px;
         vertical-alignment: center;
@@ -1598,7 +1599,7 @@ component HopIpRow inherits Rectangle {
         height: 22px;
         text: root.value == "" ? "Not available" : root.display;
         color: root.value == "" ? Theme.muted : Theme.text;
-        font-size: 13px;
+        font-size: 13px * Theme.font-scale;
         font-family: "monospace";
         font-weight: 600;
         vertical-alignment: center;
@@ -1662,7 +1663,7 @@ component HopDetailsDialog inherits Rectangle {
                 Text {
                     text: root.label + " details";
                     color: Theme.text;
-                    font-size: 18px;
+                    font-size: 18px * Theme.font-scale;
                     font-weight: 700;
                     horizontal-stretch: 1;
                     vertical-alignment: center;
@@ -1688,7 +1689,7 @@ component HopDetailsDialog inherits Rectangle {
                 Text {
                     text: root.country == "" ? "Location unknown" : root.country;
                     color: Theme.text-2;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
@@ -1700,7 +1701,7 @@ component HopDetailsDialog inherits Rectangle {
                     ? "Addresses are visible. Copy still works without revealing them."
                     : "Addresses are masked. Reveal them with the eye, or copy without exposing them.";
                 color: Theme.muted;
-                font-size: 11px;
+                font-size: 11px * Theme.font-scale;
                 wrap: word-wrap;
             }
 
@@ -1770,7 +1771,7 @@ component GithubDialog inherits Rectangle {
                 Text {
                     text: "Open the Bamdad GitHub?";
                     color: Theme.text;
-                    font-size: 18px;
+                    font-size: 18px * Theme.font-scale;
                     font-weight: 700;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -1779,14 +1780,14 @@ component GithubDialog inherits Rectangle {
             Text {
                 text: "Do you want to open this project's GitHub in your browser? You can also copy the address instead.";
                 color: Theme.text-2;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
                 vertical-stretch: 1;
             }
             Text {
                 text: root.url;
                 color: Theme.accent;
-                font-size: 12px;
+                font-size: 12px * Theme.font-scale;
                 font-family: "monospace";
                 overflow: elide;
             }
@@ -1839,7 +1840,7 @@ component LogFullscreen inherits Rectangle {
             Text {
                 text: "Logs";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
@@ -1866,7 +1867,7 @@ component LogFullscreen inherits Rectangle {
                     x: 10px;
                     width: log-list.visible-width - 20px;
                     color: Theme.log-text;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     font-family: "monospace";
                     wrap: word-wrap;
                 }
@@ -1901,7 +1902,7 @@ component LicensesFullscreen inherits Rectangle {
             Text {
                 text: "Open-source licenses";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
@@ -1938,7 +1939,7 @@ component LicensesFullscreen inherits Rectangle {
                             Text {
                                 text: row.name;
                                 color: Theme.text;
-                                font-size: 13px;
+                                font-size: 13px * Theme.font-scale;
                                 font-weight: 600;
                                 horizontal-stretch: 1;
                                 overflow: elide;
@@ -1946,7 +1947,7 @@ component LicensesFullscreen inherits Rectangle {
                             Text {
                                 text: row.version;
                                 color: Theme.muted;
-                                font-size: 11px;
+                                font-size: 11px * Theme.font-scale;
                             }
                             Badge {
                                 label: row.license;
@@ -1957,7 +1958,7 @@ component LicensesFullscreen inherits Rectangle {
                         Text {
                             text: row.note;
                             color: Theme.muted;
-                            font-size: 11px;
+                            font-size: 11px * Theme.font-scale;
                             wrap: word-wrap;
                         }
                     }
@@ -1968,7 +1969,7 @@ component LicensesFullscreen inherits Rectangle {
         Text {
             text: "Full license texts ship with every release in THIRD_PARTY_NOTICES.md.";
             color: Theme.muted;
-            font-size: 11px;
+            font-size: 11px * Theme.font-scale;
             wrap: word-wrap;
         }
     }
@@ -1988,11 +1989,25 @@ component FloatingPane inherits Rectangle {
 component LeftRail inherits FloatingPane {
     in property <int> page;
     in property <string> version;
+    in property <bool> movable: false;
     callback navigate(int);
     callback open-github();
+    callback toggle-maximized();
 
     width: 202px;
     height: 100%;
+
+    // The whole rail background is a drag handle. Controls above it keep
+    // their own touches, so this works even in short windows where there is
+    // no empty strip below the navigation.
+    if root.movable : WindowMoveArea {
+        width: 100%;
+        height: 100%;
+
+        TouchArea {
+            double-clicked => { root.toggle-maximized(); }
+        }
+    }
 
     VerticalLayout {
         padding: 12px;
@@ -2050,7 +2065,7 @@ component LeftRail inherits FloatingPane {
             Text {
                 text: "Bamdad " + root.version;
                 color: Theme.muted;
-                font-size: 11px;
+                font-size: 11px * Theme.font-scale;
                 vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; background: transparent; }
@@ -2111,7 +2126,7 @@ component HopRow inherits Rectangle {
         height: 14px;
         text: root.hop.label;
         color: root.hop.accent;
-        font-size: 10px;
+        font-size: 10px * Theme.font-scale;
         font-weight: 700;
         vertical-alignment: center;
         overflow: elide;
@@ -2132,7 +2147,7 @@ component HopRow inherits Rectangle {
         height: 15px;
         text: root.hop.value;
         color: Theme.text;
-        font-size: 10px;
+        font-size: 10px * Theme.font-scale;
         font-weight: 700;
         vertical-alignment: center;
         overflow: elide;
@@ -2220,7 +2235,7 @@ component HopCallout inherits Rectangle {
         height: 16px;
         text: root.label;
         color: root.accent;
-        font-size: 10px;
+        font-size: 10px * Theme.font-scale;
         font-weight: 700;
         vertical-alignment: center;
         overflow: elide;
@@ -2242,7 +2257,7 @@ component HopCallout inherits Rectangle {
         height: 16px;
         text: root.value;
         color: Theme.text;
-        font-size: 11px;
+        font-size: 11px * Theme.font-scale;
         font-weight: 700;
         vertical-alignment: center;
         overflow: elide;
@@ -2721,7 +2736,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 text: "−";
                 color: Theme.text;
-                font-size: 17px;
+                font-size: 17px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -2733,7 +2748,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 text: Math.round(root.map-zoom * 100) + "%";
                 color: Theme.text;
-                font-size: 11px;
+                font-size: 11px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -2745,7 +2760,7 @@ component RoutePath inherits Rectangle {
                 height: 22px;
                 text: "+";
                 color: Theme.text;
-                font-size: 17px;
+                font-size: 17px * Theme.font-scale;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
@@ -2895,7 +2910,7 @@ component ProfileInspector inherits Rectangle {
             if root.profile.placeholder : Text {
                 text: "Select a profile to inspect its route.";
                 color: Theme.muted;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
             }
 
@@ -2912,7 +2927,7 @@ component ProfileInspector inherits Rectangle {
                         Text {
                             text: root.profile.name;
                             color: Theme.text;
-                            font-size: 20px;
+                            font-size: 20px * Theme.font-scale;
                             font-weight: 700;
                             horizontal-stretch: 1;
                             vertical-alignment: center;
@@ -2955,33 +2970,33 @@ component ProfileInspector inherits Rectangle {
                         Text {
                             text: root.profile.protocol;
                             color: Theme.accent;
-                            font-size: 11px;
+                            font-size: 11px * Theme.font-scale;
                             font-weight: 700;
                             vertical-alignment: center;
                         }
                         Text {
                             text: "·";
                             color: Theme.muted;
-                            font-size: 11px;
+                            font-size: 11px * Theme.font-scale;
                             vertical-alignment: center;
                         }
                         Text {
                             text: root.profile.core;
                             color: Theme.text-2;
-                            font-size: 11px;
+                            font-size: 11px * Theme.font-scale;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
                         Text {
                             text: "·";
                             color: Theme.muted;
-                            font-size: 11px;
+                            font-size: 11px * Theme.font-scale;
                             vertical-alignment: center;
                         }
                         Text {
                             text: root.profile.endpoint;
                             color: Theme.muted;
-                            font-size: 11px;
+                            font-size: 11px * Theme.font-scale;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
                             overflow: elide;
@@ -3013,7 +3028,7 @@ component ProfileInspector inherits Rectangle {
                                 text: root.connected ? "DISCONNECT · " + root.uptime
                                     : root.busy ? "CANCEL" : "CONNECT";
                                 color: #08111b;
-                                font-size: 14px;
+                                font-size: 14px * Theme.font-scale;
                                 font-weight: 800;
                                 vertical-alignment: center;
                             }
@@ -3204,13 +3219,13 @@ component QrDialog inherits Rectangle {
             Text {
                 text: "Share / QR";
                 color: Theme.text;
-                font-size: 18px;
+                font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
                 text: root.name;
                 color: Theme.text-2;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 overflow: elide;
             }
 
@@ -3261,8 +3276,10 @@ export component AppWindow inherits Window {
         Theme.palette-dark = root.palette-dark;
         Theme.palette-black = root.palette-black;
         Theme.accent-name = root.accent-mode;
+        Theme.font-scale = root.font-scale;
     }
     changed theme-mode => { Theme.mode = root.theme-mode; }
+    changed font-scale => { Theme.font-scale = root.font-scale; }
     changed palette-dark => { Theme.palette-dark = root.palette-dark; }
     changed palette-black => { Theme.palette-black = root.palette-black; }
     changed accent-mode => { Theme.accent-name = root.accent-mode; }
@@ -3289,6 +3306,11 @@ export component AppWindow inherits Window {
     in-out property <bool> tunnel-mode: false;
     in-out property <bool> allow-lan: false;
     in-out property <length> settings-scroll-y: 0px;
+    in-out property <length> profiles-focus-y: -1px;
+    in-out property <float> font-scale: 1.0;
+    in-out property <bool> update-available: false;
+    in-out property <string> update-version: "";
+    in-out property <string> update-url: "";
     in-out property <string> custom-dns: "";
     in-out property <string> subscription-ua: "";
     in-out property <string> subscription-ua-default: "";
@@ -3654,8 +3676,10 @@ export component AppWindow inherits Window {
                         width: root.rail-width;
                         page: root.page;
                         version: root.app-version;
+                        movable: root.custom-frame;
                         navigate(id) => { root.page = id; }
                         open-github => { root.github-open = true; }
+                        toggle-maximized => { root.maximized = !root.maximized; }
                     }
 
                     VerticalLayout {
@@ -3672,6 +3696,7 @@ export component AppWindow inherits Window {
                                 desktop: root.desktop;
                                 show-close: root.tablet && root.custom-csd && !root.mobile;
                                 bottom-inset: root.phone ? 96px : 0px;
+                                focus-y <=> root.profiles-focus-y;
                                 open-url(url) => { root.open-url(url); }
                                 groups: root.groups;
                                 selected-id: root.selected-id;
@@ -3728,6 +3753,9 @@ export component AppWindow inherits Window {
                                 bypass-ru <=> root.bypass-ru;
                                 tunnel-routes: root.tunnel-routes;
                                 app-version: root.app-version;
+                                update-available: root.update-available;
+                                update-version: root.update-version;
+                                open-update => { root.open-url(root.update-url); }
                                 xray-version: root.xray-version;
                                 singbox-version: root.singbox-version;
                                 wireguard-version: root.wireguard-version;
@@ -3771,15 +3799,14 @@ export component AppWindow inherits Window {
 
                         if root.page == 0 && !root.desktop && !root.phone : HorizontalLayout {
                             height: 72px;
-                            // The Profiles pane and the bar both sit directly
-                            // inside the workspace, so their outer edges match.
                             padding-left: 0px;
                             padding-right: 0px;
+                            spacing: 10px;
                             cross-axis-alignment: center;
 
                             ConnectionBar {
                                 horizontal-stretch: 1;
-                                phone: root.phone;
+                                phone: false;
                                 connected: root.connected;
                                 busy: root.busy;
                                 down: root.total-down-text;
@@ -3794,8 +3821,14 @@ export component AppWindow inherits Window {
                                 flag-y: root.outbound-flag-y;
                                 status: root.status-text;
                                 uptime: root.uptime_text();
-                                toggle-connect => { root.toggle-connect(); }
                                 open-sheet => { root.inspector-sheet = true; }
+                            }
+                            ConnectSquare {
+                                button-size: 48px;
+                                connected: root.connected;
+                                busy: root.busy;
+                                time: root.connected ? root.uptime_text() : "";
+                                clicked => { root.toggle-connect(); }
                             }
                         }
                     }
@@ -3907,6 +3940,8 @@ export component AppWindow inherits Window {
                     y: parent.height - 80px;
                     width: parent.width - 32px;
                     height: 64px;
+                    spacing: 10px;
+                    cross-axis-alignment: center;
 
                     ConnectionBar {
                         horizontal-stretch: 1;
@@ -3925,23 +3960,19 @@ export component AppWindow inherits Window {
                         flag-y: root.outbound-flag-y;
                         status: root.status-text;
                         uptime: root.uptime_text();
-                        toggle-connect => { root.toggle-connect(); }
                         open-sheet => { root.inspector-sheet = true; }
+                    }
+                    ConnectSquare {
+                        button-size: 54px;
+                        connected: root.connected;
+                        busy: root.busy;
+                        time: root.connected ? root.uptime_text() : "";
+                        clicked => { root.toggle-connect(); }
                     }
                 }
             }
         }
 
-        if root.desktop && root.custom-csd : WindowMoveArea {
-            x: root.workspace-x + root.workspace-pad;
-            y: root.inset-top + root.workspace-pad;
-            width: root.rail-width;
-            height: 44px;
-
-            TouchArea {
-                double-clicked => { root.maximized = !root.maximized; }
-            }
-        }
         if root.desktop && root.custom-csd : WindowMoveArea {
             x: root.workspace-x + root.workspace-width - root.workspace-pad - root.inspector-width;
             y: root.inset-top + root.workspace-pad;
@@ -4423,7 +4454,7 @@ export component AppWindow inherits Window {
                 height: parent.height - 18px;
                 text: root.toast-text;
                 color: #ffffff;
-                font-size: 13px;
+                font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
                 max-lines: 2;
                 overflow: elide;

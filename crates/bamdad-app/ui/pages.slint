@@ -34,7 +34,7 @@ component ProgramRow inherits HorizontalLayout {
     Text {
         text: root.name;
         color: Theme.text-2;
-        font-size: 12px;
+        font-size: 12px * Theme.font-scale;
         font-weight: 600;
         width: 80px;
         vertical-alignment: center;
@@ -43,7 +43,7 @@ component ProgramRow inherits HorizontalLayout {
     Text {
         text: root.version;
         color: Theme.text-2;
-        font-size: 12px;
+        font-size: 12px * Theme.font-scale;
         horizontal-stretch: 1;
         vertical-alignment: center;
         overflow: elide;
@@ -56,6 +56,7 @@ export component ProfilesPage inherits Rectangle {
     in property <bool> desktop;
     in property <bool> show-close: false;
     in property <length> bottom-inset: 0px;
+    in-out property <length> focus-y: -1px;
     in property <[GroupRow]> groups;
     in property <string> selected-id;
     in property <string> status-text: "Disconnected";
@@ -90,7 +91,7 @@ export component ProfilesPage inherits Rectangle {
                 Text {
                     text: "Profiles";
                     color: Theme.text;
-                    font-size: 20px;
+                    font-size: 20px * Theme.font-scale;
                     font-weight: 700;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -118,7 +119,7 @@ export component ProfilesPage inherits Rectangle {
             }
         }
 
-        ScrollView {
+        scroll-view := ScrollView {
             vertical-stretch: 1;
             vertical-scrollbar-policy: always-off;
             horizontal-scrollbar-policy: always-off;
@@ -147,6 +148,15 @@ export component ProfilesPage inherits Rectangle {
                 }
             }
         }
+
+        Timer {
+            interval: 150ms;
+            running: root.focus-y >= 0px;
+            triggered => {
+                scroll-view.content-y = Math.max(0px, root.focus-y - scroll-view.height / 2);
+                root.focus-y = -1px;
+            }
+        }
     }
 }
 
@@ -157,6 +167,9 @@ export component SettingsPage inherits Rectangle {
     in property <bool> rail: false;
     in property <int> category: 1;
     in property <string> app-version;
+    in property <bool> update-available: false;
+    in property <string> update-version;
+    callback open-update();
     in property <string> xray-version;
     in property <string> singbox-version;
     in property <string> wireguard-version;
@@ -240,7 +253,12 @@ export component SettingsPage inherits Rectangle {
         horizontal-scrollbar-policy: always-off;
         mouse-drag-pan-enabled: false;
         VerticalLayout {
-            padding: root.phone ? 16px : 28px;
+            padding-left: root.phone ? 16px : 28px;
+            padding-right: root.phone ? 16px : 28px;
+            padding-top: root.phone ? 16px : 28px;
+            // Leave room for the Android navigation bar / gesture area so the
+            // last About row is never clipped.
+            padding-bottom: root.phone ? 40px : 28px;
             spacing: 14px;
 
             if !root.rail || root.category == 2 : Card {
@@ -255,7 +273,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: "Appearance";
                             color: Theme.text;
-                            font-size: 16px;
+                            font-size: 16px * Theme.font-scale;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -299,7 +317,7 @@ export component SettingsPage inherits Rectangle {
                     Text {
                         text: "ACCENT";
                         color: Theme.muted;
-                        font-size: 10px;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                     }
                     HorizontalLayout {
@@ -318,7 +336,7 @@ export component SettingsPage inherits Rectangle {
                     Text {
                         text: "LAYOUT";
                         color: Theme.muted;
-                        font-size: 10px;
+                        font-size: 10px * Theme.font-scale;
                         font-weight: 700;
                     }
                     HorizontalLayout {
@@ -341,7 +359,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: "WINDOW FRAME";
                             color: Theme.muted;
-                            font-size: 10px;
+                            font-size: 10px * Theme.font-scale;
                             font-weight: 700;
                         }
                         HorizontalLayout {
@@ -362,7 +380,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: "Custom controls appear in the three-pane desktop workspace.";
                             color: Theme.muted;
-                            font-size: 11px;
+                            font-size: 11px * Theme.font-scale;
                             wrap: word-wrap;
                         }
                     }
@@ -381,7 +399,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: "Network";
                             color: Theme.text;
-                            font-size: 16px;
+                            font-size: 16px * Theme.font-scale;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -478,7 +496,7 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: "Iran (IR)";
                                 color: Theme.text-2;
-                                font-size: 13px;
+                                font-size: 13px * Theme.font-scale;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
@@ -494,7 +512,7 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: "China (CN)";
                                 color: Theme.text-2;
-                                font-size: 13px;
+                                font-size: 13px * Theme.font-scale;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
@@ -510,7 +528,7 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: "Russia (RU)";
                                 color: Theme.text-2;
-                                font-size: 13px;
+                                font-size: 13px * Theme.font-scale;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
@@ -588,7 +606,7 @@ export component SettingsPage inherits Rectangle {
                                             Text {
                                                 text: "+" + app.more;
                                                 color: Theme.text-2;
-                                                font-size: 9px;
+                                                font-size: 9px * Theme.font-scale;
                                                 font-weight: 700;
                                                 horizontal-alignment: center;
                                                 vertical-alignment: center;
@@ -621,12 +639,12 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: "Allow LAN";
                                 color: Theme.text;
-                                font-size: 15px;
+                                font-size: 15px * Theme.font-scale;
                             }
                             Text {
                                 text: "Reach printers, routers, and other devices on the local network while connected. Applies on the next connect.";
                                 color: Theme.muted;
-                                font-size: 12px;
+                                font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
@@ -645,12 +663,12 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: "Kill switch";
                                 color: Theme.text;
-                                font-size: 15px;
+                                font-size: 15px * Theme.font-scale;
                             }
                             Text {
                                 text: "No leaks if the tunnel drops: Android keeps the VPN slot with a blackhole, and desktop tunnel mode stays up with traffic blocked when the core fails.";
                                 color: Theme.muted;
-                                font-size: 12px;
+                                font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
@@ -669,12 +687,12 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: "Set system proxy";
                                 color: Theme.text;
-                                font-size: 15px;
+                                font-size: 15px * Theme.font-scale;
                             }
                             Text {
                                 text: "Point the OS proxy at 127.0.0.1";
                                 color: Theme.muted;
-                                font-size: 12px;
+                                font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
@@ -696,12 +714,12 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: "Tunnel mode";
                                 color: Theme.text;
-                                font-size: 15px;
+                                font-size: 15px * Theme.font-scale;
                             }
                             Text {
                                 text: "Route all desktop traffic through the tunnel. Needs the privileged TUN helper (approval is requested when connecting) and applies on the next connect.";
                                 color: Theme.muted;
-                                font-size: 12px;
+                                font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
@@ -737,7 +755,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: "Backup";
                             color: Theme.text;
-                            font-size: 16px;
+                            font-size: 16px * Theme.font-scale;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -745,7 +763,7 @@ export component SettingsPage inherits Rectangle {
                     Text {
                         text: "Full backup of profiles, subscriptions, order and preferences. The file contains credentials, so store it securely.";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: 12px * Theme.font-scale;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
@@ -776,7 +794,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: "Logs";
                             color: Theme.text;
-                            font-size: 16px;
+                            font-size: 16px * Theme.font-scale;
                             font-weight: 600;
                             horizontal-stretch: 1;
                         }
@@ -809,7 +827,7 @@ export component SettingsPage inherits Rectangle {
                                 x: 10px;
                                 width: log-list.visible-width - 20px;
                                 color: Theme.log-text;
-                                font-size: 12px;
+                                font-size: 12px * Theme.font-scale;
                                 font-family: "monospace";
                                 wrap: word-wrap;
                             }
@@ -852,7 +870,7 @@ export component SettingsPage inherits Rectangle {
                         Text {
                             text: "About";
                             color: Theme.text;
-                            font-size: 16px;
+                            font-size: 16px * Theme.font-scale;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -882,10 +900,38 @@ export component SettingsPage inherits Rectangle {
                         name: "OpenVPN";
                         version: root.openvpn-version;
                     }
+                    if root.update-available : Rectangle {
+                        height: 44px;
+                        border-radius: 8px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Bamdad " + root.update-version + " is available";
+                                color: Theme.text;
+                                font-size: 12px * Theme.font-scale;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            SecondaryButton {
+                                width: 112px;
+                                text: "Release page";
+                                clicked => { root.open-update(); }
+                            }
+                        }
+                    }
                     Text {
                         text: "Xray and sing-box are installed separately (scripts/fetch-xray.sh, scripts/fetch-singbox.sh or BAMDAD_XRAY_BIN / BAMDAD_SINGBOX_BIN). WireGuard and OpenVPN 3 are bundled with the Android app.";
                         color: Theme.muted;
-                        font-size: 12px;
+                        font-size: 12px * Theme.font-scale;
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
@@ -900,7 +946,6 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            Rectangle { vertical-stretch: 1; background: transparent; }
         }
     }
 }

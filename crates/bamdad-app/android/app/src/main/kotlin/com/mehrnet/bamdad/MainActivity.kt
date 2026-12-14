@@ -682,6 +682,11 @@ class MainActivity : NativeActivity() {
             BamdadVpnService.updateStats(profile, down, up, accent)
         }
 
+        /** Android's accessibility font scale, used to size Slint text. */
+        @JvmStatic
+        fun fontScale(): Float =
+            instance?.resources?.configuration?.fontScale ?: 1f
+
         /** Resolves the current Android system theme for the appearance setting. */
         @JvmStatic
         fun systemTheme(): String {

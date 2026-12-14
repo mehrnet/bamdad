@@ -8,6 +8,9 @@ export global Theme {
     in-out property <bool> palette-dark: true;
     in-out property <bool> palette-black: false;
     in-out property <string> accent-name: "cyan";
+    // Android fontScale (or a future desktop text-size hint). Text sizes are
+    // multiplied by this; layout containers can grow with their content.
+    in-out property <float> font-scale: 1.0;
 
     property <bool> deep: palette-dark || palette-black;
     property <bool> light: !palette-dark && !palette-black;
@@ -67,9 +70,9 @@ export global Theme {
     out property <length> row-height: 88px;
     out property <length> row-gap: 6px;
 
-    out property <length> font-xs: 11px;
-    out property <length> font-sm: 12px;
-    out property <length> font-ui: 15px;
-    out property <length> font-title: 22px;
-    out property <length> font-brand: 20px;
+    out property <length> font-xs: 11px * font-scale;
+    out property <length> font-sm: 12px * font-scale;
+    out property <length> font-ui: 15px * font-scale;
+    out property <length> font-title: 22px * font-scale;
+    out property <length> font-brand: 20px * font-scale;
 }

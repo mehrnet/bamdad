@@ -97,6 +97,8 @@ struct GroupUpdateState {
     generation: u64,
 }
 static GROUP_UPDATE_SEQ: AtomicU64 = AtomicU64::new(1);
+/// The first group publication centers the selected config in the list.
+static INITIAL_FOCUS_PENDING: AtomicBool = AtomicBool::new(true);
 #[derive(Clone)]
 enum PendingWarning {
     RawLogs,
@@ -2074,10 +2076,12 @@ pub fn init(
     events: Receiver<EngineEvent>,
 ) {
     SESSION_START.get_or_init(Instant::now);
+    apply_font_scale(ui);
     let store = Arc::new(Mutex::new(load_store()));
     let logs: LogBuffer = Arc::new(Mutex::new(Vec::new()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
+    start_update_check(logs.clone());
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -2265,6 +2269,11 @@ pub fn init(
             _ => {}
         }
     }
+    if let Ok(scale) = std::env::var("BAMDAD_PREVIEW_FONT_SCALE") {
+        if let Ok(scale) = scale.trim().parse::<f32>() {
+            ui.set_font_scale(scale.clamp(0.85, 1.5));
+        }
+    }
     if let Ok(offset) = std::env::var("BAMDAD_PREVIEW_SETTINGS_SCROLL") {
         if let Ok(offset) = offset.trim().parse::<f32>() {
             // The settings layout has not been measured yet; setting content-y
@@ -2424,9 +2433,11 @@ pub(crate) fn init_attached(
     events: Receiver<EngineEvent>,
 ) {
     *NATIVE_RUNTIME.lock().unwrap() = Some(runtime.clone());
+    apply_font_scale(ui);
     let store = Arc::new(Mutex::new(load_store()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
+    start_update_check(logs.clone());
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -3701,8 +3712,171 @@ fn apply_system_proxy(ui: &AppWindow, logs: &LogBuffer, enabled: bool, socks: u1
     });
 }
 
+static UPDATE_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
+const UPDATE_CHECK_INTERVAL: u64 = 6 * 3600;
+
+/// Runs a staggered GitHub release check. Each installation gets one of 16
+/// slots inside the 6-hour window, chosen by the last hex digit of its
+/// persistent `x-hwid`, so the whole user base does not hit GitHub at once.
+fn start_update_check(logs: LogBuffer) {
+    if UPDATE_CHECK_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if cfg!(test)
+        || std::env::var_os("BAMDAD_DISABLE_UPDATE_CHECK").is_some()
+        || std::env::var_os("BAMDAD_PREVIEW_TUNNEL").is_some()
+    {
+        return;
+    }
+    std::thread::spawn(move || {
+        let hwid = bamdad_core::device::hardware_id();
+        let slot = hwid
+            .chars()
+            .rev()
+            .find_map(|character| character.to_digit(16))
+            .unwrap_or(0) as u64;
+        let offset = slot * (UPDATE_CHECK_INTERVAL / 16);
+        let path = paths::data_dir().join("update-check");
+        let interval_end = |last: u64| {
+            last.saturating_add(UPDATE_CHECK_INTERVAL)
+        };
+        let mut next = {
+            let last = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| text.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let now = unix_now();
+            if last == 0 || interval_end(last) <= now {
+                now.saturating_add(offset)
+            } else {
+                interval_end(last)
+            }
+        };
+        push_log_via_current(&logs, format!(
+            "update check: slot {} of 16, next in {} min",
+            slot,
+            next.saturating_sub(unix_now()) / 60
+        ));
+        loop {
+            loop {
+                let now = unix_now();
+                if now >= next {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs((next - now).clamp(1, 60)));
+            }
+            if let Some((version, url)) = fetch_latest_release() {
+                if version_is_newer(&version, env!("CARGO_PKG_VERSION")) {
+                    let version_for_ui = version.clone();
+                    let url_for_ui = url.clone();
+                    let logs = logs.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let weak = CURRENT_UI.lock().unwrap().clone();
+                        let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
+                            return;
+                        };
+                        ui.set_update_available(true);
+                        ui.set_update_version(version_for_ui.as_str().into());
+                        ui.set_update_url(url_for_ui.as_str().into());
+                        push_log(
+                            &ui,
+                            &logs,
+                            format!("update available: Bamdad {version_for_ui}"),
+                        );
+                        show_toast(
+                            &ui,
+                            format!("Bamdad {version_for_ui} is available"),
+                            2,
+                        );
+                    });
+                }
+            }
+            let checked = unix_now();
+            let _ = std::fs::write(&path, checked.to_string());
+            next = checked.saturating_add(UPDATE_CHECK_INTERVAL);
+        }
+    });
+}
+
+fn push_log_via_current(logs: &LogBuffer, line: String) {
+    let logs = logs.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
+            push_log(&ui, &logs, line);
+        }
+    });
+}
+
+fn fetch_latest_release() -> Option<(String, String)> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(15))
+        .user_agent(&bamdad_core::device::user_agent())
+        .build();
+    let response = agent
+        .get("https://api.github.com/repos/mehrnet/bamdad/releases/latest")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .ok()?;
+    let body = response.into_string().ok()?;
+    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let version = value
+        .get("tag_name")?
+        .as_str()?
+        .trim()
+        .trim_start_matches('v')
+        .to_string();
+    let url = value.get("html_url")?.as_str()?.to_string();
+    if version.is_empty() || !url.starts_with("https://") {
+        return None;
+    }
+    Some((version, url))
+}
+
+fn version_is_newer(remote: &str, current: &str) -> bool {
+    fn parts(value: &str) -> Vec<u64> {
+        value
+            .trim_start_matches('v')
+            .split(|character: char| !character.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .take(3)
+            .map(|part| part.parse().unwrap_or(0))
+            .collect()
+    }
+    let remote = parts(remote);
+    let current = parts(current);
+    for index in 0..3 {
+        let remote = remote.get(index).copied().unwrap_or(0);
+        let current = current.get(index).copied().unwrap_or(0);
+        if remote != current {
+            return remote > current;
+        }
+    }
+    false
+}
+
+fn apply_font_scale(ui: &AppWindow) {
+    #[cfg(target_os = "android")]
+    ui.set_font_scale(crate::android::font_scale());
+    #[cfg(not(target_os = "android"))]
+    let _ = ui;
+}
+
 fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     let store = store.lock().unwrap();
+
+    // Open the group that owns the saved selection so the first paint shows
+    // the selected config instead of a collapsed subscription row.
+    if let Some(group) = store
+        .selected_id
+        .as_deref()
+        .and_then(|id| store.profiles.iter().find(|profile| profile.id == id))
+        .map(|profile| profile.group_key())
+    {
+        GROUP_STATE.with(|state| {
+            state.borrow_mut().insert(group, true);
+        });
+    }
 
     publish_groups(&ui, &store, pings);
     ui.set_selected_id(store.selected_id.clone().unwrap_or_default().into());
@@ -4267,6 +4441,10 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
     let mut row_models = Vec::with_capacity(groups.len());
     let mut positions: HashMap<String, (usize, usize)> = HashMap::new();
     let mut selected_row = None;
+    // Content coordinates of the selected row's center. The Slint list
+    // ScrollView subtracts half its viewport before applying this.
+    let mut focus_y = -1.0f32;
+    let mut list_offset = 10.0f32;
 
     for (group_index, (key, title, nodes)) in groups.into_iter().enumerate() {
         let expanded = GROUP_STATE.with(|state| {
@@ -4321,6 +4499,27 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             .find_map(|profile| profile.group_url.as_deref())
             .and_then(|url| store.subscription_meta(url));
         let display = meta.map(subscription_display);
+        let announce = display
+            .as_ref()
+            .is_some_and(|meta| !meta.announce.is_empty());
+        let group_height = 58.0
+            + if display.is_some() { 40.0 } else { 0.0 }
+            + if expanded {
+                node_rows.len() as f32 * (88.0 + 6.0) + if announce { 68.0 } else { 0.0 }
+            } else {
+                0.0
+            };
+        if expanded {
+            if let Some(row_index) = node_rows.iter().position(|row| row.selected) {
+                let mut inner = 58.0 + if display.is_some() { 40.0 } else { 0.0 };
+                if announce {
+                    inner += 64.0 + 6.0;
+                }
+                inner += row_index as f32 * (88.0 + 6.0) + 44.0;
+                focus_y = list_offset + inner;
+            }
+        }
+        list_offset += group_height + 8.0;
         let row_model: ModelRc<ProfileRow> = ModelRc::new(VecModel::from(node_rows));
         row_models.push(row_model.clone());
         rows.push(GroupRow {
@@ -4374,6 +4573,10 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
                 .unwrap_or_default()
                 .into(),
         });
+    }
+
+    if INITIAL_FOCUS_PENDING.swap(false, Ordering::SeqCst) && focus_y >= 0.0 {
+        ui.set_profiles_focus_y(focus_y);
     }
 
     GroupsModel {
@@ -11272,6 +11475,14 @@ mod tests {
             "2001:db8::1"
         );
         assert!(super::parse_doh_answer(&value, 16).is_none());
+    }
+
+    #[test]
+    fn update_versions_compare_numerically() {
+        assert!(super::version_is_newer("2.1.0", "2.0.8"));
+        assert!(super::version_is_newer("v2.0.10", "2.0.9"));
+        assert!(!super::version_is_newer("2.0.8", "2.0.8"));
+        assert!(!super::version_is_newer("2.0.7", "2.0.8"));
     }
 
     #[test]

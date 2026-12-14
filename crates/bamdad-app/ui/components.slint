@@ -75,7 +75,7 @@ export component MenuItem inherits Rectangle {
         Text {
             text: root.text;
             color: root.enabled ? Theme.text : Theme.muted;
-            font-size: 14px;
+            font-size: 14px * Theme.font-scale;
             font-weight: 500;
             vertical-alignment: center;
             horizontal-stretch: 1;
@@ -171,7 +171,7 @@ export component NavItem inherits Rectangle {
         Text {
             text: root.label;
             color: root.active ? Theme.text : Theme.muted;
-            font-size: 10px;
+            font-size: 10px * Theme.font-scale;
             horizontal-alignment: center;
             width: 100%;
             overflow: elide;
@@ -213,7 +213,7 @@ export component BottomTab inherits Rectangle {
         Text {
             text: root.label;
             color: root.active ? Theme.accent : Theme.muted;
-            font-size: 10px;
+            font-size: 10px * Theme.font-scale;
             font-weight: root.active ? 700 : 400;
             horizontal-alignment: center;
             width: 100%;
@@ -242,7 +242,7 @@ export component PrimaryButton inherits Rectangle {
     Text {
         text: root.text;
         color: root.enabled ? Theme.accent-ink : Theme.muted;
-        font-size: 15px;
+        font-size: 15px * Theme.font-scale;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -288,7 +288,7 @@ export component SecondaryButton inherits Rectangle {
         Text {
             text: root.text;
             color: root.enabled ? Theme.text : Theme.muted;
-            font-size: 15px;
+            font-size: 15px * Theme.font-scale;
             font-weight: 600;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -333,7 +333,7 @@ export component ChoicePill inherits Rectangle {
         Text {
             text: root.text;
             color: root.active ? Theme.accent-ink : Theme.text-2;
-            font-size: 12px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 700;
             vertical-alignment: center;
             overflow: elide;
@@ -513,7 +513,7 @@ export component CodeView inherits Rectangle {
                         horizontal-alignment: right;
                         color: Theme.muted;
                         font-family: "monospace";
-                        font-size: 12px;
+                        font-size: 12px * Theme.font-scale;
                         vertical-alignment: top;
                         wrap: no-wrap;
                     }
@@ -528,7 +528,7 @@ export component CodeView inherits Rectangle {
                         : run.kind == 5 ? Theme.text-2
                         : Theme.text;
                     font-family: "monospace";
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     font-weight: run.kind == 6 ? 600 : 400;
                     font-italic: run.italic;
                     wrap: no-wrap;
@@ -592,7 +592,7 @@ export component Badge inherits Rectangle {
     Text {
         text: root.label;
         color: root.tint;
-        font-size: 10px;
+        font-size: 10px * Theme.font-scale;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -622,14 +622,14 @@ export component TotalsBadge inherits Rectangle {
         Text {
             text: "↓";
             color: Theme.accent;
-            font-size: 13px;
+            font-size: 13px * Theme.font-scale;
             font-weight: 700;
             vertical-alignment: center;
         }
         Text {
             text: root.down;
             color: Theme.text-2;
-            font-size: 12px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -638,14 +638,14 @@ export component TotalsBadge inherits Rectangle {
         Text {
             text: "↑";
             color: #a78bfa;
-            font-size: 13px;
+            font-size: 13px * Theme.font-scale;
             font-weight: 700;
             vertical-alignment: center;
         }
         Text {
             text: root.up;
             color: Theme.text-2;
-            font-size: 12px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -661,7 +661,7 @@ export component TotalsBadge inherits Rectangle {
         Text {
             text: "↓ " + root.down;
             color: Theme.accent;
-            font-size: 10px;
+            font-size: 10px * Theme.font-scale;
             horizontal-alignment: center;
             width: 100%;
             overflow: elide;
@@ -669,7 +669,7 @@ export component TotalsBadge inherits Rectangle {
         Text {
             text: "↑ " + root.up;
             color: #a78bfa;
-            font-size: 10px;
+            font-size: 10px * Theme.font-scale;
             horizontal-alignment: center;
             width: 100%;
             overflow: elide;
@@ -736,7 +736,7 @@ export component PingButton inherits Rectangle {
             : state == 3 ? Theme.warn
             : state == 4 ? Theme.danger
             : Theme.text-2;
-        font-size: 12px;
+        font-size: 12px * Theme.font-scale;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -878,7 +878,7 @@ export component ProfileRowView inherits Rectangle {
                     Text {
                         text: "!";
                         color: #ffffff;
-                        font-size: 11px;
+                        font-size: 11px * Theme.font-scale;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -889,7 +889,7 @@ export component ProfileRowView inherits Rectangle {
                 Text {
                     text: root.row-data.name;
                     color: root.row-data.failed ? #ef4444 : Theme.text;
-                    font-size: 15px;
+                    font-size: 15px * Theme.font-scale;
                     font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
@@ -908,7 +908,7 @@ export component ProfileRowView inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     color: root.row-data.selected ? Theme.text : Theme.text-2;
-                    font-size: 15px;
+                    font-size: 15px * Theme.font-scale;
                     font-weight: 600;
                     font-family: root.row-data.math-name ? "Noto Sans Math" : "sans-serif";
                     vertical-alignment: center;
@@ -921,7 +921,7 @@ export component ProfileRowView inherits Rectangle {
             Text {
                 text: root.row-data.detail;
                 color: Theme.muted;
-                font-size: 12px;
+                font-size: 12px * Theme.font-scale;
                 overflow: elide;
             }
         }
@@ -971,6 +971,9 @@ export component ConnectSquare inherits Rectangle {
     background: root.busy ? #F59E0B : (root.connected ? Theme.success : Theme.accent);
     border-width: 2px;
     border-color: root.busy ? Theme.warn : (root.connected ? Theme.success : Theme.border-strong);
+    drop-shadow-blur: 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: #00000066;
 
     Icon {
         // Keep the stop glyph while connecting so the square reads as a cancel
@@ -989,7 +992,7 @@ export component ConnectSquare inherits Rectangle {
     if root.connected && root.time != "" : Text {
         text: root.time;
         color: Theme.accent-ink;
-        font-size: 9px;
+        font-size: 9px * Theme.font-scale;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -1033,7 +1036,7 @@ export component LocationChip inherits Rectangle {
         Text {
             text: root.location;
             color: Theme.text-2;
-            font-size: 12px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -1042,7 +1045,7 @@ export component LocationChip inherits Rectangle {
         Text {
             text: root.revealed ? root.ip : "••••••";
             color: Theme.text;
-            font-size: 12px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 600;
             font-family: "monospace";
             vertical-alignment: center;
@@ -1079,7 +1082,7 @@ export component InfoRow inherits Rectangle {
         Text {
             text: root.label;
             color: Theme.muted;
-            font-size: 10px;
+            font-size: 10px * Theme.font-scale;
             font-weight: 700;
             width: 38px;
             vertical-alignment: center;
@@ -1087,7 +1090,7 @@ export component InfoRow inherits Rectangle {
         Text {
             text: (root.revealable && !root.revealed) ? "••••••" : root.value;
             color: Theme.text;
-            font-size: 12px;
+            font-size: 12px * Theme.font-scale;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -1192,7 +1195,7 @@ export component GroupCard inherits Rectangle {
             Text {
                 text: root.group-data.name;
                 color: Theme.text;
-                font-size: 15px;
+                font-size: 15px * Theme.font-scale;
                 font-weight: 700;
                 vertical-alignment: center;
                 overflow: elide;
@@ -1274,7 +1277,7 @@ export component GroupCard inherits Rectangle {
                 Text {
                     text: root.group-data.usage-text;
                     color: Theme.text-2;
-                    font-size: 10px;
+                    font-size: 10px * Theme.font-scale;
                     horizontal-stretch: 1;
                     overflow: elide;
                     vertical-alignment: center;
@@ -1282,7 +1285,7 @@ export component GroupCard inherits Rectangle {
                 if root.group-data.expire-text != "" : Text {
                     text: root.group-data.expire-text;
                     color: Theme.muted;
-                    font-size: 10px;
+                    font-size: 10px * Theme.font-scale;
                     vertical-alignment: center;
                 }
                 if root.group-data.web != "" : PlainIconButton {
@@ -1324,7 +1327,7 @@ export component GroupCard inherits Rectangle {
                     y: 6px;
                     text: "ANNOUNCEMENT";
                     color: Theme.accent;
-                    font-size: 9px;
+                    font-size: 9px * Theme.font-scale;
                     font-weight: 800;
                 }
                 ann-text := Text {
@@ -1333,7 +1336,7 @@ export component GroupCard inherits Rectangle {
                     width: parent.width - 44px;
                     text: root.group-data.announce;
                     color: Theme.text;
-                    font-size: 11px;
+                    font-size: 11px * Theme.font-scale;
                     wrap: word-wrap;
                     max-lines: 2;
                     overflow: elide;
@@ -1396,7 +1399,7 @@ export component TransferRow inherits Rectangle {
                 Text {
                     text: root.down;
                     color: Theme.text;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     font-family: "monospace";
                     font-weight: 600;
                     vertical-alignment: center;
@@ -1420,7 +1423,7 @@ export component TransferRow inherits Rectangle {
                 Text {
                     text: root.up;
                     color: Theme.text;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     font-family: "monospace";
                     font-weight: 600;
                     vertical-alignment: center;
@@ -1452,7 +1455,7 @@ export component TransferStack inherits Rectangle {
             Text {
                 text: root.down;
                 color: Theme.text;
-                font-size: 11px;
+                font-size: 11px * Theme.font-scale;
                 font-family: "monospace";
                 font-weight: 600;
                 vertical-alignment: center;
@@ -1470,7 +1473,7 @@ export component TransferStack inherits Rectangle {
             Text {
                 text: root.up;
                 color: Theme.text;
-                font-size: 11px;
+                font-size: 11px * Theme.font-scale;
                 font-family: "monospace";
                 font-weight: 600;
                 vertical-alignment: center;
@@ -1525,7 +1528,7 @@ export component CountryFlag inherits Rectangle {
             height: 100%;
             text: root.code;
             color: Theme.text-2;
-            font-size: 8px;
+            font-size: 8px * Theme.font-scale;
             font-weight: 800;
             horizontal-alignment: center;
             vertical-alignment: center;
@@ -1591,7 +1594,7 @@ export component IpRow inherits Rectangle {
                 if root.ipv4 != "" : Text {
                     text: root.ipv4-mask;
                     color: Theme.text;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     font-family: "monospace";
                     font-weight: 600;
                     vertical-alignment: center;
@@ -1599,13 +1602,13 @@ export component IpRow inherits Rectangle {
                 if root.ipv4 != "" && root.ipv6 != "" : Text {
                     text: ",";
                     color: Theme.muted;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
                 }
                 if root.ipv6 != "" : Text {
                     text: root.ipv6-mask;
                     color: Theme.text;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     font-family: "monospace";
                     font-weight: 600;
                     vertical-alignment: center;
@@ -1615,7 +1618,7 @@ export component IpRow inherits Rectangle {
                 if root.ipv4 == "" && root.ipv6 == "" : Text {
                     text: root.dot-count == 0 ? "." : root.dot-count == 1 ? ".." : "...";
                     color: Theme.muted;
-                    font-size: 12px;
+                    font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
                 }
             }

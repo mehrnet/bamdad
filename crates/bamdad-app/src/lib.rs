@@ -791,6 +791,23 @@ mod android {
         })
     }
 
+    fn android_float_call(method: &str) -> Option<f32> {
+        with_activity(|env, class| {
+            let method_id = env.get_static_method_id(class, method, "()F").ok()?;
+            // SAFETY: method_id was resolved from this exact jclass.
+            let value = unsafe {
+                env.call_static_method_unchecked(
+                    class,
+                    method_id,
+                    ReturnType::Primitive(Primitive::Float),
+                    &[],
+                )
+                .ok()?
+            };
+            value.f().ok()
+        })
+    }
+
     fn android_string_arg_call(method: &str, value: &str) -> Option<String> {
         with_activity(|env, class| {
             let method_id = env
@@ -817,6 +834,12 @@ mod android {
 
     pub(super) fn system_theme() -> Option<String> {
         android_string_call("systemTheme")
+    }
+
+    pub(super) fn font_scale() -> f32 {
+        android_float_call("fontScale")
+            .unwrap_or(1.0)
+            .clamp(0.85, 1.5)
     }
 
     pub(super) fn logcat(line: &str) {

@@ -140,6 +140,8 @@ capture_window() {
 
 capture_window network 1280 BAMDAD_PREVIEW_PAGE=1
 capture_window settings-phone 420 BAMDAD_PREVIEW_PAGE=1
+capture_window settings-about 420 BAMDAD_PREVIEW_PAGE=5 BAMDAD_PREVIEW_SETTINGS_SCROLL=5000
+capture_window font-scale 420 BAMDAD_PREVIEW_FONT_SCALE=1.3
 capture_window connecting 420 BAMDAD_PREVIEW_CONNECTING=1
 capture_window connecting-wide 900 BAMDAD_PREVIEW_CONNECTING=1
 capture_window subscription 1280 BAMDAD_PREVIEW_SELECT=preview-sub-premium BAMDAD_PREVIEW_EXPAND=sub-premium
