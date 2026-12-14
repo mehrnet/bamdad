@@ -2277,14 +2277,17 @@ pub fn init(
             ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.1.1".into());
             ui.set_update_download_state(state);
             ui.set_update_download_progress(if state == 0 { 0.0 } else if state == 4 { 1.0 } else { 0.4 });
-            ui.set_update_download_text(match state {
-                1 => "32.0 MB / 80.0 MB · 40%".to_string(),
-                2 => "Paused · 32.0 MB / 80.0 MB · 40%".to_string(),
-                3 => "Verifying update…".to_string(),
-                4 => "Ready to install".to_string(),
-                5 => "Connection dropped. Retry or cancel.".to_string(),
-                _ => String::new(),
-            });
+            ui.set_update_download_text(
+                match state {
+                    1 => "32.0 MB / 80.0 MB · 40%",
+                    2 => "Paused · 32.0 MB / 80.0 MB · 40%",
+                    3 => "Verifying update…",
+                    4 => "Ready to install",
+                    5 => "Connection dropped. Retry or cancel.",
+                    _ => "",
+                }
+                .into(),
+            );
         }
     }
     if let Ok(scale) = std::env::var("BAMDAD_PREVIEW_FONT_SCALE") {
