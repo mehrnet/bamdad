@@ -154,6 +154,12 @@ when a system font has the same name. Farsi/Arabic names get a leading RTL
 mark so leading flags stay on the right; long names wrap to two lines with
 `...`.
 
+When a new release is available, a blue **New update** pill appears beside the
+Profiles title on desktop/tablet and in the phone top bar. It starts the
+resumable download, shows progress with pause/resume/retry in place, and
+changes to **Install update** after SHA-256 verification. The Settings ->
+About card keeps the full download controls and release-page link.
+
 ## Backup and restore
 
 Settings → **Backup** exports a versioned JSON file containing every profile,

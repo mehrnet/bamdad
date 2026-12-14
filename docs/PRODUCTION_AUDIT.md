@@ -22,6 +22,25 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.1.3
+
+- **Profile header update pill.** A dedicated blue update button sits directly
+  after the Profiles title on desktop/tablet and in the phone top bar (compact
+  labels on narrow phones). It starts the download, shows determinate progress
+  and pause/resume/retry states in the same spot, and changes to
+  **Install update** once the checksum passes. Detailed pause/cancel/release
+  controls remain in Settings -> About.
+- **Country flags in profile names.** Country flag emoji are parsed from
+  profile, group, and inspector names and rendered from the bundled flag atlas,
+  so they work on every renderer and keep correct RTL placement. Other emoji
+  use the bundled desktop outline emoji font (flattened for Slint's software
+  text renderer) or Noto Color Emoji on Android.
+- **Bundled font priority.** Registration now always ensures the in-memory
+  bundled families exist even when a system font shares their name, and names
+  with Farsi/Arabic or mathematical letters explicitly select Vazirmatn or
+  Noto Sans Math. CI captures cover flag, Farsi, math, and emoji profile names
+  plus the header update states.
+
 ## v2.1.2
 
 - **Android self-update restored (standalone build).** The APK asset selection,
