@@ -147,7 +147,7 @@ fi
 
 log "update failed ($FAILED); restoring previous files"
 restore_backups
-fcntl_sync
+sync_filesystem
 rm -rf "$CLEANUP" "$WORK" 2>/dev/null || true
 write_status "failed $VERSION: $FAILED"
 if [ -x "$TARGET/$LAUNCH" ]; then

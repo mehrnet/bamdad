@@ -14,10 +14,15 @@ use std::process::{Command, Stdio};
 
 use bamdad_core::paths;
 
+#[cfg(target_os = "linux")]
 const LINUX_APPLY: &str = include_str!("../update/linux-apply.sh");
+#[cfg(target_os = "macos")]
 const MACOS_APPLY: &str = include_str!("../update/macos-apply.sh");
+#[cfg(target_os = "macos")]
 const MACOS_ADMIN_WRAPPER: &str = include_str!("../update/macos-admin-wrapper.sh");
+#[cfg(target_os = "windows")]
 const WINDOWS_APPLY: &str = include_str!("../update/windows-apply.ps1");
+#[cfg(target_os = "windows")]
 const WINDOWS_INSTALL: &str = include_str!("../update/windows-install.ps1");
 
 fn updates_dir() -> PathBuf {
