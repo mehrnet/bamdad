@@ -13,16 +13,15 @@ TUN_HELPER="${TUN_HELPER:?set TUN_HELPER}"
 TUN2SOCKS="${TUN2SOCKS:?set TUN2SOCKS}"
 WORK="${BAMDAD_E2E_CONNECTED_DIR:-/tmp/bamdad-e2e-connected}"
 HOST_IP="${BAMDAD_E2E_HOST:-$(hostname -I | awk '{print $1}')}"
-DISPLAY_NUM=:98
+DISPLAY_NUM="${DISPLAY:-:99}"
 
 [ -n "$HOST_IP" ] || { echo 'could not determine host IP' >&2; exit 1; }
 
 cleanup() {
-    [ -n "${APP_PID:-}" ] && sudo kill "$APP_PID" 2>/dev/null || true
-    if [ -f "$WORK/xvfb.pid" ]; then
-        sudo kill "$(cat "$WORK/xvfb.pid")" 2>/dev/null || true
+    if [ -n "${APP_PID:-}" ]; then
+        kill "$APP_PID" 2>/dev/null || true
+        wait "$APP_PID" 2>/dev/null || true
     fi
-    [ -n "${SNOOP_PID:-}" ] && kill "$SNOOP_PID" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -38,20 +37,22 @@ BAMDAD_E2E_HOST="$HOST_IP" \
 BAMDAD_E2E_TUNNEL=1 \
     "$STORE_BIN" "$store"
 
-sudo bash -c "Xvfb $DISPLAY_NUM -screen 0 1280x1000x24 >'$WORK/xvfb.log' 2>&1 & echo \$! >'$WORK/xvfb.pid'"
-sleep 1
+# The helper needs root only for the TUN device and routes. Give it a setuid
+# bit and run the app as the invoking user, exactly like a normal desktop.
+sudo chown root "$TUN_HELPER"
+sudo chmod 4755 "$TUN_HELPER"
 
-sudo env \
-    DISPLAY="$DISPLAY_NUM" \
-    HOME="$WORK/home" \
-    XDG_DATA_HOME="$data" \
-    BAMDAD_XRAY_BIN="$XRAY_BIN" \
-    BAMDAD_SINGBOX_BIN="$SINGBOX_BIN" \
-    BAMDAD_TUN_HELPER="$TUN_HELPER" \
-    BAMDAD_TUN2SOCKS="$TUN2SOCKS" \
-    BAMDAD_E2E_STATUS="$status" \
-    BAMDAD_PREVIEW_CONNECT=1 \
-    BAMDAD_E2E_PING_AFTER_CONNECT=1 \
+DISPLAY="$DISPLAY_NUM" \
+HOME="$WORK/home" \
+XDG_DATA_HOME="$data" \
+BAMDAD_XRAY_BIN="$XRAY_BIN" \
+BAMDAD_SINGBOX_BIN="$SINGBOX_BIN" \
+BAMDAD_TUN_HELPER="$TUN_HELPER" \
+BAMDAD_TUN2SOCKS="$TUN2SOCKS" \
+BAMDAD_TUN_NO_POLKIT=1 \
+BAMDAD_E2E_STATUS="$status" \
+BAMDAD_PREVIEW_CONNECT=1 \
+BAMDAD_E2E_PING_AFTER_CONNECT=1 \
     "$APP_BIN" >"$WORK/app.log" 2>&1 &
 APP_PID=$!
 
@@ -62,7 +63,7 @@ for _ in $(seq 1 200); do
         connected=true
         break
     fi
-    if ! sudo kill -0 "$APP_PID" 2>/dev/null; then
+    if ! kill -0 "$APP_PID" 2>/dev/null; then
         break
     fi
     sleep 0.4
@@ -71,7 +72,7 @@ if ! $connected; then
     echo 'connected-probe: tunnel did not come up' >&2
     cat "$status" 2>/dev/null || true
     cat "$WORK/app.log" || true
-    sudo cat "$data/bamdad/run/tun.log" 2>/dev/null || true
+    cat "$data/bamdad/run/tun.log" 2>/dev/null || true
     exit 1
 fi
 echo 'connected-probe: tunnel up'
@@ -89,7 +90,7 @@ if ! $probed; then
     grep '^ping=' "$status" 2>/dev/null || true
     tail -120 "$status" 2>/dev/null || true
     cat "$WORK/app.log" || true
-    sudo cat "$data/bamdad/run/tun.log" 2>/dev/null || true
+    cat "$data/bamdad/run/tun.log" 2>/dev/null || true
     exit 1
 fi
 

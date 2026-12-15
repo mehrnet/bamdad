@@ -15,6 +15,7 @@ on:
       - "crates/bamdad-ovpn-core/**"
       - "scripts/e2e-proxy-servers.sh"
       - "scripts/e2e-desktop-ui.sh"
+      - "scripts/e2e-connected-probe.sh"
       - "scripts/build-desktop-ovpn.sh"
       - "scripts/test-desktop-ovpn.sh"
       - "scripts/openvpn-test-server.sh"
