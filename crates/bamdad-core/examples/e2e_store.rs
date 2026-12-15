@@ -180,6 +180,9 @@ fn main() {
     if std::env::var("BAMDAD_E2E_TUNNEL").is_ok() {
         settings.tunnel_mode = true;
     }
+    if let Ok(routes) = std::env::var("BAMDAD_E2E_TUNNEL_ROUTES") {
+        settings.tunnel_routes = routes;
+    }
     settings.theme = "dark".to_string();
     let store = Store {
         settings,

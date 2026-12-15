@@ -32,9 +32,13 @@ mkdir -p "$data/bamdad" "$WORK/home"
 store="$data/bamdad/profiles.json"
 status="$WORK/status.txt"
 
+# Keep the helper on a TEST-NET split route instead of replacing the runner's
+# default route: the local test servers share this host, and if their internet
+# egress entered the tunnel they would loop back into the test proxy.
 BAMDAD_E2E_SELECTED=xray-vless \
 BAMDAD_E2E_HOST="$HOST_IP" \
 BAMDAD_E2E_TUNNEL=1 \
+BAMDAD_E2E_TUNNEL_ROUTES="203.0.113.0/24" \
     "$STORE_BIN" "$store"
 
 # The helper needs root only for the TUN device and routes. Give it a setuid
