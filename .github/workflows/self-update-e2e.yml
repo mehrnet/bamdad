@@ -37,8 +37,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/old
-          gh release download v2.2.0 --repo "${{ github.repository }}" \
-            --pattern bamdad-2.2.0-linux-x86_64.tar.gz --dir work --clobber
+          curl -fsSL -o work/bamdad-2.2.0-linux-x86_64.tar.gz \
+            "https://github.com/${{ github.repository }}/releases/download/v2.2.0/bamdad-2.2.0-linux-x86_64.tar.gz"
           tar -xzf work/bamdad-2.2.0-linux-x86_64.tar.gz -C work/old
       - name: Run real updater handoff
         run: |
@@ -63,8 +63,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p work/old
-          gh release download v2.2.0 --repo "${{ github.repository }}" \
-            --pattern bamdad-2.2.0-macos-aarch64.tar.gz --dir work --clobber
+          curl -fsSL -o work/bamdad-2.2.0-macos-aarch64.tar.gz \
+            "https://github.com/${{ github.repository }}/releases/download/v2.2.0/bamdad-2.2.0-macos-aarch64.tar.gz"
           tar -xzf work/bamdad-2.2.0-macos-aarch64.tar.gz -C work/old
       - name: Run real updater handoff
         run: |
@@ -90,7 +90,8 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path work/old -Force | Out-Null
-          gh release download v2.2.0 --repo "${{ github.repository }}" --pattern bamdad-2.2.0-windows-x86_64.zip --dir work --clobber
+          curl.exe -fsSL -o work/bamdad-2.2.0-windows-x86_64.zip `
+            "https://github.com/${{ github.repository }}/releases/download/v2.2.0/bamdad-2.2.0-windows-x86_64.zip"
           Expand-Archive -Path work/bamdad-2.2.0-windows-x86_64.zip -DestinationPath work/old -Force
       - name: Run real updater handoff
         shell: pwsh
