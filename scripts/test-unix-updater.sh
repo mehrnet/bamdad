@@ -60,8 +60,8 @@ STATUS="$WORK/linux-status"
 sh "$ROOT/crates/bamdad-app/update/linux-apply.sh" \
     "$linux_target" "$linux_stage" "bamdad" "2.0.0" "$STATUS" "$old_pid" "$linux_stage"
 grep -q '^failed 2.0.0:' "$STATUS"
-grep -qx '1.0.0' "$WORK/linux-marker"
-grep -q '1.0.0' <("$linux_target/bamdad" --version)
+grep -qx '2.0.0' "$WORK/linux-marker"
+grep -q '2.0.0' <("$linux_target/bamdad" --version)
 test ! -e "$linux_target/bad-helper"
 test -f "$linux_target/keep.txt"
 
@@ -96,8 +96,8 @@ old_pid=$!
 sh "$ROOT/crates/bamdad-app/update/macos-apply.sh" \
     "$mac_target" "$mac_stage" "Contents/MacOS/bamdad" "2.0.0" "$WORK/mac-status-bad" "$old_pid" "$WORK/mac-stage-bad" "1"
 grep -q '^failed 2.0.0:' "$WORK/mac-status-bad"
-grep -qx '1.0.0' "$WORK/mac-marker"
-grep -q '1.0.0' <("$mac_target/Contents/MacOS/bamdad" --version)
+grep -qx '2.0.0' "$WORK/mac-marker"
+grep -q '2.0.0' <("$mac_target/Contents/MacOS/bamdad" --version)
 test -f "$mac_target/Contents/Resources-old"
 test ! -e "$mac_target/Contents/Resources-bad"
 

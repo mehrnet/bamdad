@@ -74,7 +74,7 @@ try {
         -Status $statusBad -OldPid $sleeper.Id -Cleanup $stageBad | Out-Null
     $badText = (Get-Content -LiteralPath $statusBad -Raw).Trim()
     if (-not $badText.StartsWith('failed 2.0.0:')) { throw "expected failed status, got: $badText" }
-    Wait-ForText $marker '1.0.0' 
+    Wait-ForText $marker '2.0.0' 
     if (-not (Test-Path -LiteralPath (Join-Path $target 'bamdad.cmd'))) { throw 'old launcher was not restored' }
     if (Test-Path -LiteralPath (Join-Path $target 'bad-helper')) { throw 'new file survived rollback' }
     if (-not (Test-Path -LiteralPath (Join-Path $target 'keep.txt'))) { throw 'rollback removed unrelated file' }
