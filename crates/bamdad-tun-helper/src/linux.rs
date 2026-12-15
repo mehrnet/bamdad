@@ -145,8 +145,8 @@ impl Options {
 }
 
 fn read_bypass_file(path: &str, bypass: &mut Vec<String>) -> Result<(), String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| format!("read bypass file {path}: {error}"))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("read bypass file {path}: {error}"))?;
     bypass.extend(
         text.lines()
             .map(str::trim)
@@ -288,12 +288,24 @@ fn up(options: Options) -> Result<(), String> {
     let mut child = if options.exec.is_empty() {
         None
     } else {
-        Some(spawn_payload(&options.exec, fd, &options.name, options.uid, options.gid)?)
+        Some(spawn_payload(
+            &options.exec,
+            fd,
+            &options.name,
+            options.uid,
+            options.gid,
+        )?)
     };
     let mut applied_control = String::new();
 
     while !STOP.load(Ordering::SeqCst) {
-        if let Err(error) = apply_control(&options, &mut applied_control) {
+        if let Err(error) = apply_control(
+            &options,
+            gateway.as_ref(),
+            gateway6.as_ref(),
+            &mut added,
+            &mut applied_control,
+        ) {
             eprintln!("bamdad-tun-helper: control: {error}");
         }
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
@@ -634,7 +646,13 @@ fn open_tun(name: &str) -> Result<i32, String> {
     Ok(fd)
 }
 
-fn apply_control(options: &Options, last: &mut String) -> Result<(), String> {
+fn apply_control(
+    options: &Options,
+    gateway: Option<&(String, String)>,
+    gateway6: Option<&(String, String)>,
+    added: &mut Vec<String>,
+    last: &mut String,
+) -> Result<(), String> {
     let Some(path) = &options.control_file else {
         return Ok(());
     };
@@ -672,6 +690,32 @@ fn apply_control(options: &Options, last: &mut String) -> Result<(), String> {
             }
             "route" => {
                 run_ip(&["route", "replace", argument, "dev", &options.name])?;
+            }
+            "bypass" => {
+                // A profile added while connected may need its server endpoint
+                // kept on the physical route so an isolated probe can reach it.
+                if !options.routes.is_empty() {
+                    continue;
+                }
+                let cidr = argument.split_whitespace().next().unwrap_or(argument);
+                if cidr.is_empty() || added.iter().any(|entry| entry == cidr) {
+                    continue;
+                }
+                let ipv6 = cidr.contains(':');
+                let Some((via, dev)) = (if ipv6 { gateway6 } else { gateway }) else {
+                    return Err(format!("no physical gateway for bypass {cidr}"));
+                };
+                if ipv6 {
+                    run_ip(&["-6", "route", "replace", cidr, "via", via, "dev", dev])?;
+                } else {
+                    run_ip(&["route", "replace", cidr, "via", via, "dev", dev])?;
+                }
+                added.push(cidr.to_string());
+                if let Some(state) = &options.state {
+                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
+                        let _ = writeln!(file, "bypass={cidr}");
+                    }
+                }
             }
             "dns" => {
                 // DNS is handled by the helper's --dns path; ignore here.

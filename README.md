@@ -171,6 +171,10 @@ PowerShell file swap for portable zips. Failures roll back and relaunch the
 previous version; the next launch reports success or failure in the toast and
 log, with details in `updates/update-apply.log`.
 
+Update checks, checksum fetches and asset downloads try the active connection's
+local HTTP proxy inbound first and fall back to a direct request, so updates
+still work on networks that only reach GitHub through the selected profile.
+
 ## Backup and restore
 
 Settings → **Backup** exports a versioned JSON file containing every profile,
@@ -440,9 +444,12 @@ TTFB; there is no TCP/ICMP ping path:
   the live local SOCKS listener; other profiles use isolated temporary
   cores/sidecars. Saved profile endpoint host routes are kept outside the
   active desktop TUN/Android VpnService, so those probe transports use the
-  physical network instead of looping through the live tunnel. Normal traffic
-  still follows the VPN, and native WireGuard/OpenVPN probes never take the
-  live VPN slot.
+  physical network instead of looping through the live tunnel. On desktop the
+  tunnel helper's control file adds bypass routes for profiles added or edited
+  while connected before they are probed; Android cannot change an active
+  VpnService route set without reconnecting, so it shows a reconnect notice.
+  Normal traffic still follows the VPN, and native WireGuard/OpenVPN probes
+  never take the live VPN slot.
 - **OpenVPN runs in userspace on Android and desktop.** Android gives OpenVPN 3
   one end of a packet socketpair instead of the VpnService tun. On Linux and
   macOS the bundled `bamdad-ovpn` sidecar runs the same official OpenVPN 3 core
@@ -467,10 +474,6 @@ TTFB; there is no TCP/ICMP ping path:
   Bamdad does not currently implement L2TP/IPSec; `.sswan` profiles are
   strongSwan IKEv2, not L2TP. L2TP would be a separate PPP/L2TP/IPSec backend,
   not a probe-only change.
-- While a native tunnel owns the VPN slot, or a desktop TUN is active, every
-  row shows `—`: a probe would follow the active tunnel instead of the physical
-  network. Probes never report a latency measured through the VPN path.
-
 This deliberately gives up the lowest-possible proxy latency number in exchange
 for not showing a green ping for a config that cannot resolve or carry traffic.
 

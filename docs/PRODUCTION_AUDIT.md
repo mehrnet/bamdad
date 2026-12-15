@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## Unreleased
+
+- **Proxy-aware update traffic.** Update checks, checksum fetches and asset
+  downloads try the active local HTTP proxy inbound first and fall back to a
+  direct request when GitHub is only reachable through the selected profile.
+- **Live connected-probe bypass updates.** The desktop helper control protocol
+  accepts `bypass CIDR` commands on Linux, macOS and Windows, so profiles added
+  or edited while connected get their server endpoint kept on the physical
+  route before probing. Android shows an explicit reconnect notice because an
+  active VpnService route set cannot be changed in place.
+- **Connected-probe and self-update CI e2e.** Added `e2e-connected-probe.sh` to
+  connect through desktop tunnel mode and ping another config while the tunnel
+  stays up, plus `self-update-e2e.yml` to run the real updater handoff against
+  an extracted previous release with success, post-swap rollback and corrupt
+  staged-binary refusal checks.
+
 ## v2.2.0
 
 - **Transactional desktop self-update.** Desktop **Install update** now stops

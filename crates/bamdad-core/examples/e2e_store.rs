@@ -17,17 +17,23 @@ fn host() -> String {
 }
 
 fn vless(port: u16) -> String {
-    format!("vless://{UUID}@{}:{port}?security=none&type=tcp#e2e-vless", host())
+    format!(
+        "vless://{UUID}@{}:{port}?security=none&type=tcp#e2e-vless",
+        host()
+    )
 }
 
 fn trojan(port: u16) -> String {
-    format!("trojan://{PASSWORD}@{}:{port}?security=none#e2e-trojan", host())
+    format!(
+        "trojan://{PASSWORD}@{}:{port}?security=none#e2e-trojan",
+        host()
+    )
 }
 
 fn shadowsocks(port: u16) -> String {
     use base64::Engine as _;
-    let userinfo = base64::engine::general_purpose::STANDARD
-        .encode(format!("aes-256-gcm:{PASSWORD}"));
+    let userinfo =
+        base64::engine::general_purpose::STANDARD.encode(format!("aes-256-gcm:{PASSWORD}"));
     format!("ss://{userinfo}@{}:{port}#e2e-ss", host())
 }
 
@@ -49,8 +55,7 @@ fn vmess(port: u16) -> String {
     });
     format!(
         "vmess://{}",
-        base64::engine::general_purpose::STANDARD
-            .encode(serde_json::to_string(&body).unwrap())
+        base64::engine::general_purpose::STANDARD.encode(serde_json::to_string(&body).unwrap())
     )
 }
 
@@ -64,7 +69,11 @@ fn proxy_profile(core: CoreKind, id: &str, url: &str) -> Profile {
     // the macOS VMess path silently stall. The data matrix still exercises
     // the full generated config; this store only drives the UI.
     if core == CoreKind::Xray {
-        if let Some(routing) = profile.config.get_mut("routing").and_then(|value| value.as_object_mut()) {
+        if let Some(routing) = profile
+            .config
+            .get_mut("routing")
+            .and_then(|value| value.as_object_mut())
+        {
             routing.insert("rules".into(), serde_json::json!([]));
         }
     }
@@ -115,14 +124,19 @@ fn native_profile(id: &str, name: &str, transport: Transport, raw: Option<String
 fn main() {
     let path: PathBuf = std::env::args()
         .nth(1)
-        .expect("usage: e2e_store <profiles.json>").into();
+        .expect("usage: e2e_store <profiles.json>")
+        .into();
     let selected = std::env::var("BAMDAD_E2E_SELECTED").unwrap_or_else(|_| "xray-vless".into());
     let mut profiles = Vec::new();
     for (core, prefix, base) in [
         (CoreKind::Xray, "xray", 11443u16),
         (CoreKind::SingBox, "singbox", 15443u16),
     ] {
-        profiles.push(proxy_profile(core, &format!("{prefix}-vless"), &vless(base)));
+        profiles.push(proxy_profile(
+            core,
+            &format!("{prefix}-vless"),
+            &vless(base),
+        ));
         profiles.push(proxy_profile(
             core,
             &format!("{prefix}-vmess"),
@@ -141,18 +155,31 @@ fn main() {
     }
     if let Ok(conf) = std::env::var("BAMDAD_E2E_WG_CONF") {
         if let Ok(raw) = std::fs::read_to_string(conf) {
-            profiles.push(native_profile("wireguard", "E2E WireGuard", Transport::WireGuard, Some(raw)));
+            profiles.push(native_profile(
+                "wireguard",
+                "E2E WireGuard",
+                Transport::WireGuard,
+                Some(raw),
+            ));
         }
     }
     if let Ok(conf) = std::env::var("BAMDAD_E2E_OVPN_CONF") {
         if let Ok(raw) = std::fs::read_to_string(conf) {
-            profiles.push(native_profile("openvpn", "E2E OpenVPN", Transport::OpenVpn, Some(raw)));
+            profiles.push(native_profile(
+                "openvpn",
+                "E2E OpenVPN",
+                Transport::OpenVpn,
+                Some(raw),
+            ));
         }
     }
     let mut settings = AppSettings::default();
     settings.socks_port = 10808;
     settings.http_port = 10809;
     settings.system_proxy = false;
+    if std::env::var("BAMDAD_E2E_TUNNEL").is_ok() {
+        settings.tunnel_mode = true;
+    }
     settings.theme = "dark".to_string();
     let store = Store {
         settings,

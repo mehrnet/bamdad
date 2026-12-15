@@ -131,8 +131,8 @@ impl Options {
 }
 
 fn read_bypass_file(path: &str, bypass: &mut Vec<String>) -> Result<(), String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| format!("read bypass file {path}: {error}"))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("read bypass file {path}: {error}"))?;
     bypass.extend(
         text.lines()
             .map(str::trim)
@@ -181,6 +181,16 @@ fn up(options: Options) -> Result<(), String> {
         }
     }
 
+    let gateway4 = if options.default {
+        default_gateway()
+    } else {
+        None
+    };
+    let gateway6 = if options.default {
+        default_gateway6()
+    } else {
+        None
+    };
     if options.default {
         // Split default: two /1 routes cover IPv4 without touching the real
         // default, which makes restoring trivial.
@@ -188,12 +198,12 @@ fn up(options: Options) -> Result<(), String> {
             add_route(half, &device)?;
             added.push(half.to_string());
         }
-        if let Some(gateway) = default_gateway() {
+        if let Some(gateway) = &gateway4 {
             for bypass in &options.bypass {
                 if is_ipv6(bypass) {
                     continue;
                 }
-                if exec_command("route", &["-n", "add", "-net", bypass, &gateway]).is_ok() {
+                if exec_command("route", &["-n", "add", "-net", bypass, gateway]).is_ok() {
                     added.push(bypass.clone());
                 }
             }
@@ -202,9 +212,7 @@ fn up(options: Options) -> Result<(), String> {
 
     // Full tunnels capture IPv6 with ::/1 + 8000::/1, leaving the real v6
     // default untouched. Split tunnels only take the explicit --route6 list.
-    if (options.default || !options.routes6.is_empty())
-        && options.address6.is_some()
-    {
+    if (options.default || !options.routes6.is_empty()) && options.address6.is_some() {
         let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
         let address = address6.split('/').next().unwrap_or(address6);
         if exec_command(
@@ -218,16 +226,13 @@ fn up(options: Options) -> Result<(), String> {
                     add_route(half, &device)?;
                     added.push(half.to_string());
                 }
-                if let Some(gateway) = default_gateway6() {
+                if let Some(gateway) = &gateway6 {
                     for bypass in &options.bypass {
                         if !is_ipv6(bypass) {
                             continue;
                         }
-                        if exec_command(
-                            "route",
-                            &["-n", "add", "-inet6", "-net", bypass, &gateway],
-                        )
-                        .is_ok()
+                        if exec_command("route", &["-n", "add", "-inet6", "-net", bypass, gateway])
+                            .is_ok()
                         {
                             added.push(bypass.clone());
                         }
@@ -290,7 +295,14 @@ fn up(options: Options) -> Result<(), String> {
     };
 
     while !STOP.load(Ordering::SeqCst) {
-        if let Err(error) = apply_control(&options, &device, &mut applied_control) {
+        if let Err(error) = apply_control(
+            &options,
+            &device,
+            gateway4.as_deref(),
+            gateway6.as_deref(),
+            &mut added,
+            &mut applied_control,
+        ) {
             eprintln!("bamdad-tun-helper: control: {error}");
         }
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
@@ -470,7 +482,14 @@ fn gateway_for(args: &[&str]) -> Option<String> {
         .map(|value| value.trim().to_string())
 }
 
-fn apply_control(options: &Options, device: &str, last: &mut String) -> Result<(), String> {
+fn apply_control(
+    options: &Options,
+    device: &str,
+    gateway4: Option<&str>,
+    gateway6: Option<&str>,
+    added: &mut Vec<String>,
+    last: &mut String,
+) -> Result<(), String> {
     let Some(path) = &options.control_file else {
         return Ok(());
     };
@@ -509,6 +528,32 @@ fn apply_control(options: &Options, device: &str, last: &mut String) -> Result<(
             }
             "route" => {
                 add_route(first, device)?;
+            }
+            "bypass" => {
+                if !options.default {
+                    continue;
+                }
+                let cidr = first;
+                if cidr.is_empty() || added.iter().any(|entry| entry == cidr) {
+                    continue;
+                }
+                if is_ipv6(cidr) {
+                    let Some(gateway) = gateway6 else {
+                        return Err(format!("no IPv6 physical gateway for bypass {cidr}"));
+                    };
+                    exec_command("route", &["-n", "add", "-inet6", "-net", cidr, gateway])?;
+                } else {
+                    let Some(gateway) = gateway4 else {
+                        return Err(format!("no IPv4 physical gateway for bypass {cidr}"));
+                    };
+                    exec_command("route", &["-n", "add", "-net", cidr, gateway])?;
+                }
+                added.push(cidr.to_string());
+                if let Some(state) = &options.state {
+                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
+                        let _ = writeln!(file, "route={cidr}");
+                    }
+                }
             }
             "dns" => {}
             other => return Err(format!("unknown control command: {other}")),

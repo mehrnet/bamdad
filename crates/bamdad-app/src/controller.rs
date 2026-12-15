@@ -26,6 +26,10 @@ pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
 
 static VPN_SOCKS_PORT: AtomicU16 = AtomicU16::new(10808);
+/// Local HTTP proxy port of the live proxy/SOCKS connection, or 0 when no
+/// local proxy inbound is available. Update checks/downloads try this first
+/// and fall back to a direct connection.
+static ACTIVE_HTTP_PROXY_PORT: AtomicU16 = AtomicU16::new(0);
 static NATIVE_RUNTIME: Mutex<Option<tokio::runtime::Handle>> = Mutex::new(None);
 static NATIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
@@ -340,9 +344,7 @@ fn inline_openvpn_auth_refs(text: &str, entries: &[(String, String)]) -> String 
         let trimmed = line.trim_start();
         let key = trimmed.split_whitespace().next().unwrap_or("");
         let rest = trimmed[key.len()..].trim();
-        if key.eq_ignore_ascii_case("auth-user-pass")
-            && !rest.is_empty()
-            && !rest.starts_with('<')
+        if key.eq_ignore_ascii_case("auth-user-pass") && !rest.is_empty() && !rest.starts_with('<')
         {
             let reference = rest.trim_matches('"').replace('\\', "/");
             let base = reference.rsplit('/').next().unwrap_or(&reference);
@@ -1281,11 +1283,19 @@ fn lint_json_config(text: &str, core: &str) -> Vec<LintLine> {
         }
     };
     let Some(object) = value.as_object() else {
-        out.push(lint_line(None, "The document must be a JSON object", LINT_ERROR));
+        out.push(lint_line(
+            None,
+            "The document must be a JSON object",
+            LINT_ERROR,
+        ));
         return out;
     };
     if object.is_empty() {
-        out.push(lint_line(None, "The document is an empty object", LINT_WARNING));
+        out.push(lint_line(
+            None,
+            "The document is an empty object",
+            LINT_WARNING,
+        ));
     }
     let is_singbox = core.to_ascii_lowercase().contains("sing")
         || object
@@ -1354,10 +1364,8 @@ fn lint_json_config(text: &str, core: &str) -> Vec<LintLine> {
                             LINT_WARNING,
                         ));
                     }
-                    let remote = !matches!(
-                        kind,
-                        "direct" | "block" | "dns" | "selector" | "urltest"
-                    );
+                    let remote =
+                        !matches!(kind, "direct" | "block" | "dns" | "selector" | "urltest");
                     if remote {
                         if outbound
                             .get("server")
@@ -1385,9 +1393,7 @@ fn lint_json_config(text: &str, core: &str) -> Vec<LintLine> {
                         }
                     }
                 } else {
-                    let Some(kind) = outbound
-                        .get("protocol")
-                        .and_then(serde_json::Value::as_str)
+                    let Some(kind) = outbound.get("protocol").and_then(serde_json::Value::as_str)
                     else {
                         let hint = if outbound.get("type").is_some() {
                             " (found `type`; Xray expects `protocol` keyed outbounds)"
@@ -1423,7 +1429,13 @@ fn lint_json_config(text: &str, core: &str) -> Vec<LintLine> {
                     }
                     let remote = matches!(
                         kind,
-                        "vless" | "vmess" | "trojan" | "shadowsocks" | "socks" | "http" | "wireguard"
+                        "vless"
+                            | "vmess"
+                            | "trojan"
+                            | "shadowsocks"
+                            | "socks"
+                            | "http"
+                            | "wireguard"
                     );
                     if remote {
                         match outbound.get("settings") {
@@ -1475,11 +1487,7 @@ fn lint_json_config(text: &str, core: &str) -> Vec<LintLine> {
                 }
             }
         }
-        Some(_) => out.push(lint_line(
-            None,
-            "`outbounds` must be an array",
-            LINT_ERROR,
-        )),
+        Some(_) => out.push(lint_line(None, "`outbounds` must be an array", LINT_ERROR)),
     }
     if let Some(inbounds) = object.get("inbounds") {
         if !inbounds.is_array() {
@@ -1696,10 +1704,7 @@ fn lint_wireguard(text: &str) -> Vec<LintLine> {
         out.push(lint_line(None, "No `[Peer]` section found", LINT_ERROR));
     }
     for (section, key, value, number) in &entries {
-        let is_key = matches!(
-            key.as_str(),
-            "privatekey" | "publickey" | "presharedkey"
-        );
+        let is_key = matches!(key.as_str(), "privatekey" | "publickey" | "presharedkey");
         if is_key && !valid_wireguard_key(value) {
             out.push(lint_line(
                 Some(*number),
@@ -1804,7 +1809,9 @@ fn lint_edited_config(text: &str, core: &str, protocol: &str) -> Vec<LintLine> {
     if lower.contains("<ca>")
         || lower.contains("<cert>")
         || lower.contains("tls-client")
-        || lower.lines().any(|line| line.trim_start().starts_with("remote "))
+        || lower
+            .lines()
+            .any(|line| line.trim_start().starts_with("remote "))
         || protocol.eq_ignore_ascii_case("openvpn")
         || core.eq_ignore_ascii_case("openvpn")
     {
@@ -1886,6 +1893,7 @@ fn apply_edited_config(
     publish_groups(ui, &guard, pings);
     drop(guard);
     push_log(ui, logs, "config updated".to_string());
+    notify_probe_bypass_change(ui, logs);
     if reconnect {
         push_log(ui, logs, "reconnect to apply the edited config".to_string());
     }
@@ -1955,6 +1963,7 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
             publish_groups(&ui, &guard, &pings);
         }
         push_log(&ui, &logs, "config updated".to_string());
+        notify_probe_bypass_change(&ui, &logs);
         if ui.get_connected() && active_profile_id() == id {
             push_log(
                 &ui,
@@ -2136,10 +2145,12 @@ pub fn init(
 
     if let Ok(path) = std::env::var("BAMDAD_E2E_STATUS") {
         let weak = ui.as_weak();
+        let pings_status = pings.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_millis(250));
             let weak = weak.clone();
             let path = path.clone();
+            let pings_status = pings_status.clone();
             let sent = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     let mut text = format!(
@@ -2154,6 +2165,13 @@ pub fn init(
                     for index in count.saturating_sub(200)..count {
                         if let Some(line) = logs.row_data(index) {
                             text.push_str(&format!("log={line}\n"));
+                        }
+                    }
+                    if let Ok(map) = pings_status.lock() {
+                        let mut entries: Vec<(&String, &(String, i32))> = map.iter().collect();
+                        entries.sort_by_key(|(id, _)| *id);
+                        for (id, (value, state)) in entries {
+                            text.push_str(&format!("ping={id}={value}:{state}\n"));
                         }
                     }
                     let _ = std::fs::write(&path, text);
@@ -2279,7 +2297,13 @@ pub fn init(
             ui.set_update_version("2.3.0".into());
             ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.3.0".into());
             ui.set_update_download_state(state);
-            ui.set_update_download_progress(if state == 0 { 0.0 } else if state == 4 { 1.0 } else { 0.4 });
+            ui.set_update_download_progress(if state == 0 {
+                0.0
+            } else if state == 4 {
+                1.0
+            } else {
+                0.4
+            });
             ui.set_update_download_text(
                 match state {
                     1 => "32.0 MB / 80.0 MB · 40%",
@@ -2325,6 +2349,30 @@ pub fn init(
     if std::env::var("BAMDAD_PREVIEW_PING").is_ok() {
         ui.invoke_ping_all();
     }
+    if std::env::var("BAMDAD_E2E_PING_AFTER_CONNECT").is_ok() {
+        let weak = ui.as_weak();
+        let done = Arc::new(AtomicBool::new(false));
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let weak = weak.clone();
+            let done_inner = done.clone();
+            let sent = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    let tunnel_ready =
+                        cfg!(target_os = "android") || paths::run_dir().join("tun.state").is_file();
+                    if ui.get_connected() && tunnel_ready {
+                        ui.invoke_ping_all();
+                        done_inner.store(true, Ordering::SeqCst);
+                    }
+                } else {
+                    done_inner.store(true, Ordering::SeqCst);
+                }
+            });
+            if sent.is_err() || done.load(Ordering::SeqCst) {
+                break;
+            }
+        });
+    }
     if std::env::var("BAMDAD_PREVIEW_CONNECT").is_ok() {
         let weak = ui.as_weak();
         let timer = slint::Timer::default();
@@ -2361,7 +2409,8 @@ pub fn init(
     if std::env::var("BAMDAD_PREVIEW_EDITOR").is_ok() {
         let core = "Xray";
         let protocol = "vless";
-        let body = "{\n  \"outbounds\": [\n    { \"protocol\": \"vless\", \"settings\": {} }\n  ]\n";
+        let body =
+            "{\n  \"outbounds\": [\n    { \"protocol\": \"vless\", \"settings\": {} }\n  ]\n";
         ui.set_edit_config_name("lab-ss · Germany · Frankfurt".into());
         ui.set_edit_config_core(core.into());
         ui.set_edit_config_protocol(protocol.into());
@@ -2623,10 +2672,7 @@ fn set_user_location(ui: &AppWindow, code: Option<&str>) {
 }
 
 fn route_key_point((lat, lon): (f32, f32)) -> (i32, i32) {
-    (
-        (lat * 100.0).round() as i32,
-        (lon * 100.0).round() as i32,
-    )
+    ((lat * 100.0).round() as i32, (lon * 100.0).round() as i32)
 }
 
 fn route_layer_data(layer: &crate::globe::RouteLayer) -> crate::RouteLayerData {
@@ -2765,15 +2811,9 @@ fn set_endpoint_location(
     recompute_route(ui);
 }
 
-const DOH_ENDPOINTS: [&str; 2] = [
-    "https://1.1.1.1/dns-query",
-    "https://dns.google/resolve",
-];
+const DOH_ENDPOINTS: [&str; 2] = ["https://1.1.1.1/dns-query", "https://dns.google/resolve"];
 
-fn parse_doh_answer(
-    value: &serde_json::Value,
-    record_type: u64,
-) -> Option<std::net::IpAddr> {
+fn parse_doh_answer(value: &serde_json::Value, record_type: u64) -> Option<std::net::IpAddr> {
     value
         .get("Answer")
         .and_then(serde_json::Value::as_array)?
@@ -3750,6 +3790,23 @@ fn profile_endpoint_bypasses(profiles: &[config::Profile], timeout: Duration) ->
     resolved
 }
 
+/// Android's VpnService routes cannot be changed without rebuilding the
+/// interface. When profiles or their endpoints change while connected, tell
+/// the user to reconnect before expecting the new endpoint to be probed over
+/// the physical route. Desktop updates tun2socks routes live instead.
+#[cfg(target_os = "android")]
+fn notify_probe_bypass_change(ui: &AppWindow, logs: &LogBuffer) {
+    if !ui.get_connected() {
+        return;
+    }
+    let message = "Reconnect to include this profile's server in the tunnel bypass for probing";
+    push_log(ui, logs, message.to_string());
+    show_toast(ui, message.to_string(), 3);
+}
+
+#[cfg(not(target_os = "android"))]
+fn notify_probe_bypass_change(_ui: &AppWindow, _logs: &LogBuffer) {}
+
 /// User bypass routes plus the private ranges kept outside the tunnel when
 /// "Allow LAN" is enabled.
 fn effective_bypass(settings: &config::AppSettings) -> Vec<String> {
@@ -3957,7 +4014,11 @@ fn run_update_check(logs: LogBuffer, manual: bool) {
                 show_toast(&ui, "Bamdad is up to date".to_string(), 2);
             }
             UpdateCheck::Failed if manual => {
-                push_log(&ui, &logs, "update check: could not reach GitHub".to_string());
+                push_log(
+                    &ui,
+                    &logs,
+                    "update check: could not reach GitHub".to_string(),
+                );
                 show_toast(&ui, "Could not check for updates".to_string(), 3);
             }
             _ => {}
@@ -3975,18 +4036,66 @@ fn push_log_via_current(logs: &LogBuffer, line: String) {
     });
 }
 
+fn update_proxy_port() -> Option<u16> {
+    if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
+        return None;
+    }
+    let port = ACTIVE_HTTP_PROXY_PORT.load(Ordering::Relaxed);
+    (port > 0).then_some(port)
+}
+
+fn proxy_attempt_ports(active: Option<u16>) -> Vec<Option<u16>> {
+    let mut ports = Vec::new();
+    if let Some(port) = active {
+        ports.push(Some(port));
+    }
+    ports.push(None);
+    ports
+}
+
+fn update_agent(
+    timeout: Duration,
+    connect_timeout: Option<Duration>,
+    proxy_port: Option<u16>,
+) -> ureq::Agent {
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout(timeout)
+        .user_agent(&bamdad_core::device::user_agent());
+    if let Some(connect_timeout) = connect_timeout {
+        builder = builder.timeout_connect(connect_timeout);
+    }
+    if let Some(port) = proxy_port {
+        if let Ok(proxy) = ureq::Proxy::new(format!("http://127.0.0.1:{port}")) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    builder.build()
+}
+
 fn fetch_release() -> Option<ReleaseInfo> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(20))
-        .user_agent(&bamdad_core::device::user_agent())
-        .build();
-    let response = agent
-        .get("https://api.github.com/repos/mehrnet/bamdad/releases/latest")
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .ok()?;
-    let body = response.into_string().ok()?;
-    let value: serde_json::Value = serde_json::from_str(&body).ok()?;
+    for port in proxy_attempt_ports(update_proxy_port()) {
+        let agent = update_agent(Duration::from_secs(20), None, port);
+        let response = agent
+            .get("https://api.github.com/repos/mehrnet/bamdad/releases/latest")
+            .set("Accept", "application/vnd.github+json")
+            .call()
+            .ok();
+        let Some(response) = response else { continue };
+        let Ok(body) = response.into_string() else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
+            continue;
+        };
+        let Some(release) = parse_release(&value) else {
+            continue;
+        };
+        return Some(release);
+    }
+    None
+}
+
+fn parse_release(value: &serde_json::Value) -> Option<ReleaseInfo> {
     let version = value
         .get("tag_name")?
         .as_str()?
@@ -4135,11 +4244,7 @@ fn start_update_download_async() {
                 UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
                 *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
                 save_download_record(&Some(record.clone()));
-                publish_download_ui(
-                    1,
-                    0.0,
-                    download_progress_text(0, record.total, ""),
-                );
+                publish_download_ui(1, 0.0, download_progress_text(0, record.total, ""));
                 spawn_update_download_worker(record);
             }
             Err(message) => {
@@ -4192,6 +4297,33 @@ fn spawn_update_download_worker(record: UpdateDownloadRecord) {
         run_update_download_worker(record);
         UPDATE_DOWNLOAD_RUNNING.store(false, Ordering::SeqCst);
     });
+}
+
+fn open_update_request(url: &str, downloaded: u64) -> Result<ureq::Response, String> {
+    let mut last_error = String::new();
+    for port in proxy_attempt_ports(update_proxy_port()) {
+        let agent = update_agent(
+            Duration::from_secs(900),
+            Some(Duration::from_secs(20)),
+            port,
+        );
+        let mut request = agent.get(url);
+        let range = format!("bytes={downloaded}-");
+        if downloaded > 0 {
+            request = request.set("Range", &range);
+        }
+        match request.call() {
+            Ok(response) => {
+                let status = response.status();
+                if status == 200 || status == 206 {
+                    return Ok(response);
+                }
+                last_error = format!("server returned HTTP {status}");
+            }
+            Err(error) => last_error = format!("connection failed: {error}"),
+        }
+    }
+    Err(last_error)
 }
 
 fn run_update_download_worker(mut record: UpdateDownloadRecord) {
@@ -4247,18 +4379,8 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
             continue;
         }
 
-        let agent = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(20))
-            .timeout(Duration::from_secs(900))
-            .user_agent(&bamdad_core::device::user_agent())
-            .build();
-        let mut request = agent.get(&record.url);
-        let range = format!("bytes={downloaded}-");
-        if downloaded > 0 {
-            request = request.set("Range", &range);
-        }
-        let failure = match request.call() {
-            Err(error) => Some(format!("connection failed: {error}")),
+        let failure = match open_update_request(&record.url, downloaded) {
+            Err(error) => Some(error),
             Ok(response) => {
                 let status = response.status();
                 if status != 200 && status != 206 {
@@ -4472,7 +4594,11 @@ fn resume_update_download_async() {
 fn cancel_update_download() {
     UPDATE_DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
     UPDATE_DOWNLOAD_PAUSED.store(true, Ordering::SeqCst);
-    let record = UPDATE_DOWNLOAD.lock().unwrap().take().or_else(load_download_record);
+    let record = UPDATE_DOWNLOAD
+        .lock()
+        .unwrap()
+        .take()
+        .or_else(load_download_record);
     if let Some(record) = record {
         let _ = std::fs::remove_file(update_download_part_path(&record.asset));
         let _ = std::fs::remove_file(update_download_final_path(&record.asset));
@@ -4554,15 +4680,24 @@ fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<
 /// this process to exit before replacing any binaries.
 #[cfg(not(target_os = "android"))]
 fn prepare_desktop_update(engine: &EngineHandle, logs: &LogBuffer, version: &str) {
-    push_log_via_current(logs, format!("preparing update to {version}: stopping connection"));
+    push_log_via_current(
+        logs,
+        format!("preparing update to {version}: stopping connection"),
+    );
     crate::persist::flush();
     let tun_stopped = std::panic::catch_unwind(|| crate::desktop_tun::stop()).is_ok();
     if !tun_stopped {
-        push_log_via_current(logs, "update: tunnel helper stop reported an error".to_string());
+        push_log_via_current(
+            logs,
+            "update: tunnel helper stop reported an error".to_string(),
+        );
     }
     let engine_stopped = engine.stop_and_wait(Duration::from_secs(8));
     if !engine_stopped {
-        push_log_via_current(logs, "update: core did not stop before the timeout".to_string());
+        push_log_via_current(
+            logs,
+            "update: core did not stop before the timeout".to_string(),
+        );
     }
     let _ = bamdad_core::system_proxy::disable();
     crate::persist::flush();
@@ -4577,13 +4712,16 @@ fn report_update_result(ui: &AppWindow, logs: &LogBuffer) {
             show_toast(ui, format!("Updated to Bamdad {version}"), 2);
         } else if let Some(reason) = result.strip_prefix("failed ").map(str::trim) {
             push_log(ui, logs, format!("update failed: {reason}"));
-            show_toast(ui, "Update failed; previous version restored".to_string(), 3);
+            show_toast(
+                ui,
+                "Update failed; previous version restored".to_string(),
+                3,
+            );
         }
     }
     #[cfg(target_os = "android")]
     let _ = (ui, logs);
 }
-
 
 fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
     let Some(record) = load_download_record() else {
@@ -4617,7 +4755,11 @@ fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
         ui.set_update_download_state(1);
         ui.set_update_download_progress(download_progress(downloaded, record.total));
         ui.set_update_download_text(download_progress_text(downloaded, record.total, "").into());
-        push_log(&ui, &logs, "resuming background update download".to_string());
+        push_log(
+            &ui,
+            &logs,
+            "resuming background update download".to_string(),
+        );
         UPDATE_DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
         UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
         spawn_update_download_worker(record);
@@ -4649,16 +4791,18 @@ fn update_asset_name(version: &str) -> Option<String> {
 }
 
 fn download_string(url: &str) -> Result<String, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(30))
-        .user_agent(&bamdad_core::device::user_agent())
-        .build();
-    agent
-        .get(url)
-        .call()
-        .map_err(|error| error.to_string())?
-        .into_string()
-        .map_err(|error| error.to_string())
+    let mut last_error = String::new();
+    for port in proxy_attempt_ports(update_proxy_port()) {
+        let agent = update_agent(Duration::from_secs(30), None, port);
+        match agent.get(url).call() {
+            Ok(response) => match response.into_string() {
+                Ok(body) => return Ok(body),
+                Err(error) => last_error = error.to_string(),
+            },
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    Err(last_error)
 }
 
 fn checksum_for(checksums: &str, name: &str) -> Option<String> {
@@ -4677,7 +4821,6 @@ fn open_installer(path: &std::path::Path, version: &str) -> Result<String, Strin
         "Bamdad {version} downloaded; confirm the Android package installer."
     ))
 }
-
 
 fn sha256_file(path: &std::path::Path) -> Result<String, String> {
     use std::io::Read;
@@ -4705,8 +4848,8 @@ impl Sha256 {
     fn new() -> Self {
         Self {
             state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
-                0x1f83d9ab, 0x5be0cd19,
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
             ],
             block: [0; 64],
             block_len: 0,
@@ -4762,17 +4905,16 @@ impl Sha256 {
 
     fn compress(&mut self) {
         const K: [u32; 64] = [
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-            0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-            0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-            0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-            0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-            0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-            0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-            0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
+            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
+            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
+            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
+            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
+            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
+            0xc67178f2,
         ];
         let mut w = [0u32; 64];
         for index in 0..16 {
@@ -5264,10 +5406,7 @@ fn split_name_lines(parts: Vec<NamePart>, budget: usize) -> Vec<NameLine> {
     let remaining: usize = glyphs[rest..].iter().map(name_part_width).sum();
     let (mut second, elided) = if remaining > budget {
         let (end, _) = take_name_line(&glyphs, rest, budget.saturating_sub(30).max(10));
-        (
-            name_line_parts(&glyphs, rest, end.max(rest + 1)),
-            true,
-        )
+        (name_line_parts(&glyphs, rest, end.max(rest + 1)), true)
     } else {
         (name_line_parts(&glyphs, rest, glyphs.len()), false)
     };
@@ -5480,7 +5619,10 @@ pub(crate) struct SubscriptionDisplay {
 }
 
 pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> SubscriptionDisplay {
-    let used = meta.upload.unwrap_or(0).saturating_add(meta.download.unwrap_or(0));
+    let used = meta
+        .upload
+        .unwrap_or(0)
+        .saturating_add(meta.download.unwrap_or(0));
     let (usage_text, usage_ratio, usage_known) = match meta.total {
         Some(total) if total > 0 => (
             format!("{} / {}", format_bytes(used), format_bytes(total)),
@@ -5516,10 +5658,7 @@ fn expiry_label(expire: i64) -> String {
         if hours >= 24 {
             return "1 Day Left".to_string();
         }
-        return format!(
-            "{hours} Hour{} Left",
-            if hours == 1 { "" } else { "s" }
-        );
+        return format!("{hours} Hour{} Left", if hours == 1 { "" } else { "s" });
     }
     let days = (remaining + 86_399) / 86_400;
     format!("{days} Day{} Left", if days == 1 { "" } else { "s" })
@@ -5965,7 +6104,8 @@ fn schedule_subscription_refresh(
                     let Some(meta) = guard.subscription_meta(url) else {
                         continue;
                     };
-                    let Some(hours) = meta.interval_override_hours.or(meta.update_interval_hours) else {
+                    let Some(hours) = meta.interval_override_hours.or(meta.update_interval_hours)
+                    else {
                         continue;
                     };
                     let interval = u64::from(hours) * 3600;
@@ -6124,8 +6264,7 @@ fn refresh_group_async(
                             )
                         })
                         .collect();
-                    let order =
-                        merge_subscription_order(&old_order, &old_keys, &new_profiles);
+                    let order = merge_subscription_order(&old_order, &old_keys, &new_profiles);
                     guard.group_order.insert(id.clone(), order);
                     if selected_in_group {
                         if let Some(selected) = keep_id.or(first_id) {
@@ -6147,6 +6286,7 @@ fn refresh_group_async(
                         .count();
                     drop(guard);
                     push_log(&ui, &logs, format!("subscription updated: {count} configs"));
+                    notify_probe_bypass_change(&ui, &logs);
                     finish_group_update(
                         &ui,
                         &store,
@@ -6323,6 +6463,7 @@ fn setup_callbacks(
                 drop(guard);
                 push_log(&ui, &logs, format!("imported {name} ({label})"));
                 ui.set_status_text("Imported".into());
+                notify_probe_bypass_change(&ui, &logs);
                 return;
             }
 
@@ -6367,6 +6508,7 @@ fn setup_callbacks(
                         ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
                         drop(guard);
                         push_log(&ui, &logs, format!("imported {name}"));
+                        notify_probe_bypass_change(&ui, &logs);
                     }
                     Ok(_) => {
                         push_log(
@@ -6398,6 +6540,7 @@ fn setup_callbacks(
                 drop(guard);
                 push_log(&ui, &logs, format!("imported {name} ({label})"));
                 ui.set_status_text("Imported".into());
+                notify_probe_bypass_change(&ui, &logs);
                 return;
             }
 
@@ -6432,6 +6575,7 @@ fn setup_callbacks(
                     drop(guard);
 
                     push_log(&ui, &logs, format!("imported {name} for {}", core.label()));
+                    notify_probe_bypass_change(&ui, &logs);
                 }
                 Err(error) => {
                     push_log(&ui, &logs, format!("import failed: {error}"));
@@ -6888,7 +7032,9 @@ fn setup_callbacks(
 
     {
         let logs = logs.clone();
-        ui.on_check_updates(move || { check_for_updates_async(logs.clone()); });
+        ui.on_check_updates(move || {
+            check_for_updates_async(logs.clone());
+        });
     }
 
     {
@@ -6901,19 +7047,27 @@ fn setup_callbacks(
     }
 
     {
-        ui.on_start_update_download(move || { start_update_download_async(); });
+        ui.on_start_update_download(move || {
+            start_update_download_async();
+        });
     }
 
     {
-        ui.on_pause_update_download(move || { pause_update_download(); });
+        ui.on_pause_update_download(move || {
+            pause_update_download();
+        });
     }
 
     {
-        ui.on_resume_update_download(move || { resume_update_download_async(); });
+        ui.on_resume_update_download(move || {
+            resume_update_download_async();
+        });
     }
 
     {
-        ui.on_cancel_update_download(move || { cancel_update_download(); });
+        ui.on_cancel_update_download(move || {
+            cancel_update_download();
+        });
     }
 
     {
@@ -7335,6 +7489,7 @@ fn setup_callbacks(
                                 .count();
                             drop(guard);
                             push_log(&ui, &logs, format!("subscription added: {count} configs"));
+                            notify_probe_bypass_change(&ui, &logs);
                             finish_group_update(
                                 &ui,
                                 &store,
@@ -7467,6 +7622,7 @@ fn setup_callbacks(
             drop(guard);
             push_log(&ui, &logs, format!("imported {label}"));
             ui.set_status_text("Imported".into());
+            notify_probe_bypass_change(&ui, &logs);
             true
         });
     }
@@ -7868,7 +8024,9 @@ fn setup_callbacks(
                     )
                 })
             };
-            let Some((name, text, core, protocol)) = info else { return };
+            let Some((name, text, core, protocol)) = info else {
+                return;
+            };
             if text.trim().is_empty() {
                 push_log(&ui, &logs, "this config has no editable body".to_string());
                 return;
@@ -8304,7 +8462,11 @@ fn fetch_subscription(
     url: &str,
     proxy_port: Option<u16>,
     user_agent: &str,
-) -> anyhow::Result<(Option<String>, config::SubscriptionMeta, Vec<config::Profile>)> {
+) -> anyhow::Result<(
+    Option<String>,
+    config::SubscriptionMeta,
+    Vec<config::Profile>,
+)> {
     let fragment = subscription_fragment(url);
     let parsed = url::Url::parse(url).ok();
     let request_url = parsed
@@ -8369,11 +8531,14 @@ fn fetch_subscription(
     // the server.
     // A URL fragment is an explicit local name; then the header title, then a
     // `#profile-title:` body comment, then the provider host.
-    let title = fragment.or(title).or_else(|| meta.title.clone()).or_else(|| {
-        parsed
-            .as_ref()
-            .and_then(|url| url.host_str().map(ToOwned::to_owned))
-    });
+    let title = fragment
+        .or(title)
+        .or_else(|| meta.title.clone())
+        .or_else(|| {
+            parsed
+                .as_ref()
+                .and_then(|url| url.host_str().map(ToOwned::to_owned))
+        });
     Ok((title, meta, nodes))
 }
 
@@ -8454,14 +8619,22 @@ fn parse_subscription_userinfo(value: &str, meta: &mut config::SubscriptionMeta)
 
 fn subscription_meta_from_headers(response: &ureq::Response) -> config::SubscriptionMeta {
     let mut meta = config::SubscriptionMeta {
-        title: response.header("profile-title").map(header_text).filter(|text| !text.is_empty()),
-        web_page: response.header("profile-web-page-url").and_then(provider_url),
+        title: response
+            .header("profile-title")
+            .map(header_text)
+            .filter(|text| !text.is_empty()),
+        web_page: response
+            .header("profile-web-page-url")
+            .and_then(provider_url),
         support: response.header("support-url").and_then(provider_url),
         update_interval_hours: response
             .header("profile-update-interval")
             .and_then(|value| header_text(value).parse::<u32>().ok())
             .filter(|hours| *hours > 0),
-        announce: response.header("announce").map(header_text).filter(|text| !text.is_empty()),
+        announce: response
+            .header("announce")
+            .map(header_text)
+            .filter(|text| !text.is_empty()),
         announce_url: response.header("announce-url").and_then(provider_url),
         ..Default::default()
     };
@@ -8497,9 +8670,7 @@ fn merge_subscription_meta(
 
 /// The text form of a link-list response, decoded from base64 when needed.
 fn subscription_body_text(body: &str) -> Option<String> {
-    let text = body
-        .trim_start_matches(['\u{feff}', '\u{200b}'])
-        .trim();
+    let text = body.trim_start_matches(['\u{feff}', '\u{200b}']).trim();
     if text.is_empty() {
         return None;
     }
@@ -8569,9 +8740,7 @@ fn subscription_body_meta(body: &str) -> config::SubscriptionMeta {
                     .ok()
                     .filter(|hours| *hours > 0)
             }
-            "subscription-userinfo" => {
-                parse_subscription_userinfo(&header_text(value), &mut meta)
-            }
+            "subscription-userinfo" => parse_subscription_userinfo(&header_text(value), &mut meta),
             "announce" => {
                 let text = header_text(value);
                 if !text.is_empty() {
@@ -8590,9 +8759,7 @@ fn subscription_body_meta(body: &str) -> config::SubscriptionMeta {
 /// hybrid `{"links": [...], "xray": [...]}` object depending on their inbounds
 /// and on the client. The user enters one URL; all shapes must work.
 fn parse_subscription_body(url: &str, body: &str) -> Vec<config::Profile> {
-    let text = body
-        .trim_start_matches(['\u{feff}', '\u{200b}'])
-        .trim();
+    let text = body.trim_start_matches(['\u{feff}', '\u{200b}']).trim();
     if text.is_empty() {
         return Vec::new();
     }
@@ -8626,9 +8793,7 @@ fn parse_subscription_body(url: &str, body: &str) -> Vec<config::Profile> {
         let Ok(decoded) = String::from_utf8(decoded) else {
             continue;
         };
-        let decoded = decoded
-            .trim_start_matches(['\u{feff}', '\u{200b}'])
-            .trim();
+        let decoded = decoded.trim_start_matches(['\u{feff}', '\u{200b}']).trim();
         if decoded.starts_with('{') || decoded.starts_with('[') {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(decoded) {
                 let nodes = subscription_json_nodes(url, &value);
@@ -8860,8 +9025,8 @@ fn ping_mode(
         };
     }
 
-    let openvpn = profile.transport == bamdad_core::Transport::OpenVpn
-        && profile.raw_config.is_some();
+    let openvpn =
+        profile.transport == bamdad_core::Transport::OpenVpn && profile.raw_config.is_some();
     if openvpn {
         // Desktop OpenVPN probing still needs the packet-socketpair backend,
         // which only exists on Android today.
@@ -8927,12 +9092,10 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
 
-    let binary = bamdad_core::binary::resolve_desktop_wg().ok_or_else(|| {
-        CoreError::Spawn("WireGuard sidecar not found (bamdad-wg)".to_string())
-    })?;
-    paths::ensure_layout().map_err(|error| {
-        CoreError::Spawn(format!("could not create data directory: {error}"))
-    })?;
+    let binary = bamdad_core::binary::resolve_desktop_wg()
+        .ok_or_else(|| CoreError::Spawn("WireGuard sidecar not found (bamdad-wg)".to_string()))?;
+    paths::ensure_layout()
+        .map_err(|error| CoreError::Spawn(format!("could not create data directory: {error}")))?;
     let config_path = paths::run_dir().join(format!("probe-wg-{}.conf", config::new_id()));
     std::fs::write(&config_path, raw)
         .map_err(|error| CoreError::Spawn(format!("write probe config: {error}")))?;
@@ -8954,7 +9117,10 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
         .stdout
         .take()
         .ok_or_else(|| CoreError::Spawn("sidecar has no stdout".to_string()))?;
-    let _guard = DesktopNativeProbe { child, config: config_path };
+    let _guard = DesktopNativeProbe {
+        child,
+        config: config_path,
+    };
     let (sender, receiver) = mpsc::channel::<Option<u16>>();
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
@@ -9001,10 +9167,7 @@ impl Drop for DesktopNativeProbe {
 }
 
 #[cfg(not(target_os = "android"))]
-fn probe_openvpn_desktop(
-    profile: &config::Profile,
-    timeout: Duration,
-) -> Result<u64, CoreError> {
+fn probe_openvpn_desktop(profile: &config::Profile, timeout: Duration) -> Result<u64, CoreError> {
     let raw = profile
         .raw_config
         .clone()
@@ -9038,8 +9201,7 @@ fn probe_openvpn_desktop(
     let user = profile.auth_user.as_deref().unwrap_or_default();
     let pass = profile.auth_pass.as_deref().unwrap_or_default();
     if !user.is_empty() || !pass.is_empty() {
-        let auth_path = write_ovpn_auth_file(&run_dir, user, pass, "")
-            .map_err(CoreError::Spawn)?;
+        let auth_path = write_ovpn_auth_file(&run_dir, user, pass, "").map_err(CoreError::Spawn)?;
         command.arg("--auth-file").arg(&auth_path);
     }
     let mut child = command
@@ -9054,7 +9216,10 @@ fn probe_openvpn_desktop(
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         use std::io::BufRead;
-        for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+        for line in std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+        {
             if line.starts_with("READY ") {
                 let _ = ready_tx.send(());
                 break;
@@ -9063,10 +9228,7 @@ fn probe_openvpn_desktop(
     });
 
     let result = if ready_rx.recv_timeout(timeout).is_ok() {
-        httpprobe::measure(
-            httpprobe::Route::Socks(socks_port),
-            Duration::from_secs(10),
-        )
+        httpprobe::measure(httpprobe::Route::Socks(socks_port), Duration::from_secs(10))
     } else {
         Err(CoreError::Spawn(
             "OpenVPN probe did not become ready".to_string(),
@@ -9190,6 +9352,21 @@ fn begin_ping_batch(
         .count()
         == 1;
     runtime.spawn(async move {
+        #[cfg(not(target_os = "android"))]
+        if connected && crate::desktop_tun::active() {
+            let profiles: Vec<config::Profile> = plan
+                .iter()
+                .filter(|(_, mode)| !matches!(mode, PingMode::ActiveProxy | PingMode::Skip))
+                .map(|(profile, _)| profile.clone())
+                .collect();
+            if !profiles.is_empty() {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let cidrs = profile_endpoint_bypasses(&profiles, Duration::from_secs(2));
+                    let _ = crate::desktop_tun::add_bypasses(&cidrs);
+                })
+                .await;
+            }
+        }
         let mut results: Vec<(String, String, i32)> = Vec::new();
         let limit = Arc::new(tokio::sync::Semaphore::new(16));
         // A full-config probe starts a real core per profile, so keep fewer in
@@ -9207,8 +9384,8 @@ fn begin_ping_batch(
                 PingMode::Proxy => {
                     let custom = profile.protocol == "custom";
                     let shadowsocks = matches!(profile.protocol.as_str(), "ss" | "shadowsocks");
-                    let direct =
-                        profile.protocol.eq_ignore_ascii_case("direct") || profile.address == "local";
+                    let direct = profile.protocol.eq_ignore_ascii_case("direct")
+                        || profile.address == "local";
                     if full_config_probe || custom || shadowsocks || direct {
                         let permit = full_limit.clone();
                         let id = profile.id;
@@ -9525,6 +9702,7 @@ fn spawn_start_watchdog(
                 // a late UP would otherwise turn the bar green after the
                 // timeout was already reported.
                 NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
+                ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 crate::stop_native_tunnel();
                 if KILL_SWITCH.load(Ordering::SeqCst) {
                     crate::start_kill_switch();
@@ -9663,8 +9841,7 @@ fn start_native_telemetry(ui: Weak<AppWindow>, port: u16, generation: u64) {
             if NATIVE_GENERATION.load(Ordering::SeqCst) != generation {
                 break;
             }
-            if let Ok((up, down)) =
-                bamdad_core::stats::query_clash_traffic("127.0.0.1", port).await
+            if let Ok((up, down)) = bamdad_core::stats::query_clash_traffic("127.0.0.1", port).await
             {
                 total_up = total_up.saturating_add(up);
                 total_down = total_down.saturating_add(down);
@@ -9815,7 +9992,8 @@ fn openvpn_uses_tap(profile: &config::Profile) -> bool {
     }) || raw.contains("<tun>tap</tun>")
 }
 
-fn openvpn_needs_auth(profile: &config::Profile) -> bool {    if profile.transport != bamdad_core::Transport::OpenVpn {
+fn openvpn_needs_auth(profile: &config::Profile) -> bool {
+    if profile.transport != bamdad_core::Transport::OpenVpn {
         return false;
     }
     let Some(raw) = profile.raw_config.as_deref() else {
@@ -9947,6 +10125,7 @@ fn start_connection(
                 }
             };
             NATIVE_TUNNEL_ACTIVE.store(true, Ordering::SeqCst);
+            ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
             crate::reset_native_event_state();
             engine.stop();
             crate::stop_android_vpn();
@@ -9984,7 +10163,11 @@ fn start_connection(
                     return;
                 };
                 if let Err(error) = paths::ensure_layout() {
-                    push_log(ui, logs, format!("could not create data directory: {error}"));
+                    push_log(
+                        ui,
+                        logs,
+                        format!("could not create data directory: {error}"),
+                    );
                     cancel_starting(ui, was_connected);
                     return;
                 }
@@ -10003,8 +10186,8 @@ fn start_connection(
                             return;
                         }
                     };
-                    let config_path = paths::run_dir()
-                        .join(format!("ovpn-native-{}.ovpn", config::new_id()));
+                    let config_path =
+                        paths::run_dir().join(format!("ovpn-native-{}.ovpn", config::new_id()));
                     if let Err(error) = write_private_text(&config_path, &raw) {
                         push_log(ui, logs, format!("could not write OpenVPN config: {error}"));
                         cancel_starting(ui, was_connected);
@@ -10032,9 +10215,7 @@ fn start_connection(
                     }
                     // Loopback is already local; a host route via the physical
                     // gateway would break the OpenVPN transport itself.
-                    bypass.retain(|cidr| {
-                        !cidr.starts_with("127.") && !cidr.starts_with("::1")
-                    });
+                    bypass.retain(|cidr| !cidr.starts_with("127.") && !cidr.starts_with("::1"));
                     let mut dns: Vec<String> = settings
                         .custom_dns
                         .split(',')
@@ -10101,25 +10282,16 @@ fn start_connection(
                                                 .split_whitespace()
                                                 .next()
                                                 .unwrap_or(address);
-                                            let ip =
-                                                address.split('/').next().unwrap_or(address);
+                                            let ip = address.split('/').next().unwrap_or(address);
                                             ui.set_tunnel_ip(ip.into());
                                         }
                                     }
                                     push_log(&ui, &logs, message);
                                     start_native_telemetry(ui.as_weak(), stats_port, generation);
-                                    start_native_log_tail(
-                                        ui.as_weak(),
-                                        logs.clone(),
-                                        generation,
-                                    );
+                                    start_native_log_tail(ui.as_weak(), logs.clone(), generation);
                                 }
                                 Err(error) => {
-                                    push_log(
-                                        &ui,
-                                        &logs,
-                                        format!("native OpenVPN tunnel: {error}"),
-                                    );
+                                    push_log(&ui, &logs, format!("native OpenVPN tunnel: {error}"));
                                     ui.set_busy(false);
                                     ui.set_status_text("Native tunnel failed".into());
                                 }
@@ -10166,6 +10338,7 @@ fn start_connection(
                     extra_args.push(settings.custom_dns.trim().to_string());
                 }
                 VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
+                ACTIVE_HTTP_PROXY_PORT.store(settings.http_port, Ordering::Relaxed);
                 push_log(
                     ui,
                     logs,
@@ -10214,7 +10387,11 @@ fn start_connection(
                     return;
                 };
                 if let Err(error) = paths::ensure_layout() {
-                    push_log(ui, logs, format!("could not create data directory: {error}"));
+                    push_log(
+                        ui,
+                        logs,
+                        format!("could not create data directory: {error}"),
+                    );
                     cancel_starting(ui, was_connected);
                     return;
                 }
@@ -10227,6 +10404,7 @@ fn start_connection(
                     }
                 };
                 VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
+                ACTIVE_HTTP_PROXY_PORT.store(settings.http_port, Ordering::Relaxed);
                 let spec = LaunchSpec {
                     core: CoreKind::SingBox,
                     binary: sidecar,
@@ -10363,10 +10541,11 @@ fn start_connection(
         }
     };
     let mut prepared = prepared;
-    if std::env::var("BAMDAD_E2E_XRAY_DEBUG").is_ok()
-        && profile.core == CoreKind::Xray
-    {
-        if let Some(log) = prepared.get_mut("log").and_then(|value| value.as_object_mut()) {
+    if std::env::var("BAMDAD_E2E_XRAY_DEBUG").is_ok() && profile.core == CoreKind::Xray {
+        if let Some(log) = prepared
+            .get_mut("log")
+            .and_then(|value| value.as_object_mut())
+        {
             log.insert("loglevel".into(), serde_json::json!("debug"));
         }
     }
@@ -10382,6 +10561,7 @@ fn start_connection(
     }
 
     VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
+    ACTIVE_HTTP_PROXY_PORT.store(settings.http_port, Ordering::Relaxed);
 
     let spec = LaunchSpec {
         core: profile.core,
@@ -10400,11 +10580,7 @@ fn start_connection(
 }
 
 #[cfg(not(target_os = "android"))]
-fn maybe_enable_system_proxy(
-    ui: &AppWindow,
-    settings: &config::AppSettings,
-    logs: &LogBuffer,
-) {
+fn maybe_enable_system_proxy(ui: &AppWindow, settings: &config::AppSettings, logs: &LogBuffer) {
     if !settings.system_proxy {
         return;
     }
@@ -10428,12 +10604,7 @@ fn maybe_enable_system_proxy(
 }
 
 #[cfg(target_os = "android")]
-fn maybe_enable_system_proxy(
-    _ui: &AppWindow,
-    _settings: &config::AppSettings,
-    _logs: &LogBuffer,
-) {
-}
+fn maybe_enable_system_proxy(_ui: &AppWindow, _settings: &config::AppSettings, _logs: &LogBuffer) {}
 
 fn stop_connection(
     ui: &AppWindow,
@@ -10442,6 +10613,7 @@ fn stop_connection(
     logs: &LogBuffer,
 ) {
     NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
+    ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
     let _ = new_session();
     *BUSY_SINCE.lock().unwrap() = None;
     SWITCHING.store(false, Ordering::SeqCst);
@@ -10551,6 +10723,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
     match event {
         EngineEvent::State(state) => match state {
             EngineState::Stopped => {
+                ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 // A start in flight emits Stopped from the engine it just
                 // stopped (the actor answers Stop with Stopped when there is
                 // no session yet). Applying that would flip a fresh native
@@ -10687,8 +10860,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                                     let settings = store.lock().unwrap().settings.clone();
                                     maybe_enable_system_proxy(&ui, &settings, &logs);
                                     start_desktop_tunnel(&ui, &logs, &store, port);
-                                    let profile =
-                                        store.lock().unwrap().selected_profile().cloned();
+                                    let profile = store.lock().unwrap().selected_profile().cloned();
                                     if let Some(profile) = profile {
                                         resolve_endpoint_async(&ui, &profile);
                                     }
@@ -10779,6 +10951,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 }
             }
             EngineState::Stopping => {
+                ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 if SWITCHING.load(Ordering::SeqCst) {
                     ui.set_busy(true);
                     ui.set_status_text("Switching…".into());
@@ -10791,6 +10964,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 stop_desktop_tunnel_async();
             }
             EngineState::Error(message) => {
+                ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 let proxy_failure = PROXY_FAILURE.swap(false, Ordering::SeqCst);
                 STARTING.store(false, Ordering::SeqCst);
                 SWITCHING.store(false, Ordering::SeqCst);
@@ -11119,9 +11293,7 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
     out.push('\n');
     // The in-memory view is empty after a process kill/restart. The
     // persistent tail covers that gap on every platform.
-    if let Ok(text) =
-        std::fs::read_to_string(bamdad_core::paths::data_dir().join("bamdad.log"))
-    {
+    if let Ok(text) = std::fs::read_to_string(bamdad_core::paths::data_dir().join("bamdad.log")) {
         let lines: Vec<String> = text.lines().map(redact_log_line).collect();
         if !lines.is_empty() {
             out.push_str("\npersistent log tail (redacted)\n");
@@ -11429,9 +11601,7 @@ fn animate_sparklines(ui: &AppWindow) {
     let max = history.max.max(1.0);
     ui.set_sparkline_down_path(sparkline_path(&history.down_samples, max, 90, shift).into());
     ui.set_sparkline_up_path(sparkline_path(&history.up_samples, max, 90, shift).into());
-    ui.set_sparkline_down_fill(
-        sparkline_fill_path(&history.down_samples, max, 90, shift).into(),
-    );
+    ui.set_sparkline_down_fill(sparkline_fill_path(&history.down_samples, max, 90, shift).into());
     ui.set_sparkline_up_fill(sparkline_fill_path(&history.up_samples, max, 90, shift).into());
 }
 
@@ -11608,9 +11778,9 @@ mod tests {
         display_name, group_model, inline_openvpn_auth_refs, mask_ipv4, mask_ipv6,
         openvpn_needs_auth, openvpn_uses_tap, should_ignore_toggle,
     };
-    use base64::Engine as _;
     use bamdad_core::config::{self, Store};
     use bamdad_core::CoreKind;
+    use base64::Engine as _;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
@@ -11643,17 +11813,16 @@ mod tests {
         assert!(parts[0].flag_x >= 0);
         assert!(!parts[1].is_flag);
         assert!(parts[1].text.contains("Germany"));
-        assert!(parts.iter().any(|part| part.is_flag && part.flag_code == "IR"));
+        assert!(parts
+            .iter()
+            .any(|part| part.is_flag && part.flag_code == "IR"));
         assert!(!super::split_name_lines(super::flag_name_parts("🇸🇪 Sweden"), 22).is_empty());
     }
 
     #[test]
     fn names_select_the_bundled_font_family() {
         assert_eq!(super::name_font_family("🇩🇪 Germany"), "");
-        assert_eq!(
-            super::name_font_family("🇩🇪 𝔾𝔼ℝ𝕄𝔸ℕ𝕐 𝗧𝘂𝗻"),
-            "Noto Sans Math"
-        );
+        assert_eq!(super::name_font_family("🇩🇪 𝔾𝔼ℝ𝕄𝔸ℕ𝕐 𝗧𝘂𝗻"), "Noto Sans Math");
         assert_eq!(super::name_font_family("🇮🇷 تهران | سرور"), "Vazirmatn");
         // Arabic takes priority when a name also contains mathematical letters
         // so the Arabic run is shaped by Vazirmatn; math characters then use
@@ -12001,7 +12170,10 @@ mod tests {
         assert_eq!(meta.support.as_deref(), Some("https://example.com/support"));
         assert_eq!(meta.update_interval_hours, Some(12));
         assert_eq!(meta.announce.as_deref(), Some("Maintenance tonight"));
-        assert_eq!(meta.announce_url.as_deref(), Some("https://example.com/news"));
+        assert_eq!(
+            meta.announce_url.as_deref(),
+            Some("https://example.com/news")
+        );
 
         // The same comments survive the base64 body form.
         let encoded = base64::engine::general_purpose::STANDARD.encode(&body);
@@ -12026,10 +12198,7 @@ mod tests {
         let merged = super::merge_subscription_meta(header, body);
         assert_eq!(merged.title.as_deref(), Some("Header title"));
         assert_eq!(merged.total, Some(100));
-        assert_eq!(
-            merged.support.as_deref(),
-            Some("https://support.example")
-        );
+        assert_eq!(merged.support.as_deref(), Some("https://support.example"));
     }
 
     #[test]
@@ -12051,7 +12220,10 @@ mod tests {
         assert_eq!(super::expiry_label(now - 60), "Expired");
         assert_eq!(super::expiry_label(now + 22 * 86_400 - 60), "22 Days Left");
         assert_eq!(super::expiry_label(now + 60 * 86_400 - 60), "60 Days Left");
-        assert_eq!(super::expiry_label(now + 400 * 86_400 - 60), "400 Days Left");
+        assert_eq!(
+            super::expiry_label(now + 400 * 86_400 - 60),
+            "400 Days Left"
+        );
         assert_eq!(super::expiry_label(now + 4 * 3_600 + 1_800), "5 Hours Left");
         assert_eq!(super::expiry_label(now + 60), "1 Hour Left");
         assert_eq!(super::expiry_label(now + 86_399), "1 Day Left");
@@ -12835,6 +13007,25 @@ mod tests {
             ),
             Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string())
         );
+    }
+
+    #[test]
+    fn update_network_prefers_the_active_proxy_with_direct_fallback() {
+        assert_eq!(
+            super::proxy_attempt_ports(Some(10809)),
+            vec![Some(10809), None]
+        );
+        assert_eq!(super::proxy_attempt_ports(None), vec![None]);
+        let release: serde_json::Value = serde_json::json!({
+            "tag_name": "v2.3.0",
+            "html_url": "https://github.com/mehrnet/bamdad/releases/tag/v2.3.0",
+            "assets": [
+                {"name": "SHA256SUMS", "browser_download_url": "https://example.test/SHA256SUMS"}
+            ]
+        });
+        let parsed = super::parse_release(&release).unwrap();
+        assert_eq!(parsed.version, "2.3.0");
+        assert_eq!(parsed.assets.len(), 1);
     }
 
     #[test]

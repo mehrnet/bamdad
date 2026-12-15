@@ -95,8 +95,10 @@ jobs:
       - name: Build the app, sidecars and store generator
         run: |
           cargo build -p bamdad-app
+          cargo build -p bamdad-tun-helper
           cargo build -p bamdad-core --example e2e_store
           cargo build -p bamdad-core --example e2e_probe
+          ./scripts/fetch-desktop-tun2socks.sh target/debug
           ./scripts/build-desktop-wg.sh target/debug
           ./scripts/build-desktop-ovpn.sh target/debug
       - name: Fetch cores and start protocol servers
@@ -136,12 +138,28 @@ jobs:
           WG_CONF="/tmp/bamdad-wg-host.conf" \
           OVPN_CONF="/tmp/bamdad-ovpn-host.ovpn" \
             ./scripts/e2e-desktop-ui.sh
+      - name: Run connected-probe matrix
+        run: |
+          APP_BIN="$PWD/target/debug/bamdad" \
+          STORE_BIN="$PWD/target/debug/examples/e2e_store" \
+          XRAY_BIN="$PWD/e2e-cores/bin/xray" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box" \
+          TUN_HELPER="$PWD/target/debug/bamdad-tun-helper" \
+          TUN2SOCKS="$PWD/target/debug/bamdad-tun2socks" \
+            ./scripts/e2e-connected-probe.sh
       - name: Upload UI e2e artifacts
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-desktop-ui
           path: /tmp/bamdad-e2e-ui/
+          if-no-files-found: warn
+      - name: Upload connected-probe artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-connected-probe
+          path: /tmp/bamdad-e2e-connected/
           if-no-files-found: warn
       - name: Stop servers
         if: always()

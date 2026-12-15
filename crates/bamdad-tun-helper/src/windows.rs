@@ -69,6 +69,8 @@ struct Options {
     state: Option<PathBuf>,
     stop_file: Option<PathBuf>,
     parent_pid: Option<u32>,
+    control_file: Option<PathBuf>,
+    control_ack: Option<PathBuf>,
     exec: Vec<String>,
 }
 
@@ -102,6 +104,8 @@ impl Options {
                 "--parent-pid" => {
                     options.parent_pid = Some(value()?.parse().map_err(|_| "bad --parent-pid")?)
                 }
+                "--control-file" => options.control_file = Some(PathBuf::from(value()?)),
+                "--control-ack" => options.control_ack = Some(PathBuf::from(value()?)),
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -114,8 +118,8 @@ impl Options {
 }
 
 fn read_bypass_file(path: &str, bypass: &mut Vec<String>) -> Result<(), String> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| format!("read bypass file {path}: {error}"))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("read bypass file {path}: {error}"))?;
     bypass.extend(
         text.lines()
             .map(str::trim)
@@ -187,13 +191,23 @@ fn up(options: Options) -> Result<(), String> {
             added.push(route.clone());
         }
     }
+    let gateway4 = if options.default {
+        default_gateway()
+    } else {
+        None
+    };
+    let gateway6 = if options.default {
+        default_gateway6()
+    } else {
+        None
+    };
     if options.default {
         for half in ["0.0.0.0/1", "128.0.0.0/1"] {
             add_route(half, &options.name)?;
             added.push(half.to_string());
         }
-        if let Some((alias, gateway)) = default_gateway() {
-            add_bypass_routes(&options.bypass, "ipv4", &alias, &gateway, &mut added);
+        if let Some((alias, gateway)) = &gateway4 {
+            add_bypass_routes(&options.bypass, "ipv4", alias, gateway, &mut added);
         }
     }
 
@@ -218,8 +232,8 @@ fn up(options: Options) -> Result<(), String> {
                     add_route(half, &options.name)?;
                     added.push(half.to_string());
                 }
-                if let Some((alias, gateway)) = default_gateway6() {
-                    add_bypass_routes(&options.bypass, "ipv6", &alias, &gateway, &mut added);
+                if let Some((alias, gateway)) = &gateway6 {
+                    add_bypass_routes(&options.bypass, "ipv6", alias, gateway, &mut added);
                 }
             } else {
                 for cidr in &options.routes6 {
@@ -276,8 +290,18 @@ fn up(options: Options) -> Result<(), String> {
     let _ = std::io::stdout().flush();
 
     install_ctrl_handler();
+    let mut applied_control = String::new();
 
     while !STOP.load(Ordering::SeqCst) {
+        if let Err(error) = apply_control(
+            &options,
+            gateway4.as_ref(),
+            gateway6.as_ref(),
+            &mut added,
+            &mut applied_control,
+        ) {
+            eprintln!("bamdad-tun-helper: control: {error}");
+        }
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
             eprintln!("bamdad-tun-helper: stop file appeared, stopping");
             break;
@@ -309,6 +333,110 @@ fn up(options: Options) -> Result<(), String> {
         let _ = fs::remove_file(path);
     }
     println!("stopped");
+    Ok(())
+}
+
+fn apply_control(
+    options: &Options,
+    gateway4: Option<&(String, String)>,
+    gateway6: Option<&(String, String)>,
+    added: &mut Vec<String>,
+    last: &mut String,
+) -> Result<(), String> {
+    let Some(path) = &options.control_file else {
+        return Ok(());
+    };
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(_) => return Ok(()),
+    };
+    if text.trim().is_empty() || text == *last {
+        return Ok(());
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((command, argument)) = line.split_once(char::is_whitespace) else {
+            return Err(format!("bad control line: {line}"));
+        };
+        let first = argument.split_whitespace().next().unwrap_or("");
+        match command {
+            "replace-addr" => {
+                let Some((address, prefix)) = first.split_once('/') else {
+                    return Err(format!("bad address: {first}"));
+                };
+                netsh(&[
+                    "interface",
+                    "ipv4",
+                    "set",
+                    "address",
+                    &format!("name={}", options.name),
+                    "static",
+                    address,
+                    &netmask(prefix.parse().map_err(|_| "bad prefix")?),
+                ])?;
+            }
+            "mtu" => {
+                let _ = netsh(&[
+                    "interface",
+                    "ipv4",
+                    "set",
+                    "subinterface",
+                    &options.name,
+                    &format!("mtu={first}"),
+                    "store=active",
+                ]);
+            }
+            "route" => {
+                if !first.is_empty() {
+                    add_route(first, &options.name)?;
+                }
+            }
+            "bypass" => {
+                if !options.default {
+                    continue;
+                }
+                let cidr = first;
+                if cidr.is_empty()
+                    || added
+                        .iter()
+                        .any(|entry| entry == cidr || entry.starts_with(&format!("bypass:{cidr}|")))
+                {
+                    continue;
+                }
+                let ipv6 = is_ipv6(cidr);
+                let Some((alias, gateway)) = (if ipv6 { gateway6 } else { gateway4 }) else {
+                    return Err(format!("no physical gateway for bypass {cidr}"));
+                };
+                let family = if ipv6 { "ipv6" } else { "ipv4" };
+                netsh(&[
+                    "interface",
+                    family,
+                    "add",
+                    "route",
+                    cidr,
+                    alias,
+                    gateway,
+                    "store=active",
+                ])?;
+                let entry = format!("bypass:{cidr}|{alias}|{gateway}");
+                added.push(entry.clone());
+                if let Some(state) = &options.state {
+                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
+                        let _ = writeln!(file, "route={entry}");
+                    }
+                }
+            }
+            "dns" => {}
+            other => return Err(format!("unknown control command: {other}")),
+        }
+    }
+    *last = text;
+    if let Some(ack) = &options.control_ack {
+        fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
+    }
     Ok(())
 }
 
@@ -537,10 +665,7 @@ fn add_bypass_routes(
     added: &mut Vec<String>,
 ) {
     let ipv6 = family == "ipv6";
-    let matching: Vec<&String> = bypass
-        .iter()
-        .filter(|cidr| is_ipv6(cidr) == ipv6)
-        .collect();
+    let matching: Vec<&String> = bypass.iter().filter(|cidr| is_ipv6(cidr) == ipv6).collect();
     if matching.is_empty() {
         return;
     }

@@ -1,0 +1,100 @@
+name: Self-update e2e
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "crates/bamdad-app/src/updater.rs"
+      - "crates/bamdad-app/update/**"
+      - "crates/bamdad-app/src/lib.rs"
+      - "scripts/test-self-update-e2e.sh"
+      - "scripts/test-self-update-e2e.ps1"
+      - ".github/workflows/self-update-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux portable update
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: self-update-e2e-linux
+      - name: Install Slint build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libfontconfig1-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libgl1-mesa-dev
+      - name: Build current app
+        run: cargo build -p bamdad-app
+      - name: Download previous portable release
+        run: |
+          set -euo pipefail
+          mkdir -p work/old
+          gh release download v2.2.0 \
+            --pattern bamdad-2.2.0-linux-x86_64.tar.gz --dir work --clobber
+          tar -xzf work/bamdad-2.2.0-linux-x86_64.tar.gz -C work/old
+      - name: Run real updater handoff
+        run: |
+          set -euo pipefail
+          version="$(target/debug/bamdad --version | awk '{print $2}')"
+          bash scripts/test-self-update-e2e.sh linux \
+            "$PWD/work/old" "$PWD/target/debug/bamdad" "$version" "$PWD/work"
+
+  macos:
+    name: macOS app bundle update
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: self-update-e2e-macos
+      - name: Build current app
+        run: cargo build -p bamdad-app
+      - name: Download previous app bundle release
+        run: |
+          set -euo pipefail
+          mkdir -p work/old
+          gh release download v2.2.0 \
+            --pattern bamdad-2.2.0-macos-aarch64.tar.gz --dir work --clobber
+          tar -xzf work/bamdad-2.2.0-macos-aarch64.tar.gz -C work/old
+      - name: Run real updater handoff
+        run: |
+          set -euo pipefail
+          version="$(target/debug/bamdad --version | awk '{print $2}')"
+          bash scripts/test-self-update-e2e.sh macos \
+            "$PWD/work/old/Bamdad.app" "$PWD/target/debug/bamdad" "$version" "$PWD/work"
+
+  windows:
+    name: Windows portable update
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: self-update-e2e-windows
+      - name: Build current app
+        shell: pwsh
+        run: cargo build -p bamdad-app
+      - name: Download previous portable release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path work/old -Force | Out-Null
+          gh release download v2.2.0 --pattern bamdad-2.2.0-windows-x86_64.zip --dir work --clobber
+          Expand-Archive -Path work/bamdad-2.2.0-windows-x86_64.zip -DestinationPath work/old -Force
+      - name: Run real updater handoff
+        shell: pwsh
+        run: |
+          $version = (& target/debug/bamdad.exe --version | Out-String).Trim().Split(' ')[-1]
+          ./scripts/test-self-update-e2e.ps1 -Target "$PWD/work/old" `
+            -NewBinary "$PWD/target/debug/bamdad.exe" -Version $version -Work "$PWD/work"

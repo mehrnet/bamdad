@@ -12,17 +12,17 @@ mod backup;
 pub mod controller;
 pub(crate) mod country;
 pub(crate) mod country_coords;
-mod flags;
-pub(crate) mod globe;
 pub(crate) mod country_names;
 #[cfg(not(target_os = "android"))]
 mod desktop_tun;
+mod flags;
+pub(crate) mod globe;
 mod licenses;
-#[cfg(not(target_os = "android"))]
-mod updater;
 mod persist;
 #[cfg(target_os = "android")]
 mod tunnel;
+#[cfg(not(target_os = "android"))]
+mod updater;
 
 slint::include_modules!();
 
@@ -45,9 +45,7 @@ pub(crate) fn register_bundled_fonts() {
                 family
                     .fonts()
                     .iter()
-                    .filter(|font| {
-                        matches!(font.source().kind(), fontique::SourceKind::Memory(_))
-                    })
+                    .filter(|font| matches!(font.source().kind(), fontique::SourceKind::Memory(_)))
                     .count()
                     >= files.len()
             });
@@ -245,9 +243,7 @@ fn configure_window(ui: &AppWindow) {
 /// Returns false before the native window exists.
 #[cfg(windows)]
 fn app_hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetWindowThreadProcessId,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId};
 
     // Slint owns exactly one top-level window, titled "Bamdad". Looking it up
     // by title avoids depending on winit's optional raw-window-handle feature.
@@ -267,9 +263,7 @@ fn app_hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
 #[cfg(windows)]
 pub(crate) fn apply_window_decorations(ui: &AppWindow, custom: bool) -> bool {
     use slint::winit_030::WinitWindowAccessor;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongW, GWL_STYLE, WS_CAPTION,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongW, GWL_STYLE, WS_CAPTION};
 
     let Some(hwnd) = app_hwnd() else {
         return false;
@@ -331,10 +325,9 @@ pub(crate) fn apply_window_decorations(_ui: &AppWindow, _custom: bool) -> bool {
 
 #[cfg(windows)]
 fn windows_window_size() -> Option<(u32, u32)> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
-    };
-    let (screen_width, screen_height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    let (screen_width, screen_height) =
+        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
     if screen_width <= 0 || screen_height <= 0 {
         return None;
     }
@@ -399,6 +392,31 @@ fn install_crash_log() {
 pub fn run() -> anyhow::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("bamdad {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
+    #[cfg(not(target_os = "android"))]
+    if let (Ok(asset), Ok(version)) = (
+        std::env::var("BAMDAD_E2E_UPDATE_ASSET"),
+        std::env::var("BAMDAD_E2E_UPDATE_VERSION"),
+    ) {
+        // Test-only handoff entry point used by the self-update e2e workflow.
+        // The variables are removed so the detached helper's relaunched app
+        // starts normally instead of applying the update a second time.
+        std::env::remove_var("BAMDAD_E2E_UPDATE_ASSET");
+        std::env::remove_var("BAMDAD_E2E_UPDATE_VERSION");
+        match updater::apply(std::path::Path::new(&asset), version.trim()) {
+            Ok(message) => println!("{message}"),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    // The helper inherits this variable and spools the relaunched test binary
+    // without opening a window or requiring a display.
+    if std::env::var("BAMDAD_E2E_EXIT_IMMEDIATELY").is_ok() {
         return Ok(());
     }
 

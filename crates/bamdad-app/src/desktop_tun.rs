@@ -12,6 +12,7 @@
 
 #![cfg(not(target_os = "android"))]
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -21,6 +22,13 @@ use std::time::{Duration, Instant};
 use bamdad_core::paths;
 
 static ACTIVE: Mutex<Option<Child>> = Mutex::new(None);
+/// Set while a normal tun2socks helper is live with our control/ack files.
+static LIVE: Mutex<Option<LiveControl>> = Mutex::new(None);
+
+#[derive(Default)]
+struct LiveControl {
+    sent: HashSet<String>,
+}
 /// Serializes start and stop. Without it a stop that wins the race while
 /// `start` is still waiting for the helper would see no child, return, and
 /// leave the tunnel running after the user disconnected.
@@ -100,6 +108,77 @@ fn bypass_path() -> PathBuf {
     paths::run_dir().join("tun.bypass")
 }
 
+fn control_path() -> PathBuf {
+    paths::run_dir().join("tun.control")
+}
+
+fn control_ack_path() -> PathBuf {
+    paths::run_dir().join("tun.ack")
+}
+
+/// True while the normal desktop tunnel helper is live with the control file.
+pub fn active() -> bool {
+    LIVE.lock().map(|slot| slot.is_some()).unwrap_or(false)
+}
+
+/// Adds host bypass routes to a live tun2socks helper, waiting for it to
+/// acknowledge. Used before probing profiles added or edited while connected.
+pub fn add_bypasses(cidrs: &[String]) -> Result<(), String> {
+    let mut guard = LIVE
+        .lock()
+        .map_err(|_| "live tunnel control is locked".to_string())?;
+    let Some(live) = guard.as_mut() else {
+        return Err("live tunnel control is not active".to_string());
+    };
+    let mut new = Vec::new();
+    for cidr in cidrs {
+        let cidr = cidr.trim();
+        if cidr.is_empty() {
+            continue;
+        }
+        if live.sent.insert(cidr.to_string()) {
+            new.push(cidr.to_string());
+        }
+    }
+    if new.is_empty() {
+        return Ok(());
+    }
+    let control = control_path();
+    let ack = control_ack_path();
+    let mut lines: Vec<&String> = live.sent.iter().collect();
+    lines.sort();
+    let mut text = String::new();
+    for cidr in lines {
+        text.push_str("bypass ");
+        text.push_str(cidr);
+        text.push('\n');
+    }
+    let _ = fs::remove_file(&ack);
+    let tmp = control.with_extension("tmp");
+    if let Err(error) = fs::write(&tmp, &text).and_then(|_| fs::rename(&tmp, &control)) {
+        for cidr in &new {
+            live.sent.remove(cidr);
+        }
+        return Err(format!("write {}: {error}", control.display()));
+    }
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    loop {
+        if fs::read_to_string(&ack)
+            .map(|text| text.trim() == "ok")
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            for cidr in &new {
+                live.sent.remove(cidr);
+            }
+            return Err("tunnel helper did not acknowledge the bypass update".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Checks that the binaries the tunnel needs are in place, so the UI can warn
 /// before a connection silently runs without a tunnel.
 pub fn probe() -> Result<(), String> {
@@ -176,9 +255,13 @@ pub fn start(
     let state = state_path();
     let stop = stop_path();
     let bypass_file = bypass_path();
+    let control = control_path();
+    let ack = control_ack_path();
     let _ = fs::remove_file(&state);
     let _ = fs::remove_file(&stop);
     let _ = fs::remove_file(&bypass_file);
+    let _ = fs::remove_file(&control);
+    let _ = fs::remove_file(&ack);
 
     let mut args: Vec<String> = vec!["up".into()];
     // macOS lets the kernel pick the utun unit; Windows needs the adapter
@@ -232,6 +315,10 @@ pub fn start(
         args.push("--dns".into());
         args.push(server.clone());
     }
+    args.push("--control-file".into());
+    args.push(control.display().to_string());
+    args.push("--control-ack".into());
+    args.push(ack.display().to_string());
     args.push("--exec".into());
     args.push(tun2socks.display().to_string());
     args.extend(sidecar_args(socks_port));
@@ -260,6 +347,13 @@ pub fn start(
                 }
             }
             *ACTIVE.lock().unwrap() = Some(child);
+            *LIVE.lock().unwrap() = Some(LiveControl {
+                sent: if routes.is_empty() {
+                    bypass.iter().cloned().collect()
+                } else {
+                    HashSet::new()
+                },
+            });
             return Ok(format!(
                 "desktop tunnel up: 10.255.0.1/24 via tun2socks on socks 127.0.0.1:{socks_port}"
             ));
@@ -432,10 +526,7 @@ pub fn start_native_openvpn(
             let _ = fs::write(&stop, b"stop");
             let _ = child.kill();
             let _ = child.wait();
-            return Err(format!(
-                "native OpenVPN did not become ready{}",
-                log_tail()
-            ));
+            return Err(format!("native OpenVPN did not become ready{}", log_tail()));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -448,6 +539,7 @@ pub fn stop() {
 }
 
 fn stop_locked() {
+    *LIVE.lock().unwrap() = None;
     let stop = stop_path();
     let state = state_path();
     if fs::create_dir_all(paths::run_dir()).is_err() {
@@ -480,6 +572,8 @@ fn stop_locked() {
     }
     let _ = fs::remove_file(&stop);
     let _ = fs::remove_file(&bypass_path());
+    let _ = fs::remove_file(control_path());
+    let _ = fs::remove_file(control_ack_path());
     // A stale state file would make the next start think the tunnel is ready.
     let _ = fs::remove_file(&state);
 }
