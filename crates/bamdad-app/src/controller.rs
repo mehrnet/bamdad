@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::ToSocketAddrs;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
+use std::net::{IpAddr, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -2085,6 +2085,7 @@ pub fn init(
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
     start_update_check(logs.clone());
     restore_update_download(ui, logs.clone());
+    report_update_result(ui, &logs);
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -2462,6 +2463,7 @@ pub(crate) fn init_attached(
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
     start_update_check(logs.clone());
     restore_update_download(ui, logs.clone());
+    report_update_result(ui, &logs);
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
@@ -3505,7 +3507,7 @@ pub(crate) fn split_apps_selected(csv: String, details: String) {
     {
         let mut guard = store.lock().unwrap();
         guard.settings.split_apps = apps.clone();
-        apply_tunnel_options(&guard.settings);
+        apply_tunnel_options(&guard.settings, &guard.profiles);
         crate::persist::save(&guard);
     }
     let text = apps.join(", ");
@@ -3655,6 +3657,99 @@ pub(crate) fn qr_result(text: String) {
     });
 }
 
+fn endpoint_bypass_cidr(ip: IpAddr) -> Option<String> {
+    if ip.is_loopback() || ip.is_unspecified() {
+        return None;
+    }
+    Some(match ip {
+        IpAddr::V4(v4) => format!("{v4}/32"),
+        IpAddr::V6(v6) => format!("{v6}/128"),
+    })
+}
+
+/// Host CIDRs for every saved profile endpoint. Keeping these on the physical
+/// route lets the isolated probe cores/sidecars reach each profile server while
+/// another tunnel is active, without routing normal traffic around the VPN.
+fn profile_endpoint_bypasses(profiles: &[config::Profile], timeout: Duration) -> Vec<String> {
+    let mut resolved: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut names: Vec<(String, u16)> = Vec::new();
+    let mut seen_names: HashSet<(String, u16)> = HashSet::new();
+
+    for profile in profiles {
+        if profile.subscription_placeholder() {
+            continue;
+        }
+        let Some((host, port)) = profile.probe_endpoint() else {
+            continue;
+        };
+        let host = host.trim();
+        if host.is_empty() || host.eq_ignore_ascii_case("local") {
+            continue;
+        }
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            if let Some(cidr) = endpoint_bypass_cidr(ip) {
+                if seen.insert(cidr.clone()) {
+                    resolved.push(cidr);
+                }
+            }
+        } else if seen_names.insert((host.to_ascii_lowercase(), port)) {
+            names.push((host.to_string(), port));
+        }
+    }
+    if names.is_empty() {
+        resolved.sort();
+        return resolved;
+    }
+
+    let names = Arc::new(names);
+    let next = Arc::new(AtomicUsize::new(0));
+    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    let workers = names.len().min(8);
+    for _ in 0..workers {
+        let names = names.clone();
+        let next = next.clone();
+        let sender = sender.clone();
+        std::thread::spawn(move || loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            if index >= names.len() {
+                break;
+            }
+            let (host, port) = &names[index];
+            let Ok(addresses) = (host.as_str(), *port).to_socket_addrs() else {
+                continue;
+            };
+            for address in addresses {
+                if let Some(cidr) = endpoint_bypass_cidr(address.ip()) {
+                    if sender.send(cidr).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+    drop(sender);
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match receiver.recv_timeout(left) {
+            Ok(cidr) => {
+                if seen.insert(cidr.clone()) {
+                    resolved.push(cidr);
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    resolved.sort();
+    resolved
+}
+
 /// User bypass routes plus the private ranges kept outside the tunnel when
 /// "Allow LAN" is enabled.
 fn effective_bypass(settings: &config::AppSettings) -> Vec<String> {
@@ -3694,14 +3789,22 @@ fn bypasses_country(settings: &config::AppSettings, code: &str) -> bool {
         .any(|value| value.eq_ignore_ascii_case(code))
 }
 
-fn apply_tunnel_options(settings: &config::AppSettings) {
+fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Profile]) {
+    #[cfg(not(target_os = "android"))]
+    let _ = profiles;
     let dns: Vec<&str> = settings
         .custom_dns
         .split(|character: char| character == ',' || character.is_whitespace())
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .collect();
-    let bypass = effective_bypass(settings);
+    let mut bypass = effective_bypass(settings);
+    #[cfg(target_os = "android")]
+    for cidr in profile_endpoint_bypasses(profiles, Duration::from_secs(2)) {
+        if !bypass.contains(&cidr) {
+            bypass.push(cidr);
+        }
+    }
     let json = serde_json::json!({
         "dns": dns,
         "split_mode": settings.split_mode,
@@ -4378,7 +4481,10 @@ fn cancel_update_download() {
     publish_download_ui(0, 0.0, String::new());
 }
 
-fn install_update_async(logs: LogBuffer) {
+fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<Store>>) {
+    let _ = &store;
+    #[cfg(target_os = "android")]
+    let _ = &engine;
     std::thread::spawn(move || {
         let record = UPDATE_DOWNLOAD
             .lock()
@@ -4389,7 +4495,28 @@ fn install_update_async(logs: LogBuffer) {
             Some(record) if record.completed => {
                 let path = update_download_final_path(&record.asset);
                 if path.is_file() {
-                    open_installer(&path, &record.version)
+                    update_notice(
+                        {
+                            #[cfg(target_os = "android")]
+                            {
+                                format!("Opening installer for Bamdad {}", record.version)
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            {
+                                format!("Preparing update to Bamdad {}…", record.version)
+                            }
+                        },
+                        1,
+                    );
+                    #[cfg(target_os = "android")]
+                    {
+                        open_installer(&path, &record.version)
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        prepare_desktop_update(&engine, &logs, &record.version);
+                        crate::updater::apply(&path, &record.version)
+                    }
                 } else {
                     Err("the downloaded update file is missing".to_string())
                 }
@@ -4406,6 +4533,11 @@ fn install_update_async(logs: LogBuffer) {
                 Ok(message) => {
                     push_log(&ui, &logs, format!("update install: {message}"));
                     show_toast(&ui, message, 2);
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let _ = ui.window().hide();
+                        slint::quit_event_loop().ok();
+                    }
                 }
                 Err(message) => {
                     push_log(&ui, &logs, format!("update install failed: {message}"));
@@ -4415,6 +4547,43 @@ fn install_update_async(logs: LogBuffer) {
         });
     });
 }
+
+/// First call before spawning the platform updater helper on desktop:
+/// gracefully stop the active core/sidecar and privileged tunnel, restore the
+/// OS proxy/DNS, and flush persistent state. The detached helper then waits for
+/// this process to exit before replacing any binaries.
+#[cfg(not(target_os = "android"))]
+fn prepare_desktop_update(engine: &EngineHandle, logs: &LogBuffer, version: &str) {
+    push_log_via_current(logs, format!("preparing update to {version}: stopping connection"));
+    crate::persist::flush();
+    let tun_stopped = std::panic::catch_unwind(|| crate::desktop_tun::stop()).is_ok();
+    if !tun_stopped {
+        push_log_via_current(logs, "update: tunnel helper stop reported an error".to_string());
+    }
+    let engine_stopped = engine.stop_and_wait(Duration::from_secs(8));
+    if !engine_stopped {
+        push_log_via_current(logs, "update: core did not stop before the timeout".to_string());
+    }
+    let _ = bamdad_core::system_proxy::disable();
+    crate::persist::flush();
+    std::thread::sleep(Duration::from_millis(150));
+}
+
+fn report_update_result(ui: &AppWindow, logs: &LogBuffer) {
+    #[cfg(not(target_os = "android"))]
+    if let Some(result) = crate::updater::take_result() {
+        if let Some(version) = result.strip_prefix("ok ").map(str::trim) {
+            push_log(ui, logs, format!("update completed: Bamdad {version}"));
+            show_toast(ui, format!("Updated to Bamdad {version}"), 2);
+        } else if let Some(reason) = result.strip_prefix("failed ").map(str::trim) {
+            push_log(ui, logs, format!("update failed: {reason}"));
+            show_toast(ui, "Update failed; previous version restored".to_string(), 3);
+        }
+    }
+    #[cfg(target_os = "android")]
+    let _ = (ui, logs);
+}
+
 
 fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
     let Some(record) = load_download_record() else {
@@ -4464,25 +4633,19 @@ fn update_notice(text: String, tone: i32) {
     });
 }
 
+#[cfg(target_os = "android")]
 fn update_asset_name(version: &str) -> Option<String> {
     let arch = std::env::consts::ARCH;
-    let suffix = if cfg!(target_os = "windows") {
-        "windows-x86_64-setup.exe".to_string()
-    } else if cfg!(target_os = "macos") {
-        if arch == "aarch64" {
-            "macos-aarch64.dmg".to_string()
-        } else {
-            return None;
-        }
-    } else if cfg!(target_os = "android") {
-        format!(
-            "android-{}.apk",
-            if arch == "aarch64" { "arm64" } else { arch }
-        )
-    } else {
-        format!("linux-{arch}.tar.gz")
-    };
+    let suffix = format!(
+        "android-{}.apk",
+        if arch == "aarch64" { "arm64" } else { arch }
+    );
     Some(format!("bamdad-{version}-{suffix}"))
+}
+
+#[cfg(not(target_os = "android"))]
+fn update_asset_name(version: &str) -> Option<String> {
+    crate::updater::asset_name(version)
 }
 
 fn download_string(url: &str) -> Result<String, String> {
@@ -4507,18 +4670,6 @@ fn checksum_for(checksums: &str, name: &str) -> Option<String> {
     })
 }
 
-#[cfg(target_os = "windows")]
-fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
-    let mut command = std::process::Command::new(path);
-    bamdad_core::process::hide_console(&mut command);
-    command
-        .spawn()
-        .map_err(|error| format!("could not start the installer: {error}"))?;
-    Ok(format!(
-        "Bamdad {version} downloaded; complete the installer to update."
-    ))
-}
-
 #[cfg(target_os = "android")]
 fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
     crate::android::install_update(path)?;
@@ -4527,81 +4678,6 @@ fn open_installer(path: &std::path::Path, version: &str) -> Result<String, Strin
     ))
 }
 
-#[cfg(target_os = "macos")]
-fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
-    std::process::Command::new("open")
-        .arg(path)
-        .spawn()
-        .map_err(|error| format!("could not open the disk image: {error}"))?;
-    Ok(format!(
-        "Bamdad {version} downloaded; drag it to Applications to update."
-    ))
-}
-
-#[cfg(target_os = "linux")]
-fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let Some(install_dir) = exe.parent() else {
-        return Err("could not locate the installation directory".to_string());
-    };
-    let probe = install_dir.join(".bamdad-update-probe");
-    if std::fs::write(&probe, b"").is_err() {
-        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
-        return Ok(format!(
-            "Bamdad {version} downloaded; the installation directory is read-only, so the archive was opened."
-        ));
-    }
-    let _ = std::fs::remove_file(&probe);
-
-    let updates = paths::data_dir().join("updates");
-    let extract = updates.join(format!("extract-{version}"));
-    let _ = std::fs::remove_dir_all(&extract);
-    std::fs::create_dir_all(&extract).map_err(|error| error.to_string())?;
-    let status = std::process::Command::new("tar")
-        .args(["-xzf"])
-        .arg(path)
-        .arg("-C")
-        .arg(&extract)
-        .status()
-        .map_err(|error| error.to_string())?;
-    if !status.success() {
-        return Err("could not extract the update archive".to_string());
-    }
-
-    let script = updates.join("apply-update.sh");
-    let pid = std::process::id();
-    let source = shell_quote(&extract.display().to_string());
-    let target = shell_quote(&install_dir.display().to_string());
-    let restart = shell_quote(&install_dir.join("bamdad").display().to_string());
-    let body = format!(
-        "#!/bin/sh\nwhile kill -0 {pid} 2>/dev/null; do sleep 0.2; done\ncp -a {source}/. {target}/\nexec {restart}\n"
-    );
-    std::fs::write(&script, body).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
-    }
-    std::process::Command::new("sh")
-        .arg(&script)
-        .spawn()
-        .map_err(|error| format!("could not start the updater: {error}"))?;
-    let _ = slint::invoke_from_event_loop(|| {
-        let weak = CURRENT_UI.lock().unwrap().clone();
-        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
-            let _ = ui.window().hide();
-        }
-        slint::quit_event_loop().ok();
-    });
-    Ok(format!(
-        "Bamdad {version} downloaded; the app will restart to finish the update."
-    ))
-}
-
-#[cfg(target_os = "linux")]
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
 
 fn sha256_file(path: &std::path::Path) -> Result<String, String> {
     use std::io::Read;
@@ -4824,7 +4900,7 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
         }
     }
     KILL_SWITCH.store(store.settings.kill_switch, Ordering::SeqCst);
-    apply_tunnel_options(&store.settings);
+    apply_tunnel_options(&store.settings, &store.profiles);
     ui.set_theme_mode(store.settings.theme.clone().into());
     apply_theme(ui, &store.settings.theme, &store.settings.accent);
     #[cfg(target_os = "android")]
@@ -6428,7 +6504,7 @@ fn setup_callbacks(
                     guard.settings.bypass_cidrs = bypass_cidrs.trim().to_string();
                     guard.settings.tunnel_routes = tunnel_routes.trim().to_string();
                     guard.settings.subscription_ua = subscription_ua.trim().to_string();
-                    apply_tunnel_options(&guard.settings);
+                    apply_tunnel_options(&guard.settings, &guard.profiles);
                     crate::persist::save(&guard);
                 }
 
@@ -6477,7 +6553,7 @@ fn setup_callbacks(
             {
                 let mut guard = store.lock().unwrap();
                 guard.settings.allow_lan = enabled;
-                apply_tunnel_options(&guard.settings);
+                apply_tunnel_options(&guard.settings, &guard.profiles);
                 crate::persist::save(&guard);
             }
             if let Some(ui) = weak.upgrade() {
@@ -6504,7 +6580,7 @@ fn setup_callbacks(
                     guard.settings.bypass_countries.push(code.clone());
                 }
                 guard.settings.bypass_countries.sort();
-                apply_tunnel_options(&guard.settings);
+                apply_tunnel_options(&guard.settings, &guard.profiles);
                 crate::persist::save(&guard);
             }
             if let Some(ui) = weak.upgrade() {
@@ -6529,7 +6605,7 @@ fn setup_callbacks(
             {
                 let mut guard = store.lock().unwrap();
                 guard.settings.split_mode = mode.clone();
-                apply_tunnel_options(&guard.settings);
+                apply_tunnel_options(&guard.settings, &guard.profiles);
                 crate::persist::save(&guard);
             }
             if let Some(ui) = weak.upgrade() {
@@ -6817,7 +6893,11 @@ fn setup_callbacks(
 
     {
         let logs = logs.clone();
-        ui.on_install_update(move || { install_update_async(logs.clone()); });
+        let engine = engine.clone();
+        let store = store.clone();
+        ui.on_install_update(move || {
+            install_update_async(logs.clone(), engine.clone(), store.clone());
+        });
     }
 
     {
@@ -9059,33 +9139,22 @@ fn begin_ping_batch(
     }
 
     let connected = ui.get_connected();
-    #[cfg(not(target_os = "android"))]
-    let desktop_tun_active = crate::desktop_tun::active();
-    #[cfg(target_os = "android")]
-    let desktop_tun_active = false;
-    // The native VpnService does not exclude Bamdad from its own tunnel, so a
-    // probe started now would follow the live tunnel. Every probe must use the
-    // physical/direct path instead of reporting a tunneled number.
-    let native_active = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst);
     let native_supported = native_pings_supported();
     let mut plan: Vec<(config::Profile, PingMode)> = Vec::new();
     let mut waiting = Vec::new();
     let mut dashes = Vec::new();
 
     for profile in profiles {
-        // A probe core would follow the desktop TUN or the live native tunnel
-        // rather than the physical network; do not report a tunneled number.
-        let mode = if desktop_tun_active || native_active {
-            PingMode::Skip
-        } else {
-            ping_mode(
-                &profile,
-                connected,
-                selected_id.as_deref(),
-                native_supported,
-                openvpn_pings_supported(),
-            )
-        };
+        // Saved profile endpoints stay on the physical route in tunnel mode so
+        // these isolated probe cores/sidecars do not loop into the live
+        // tunnel while it remains up.
+        let mode = ping_mode(
+            &profile,
+            connected,
+            selected_id.as_deref(),
+            native_supported,
+            openvpn_pings_supported(),
+        );
 
         match mode {
             PingMode::Skip => dashes.push(profile.id),
@@ -9494,17 +9563,10 @@ fn cancel_starting(ui: &AppWindow, was_connected: bool) {
 /// Starts the privileged desktop tunnel once the proxy accepts on [port].
 #[cfg(not(target_os = "android"))]
 fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, port: u16) {
-    let (enabled, bypass, dns, routes) = {
+    let (enabled, bypass, profiles, dns, routes) = {
         let guard = store.lock().unwrap();
         let enabled = guard.settings.tunnel_mode;
-        let mut bypass = effective_bypass(&guard.settings);
-        if let Some(profile) = guard.selected_profile() {
-            for cidr in crate::desktop_tun::bypass_for(&profile.address, profile.port) {
-                if !bypass.contains(&cidr) {
-                    bypass.push(cidr);
-                }
-            }
-        }
+        let bypass = effective_bypass(&guard.settings);
         let mut dns: Vec<String> = guard
             .settings
             .custom_dns
@@ -9524,27 +9586,32 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
             .collect();
-        (enabled, bypass, dns, routes)
+        (enabled, bypass, guard.profiles.clone(), dns, routes)
     };
     if !enabled {
         return;
     }
-    if bypass.len() > 1000 {
-        push_log(
-            ui,
-            logs,
-            format!(
-                "installing {} bypass prefixes; the first connect may take a little longer",
-                bypass.len()
-            ),
-        );
-    }
-    // Starting the helper waits for it to report ready; keep that off the UI
-    // thread and post the result back.
+    // Resolving every saved profile endpoint and starting the helper can both
+    // take a moment; keep them off the UI thread and post the result back.
     let weak = ui.as_weak();
     let logs = logs.clone();
     let started = session();
     std::thread::spawn(move || {
+        let mut bypass = bypass;
+        for cidr in profile_endpoint_bypasses(&profiles, Duration::from_secs(2)) {
+            if !bypass.contains(&cidr) {
+                bypass.push(cidr);
+            }
+        }
+        if bypass.len() > 1000 {
+            push_log_via_current(
+                &logs,
+                format!(
+                    "installing {} bypass prefixes; the first connect may take a little longer",
+                    bypass.len()
+                ),
+            );
+        }
         let result = crate::desktop_tun::start(port, &bypass, &dns, &routes);
         let _ = slint::invoke_from_event_loop(move || {
             if session() != started {
@@ -9806,9 +9873,13 @@ fn start_connection(
     }
     enter_starting_state(ui, switching);
 
-    let (settings, profile) = {
+    let (settings, profile, profiles) = {
         let guard = store.lock().unwrap();
-        (guard.settings.clone(), guard.selected_profile().cloned())
+        (
+            guard.settings.clone(),
+            guard.selected_profile().cloned(),
+            guard.profiles.clone(),
+        )
     };
 
     let Some(profile) = profile else {
@@ -9824,6 +9895,8 @@ fn start_connection(
     ui.set_active_profile(profile.name.clone().into());
     set_active_profile_name(&profile.name);
     set_active_profile_id(&profile.id);
+    #[cfg(target_os = "android")]
+    apply_tunnel_options(&settings, &profiles);
 
     // A SOCKS-only profile no longer needs the previous native/tunnel helper.
     // Tunnel-mode starts stop the old helper inside their own start path, so
@@ -9952,7 +10025,7 @@ fn start_connection(
                         None
                     };
                     let mut bypass = effective_bypass(&settings);
-                    for cidr in crate::desktop_tun::bypass_for(&profile.address, profile.port) {
+                    for cidr in profile_endpoint_bypasses(&profiles, Duration::from_secs(2)) {
                         if !bypass.contains(&cidr) {
                             bypass.push(cidr);
                         }
@@ -11542,6 +11615,25 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use slint::Model;
+
+    #[test]
+    fn profile_endpoints_are_bypassed_for_probes() {
+        let mut ipv4 = config::default_profile();
+        ipv4.address = "203.0.113.9".into();
+        ipv4.port = 51820;
+        let mut ipv6 = ipv4.clone();
+        ipv6.address = "2001:db8::7".into();
+        let mut duplicate = ipv4.clone();
+        duplicate.id = "dup".into();
+        let bypass = super::profile_endpoint_bypasses(
+            &[ipv4, ipv6, duplicate],
+            std::time::Duration::from_millis(100),
+        );
+        assert_eq!(
+            bypass,
+            vec!["2001:db8::7/128".to_string(), "203.0.113.9/32".to_string()]
+        );
+    }
 
     #[test]
     fn country_flags_become_atlas_name_parts() {

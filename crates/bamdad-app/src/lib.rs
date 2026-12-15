@@ -18,6 +18,8 @@ pub(crate) mod country_names;
 #[cfg(not(target_os = "android"))]
 mod desktop_tun;
 mod licenses;
+#[cfg(not(target_os = "android"))]
+mod updater;
 mod persist;
 #[cfg(target_os = "android")]
 mod tunnel;

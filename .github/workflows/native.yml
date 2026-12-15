@@ -43,6 +43,8 @@ jobs:
         run: cargo test -p bamdad-app --lib desktop_tun
       - name: Test profile probe planning
         run: cargo test -p bamdad-app --lib controller::tests
+      - name: Test desktop update scripts
+        run: bash scripts/test-unix-updater.sh
       - name: Check workspace
         run: cargo check --workspace
       - name: Check the always-on VPN service
@@ -149,6 +151,10 @@ jobs:
           ./package/bamdad --version
           tar -czf "dist/bamdad-${version}-${{ matrix.artifact }}.tar.gz" -C package .
           ls -lh dist
+      - name: Test Windows updater script
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-windows-updater.ps1
       - name: Silent install and uninstall (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

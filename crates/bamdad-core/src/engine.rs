@@ -97,7 +97,7 @@ impl LaunchSpec {
 #[derive(Debug)]
 enum EngineCommand {
     Start(LaunchSpec),
-    Stop,
+    Stop(Option<std::sync::mpsc::Sender<()>>),
 }
 
 /// Cheap, cloneable handle for the UI. Commands are queued and handled by the
@@ -113,7 +113,18 @@ impl EngineHandle {
     }
 
     pub fn stop(&self) {
-        let _ = self.tx.send(EngineCommand::Stop);
+        let _ = self.tx.send(EngineCommand::Stop(None));
+    }
+
+    /// Requests a stop and waits for the running core/sidecar to be reaped.
+    /// Used by the updater so a helper-owned tunnel or binary is no longer
+    /// live when the replacement starts.
+    pub fn stop_and_wait(&self, timeout: Duration) -> bool {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        if self.tx.send(EngineCommand::Stop(Some(sender))).is_err() {
+            return false;
+        }
+        receiver.recv_timeout(timeout).is_ok()
     }
 }
 
@@ -164,12 +175,15 @@ pub fn spawn(events: Sender<EngineEvent>) -> EngineHandle {
                         join,
                     });
                 }
-                Some(EngineCommand::Stop) => {
+                Some(EngineCommand::Stop(done)) => {
                     if let Some(mut current) = session.take() {
                         let _ = current.shutdown.send(());
                         let _ = (&mut current.join).await;
                     } else {
                         send_state(&events, EngineState::Stopped);
+                    }
+                    if let Some(done) = done {
+                        let _ = done.send(());
                     }
                 }
             }
