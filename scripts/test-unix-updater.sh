@@ -98,7 +98,7 @@ sh "$ROOT/crates/bamdad-app/update/macos-apply.sh" \
 grep -q '^failed 2.0.0:' "$WORK/mac-status-bad"
 grep -qx '2.0.0' "$WORK/mac-marker"
 grep -q '2.0.0' <("$mac_target/Contents/MacOS/bamdad" --version)
-test -f "$mac_target/Contents/Resources-old"
+test -f "$mac_target/Contents/Resources-new"
 test ! -e "$mac_target/Contents/Resources-bad"
 
 echo "unix updater tests passed"
