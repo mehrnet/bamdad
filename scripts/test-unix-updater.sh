@@ -7,6 +7,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+trap 'echo "updater test failed at line $LINENO"; for f in "$WORK"/*status* "$WORK"/*marker*; do [ -f "$f" ] && echo "--- $f" && cat "$f"; done; exit 1' ERR
 
 make_fake() {
     local path="$1"

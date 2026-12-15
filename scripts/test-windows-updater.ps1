@@ -6,6 +6,19 @@ $ErrorActionPreference = 'Stop'
 $work = Join-Path $env:RUNNER_TEMP ("bamdad-windows-updater-test-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 try {
+    function Wait-ForText([string]$Path, [string]$Expected) {
+        $deadline = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $deadline) {
+            if (Test-Path -LiteralPath $Path) {
+                $text = (Get-Content -LiteralPath $Path -Raw).Trim()
+                if ($text -eq $Expected) { return }
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        $actual = if (Test-Path -LiteralPath $Path) { (Get-Content -LiteralPath $Path -Raw).Trim() } else { '<missing>' }
+        throw "expected '$Expected' in $Path, got '$actual'"
+    }
+
     function New-FakeLauncher([string]$Path, [string]$Version) {
         $dir = Split-Path -Parent $Path
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
@@ -42,9 +55,7 @@ try {
     if ((Get-Content -LiteralPath $status -Raw).Trim() -ne 'ok 2.0.0') {
         throw "expected ok status, got: $(Get-Content -LiteralPath $status -Raw)"
     }
-    if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne '2.0.0') {
-        throw 'updated launcher was not started'
-    }
+    Wait-ForText $marker '2.0.0' 
     if (-not (Test-Path -LiteralPath (Join-Path $target 'keep.txt'))) { throw 'unrelated file was removed' }
     if (-not (Test-Path -LiteralPath (Join-Path $target 'bin\new-helper'))) { throw 'new helper was not copied' }
     if (Test-Path -LiteralPath $stage) { throw 'stage directory was not cleaned' }
@@ -63,9 +74,7 @@ try {
         -Status $statusBad -OldPid $sleeper.Id -Cleanup $stageBad | Out-Null
     $badText = (Get-Content -LiteralPath $statusBad -Raw).Trim()
     if (-not $badText.StartsWith('failed 2.0.0:')) { throw "expected failed status, got: $badText" }
-    if ((Get-Content -LiteralPath $marker -Raw).Trim() -ne '1.0.0') {
-        throw 'rollback did not relaunch the old version'
-    }
+    Wait-ForText $marker '1.0.0' 
     if (-not (Test-Path -LiteralPath (Join-Path $target 'bamdad.cmd'))) { throw 'old launcher was not restored' }
     if (Test-Path -LiteralPath (Join-Path $target 'bad-helper')) { throw 'new file survived rollback' }
     if (-not (Test-Path -LiteralPath (Join-Path $target 'keep.txt'))) { throw 'rollback removed unrelated file' }
