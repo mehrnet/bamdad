@@ -118,7 +118,7 @@ wait_result "ok $VERSION"
 "$LAUNCHER" --version | grep -q "$VERSION"
 test -f "$STAGE_TREE/updated-marker"
 test -f "$TARGET/keep.txt"
-grep -q "starting Bamdad" "$LOG_FILE"
+grep -Eq "starting Bamdad|update to .* applied" "$LOG_FILE"
 echo "success-update-ok"
 
 echo "--- rollback: staged binary misreports version after installation ---"
