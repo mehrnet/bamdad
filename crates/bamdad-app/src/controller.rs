@@ -2276,8 +2276,8 @@ pub fn init(
     if let Ok(state) = std::env::var("BAMDAD_PREVIEW_UPDATE_STATE") {
         if let Ok(state) = state.trim().parse::<i32>() {
             ui.set_update_available(true);
-            ui.set_update_version("2.2.0".into());
-            ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.2.0".into());
+            ui.set_update_version("2.3.0".into());
+            ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.3.0".into());
             ui.set_update_download_state(state);
             ui.set_update_download_progress(if state == 0 { 0.0 } else if state == 4 { 1.0 } else { 0.4 });
             ui.set_update_download_text(

@@ -160,6 +160,17 @@ resumable download, shows progress with pause/resume/retry in place, and
 changes to **Install update** after SHA-256 verification. The Settings ->
 About card keeps the full download controls and release-page link.
 
+On desktop, **Install update** now verifies the staged binary, gracefully stops
+the active core/sidecar and privileged tunnel, restores the OS proxy, flushes
+state, and hands off to a detached updater that waits for Bamdad to exit before
+replacing files. Linux replaces the portable files transactionally (keeping
+unrelated files in a shared directory), macOS swaps the app bundle with an
+administrator fallback when `/Applications` needs authorization, and Windows
+uses a silent per-user Inno Setup update for installed copies or a transactional
+PowerShell file swap for portable zips. Failures roll back and relaunch the
+previous version; the next launch reports success or failure in the toast and
+log, with details in `updates/update-apply.log`.
+
 ## Backup and restore
 
 Settings → **Backup** exports a versioned JSON file containing every profile,
@@ -425,6 +436,13 @@ TTFB; there is no TCP/ICMP ping path:
   UDP (including QUIC and DNS) as well as TCP. This is the same idea as WG
   Tunnel's `wireproxy-awg` proxy mode: the config carries real traffic in
   userspace instead of only answering a handshake.
+- **Probes work while connected.** The active proxy profile is measured through
+  the live local SOCKS listener; other profiles use isolated temporary
+  cores/sidecars. Saved profile endpoint host routes are kept outside the
+  active desktop TUN/Android VpnService, so those probe transports use the
+  physical network instead of looping through the live tunnel. Normal traffic
+  still follows the VPN, and native WireGuard/OpenVPN probes never take the
+  live VPN slot.
 - **OpenVPN runs in userspace on Android and desktop.** Android gives OpenVPN 3
   one end of a packet socketpair instead of the VpnService tun. On Linux and
   macOS the bundled `bamdad-ovpn` sidecar runs the same official OpenVPN 3 core

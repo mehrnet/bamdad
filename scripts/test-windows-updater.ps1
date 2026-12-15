@@ -79,6 +79,7 @@ try {
     if (Test-Path -LiteralPath (Join-Path $target 'bad-helper')) { throw 'new file survived rollback' }
     if (-not (Test-Path -LiteralPath (Join-Path $target 'keep.txt'))) { throw 'rollback removed unrelated file' }
     Write-Host 'windows updater tests passed'
+    exit 0
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

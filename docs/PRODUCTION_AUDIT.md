@@ -22,6 +22,26 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.0
+
+- **Transactional desktop self-update.** Desktop **Install update** now stops
+  the active tunnel/core/sidecar and restores the OS proxy before handing off to
+  a detached updater. The helper waits for Bamdad to exit, verifies the staged
+  binary reports the requested version, replaces files with rollback, and
+  relaunches. Linux uses a file-level transaction that preserves unrelated files
+  in shared directories; macOS downloads the app tarball and swaps the `.app`
+  bundle with an `osascript` administrator fallback; Windows uses a silent Inno
+  Setup update for installed copies and a transactional PowerShell swap for
+  portable zips. Results are reported on the next launch and logged in
+  `updates/update-apply.log`.
+- **Probing while connected.** Removed the blanket ping skip for active desktop
+  TUN and Android native VPN states. All saved profile endpoint addresses are
+  kept on the physical route in the active tunnel's bypass configuration so
+  temporary probe cores and userspace netstack sidecars can measure other
+  configs without dropping or looping through the live connection; the active
+  proxy profile continues to use the live SOCKS listener. Added shell/PowerShell
+  updater transaction and rollback tests in CI.
+
 ## v2.1.3
 
 - **Profile header update pill.** A dedicated blue update button sits directly
@@ -974,10 +994,10 @@ bytes larger.
   Gatekeeper requires right-click → Open the first time.
 - Windows now ships a per-user Inno Setup installer and portable zip with
   Wintun. There is no Authenticode signature, so SmartScreen may warn.
-- No in-app update check or update channel. Users must manually replace files.
 
-Signing/notarization still needs external certificates or secrets. The builds
-are deliberately unsigned and tested that way in CI.
+Signing/notarization still needs external certificates or secrets. Desktop
+self-update is implemented and checksum-verified, but published artifacts remain
+unsigned and are tested that way in CI.
 
 ## Open — desktop tunnel validation (medium)
 
