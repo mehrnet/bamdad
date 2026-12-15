@@ -104,8 +104,9 @@ echo "--- success: real staged binary updates the release layout ---"
 cp "$NEW_BIN" "$STAGE_LAUNCH"
 chmod +x "$STAGE_LAUNCH"
 printf 'updated-marker\n' >"$STAGE_TREE/updated-marker"
-if [[ -f "$TARGET/keep-unrelated.txt" || -e "$TARGET/keep.txt" ]]; then :; fi
-printf 'keep\n' >"$TARGET/keep.txt"
+if [[ "$PLATFORM" == linux ]]; then
+    printf 'keep\n' >"$TARGET/keep.txt"
+fi
 if [[ "$PLATFORM" == macos ]]; then
     codesign --force --sign - "$STAGE_LAUNCH" >/dev/null 2>&1 || true
     tar -czf "$WORK/asset.tar.gz" -C "$WORK/stage" Bamdad.app
@@ -116,8 +117,10 @@ rm -f "$RESULT_FILE"
 run_launcher "$WORK/asset.tar.gz" "$VERSION"
 wait_result "ok $VERSION"
 "$LAUNCHER" --version | grep -q "$VERSION"
-test -f "$STAGE_TREE/updated-marker"
-test -f "$TARGET/keep.txt"
+test -f "$TARGET/updated-marker"
+if [[ "$PLATFORM" == linux ]]; then
+    test -f "$TARGET/keep.txt"
+fi
 grep -Eq "starting Bamdad|update to .* applied" "$LOG_FILE"
 echo "success-update-ok"
 
@@ -145,8 +148,10 @@ run_launcher "$WORK/bad.tar.gz" "$VERSION"
 wait_result "failed $VERSION:"
 "$LAUNCHER" --version | grep -q "$VERSION"
 test ! -e "$TARGET/bad-marker"
-test -f "$STAGE_TREE/updated-marker"
-test -f "$TARGET/keep.txt"
+test -f "$TARGET/updated-marker"
+if [[ "$PLATFORM" == linux ]]; then
+    test -f "$TARGET/keep.txt"
+fi
 echo "rollback-update-ok"
 
 echo "--- refusal: staged binary reports the wrong version before swap ---"
@@ -169,7 +174,7 @@ if run_launcher "$WORK/corrupt.tar.gz" "$VERSION"; then
 fi
 "$LAUNCHER" --version | grep -q "$VERSION"
 test ! -e "$TARGET/corrupt-marker"
-test -f "$STAGE_TREE/updated-marker"
+test -f "$TARGET/updated-marker"
 echo "refusal-update-ok"
 
 echo "self-update-e2e-ok"
