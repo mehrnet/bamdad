@@ -639,6 +639,38 @@ mod tests {
     /// away when the user cancels; the old loop ignored the shutdown signal
     /// until the 120 s timeout expired.
     #[tokio::test]
+    async fn log_reader_bounds_connection_log_bursts() {
+        let (mut writer, reader) = tokio::io::duplex(64 * 1024);
+        let (events, events_rx) = std::sync::mpsc::channel();
+        spawn_log_reader(reader, LogStream::Stdout, events);
+        for index in 0..200 {
+            writer
+                .write_all(format!("burst line {index}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        drop(writer);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let lines: Vec<String> = events_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                EngineEvent::Log { line, .. } => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines.first().map(String::as_str), Some("burst line 0"));
+        assert!(
+            lines.len() <= 31,
+            "a connection log burst was not bounded: {} lines",
+            lines.len()
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("log lines suppressed")),
+            "dropped log lines were not reported"
+        );
+    }
+
+    #[tokio::test]
     async fn shutdown_interrupts_the_readiness_wait() {
         let dir = std::env::temp_dir().join(format!(
             "bamdad-engine-cancel-{}",

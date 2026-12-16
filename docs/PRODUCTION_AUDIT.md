@@ -32,6 +32,17 @@ closed when there is a test or a reproducible CI check for it.
   or edited while connected get their server endpoint kept on the physical
   route before probing. Android shows an explicit reconnect notice because an
   active VpnService route set cannot be changed in place.
+- **Probe results stream individually.** Individual probe tasks (custom JSON,
+  Shadowsocks, active proxy, native and OpenVPN profiles) now publish each
+  result as soon as it finishes instead of holding the whole batch until the
+  slowest task completes.
+- **Android UI responsiveness while connected.** Android tun2socks now runs at
+  warn level, verbose transport lines are filtered, and core/tun2socks log
+  bursts are bounded before they reach the Slint event loop. Profile-endpoint
+  bypass DNS resolution moved off the UI/Java main thread into a coalesced
+  background refresh, and custom configs are normalized to warning/warn log
+  levels. Added an engine log-burst unit test and Android smoke assertions for
+  info-log floods and connected ANRs.
 - **Connected-probe and self-update CI e2e.** Added `e2e-connected-probe.sh` to
   connect through desktop tunnel mode and ping another config while the tunnel
   stays up, plus `self-update-e2e.yml` to run the real updater handoff against

@@ -209,6 +209,14 @@ test -n "$(adb shell pidof com.mehrnet.bamdad | tr -d '\r')"
 ! grep -q 'FATAL EXCEPTION' "$OUT/full-logcat.txt"
 grep -q 'VPN tunnel started' "$OUT/full-logcat.txt"
 grep -q 'proxy check: SOCKS CONNECT example.com:443 ok' "$OUT/full-logcat.txt"
+if grep -Eq '\[tun2socks\].*"level":"(info|debug)"' "$OUT/full-logcat.txt"; then
+    echo 'tun2socks-info-log-flood'
+    exit 1
+fi
+if grep -Eq 'ANR in com\.mehrnet\.bamdad|am_anr.*com\.mehrnet\.bamdad' "$OUT/full-logcat.txt"; then
+    echo 'anr-while-connected'
+    exit 1
+fi
 
 echo '--- ipv6 captured ---'
 if ! adb shell ip -6 addr show tun0 2>/dev/null | grep -q 'inet6 '; then
