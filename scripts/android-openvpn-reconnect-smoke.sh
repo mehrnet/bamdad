@@ -9,8 +9,8 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 
 copy_server_logs() {
-    sudo cp "$WORK/tcp-proxy.log" "$OUT/tcp-proxy.log" 2>/dev/null || true
-    sudo cp "$WORK/server-tcp.log" "$OUT/server-tcp.log" 2>/dev/null || true
+    sudo install -m 0644 "$WORK/tcp-proxy.log" "$OUT/tcp-proxy.log" 2>/dev/null || true
+    sudo install -m 0644 "$WORK/server-tcp.log" "$OUT/server-tcp.log" 2>/dev/null || true
 }
 trap copy_server_logs EXIT
 

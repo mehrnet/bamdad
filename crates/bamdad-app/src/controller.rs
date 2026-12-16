@@ -11802,7 +11802,8 @@ pub(crate) fn throttle_native_log(line: String) -> Vec<String> {
         window.started = now;
         window.forwarded = 0;
     }
-    if window.forwarded < NATIVE_LOG_LIMIT {
+    let event = line.contains(": event ");
+    if event || window.forwarded < NATIVE_LOG_LIMIT {
         let line = if line.len() > 4000 {
             let mut end = 4000;
             while end > 0 && !line.is_char_boundary(end) {
@@ -11813,7 +11814,9 @@ pub(crate) fn throttle_native_log(line: String) -> Vec<String> {
             line
         };
         out.push(line);
-        window.forwarded += 1;
+        if !event {
+            window.forwarded += 1;
+        }
     } else {
         window.suppressed = window.suppressed.saturating_add(1);
     }
@@ -13317,6 +13320,9 @@ mod tests {
             "native log flood was not bounded: {} lines",
             first.len()
         );
+        // Lifecycle events stay visible even inside a saturated window.
+        let event = super::throttle_native_log("BamdadOpenVpn: event CONNECTED".into());
+        assert_eq!(event, vec!["BamdadOpenVpn: event CONNECTED".to_string()]);
         std::thread::sleep(std::time::Duration::from_millis(1100));
         let suppressed: Vec<String> = super::throttle_native_log("next window".into());
         assert!(

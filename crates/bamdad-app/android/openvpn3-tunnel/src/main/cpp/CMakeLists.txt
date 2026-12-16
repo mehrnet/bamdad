@@ -116,6 +116,31 @@ if(NOT _o3_proto_keepalive_diag MATCHES "Bamdad keepalive diag")
   file(WRITE "${O3_PROTO}" "${_o3_proto_keepalive_diag_patched}")
 endif()
 
+file(READ "${O3_PROTO}" _o3_proto_keepalive_send)
+if(NOT _o3_proto_keepalive_send MATCHES "Bamdad keepalive sendpath")
+  string(REPLACE
+    "                // send it\n                proto.net_send(key_id_, pkt);\n            }\n        }"
+    "                // Bamdad keepalive sendpath\n                OPENVPN_LOG(\"Bamdad keepalive packet buf=\" << pkt.buf->size() << \" state=\" << state << \" crypto=\" << crypto_flags);\n                proto.net_send(key_id_, pkt);\n            }\n            else\n            {\n                OPENVPN_LOG(\"Bamdad keepalive skipped state=\" << state << \" crypto=\" << crypto_flags << \" invalid=\" << invalidated());\n            }\n        }"
+    _o3_proto_keepalive_send_patched "${_o3_proto_keepalive_send}")
+  if(_o3_proto_keepalive_send_patched STREQUAL _o3_proto_keepalive_send)
+    message(FATAL_ERROR "OpenVPN 3 keepalive sendpath patch did not apply")
+  endif()
+  file(WRITE "${O3_PROTO}" "${_o3_proto_keepalive_send_patched}")
+endif()
+
+set(O3_CLIPROTO "${OPENVPN3_SOURCE}/openvpn/client/cliproto.hpp")
+file(READ "${O3_CLIPROTO}" _o3_cliproto_control_send)
+if(NOT _o3_cliproto_control_send MATCHES "Bamdad control send diag")
+  string(REPLACE
+    "        if (transport->transport_send_const(net_buf))\n            proto_context.update_last_sent();"
+    "        // Bamdad control send diag\n        const bool bamdad_sent = transport->transport_send_const(net_buf);\n        OPENVPN_LOG(\"Bamdad control send size=\" << net_buf.size() << \" ok=\" << bamdad_sent);\n        if (bamdad_sent)\n            proto_context.update_last_sent();"
+    _o3_cliproto_control_send_patched "${_o3_cliproto_control_send}")
+  if(_o3_cliproto_control_send_patched STREQUAL _o3_cliproto_control_send)
+    message(FATAL_ERROR "OpenVPN 3 control send diagnostic patch did not apply")
+  endif()
+  file(WRITE "${O3_CLIPROTO}" "${_o3_cliproto_control_send_patched}")
+endif()
+
 # Static dependencies produced by scripts/build-openvpn3-deps.sh.
 set(O3_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../../../deps/${ANDROID_ABI}"
     CACHE PATH "OpenVPN 3 per-ABI dependency prefix")
