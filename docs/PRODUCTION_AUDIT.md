@@ -22,7 +22,7 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
-## Unreleased
+## v2.2.1
 
 - **Proxy-aware update traffic.** Update checks, checksum fetches and asset
   downloads try the active local HTTP proxy inbound first and fall back to a
