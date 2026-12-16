@@ -11,7 +11,7 @@ import threading
 import time
 
 
-def pipe(src, dst, state, lock):
+def pipe(src, dst, state, lock, key):
     try:
         while True:
             data = src.recv(65536)
@@ -19,6 +19,7 @@ def pipe(src, dst, state, lock):
                 break
             with lock:
                 state["last"] = time.monotonic()
+                state[key] += len(data)
             dst.sendall(data)
     except OSError:
         pass
@@ -35,24 +36,35 @@ def handle(client, target_host, target_port, idle_timeout):
     except OSError:
         client.close()
         return
-    state = {"last": time.monotonic()}
+    state = {"last": time.monotonic(), "client_bytes": 0, "server_bytes": 0}
     lock = threading.Lock()
     workers = [
-        threading.Thread(target=pipe, args=(client, upstream, state, lock), daemon=True),
-        threading.Thread(target=pipe, args=(upstream, client, state, lock), daemon=True),
+        threading.Thread(
+            target=pipe, args=(client, upstream, state, lock, "client_bytes"), daemon=True
+        ),
+        threading.Thread(
+            target=pipe, args=(upstream, client, state, lock, "server_bytes"), daemon=True
+        ),
     ]
     for worker in workers:
         worker.start()
+    reason = "worker-exit"
     try:
         while True:
             time.sleep(0.1)
             with lock:
                 last = state["last"]
             if time.monotonic() - last >= idle_timeout:
+                reason = f"idle {time.monotonic() - last:.2f}s"
                 break
             if not any(worker.is_alive() for worker in workers):
                 break
     finally:
+        print(
+            f"idle proxy close reason={reason} client_bytes={state['client_bytes']} "
+            f"server_bytes={state['server_bytes']}",
+            flush=True,
+        )
         for sock in (client, upstream):
             try:
                 sock.shutdown(socket.SHUT_RDWR)

@@ -182,7 +182,9 @@ if ! echo "$CONNECTED_PROBE_LOG" | grep -q 'native-probe-ok'; then
 fi
 echo 'connected-native-probe-ok'
 
-# Bypass routes: the app must cut 192.168.0.0/16 out of AllowedIPs = 0.0.0.0/0.
+# Bypass routes: user bypass CIDRs and the profile endpoint (10.0.2.2/32, kept
+# reachable off the tunnel so probes and handshakes do not loop back into it)
+# must be cut out of AllowedIPs = 0.0.0.0/0.
 BYPASS_LINE=$(grep -a -o 'BamdadAmnezia: bypass .*' "$OUT/full-logcat.txt" | tail -1 || true)
 if [ -z "$BYPASS_LINE" ]; then
     echo 'bypass-routes-missing'
@@ -200,7 +202,7 @@ if '->' not in line:
 rewritten = line.split('->', 1)[1]
 got = {ipaddress.ip_network(c.strip()) for c in rewritten.split(',') if c.strip()}
 expected = [ipaddress.ip_network('0.0.0.0/0')]
-for cidr in ('192.168.0.0/16', '203.0.113.0/24'):
+for cidr in ('192.168.0.0/16', '203.0.113.0/24', '10.0.2.2/32'):
     excluded = ipaddress.ip_network(cidr)
     rewritten = []
     for network in expected:

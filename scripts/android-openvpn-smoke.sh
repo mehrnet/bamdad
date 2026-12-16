@@ -102,6 +102,9 @@ for _ in $(seq 1 25); do
     if echo "$PROBE_LOG" | grep -q 'native-probe-failed'; then
         echo "$PROBE_LOG" | tail -1
         echo 'native-probe-failed'
+        adb logcat -d -v threadtime > "$OUT/probe-fail-logcat.txt" || true
+        grep -Ei 'BamdadNativeProbe|BamdadOpenVpnProbe|BamdadOpenVpn|OpenVPN|JNI DETECTED|FATAL|runtime.cc|native-probe' \
+            "$OUT/probe-fail-logcat.txt" | tail -160 || true
         exit 1
     fi
     sleep 2

@@ -8,6 +8,12 @@ WORK=/tmp/bamdad-ovpn
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
+copy_server_logs() {
+    sudo cp "$WORK/tcp-proxy.log" "$OUT/tcp-proxy.log" 2>/dev/null || true
+    sudo cp "$WORK/server-tcp.log" "$OUT/server-tcp.log" 2>/dev/null || true
+}
+trap copy_server_logs EXIT
+
 APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
 test -f "$APK"
 adb install -r "$APK"
@@ -105,6 +111,11 @@ connected_count() {
         | grep -c 'BamdadOpenVpn: event CONNECTED' || true
 }
 
+transport_error_count() {
+    adb logcat -d -v threadtime 2>/dev/null \
+        | grep -c 'BamdadOpenVpn: event TRANSPORT_ERROR' || true
+}
+
 first=false
 for _ in $(seq 1 20); do
     sleep 2
@@ -124,7 +135,7 @@ echo 'openvpn-connected'
 # send its keepalive inside the 4 s window and stay connected without a
 # reconnect. Without the keepalive cap this drops after a few seconds.
 sleep 8
-if [ "$(connected_count)" -ne 1 ]; then
+if [ "$(connected_count)" -ne 1 ] || [ "$(transport_error_count)" -ne 0 ]; then
     echo 'openvpn-dropped-while-idle'
     adb logcat -d -v threadtime | grep -Ei 'BamdadOpenVpn|BamdadTunnel|FATAL' | tail -80 || true
     exit 1

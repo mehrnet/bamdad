@@ -124,36 +124,37 @@ object OpenVpnProbe {
     fun teardown(disconnect: Boolean) {}
 
     fun probe(config: String, username: String, password: String): Int {
+        stop()
+        val mine: Long
         synchronized(this) {
-            if (activeToken != 0L) stopLocked()
             tokenSequence++
-            val mine = tokenSequence
+            mine = tokenSequence
             activeToken = mine
             port = 0
             error = null
             running = true
+            // Serialize attachment with abandonForLiveService(), but never hold
+            // this monitor while waiting for establishProbeTun() below.
             OpenVpnNative.nativeAttach(this)
-            OpenVpnNative.nativeProbeConnect(config, username, password, "", "Bamdad probe")
-            val deadline = System.currentTimeMillis() + 20_000
-            while (System.currentTimeMillis() < deadline) {
-                if (activeToken != mine) return 0
-                val ready = port
-                if (ready > 0) return ready
-                if (!running) {
-                    Log.w(TAG, "probe did not start: ${error ?: "stopped"}")
-                    activeToken = 0L
-                    stopLocked()
-                    return 0
-                }
-                Thread.sleep(50)
-            }
-            Log.w(TAG, "probe timed out waiting for the tun")
             if (activeToken == mine) {
-                activeToken = 0L
-                stopLocked()
+                OpenVpnNative.nativeProbeConnect(config, username, password, "", "Bamdad probe")
             }
-            return 0
         }
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline) {
+            if (activeToken != mine) return 0
+            val ready = port
+            if (ready > 0) return ready
+            if (!running) {
+                Log.w(TAG, "probe did not start: ${error ?: "stopped"}")
+                stopSession(mine)
+                return 0
+            }
+            Thread.sleep(50)
+        }
+        Log.w(TAG, "probe timed out waiting for the tun")
+        stopSession(mine)
+        return 0
     }
 
     /**
@@ -175,25 +176,38 @@ object OpenVpnProbe {
     }
 
     fun stop() {
+        val active: Int
         synchronized(this) {
             if (activeToken == 0L) return
             tokenSequence++
             activeToken = 0L
-            stopLocked()
+            running = false
+            active = port
+            port = 0
         }
-    }
-
-    fun lastError(): String = error.orEmpty()
-
-    private fun stopLocked() {
-        running = false
+        // Do not hold the monitor here: the native worker may be trying to
+        // enter establishProbeTun() while shutdown waits for it to unwind.
         OpenVpnNative.nativeStop()
         // Shutdown is bounded and may wait for the worker to release the tun.
         OpenVpnNative.nativeShutdown()
-        val active = port
-        port = 0
         if (active > 0) NativeProbe.awgProbeStop(active)
     }
+
+    private fun stopSession(owner: Long) {
+        val active: Int
+        synchronized(this) {
+            if (activeToken != owner) return
+            activeToken = 0L
+            running = false
+            active = port
+            port = 0
+        }
+        OpenVpnNative.nativeStop()
+        OpenVpnNative.nativeShutdown()
+        if (active > 0) NativeProbe.awgProbeStop(active)
+    }
+
+    fun lastError(): String = error.orEmpty()
 
     private fun closeFd(fd: Int) {
         runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
