@@ -13317,7 +13317,7 @@ mod tests {
             "native log flood was not bounded: {} lines",
             first.len()
         );
-        std::thread::sleep(Duration::from_millis(1100));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
         let suppressed: Vec<String> = super::throttle_native_log("next window".into());
         assert!(
             suppressed
