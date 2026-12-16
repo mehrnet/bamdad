@@ -19,12 +19,15 @@ static JavaVM *bamdad_probe_vm = NULL;
 static jclass bamdad_probe_class = NULL;
 static jmethodID bamdad_probe_method = NULL;
 
-static void bamdad_probe_cache_jni(JNIEnv *env, jclass cls)
+static void bamdad_probe_cache_jni(JNIEnv *env, jobject instance)
 {
+	jclass cls = (*env)->GetObjectClass(env, instance);
+	if (!cls)
+		return;
 	pthread_mutex_lock(&bamdad_probe_jni_lock);
 	if (!bamdad_probe_vm)
 		(*env)->GetJavaVM(env, &bamdad_probe_vm);
-	if (!bamdad_probe_class && cls) {
+	if (!bamdad_probe_class) {
 		bamdad_probe_class = (*env)->NewGlobalRef(env, cls);
 		if (bamdad_probe_class) {
 			bamdad_probe_method = (*env)->GetStaticMethodID(
@@ -36,6 +39,7 @@ static void bamdad_probe_cache_jni(JNIEnv *env, jclass cls)
 		}
 	}
 	pthread_mutex_unlock(&bamdad_probe_jni_lock);
+	(*env)->DeleteLocalRef(env, cls);
 }
 
 int bamdad_probe_protect_fd(int fd)
@@ -72,9 +76,9 @@ int bamdad_probe_protect_fd(int fd)
 }
 
 JNIEXPORT jint JNICALL Java_com_mehrnet_bamdad_NativeProbe_awgProbeStart(
-    JNIEnv *env, jclass c, jstring settings, jstring addresses, jstring dns, jint mtu)
+    JNIEnv *env, jobject self, jstring settings, jstring addresses, jstring dns, jint mtu)
 {
-	bamdad_probe_cache_jni(env, c);
+	bamdad_probe_cache_jni(env, self);
 	const char *settings_str = (*env)->GetStringUTFChars(env, settings, 0);
 	jsize settings_len = (*env)->GetStringUTFLength(env, settings);
 	const char *addresses_str = (*env)->GetStringUTFChars(env, addresses, 0);
@@ -93,9 +97,9 @@ JNIEXPORT jint JNICALL Java_com_mehrnet_bamdad_NativeProbe_awgProbeStart(
 }
 
 JNIEXPORT jint JNICALL Java_com_mehrnet_bamdad_NativeProbe_awgProbeStartPacket(
-    JNIEnv *env, jclass c, jint fd, jstring addresses, jstring dns, jint mtu)
+    JNIEnv *env, jobject self, jint fd, jstring addresses, jstring dns, jint mtu)
 {
-	bamdad_probe_cache_jni(env, c);
+	bamdad_probe_cache_jni(env, self);
 	const char *addresses_str = (*env)->GetStringUTFChars(env, addresses, 0);
 	jsize addresses_len = (*env)->GetStringUTFLength(env, addresses);
 	const char *dns_str = (*env)->GetStringUTFChars(env, dns, 0);
