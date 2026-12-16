@@ -21,6 +21,24 @@ import javax.net.ssl.HttpsURLConnection
  */
 class NativeProbeSmokeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.getBooleanExtra("logBurst", false)) {
+            val pending = goAsync()
+            Thread {
+                try {
+                    for (index in 0 until 200) {
+                        MainActivity.nativeLog("native-log-burst $index")
+                    }
+                    // Open a new throttle window so the suppression count is
+                    // emitted to logcat for the smoke assertion.
+                    Thread.sleep(1100)
+                    MainActivity.nativeLog("native-log-burst-end")
+                    Log.i(TAG, "native-log-burst-done")
+                } finally {
+                    pending.finish()
+                }
+            }.start()
+            return
+        }
         val path = intent.getStringExtra("path") ?: return
         val kind = intent.getStringExtra("kind") ?: "wireguard"
         val username = intent.getStringExtra("username").orEmpty()

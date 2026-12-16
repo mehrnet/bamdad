@@ -120,6 +120,17 @@ if ! $first; then
 fi
 echo 'openvpn-connected'
 
+# With the idle-timeout proxy in front of the TCP server, the client must
+# send its keepalive inside the 4 s window and stay connected without a
+# reconnect. Without the keepalive cap this drops after a few seconds.
+sleep 8
+if [ "$(connected_count)" -ne 1 ]; then
+    echo 'openvpn-dropped-while-idle'
+    adb logcat -d -v threadtime | grep -Ei 'BamdadOpenVpn|BamdadTunnel|FATAL' | tail -80 || true
+    exit 1
+fi
+echo 'openvpn-idle-stable'
+
 # Drop the live TCP transport: the core must enter its own restart cycle.
 sudo pkill -f 'server-tcp.conf' || true
 sleep 6

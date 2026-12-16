@@ -150,6 +150,36 @@ echo 'native-tun-up'
 
 check_tunnel_options "$OUT"
 
+# Probe a stored AmneziaWG config while the live tunnel owns the VpnService.
+# Its endpoint must stay on the physical route and the Go netstack's UDP
+# socket must be bound off the VPN; otherwise this handshake loops into the
+# tunnel and times out.
+echo 'native-probe-connected: starting userspace AmneziaWG request'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es path "$DATA_DIR/probe.conf" >/dev/null
+CONNECTED_PROBE_LOG=""
+for _ in $(seq 1 20); do
+    CONNECTED_PROBE_LOG=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
+    if echo "$CONNECTED_PROBE_LOG" | grep -q 'native-probe-ok'; then
+        echo "$CONNECTED_PROBE_LOG" | tail -1
+        break
+    fi
+    if echo "$CONNECTED_PROBE_LOG" | grep -q 'native-probe-failed'; then
+        echo "$CONNECTED_PROBE_LOG" | tail -1
+        echo 'connected-native-probe-failed'
+        exit 1
+    fi
+    sleep 2
+done
+if ! echo "$CONNECTED_PROBE_LOG" | grep -q 'native-probe-ok'; then
+    echo 'connected-native-probe-timeout'
+    echo "probe log: $CONNECTED_PROBE_LOG"
+    adb logcat -d | grep -Ei 'BamdadNativeProbe|BamdadAmnezia|GoBackend' | tail -60 || true
+    exit 1
+fi
+echo 'connected-native-probe-ok'
+
 # Bypass routes: the app must cut 192.168.0.0/16 out of AllowedIPs = 0.0.0.0/0.
 BYPASS_LINE=$(grep -a -o 'BamdadAmnezia: bypass .*' "$OUT/full-logcat.txt" | tail -1 || true)
 if [ -z "$BYPASS_LINE" ]; then

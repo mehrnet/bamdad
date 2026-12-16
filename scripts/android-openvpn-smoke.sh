@@ -173,6 +173,59 @@ echo 'openvpn-tun-up'
 
 check_tunnel_options "$OUT"
 
+# The userspace OpenVPN probe shares the process-global native core with the
+# live VpnService. While an OpenVPN tunnel is live the probe must be refused,
+# not allowed to tear down the user's connection.
+echo 'openvpn-live-probe-guard: starting rejected probe request'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es path "$DATA_DIR/probe.ovpn" \
+    --es kind openvpn \
+    --es username bamdad \
+    --es password ovpn-secret >/dev/null
+guard_ok=false
+for _ in $(seq 1 10); do
+    GUARD_LOG=$(adb logcat -d -v threadtime | tr -d '\r')
+    if echo "$GUARD_LOG" | grep -q 'native-probe-failed backend did not start'; then
+        guard_ok=true
+        break
+    fi
+    sleep 1
+done
+if ! $guard_ok; then
+    echo 'openvpn-live-probe-not-guarded'
+    exit 1
+fi
+if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
+    echo 'openvpn-live-probe-killed-tunnel'
+    exit 1
+fi
+echo 'openvpn-live-probe-guard-ok'
+
+# Native JNI logs from OpenVPN can burst hundreds of certificate/option lines
+# per reconnect. Verify the Rust-side throttle keeps a bounded number and
+# reports the suppressed remainder instead of flooding the UI event loop.
+echo 'native-log-throttle: starting burst'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --ez logBurst true >/dev/null
+burst_ok=false
+for _ in $(seq 1 10); do
+    BURST_LOG=$(adb logcat -d -v threadtime | tr -d '\r')
+    if echo "$BURST_LOG" | grep -q 'log lines suppressed'; then
+        burst_ok=true
+        break
+    fi
+    sleep 1
+done
+if ! $burst_ok; then
+    echo 'native-log-throttle-missing'
+    echo "$BURST_LOG" | grep -Ei 'native-log-burst|suppressed' | tail -20 || true
+    exit 1
+fi
+echo "$BURST_LOG" | grep 'log lines suppressed' | tail -1
+echo 'native-log-throttle-ok'
+
 # The public exit lookup runs through the tunnel; report whether it resolved.
 public_ip=false
 for _ in $(seq 1 8); do

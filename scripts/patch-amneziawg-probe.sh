@@ -14,6 +14,7 @@ if [[ ! -d "$LIBWG" ]]; then
 fi
 
 cp "$SOURCE/probe.go" "$LIBWG/probe.go"
+cp "$SOURCE/probe_cgo.go" "$LIBWG/probe_cgo.go"
 
 if ! grep -q "Bamdad userspace WireGuard/AmneziaWG probe bridge" "$LIBWG/jni.c"; then
     printf '\n' >> "$LIBWG/jni.c"

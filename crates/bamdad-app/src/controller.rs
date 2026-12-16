@@ -37,11 +37,25 @@ static ACTIVE_HTTP_PROXY_PORT: AtomicU16 = AtomicU16::new(0);
 static ANDROID_ENDPOINT_BYPASSES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[cfg(target_os = "android")]
 static ANDROID_ENDPOINT_BYPASS_GENERATION: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "android")]
+static ANDROID_ENDPOINT_BYPASS_REQUESTED: AtomicU64 = AtomicU64::new(0);
+#[cfg(target_os = "android")]
+static ANDROID_ENDPOINT_BYPASS_READY: Mutex<u64> = Mutex::new(0);
+#[cfg(target_os = "android")]
+static ANDROID_ENDPOINT_BYPASS_READY_CV: std::sync::Condvar = std::sync::Condvar::new();
 static NATIVE_RUNTIME: Mutex<Option<tokio::runtime::Handle>> = Mutex::new(None);
 static NATIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicBool = AtomicBool::new(false);
 static NATIVE_TUNNEL_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The session that first reached Running for the current native tunnel.
+/// Watchdogs only fail starts that have never connected; a connected tunnel
+/// whose transport is reconnecting must not be torn down at the 20 s mark.
+static NATIVE_CONNECTED_SESSION: AtomicU64 = AtomicU64::new(0);
+/// The live native tunnel is OpenVPN. Its JNI core is process-global and
+/// shared with OpenVpnProbe, so probing OpenVPN profiles while it is live
+/// would stop the user's connection instead of measuring a profile.
+static ACTIVE_NATIVE_OPENVPN: AtomicBool = AtomicBool::new(false);
 static LAST_IPV4: Mutex<String> = Mutex::new(String::new());
 static LAST_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_COUNTRY: Mutex<String> = Mutex::new(String::new());
@@ -71,6 +85,13 @@ struct TrafficHistory {
 }
 static LOG_LAST_PUBLISH: Mutex<Option<Instant>> = Mutex::new(None);
 static LOG_FLUSH_PENDING: AtomicBool = AtomicBool::new(false);
+struct NativeLogWindow {
+    started: Instant,
+    forwarded: u32,
+    suppressed: u32,
+}
+static NATIVE_LOG_WINDOW: Mutex<Option<NativeLogWindow>> = Mutex::new(None);
+const NATIVE_LOG_LIMIT: u32 = 30;
 static ACTIVE_PROFILE: Mutex<String> = Mutex::new(String::new());
 /// Id of the profile the current/last attempt is for, so a deferred switch can
 /// tell "picked a different row" from "picked the same row".
@@ -291,6 +312,8 @@ pub(crate) fn vpn_revoked(reason: &str) {
     STARTING.store(false, Ordering::SeqCst);
     SWITCHING.store(false, Ordering::SeqCst);
     let native = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
+    ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+    NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
     *BUSY_SINCE.lock().unwrap() = None;
     crate::stop_kill_switch();
     crate::stop_android_vpn();
@@ -3351,10 +3374,64 @@ fn seed_last_user_ip(ui: &AppWindow) {
     );
 }
 
+fn local_tunnel_active() -> bool {
+    if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) || crate::vpn_slot_busy() {
+        return true;
+    }
+    #[cfg(not(target_os = "android"))]
+    if crate::desktop_tun::active() {
+        return true;
+    }
+    false
+}
+
+/// The "USER" address is the physical/local address. While a tunnel is up a
+/// direct HTTP request leaves through the VPN and returns the server's exit
+/// address instead, so only refresh it when no tunnel or attempt is active.
+fn user_ip_refresh_allowed(connected: bool, busy: bool, tunnel_active: bool) -> bool {
+    !connected && !busy && !tunnel_active
+}
+
+fn user_ip_refresh_current(
+    lookup_session: u64,
+    connected: bool,
+    busy: bool,
+    tunnel_active: bool,
+) -> bool {
+    session() == lookup_session && user_ip_refresh_allowed(connected, busy, tunnel_active)
+}
+
+/// Wait for the VPN slot teardown, then perform the local-IP lookup on the UI
+/// thread. The lookup must not race an OpenVPN service that is still closing:
+/// its direct HTTP request would leave through the old tunnel and cache the
+/// server's exit address as the user's local address.
+fn schedule_idle_user_ip_refresh(weak: Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        for _ in 0..10 {
+            if !local_tunnel_active() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            refresh_user_ip_async(ui.as_weak());
+        });
+    });
+}
+
 fn refresh_user_ip_async(weak: Weak<AppWindow>) {
+    {
+        let Some(ui) = weak.upgrade() else { return };
+        if !user_ip_refresh_allowed(ui.get_connected(), ui.get_busy(), local_tunnel_active()) {
+            return;
+        }
+    }
     if USER_IP_FETCHING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let lookup_session = session();
     std::thread::spawn(move || {
         let v4_probe = std::thread::spawn(|| fetch_user_ip(false));
         let v6_probe = std::thread::spawn(|| fetch_user_ip(true));
@@ -3370,23 +3447,31 @@ fn refresh_user_ip_async(weak: Weak<AppWindow>) {
             .map(str::to_string);
         let v4 = v4.map(|ip| ip.to_string());
         let v6 = v6.map(|ip| ip.to_string());
-        {
-            let mut cached = LAST_USER_IPV4.lock().unwrap();
-            if let Some(value) = &v4 {
-                *cached = value.clone();
-            }
-        }
-        {
-            let mut cached = LAST_USER_IPV6.lock().unwrap();
-            if let Some(value) = &v6 {
-                *cached = value.clone();
-            }
-        }
-        if let Some(value) = &country {
-            *LAST_USER_COUNTRY_CODE.lock().unwrap() = value.clone();
-        }
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
+            if !user_ip_refresh_current(
+                lookup_session,
+                ui.get_connected(),
+                ui.get_busy(),
+                local_tunnel_active(),
+            ) {
+                return;
+            }
+            {
+                let mut cached = LAST_USER_IPV4.lock().unwrap();
+                if let Some(value) = &v4 {
+                    *cached = value.clone();
+                }
+            }
+            {
+                let mut cached = LAST_USER_IPV6.lock().unwrap();
+                if let Some(value) = &v6 {
+                    *cached = value.clone();
+                }
+            }
+            if let Some(value) = &country {
+                *LAST_USER_COUNTRY_CODE.lock().unwrap() = value.clone();
+            }
             if let Some(value) = v4 {
                 ui.set_user_ipv4_mask(mask_ipv4(&value).into());
                 ui.set_user_ipv4(value.into());
@@ -3853,27 +3938,86 @@ fn bypasses_country(settings: &config::AppSettings, code: &str) -> bool {
         .any(|value| value.eq_ignore_ascii_case(code))
 }
 
-fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Profile]) {
+fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Profile]) -> u64 {
     #[cfg(not(target_os = "android"))]
     {
         let _ = profiles;
         apply_tunnel_options_with_bypass(settings, &[]);
+        0
     }
     #[cfg(target_os = "android")]
     {
-        let cached = ANDROID_ENDPOINT_BYPASSES
-            .lock()
-            .map(|bypass| bypass.clone())
-            .unwrap_or_default();
-        apply_tunnel_options_with_bypass(settings, &cached);
-        schedule_android_tunnel_bypass_refresh(settings, profiles);
+        let numeric = profile_endpoint_bypasses_numeric(profiles);
+        if !profiles_need_dns_endpoint_bypass(profiles) {
+            // Every saved endpoint is already a numeric IP: the bypass set is
+            // complete now, before any VpnService builder reads it. Do not
+            // leave a stale async generation that could race this connect.
+            if let Ok(mut cache) = ANDROID_ENDPOINT_BYPASSES.lock() {
+                *cache = numeric.clone();
+            }
+            apply_tunnel_options_with_bypass(settings, &numeric);
+            let generation = ANDROID_ENDPOINT_BYPASS_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+            ANDROID_ENDPOINT_BYPASS_REQUESTED.store(generation, Ordering::SeqCst);
+            *ANDROID_ENDPOINT_BYPASS_READY.lock().unwrap() = generation;
+            ANDROID_ENDPOINT_BYPASS_READY_CV.notify_all();
+            generation
+        } else {
+            let mut bypass = ANDROID_ENDPOINT_BYPASSES
+                .lock()
+                .map(|cache| cache.clone())
+                .unwrap_or_default();
+            let mut seen: HashSet<String> = bypass.iter().cloned().collect();
+            for cidr in numeric {
+                if seen.insert(cidr.clone()) {
+                    bypass.push(cidr);
+                }
+            }
+            apply_tunnel_options_with_bypass(settings, &bypass);
+            schedule_android_tunnel_bypass_refresh(settings, profiles)
+        }
     }
 }
+/// Numeric endpoints are available synchronously, without DNS. Keeping them
+/// out of the tunnel from the first VpnService build avoids probe sockets
+/// looping through the live tunnel before the async resolver finishes.
+fn profile_endpoint_bypasses_numeric(profiles: &[config::Profile]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for profile in profiles {
+        if profile.subscription_placeholder() {
+            continue;
+        }
+        let Some((host, _port)) = profile.probe_endpoint() else {
+            continue;
+        };
+        let host = host.trim();
+        let Ok(ip) = host.parse::<IpAddr>() else {
+            continue;
+        };
+        if let Some(cidr) = endpoint_bypass_cidr(ip) {
+            if seen.insert(cidr.clone()) {
+                out.push(cidr);
+            }
+        }
+    }
+    out.sort();
+    out
+}
 
-fn apply_tunnel_options_with_bypass(
-    settings: &config::AppSettings,
-    endpoint_bypass: &[String],
-) {
+fn profiles_need_dns_endpoint_bypass(profiles: &[config::Profile]) -> bool {
+    profiles.iter().any(|profile| {
+        if profile.subscription_placeholder() {
+            return false;
+        }
+        let Some((host, _port)) = profile.probe_endpoint() else {
+            return false;
+        };
+        let host = host.trim();
+        !host.is_empty() && !host.eq_ignore_ascii_case("local") && host.parse::<IpAddr>().is_err()
+    })
+}
+
+fn apply_tunnel_options_with_bypass(settings: &config::AppSettings, endpoint_bypass: &[String]) {
     let dns: Vec<&str> = settings
         .custom_dns
         .split(|character: char| character == ',' || character.is_whitespace())
@@ -3898,13 +4042,16 @@ fn apply_tunnel_options_with_bypass(
 
 /// Resolve profile endpoints off the UI thread and reconfigure the current
 /// TunnelOptions when done. A short debounce coalesces rapid settings toggles;
-/// stale generations exit before starting any DNS lookups.
+/// stale generations exit before starting any DNS lookups. Returns a
+/// generation that `wait_android_tunnel_bypasses` can wait for before a
+/// VpnService builder snapshots TunnelOptions.
 #[cfg(target_os = "android")]
 fn schedule_android_tunnel_bypass_refresh(
     settings: &config::AppSettings,
     profiles: &[config::Profile],
-) {
+) -> u64 {
     let generation = ANDROID_ENDPOINT_BYPASS_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    ANDROID_ENDPOINT_BYPASS_REQUESTED.store(generation, Ordering::SeqCst);
     let settings = settings.clone();
     let profiles = profiles.to_vec();
     std::thread::spawn(move || {
@@ -3920,7 +4067,38 @@ fn schedule_android_tunnel_bypass_refresh(
             *cache = cidrs.clone();
         }
         apply_tunnel_options_with_bypass(&settings, &cidrs);
+        *ANDROID_ENDPOINT_BYPASS_READY.lock().unwrap() = generation;
+        ANDROID_ENDPOINT_BYPASS_READY_CV.notify_all();
     });
+    generation
+}
+
+#[cfg(target_os = "android")]
+fn wait_android_tunnel_bypasses(generation: u64, timeout: Duration) {
+    if generation == 0 {
+        return;
+    }
+    let deadline = Instant::now() + timeout;
+    let mut ready = ANDROID_ENDPOINT_BYPASS_READY.lock().unwrap();
+    while *ready < generation {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        let (guard, wait) = ANDROID_ENDPOINT_BYPASS_READY_CV
+            .wait_timeout(ready, left)
+            .unwrap();
+        ready = guard;
+        if wait.timed_out() && *ready < generation {
+            break;
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn wait_android_tunnel_bypasses_current(timeout: Duration) {
+    let generation = ANDROID_ENDPOINT_BYPASS_REQUESTED.load(Ordering::SeqCst);
+    wait_android_tunnel_bypasses(generation, timeout);
 }
 
 /// Applies the OS proxy off the UI thread: `gsettings`/`netsh`/`networksetup`
@@ -9079,6 +9257,15 @@ fn ping_mode(
     let openvpn =
         profile.transport == bamdad_core::Transport::OpenVpn && profile.raw_config.is_some();
     if openvpn {
+        // OpenVpnProbe shares the process-global native core with the live
+        // OpenVpnService. Probing an OpenVPN profile during a live OpenVPN
+        // tunnel would tear down the user's connection instead of measuring
+        // latency, so leave the row untouched until the tunnel is stopped.
+        if ACTIVE_NATIVE_OPENVPN.load(Ordering::SeqCst)
+            || (connected && selected_id == Some(profile.id.as_str()))
+        {
+            return PingMode::Skip;
+        }
         // Desktop OpenVPN probing still needs the packet-socketpair backend,
         // which only exists on Android today.
         return if openvpn_supported {
@@ -9764,6 +9951,9 @@ fn spawn_start_watchdog(
             if session() != started || ui.get_connected() || !ui.get_busy() {
                 return;
             }
+            if native && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) == started {
+                return;
+            }
             STARTING.store(false, Ordering::SeqCst);
             SWITCHING.store(false, Ordering::SeqCst);
             *BUSY_SINCE.lock().unwrap() = None;
@@ -9775,6 +9965,8 @@ fn spawn_start_watchdog(
                 // a late UP would otherwise turn the bar green after the
                 // timeout was already reported.
                 NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
+                ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+                NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
                 ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 crate::stop_native_tunnel();
                 if KILL_SWITCH.load(Ordering::SeqCst) {
@@ -10147,7 +10339,7 @@ fn start_connection(
     set_active_profile_name(&profile.name);
     set_active_profile_id(&profile.id);
     #[cfg(target_os = "android")]
-    apply_tunnel_options(&settings, &profiles);
+    let tunnel_bypass_generation = apply_tunnel_options(&settings, &profiles);
 
     // A SOCKS-only profile no longer needs the previous native/tunnel helper.
     // Tunnel-mode starts stop the old helper inside their own start path, so
@@ -10198,6 +10390,11 @@ fn start_connection(
                 }
             };
             NATIVE_TUNNEL_ACTIVE.store(true, Ordering::SeqCst);
+            NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
+            ACTIVE_NATIVE_OPENVPN.store(
+                profile.transport == bamdad_core::Transport::OpenVpn,
+                Ordering::SeqCst,
+            );
             ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
             crate::reset_native_event_state();
             engine.stop();
@@ -10213,7 +10410,21 @@ fn start_connection(
                     profile.transport_label()
                 ),
             );
-            crate::start_native_tunnel(&json);
+            // Resolve any hostname endpoint bypasses before Kotlin snapshots
+            // TunnelOptions into the VpnService routes. Numeric endpoints are
+            // already installed synchronously, so this usually returns fast
+            // (and the timeout guarantees a bad DNS server cannot block
+            // connecting forever).
+            let started = session();
+            let start_json = json;
+            let start_generation = tunnel_bypass_generation;
+            std::thread::spawn(move || {
+                wait_android_tunnel_bypasses(start_generation, Duration::from_millis(2200));
+                if session() != started || !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
+                    return;
+                }
+                crate::start_native_tunnel(&start_json);
+            });
             spawn_start_watchdog(ui, engine, logs, true, Duration::from_secs(20));
             return;
         }
@@ -10521,6 +10732,8 @@ fn start_connection(
     }
 
     if NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst) {
+        ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+        NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
         crate::stop_native_tunnel();
     }
 
@@ -10693,6 +10906,8 @@ fn stop_connection(
     STARTING.store(false, Ordering::SeqCst);
     stop_spark_animation();
     if NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst) {
+        ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+        NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
         crate::stop_native_tunnel();
     }
     engine.stop();
@@ -10726,11 +10941,7 @@ fn stop_connection(
             }
         });
     }
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1500));
-        refresh_user_ip_async(weak);
-    });
+    schedule_idle_user_ip_refresh(ui.as_weak());
 }
 
 fn start_bridge(
@@ -10815,6 +11026,8 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 set_network_text(ui, "", "");
                 set_outbound_location(ui, None);
                 let native_released = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
+                ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+                NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
                 let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
                 crate::stop_android_vpn();
                 if native_released {
@@ -10826,11 +11039,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 }
                 #[cfg(not(target_os = "android"))]
                 stop_desktop_tunnel_async();
-                let weak_user = ui.as_weak();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(1500));
-                    refresh_user_ip_async(weak_user);
-                });
+                schedule_idle_user_ip_refresh(ui.as_weak());
                 *BUSY_SINCE.lock().unwrap() = None;
                 if KILL_SWITCH.load(Ordering::SeqCst) && !external_takeover {
                     if native_released {
@@ -10892,6 +11101,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                     });
                 });
                 if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
+                    NATIVE_CONNECTED_SESSION.store(session(), Ordering::SeqCst);
                     refresh_native_exit_ips(ui);
                 }
                 if !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
@@ -10916,6 +11126,10 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
 
                         #[cfg(target_os = "android")]
                         if ready && session() == probe_session {
+                            wait_android_tunnel_bypasses_current(Duration::from_millis(2200));
+                            if session() != probe_session {
+                                return;
+                            }
                             crate::stop_kill_switch();
                             crate::start_android_vpn(port);
                         }
@@ -11042,6 +11256,8 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 STARTING.store(false, Ordering::SeqCst);
                 SWITCHING.store(false, Ordering::SeqCst);
                 let native_failure = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
+                ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+                NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
                 let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
                 if native_failure {
                     crate::stop_native_tunnel();
@@ -11562,6 +11778,46 @@ fn persistent_log(line: &str) {
         tx
     });
     let _ = tx.send(line.to_string());
+}
+
+/// Bounds Kotlin/JNI log traffic per second. OpenVPN emits certificate dumps
+/// and reconnect diagnostics from its own thread; forwarding every line
+/// synchronously into the Slint event loop can freeze the UI during a churn.
+/// Returns the lines that should still be emitted, including a single
+/// suppression summary when a new window opens.
+pub(crate) fn throttle_native_log(line: String) -> Vec<String> {
+    let now = Instant::now();
+    let mut guard = NATIVE_LOG_WINDOW.lock().unwrap();
+    let window = guard.get_or_insert_with(|| NativeLogWindow {
+        started: now,
+        forwarded: 0,
+        suppressed: 0,
+    });
+    let mut out = Vec::new();
+    if now.duration_since(window.started) >= Duration::from_secs(1) {
+        if window.suppressed > 0 {
+            out.push(format!("{} log lines suppressed", window.suppressed));
+            window.suppressed = 0;
+        }
+        window.started = now;
+        window.forwarded = 0;
+    }
+    if window.forwarded < NATIVE_LOG_LIMIT {
+        let line = if line.len() > 4000 {
+            let mut end = 4000;
+            while end > 0 && !line.is_char_boundary(end) {
+                end -= 1;
+            }
+            format!("{}…", &line[..end])
+        } else {
+            line
+        };
+        out.push(line);
+        window.forwarded += 1;
+    } else {
+        window.suppressed = window.suppressed.saturating_add(1);
+    }
+    out
 }
 
 fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
@@ -12694,6 +12950,12 @@ mod tests {
             super::ping_mode(&openvpn, false, None, false, false),
             super::PingMode::Skip
         );
+        // The live native OpenVPN core is process-global; never launch a
+        // probe against the selected profile while connected.
+        assert_eq!(
+            super::ping_mode(&openvpn, true, Some(openvpn.id.as_str()), true, true),
+            super::PingMode::Skip
+        );
 
         // IPSec still needs the single VpnService slot.
         let mut ipsec = wireguard.clone();
@@ -13009,6 +13271,64 @@ mod tests {
         );
         assert!(bypass.contains(&"2.144.0.0/14".to_string()));
         assert!(bypass.contains(&"1.0.1.0/24".to_string()));
+    }
+
+    #[test]
+    fn user_ip_lookup_rejects_stale_or_tunneled_results() {
+        assert!(super::user_ip_refresh_allowed(false, false, false));
+        assert!(!super::user_ip_refresh_allowed(true, false, false));
+        assert!(!super::user_ip_refresh_allowed(false, true, false));
+        assert!(!super::user_ip_refresh_allowed(false, false, true));
+        // A lookup launched in an earlier session must not apply now.
+        let current = super::session();
+        assert!(!super::user_ip_refresh_current(
+            current.wrapping_add(1),
+            false,
+            false,
+            false
+        ));
+        assert!(super::user_ip_refresh_current(current, false, false, false));
+    }
+
+    #[test]
+    fn numeric_endpoint_bypasses_are_available_without_dns() {
+        let mut numeric = config::default_profile();
+        numeric.address = "91.107.162.214".into();
+        numeric.port = 443;
+        assert_eq!(
+            super::profile_endpoint_bypasses_numeric(&[numeric.clone()]),
+            vec!["91.107.162.214/32".to_string()]
+        );
+        assert!(!super::profiles_need_dns_endpoint_bypass(&[numeric]));
+        let mut hostname = config::default_profile();
+        hostname.address = "vpn.example.com".into();
+        hostname.port = 443;
+        assert!(super::profiles_need_dns_endpoint_bypass(&[hostname]));
+    }
+
+    #[test]
+    fn native_jni_log_flood_is_bounded() {
+        let first: Vec<String> = (0..200)
+            .flat_map(|index| super::throttle_native_log(format!("native log {index}")))
+            .collect();
+        assert_eq!(first.first().map(String::as_str), Some("native log 0"));
+        assert!(
+            first.len() <= 31,
+            "native log flood was not bounded: {} lines",
+            first.len()
+        );
+        std::thread::sleep(Duration::from_millis(1100));
+        let suppressed: Vec<String> = super::throttle_native_log("next window".into());
+        assert!(
+            suppressed
+                .iter()
+                .any(|line| line.contains("log lines suppressed")),
+            "native log throttle did not report suppressed lines: {suppressed:?}"
+        );
+        assert!(
+            suppressed.iter().any(|line| line == "next window"),
+            "native log throttle did not resume: {suppressed:?}"
+        );
     }
 
     #[test]

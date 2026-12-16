@@ -131,13 +131,55 @@ func probeServe(tnet *netstack.Net, closeFn func()) int32 {
 	return port
 }
 
+type probeBind struct {
+	conn.Bind
+	peek conn.PeekLookAtSocketFd
+}
+
+func newProbeBind() conn.Bind {
+	inner := conn.NewStdNetBind()
+	peek, ok := inner.(conn.PeekLookAtSocketFd)
+	if !ok {
+		return inner
+	}
+	return &probeBind{Bind: inner, peek: peek}
+}
+
+// Open binds the probe's UDP sockets to the physical network before the
+// handshake can be sent. Endpoint bypass routes help, but a live VPN from
+// another backend must not capture the probe anymore than the live sockets.
+func (b *probeBind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	fns, actual, err := b.Bind.Open(port)
+	if err != nil {
+		return fns, actual, err
+	}
+	for _, readFd := range []func() (int, error){
+		b.peek.PeekLookAtSocketFd4,
+		b.peek.PeekLookAtSocketFd6,
+	} {
+		protectProbeSocket(readFd)
+	}
+	return fns, actual, nil
+}
+
+func protectProbeSocket(readFd func() (int, error)) {
+	defer func() {
+		// A bind that failed one address family leaves that socket nil.
+		_ = recover()
+	}()
+	fd, err := readFd()
+	if err == nil && fd >= 0 && !probeProtectFD(fd) {
+		probeLog("could not bind probe UDP socket %d to the physical network", fd)
+	}
+}
+
 func probeStart(settings string, addresses string, dns string, mtu int32) int32 {
 	tunDev, tnet, ok := probeNetstack(addresses, dns, mtu)
 	if !ok {
 		return -1
 	}
 	logger := device.NewLogger(device.LogLevelError, "BamdadProbe")
-	dev := device.NewDevice(tunDev, conn.NewStdNetBind(), logger)
+	dev := device.NewDevice(tunDev, newProbeBind(), logger)
 	if err := dev.IpcSet(probeSettings(settings)); err != nil {
 		probeLog("WireGuard IpcSet failed: %v", err)
 		dev.Close()

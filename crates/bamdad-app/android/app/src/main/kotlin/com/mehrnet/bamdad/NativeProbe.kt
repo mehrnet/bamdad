@@ -36,4 +36,9 @@ object NativeProbe {
     ): Int
 
     external fun awgProbeStop(port: Int)
+
+    /** Called from Go probe sockets to keep their transport off the active VPN. */
+    @JvmStatic
+    fun protectProbeSocket(fd: Int): Boolean =
+        MainActivity.bindSocketToPhysicalNetwork(fd)
 }

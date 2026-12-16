@@ -622,6 +622,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start OpenVPN test servers
+        env:
+          BAMDAD_OVPN_TCP_IDLE_TIMEOUT: "4"
         run: bash scripts/openvpn-test-server.sh
       - name: Drop and restore the TCP transport
         uses: reactivecircus/android-emulator-runner@v2.38.0

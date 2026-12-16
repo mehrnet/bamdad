@@ -28,9 +28,18 @@ object OpenVpnProbe {
     @Volatile
     private var error: String? = null
 
+    @Volatile
+    private var activeToken = 0L
+    private var tokenSequence = 0L
+
     /** Called from the OpenVPN worker when the tun builder is established. */
     @Keep
     fun establishProbeTun(payload: String, fd: Int): Int {
+        val owner = activeToken
+        if (owner == 0L) {
+            closeFd(fd)
+            return -1
+        }
         val json = runCatching { JSONObject(payload) }.getOrNull() ?: run {
             closeFd(fd)
             running = false
@@ -69,7 +78,13 @@ object OpenVpnProbe {
             running = false
             return -1
         }
-        port = started
+        synchronized(this) {
+            if (activeToken != owner || owner == 0L) {
+                NativeProbe.awgProbeStop(started)
+                return -1
+            }
+            port = started
+        }
         Log.i(TAG, "netstack ready on $started")
         return 0
     }
@@ -110,7 +125,10 @@ object OpenVpnProbe {
 
     fun probe(config: String, username: String, password: String): Int {
         synchronized(this) {
-            stopLocked()
+            if (activeToken != 0L) stopLocked()
+            tokenSequence++
+            val mine = tokenSequence
+            activeToken = mine
             port = 0
             error = null
             running = true
@@ -118,23 +136,51 @@ object OpenVpnProbe {
             OpenVpnNative.nativeProbeConnect(config, username, password, "", "Bamdad probe")
             val deadline = System.currentTimeMillis() + 20_000
             while (System.currentTimeMillis() < deadline) {
+                if (activeToken != mine) return 0
                 val ready = port
                 if (ready > 0) return ready
                 if (!running) {
                     Log.w(TAG, "probe did not start: ${error ?: "stopped"}")
+                    activeToken = 0L
                     stopLocked()
                     return 0
                 }
                 Thread.sleep(50)
             }
             Log.w(TAG, "probe timed out waiting for the tun")
-            stopLocked()
+            if (activeToken == mine) {
+                activeToken = 0L
+                stopLocked()
+            }
             return 0
         }
     }
 
+    /**
+     * A live OpenVpnService is taking over the process-global native core.
+     * Mark this probe as abandoned without calling nativeStop/nativeShutdown,
+     * which would stop the live service instead. Its Rust guard will call
+     * stop() later; that becomes a no-op because activeToken is cleared.
+     */
+    fun abandonForLiveService() {
+        synchronized(this) {
+            if (activeToken == 0L) return
+            tokenSequence++
+            activeToken = 0L
+            running = false
+            val active = port
+            port = 0
+            if (active > 0) NativeProbe.awgProbeStop(active)
+        }
+    }
+
     fun stop() {
-        synchronized(this) { stopLocked() }
+        synchronized(this) {
+            if (activeToken == 0L) return
+            tokenSequence++
+            activeToken = 0L
+            stopLocked()
+        }
     }
 
     fun lastError(): String = error.orEmpty()

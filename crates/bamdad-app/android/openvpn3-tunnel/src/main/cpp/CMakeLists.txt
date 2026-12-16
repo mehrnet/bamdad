@@ -63,6 +63,43 @@ file(WRITE "${O3_PROTO}" "${_o3_proto_patched3}")
 message(STATUS "Patched OpenVPN 3 protocol: no epoch/dyn-tls-crypt without key export")
 endif()
 
+# Mobile TCP networks and middleboxes can drop an idle transport within a
+# few seconds. OpenVPN's default keepalive is longer than that, and a server
+# push may lengthen it further. Cap the client's keepalive send interval on
+# Android so an otherwise healthy TCP tunnel stays active (a data-channel
+# keepalive is a tiny protocol message the server already handles).
+file(READ "${O3_PROTO}" _o3_proto_keepalive)
+if(NOT _o3_proto_keepalive MATCHES "Bamdad mobile keepalive cap")
+  set(_o3_keepalive_old [=[
+                else
+                {
+                    load_duration_parm(keepalive_ping, "ping", opt, 1, false, false);
+                    load_duration_parm(keepalive_timeout, "ping-restart", opt, 1, false, false);
+                }
+            }
+]=])
+  set(_o3_keepalive_new [=[
+                else
+                {
+                    load_duration_parm(keepalive_ping, "ping", opt, 1, false, false);
+                    load_duration_parm(keepalive_timeout, "ping-restart", opt, 1, false, false);
+                }
+            }
+#ifdef OPENVPN_PLATFORM_ANDROID
+            // Bamdad mobile keepalive cap: keep TCP transports active even if
+            // the server pushed a long ping interval.
+            if (type != LOAD_COMMON_SERVER && keepalive_ping > Time::Duration::seconds(2))
+                keepalive_ping = Time::Duration::seconds(2);
+#endif
+]=])
+  string(REPLACE "${_o3_keepalive_old}" "${_o3_keepalive_new}" _o3_proto_keepalive_patched "${_o3_proto_keepalive}")
+  if(_o3_proto_keepalive_patched STREQUAL _o3_proto_keepalive)
+    message(FATAL_ERROR "OpenVPN 3 keepalive patch did not apply; refresh the pinned patch")
+  endif()
+  file(WRITE "${O3_PROTO}" "${_o3_proto_keepalive_patched}")
+  message(STATUS "Patched OpenVPN 3 keepalive: 2 s mobile ping cap")
+endif()
+
 # Static dependencies produced by scripts/build-openvpn3-deps.sh.
 set(O3_DEPS "${CMAKE_CURRENT_SOURCE_DIR}/../../../deps/${ANDROID_ABI}"
     CACHE PATH "OpenVPN 3 per-ABI dependency prefix")

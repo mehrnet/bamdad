@@ -22,6 +22,32 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.2
+
+- **OpenVPN TCP keepalive cap.** On Android, the OpenVPN 3 client now sends
+  data-channel keepalives at least every 2 s even when a server pushes a longer
+  ping interval, so mobile networks and middleboxes that close an idle TCP
+  transport no longer cause a 6 s connect/drop/reconnect loop. A connect
+  watchdog also no longer aborts a native tunnel that already reached Running
+  once and is reconnecting.
+- **OpenVPN probe isolation.** Probing an OpenVPN profile no longer shares the
+  live OpenVPN core's teardown path: the ping planner skips OpenVPN profiles
+  while a native OpenVPN tunnel is active, and `OpenVpnProbe` refuses to start
+  while `OpenVpnService` owns the native core. A live service also abandons a
+  racing in-flight probe before attaching.
+- **Accurate user vs exit IP.** Local user-IP lookups are rejected while a
+  tunnel/connection is active or tearing down (`vpnSlotBusy` checks all Android
+  VPN services), and stale results are dropped by session before caching or
+  painting the Inspector.
+- **AmneziaWG probe routing.** Android VpnService endpoint bypasses install
+  numeric profile endpoints synchronously (hostnames are awaited up to a bounded
+  timeout before the VPN is built), and the Go userspace probe's UDP sockets are
+  bound to the physical network through `Network.bindSocket`, so probes stay
+  off a live OpenVPN/AmneziaWG tunnel.
+- **Bound native JNI log bursts.** Native Kotlin/OpenVPN log lines are
+  rate-limited before entering the Slint event loop, with suppression counts
+  instead of unbounded UI events during reconnect/certificate floods.
+
 ## v2.2.1
 
 - **Proxy-aware update traffic.** Update checks, checksum fetches and asset

@@ -111,6 +111,10 @@ class OpenVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // OpenVPN probes share the process-global native core. Abandon any
+        // in-flight probe before attaching the live service so the probe's
+        // cleanup cannot stop the user's tunnel later.
+        OpenVpnProbe.abandonForLiveService()
         try {
             OpenVpnNative.nativeAttach(this)
         } catch (error: Throwable) {

@@ -542,10 +542,13 @@ mod android {
             let Ok(line) = env.get_string(&line) else {
                 return;
             };
-            tunnel::emit_event(EngineEvent::Log {
-                stream: bamdad_core::engine::LogStream::App,
-                line: line.into(),
-            });
+            let line: String = line.into();
+            for line in controller::throttle_native_log(line) {
+                tunnel::emit_event(EngineEvent::Log {
+                    stream: bamdad_core::engine::LogStream::App,
+                    line,
+                });
+            }
         }
 
         extern "system" fn e2e_connect(mut env: jni::JNIEnv, _class: JClass, id: JString) {
@@ -870,6 +873,27 @@ mod android {
             };
             value.f().ok()
         })
+    }
+
+    fn android_bool_call(method: &str) -> Option<bool> {
+        with_activity(|env, class| {
+            let method_id = env.get_static_method_id(class, method, "()Z").ok()?;
+            // SAFETY: method_id was resolved from this exact jclass.
+            let value = unsafe {
+                env.call_static_method_unchecked(
+                    class,
+                    method_id,
+                    ReturnType::Primitive(Primitive::Boolean),
+                    &[],
+                )
+                .ok()?
+            };
+            value.z().ok()
+        })
+    }
+
+    pub(super) fn vpn_slot_busy() -> bool {
+        android_bool_call("vpnSlotBusy").unwrap_or(false)
     }
 
     fn android_string_arg_call(method: &str, value: &str) -> Option<String> {
@@ -1398,6 +1422,16 @@ pub fn stop_kill_switch() {}
 #[cfg(target_os = "android")]
 pub fn stop_android_vpn() {
     android::stop_vpn();
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn vpn_slot_busy() -> bool {
+    android::vpn_slot_busy()
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn vpn_slot_busy() -> bool {
+    false
 }
 
 #[cfg(not(target_os = "android"))]

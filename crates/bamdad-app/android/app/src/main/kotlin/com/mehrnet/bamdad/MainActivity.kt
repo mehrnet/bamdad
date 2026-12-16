@@ -27,6 +27,7 @@ import androidx.core.content.FileProvider
 import com.google.zxing.integration.android.IntentIntegrator
 import org.amnezia.awg.config.Config
 import org.json.JSONObject
+import org.strongswan.android.logic.CharonVpnService
 import java.io.BufferedReader
 import java.io.File
 import java.io.StringReader
@@ -444,6 +445,10 @@ class MainActivity : NativeActivity() {
          */
         @JvmStatic
         fun probeOpenVpnConfig(request: String): String {
+            if (!OpenVpnService.released()) {
+                Log.w(TAG, "OpenVPN probe skipped: a live OpenVPN service owns the native core")
+                return ""
+            }
             return try {
                 val json = JSONObject(request)
                 val config = json.optString("config")
@@ -585,6 +590,15 @@ class MainActivity : NativeActivity() {
         fun configureTunnel(json: String) {
             TunnelOptions.configure(json)
         }
+
+        /** True while any Bamdad VPN service still holds the Android VPN slot. */
+        @JvmStatic
+        fun vpnSlotBusy(): Boolean =
+            !BamdadVpnService.released() ||
+                !OpenVpnService.released() ||
+                CharonVpnService.released() == false ||
+                KillSwitchService.isActive() ||
+                TunnelController.released() == false
 
         /** Opens provider/support links from the subscription cards. */
         @JvmStatic

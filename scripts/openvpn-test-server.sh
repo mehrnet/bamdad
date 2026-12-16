@@ -127,8 +127,16 @@ sudo iptables -t nat -L POSTROUTING -n -v
 sudo iptables -L FORWARD -n -v
 
 tcp_ready=true
+tcp_server_port=443
+if [[ -n "${BAMDAD_OVPN_TCP_IDLE_TIMEOUT:-}" ]]; then
+  # Keep the OpenVPN TCP listener off the public port and put a short
+  # idle-timeout proxy in front of it, emulating mobile carriers/firewalls
+  # that drop an otherwise healthy transport when the client is quiet.
+  tcp_server_port=4443
+fi
+tcp_proxy_ready=true
 if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
-  sed -e 's/^port .*/port 443/' -e 's/^proto .*/proto tcp/' \
+  sed -e "s/^port .*/port $tcp_server_port/" -e 's/^proto .*/proto tcp/' \
       -e 's/^dev tun.*/dev tun1/' \
       -e 's#^server .*#server 10.9.0.0 255.255.255.0#' \
       "$WORK/server.conf" > "$WORK/server-tcp.conf"
@@ -166,6 +174,15 @@ if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
   sudo openvpn --config "$WORK/server-tcp.conf" --daemon --log "$WORK/server-tcp.log" \
     --writepid "$WORK/server-tcp.pid"
 fi
+if [[ -n "${BAMDAD_OVPN_TCP_IDLE_TIMEOUT:-}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+  sudo python3 "$SCRIPT_DIR/openvpn-idle-proxy.py" \
+    --listen-port 443 --target-port "$tcp_server_port" \
+    --idle-timeout "$BAMDAD_OVPN_TCP_IDLE_TIMEOUT" \
+    > "$WORK/tcp-proxy.log" 2>&1 &
+  echo $! > "$WORK/tcp-proxy.pid"
+  tcp_proxy_ready=false
+fi
 if [[ "${BAMDAD_OVPN_NATIVE:-0}" == "1" ]]; then
   sudo openvpn --config "$WORK/server-native.conf" --daemon \
     --log "$WORK/server-native.log" --writepid "$WORK/server-native.pid"
@@ -176,11 +193,15 @@ for _ in $(seq 1 90); do
   sudo grep -q 'Initialization Sequence Completed' "$WORK/server.log" 2>/dev/null && udp_ready=true
   if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
     sudo grep -q 'Initialization Sequence Completed' "$WORK/server-tcp.log" 2>/dev/null && tcp_ready=true
+    if [[ -n "${BAMDAD_OVPN_TCP_IDLE_TIMEOUT:-}" ]] \
+      && ss -ltn "sport = :443" 2>/dev/null | grep -q LISTEN; then
+      tcp_proxy_ready=true
+    fi
   fi
   if [[ "${BAMDAD_OVPN_NATIVE:-0}" == "1" ]]; then
     sudo grep -q 'Initialization Sequence Completed' "$WORK/server-native.log" 2>/dev/null && native_ready=true
   fi
-  if $udp_ready && $tcp_ready && $native_ready; then
+  if $udp_ready && $tcp_ready && $native_ready && $tcp_proxy_ready; then
     echo "OpenVPN test servers ready (udp/$PORT, tcp/443, native/1195)"
     exit 0
   fi
