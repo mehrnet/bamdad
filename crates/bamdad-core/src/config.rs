@@ -1223,6 +1223,22 @@ pub fn prepare_config(
         crate::error::CoreError::InvalidLink("config must be a JSON object".into())
     })?;
 
+    // Core stdout/stderr is forwarded to the UI log. A custom config asking
+    // for info/debug logging can emit per-connection lines faster than the
+    // Android UI can process and freeze the event loop; keep diagnostics at
+    // warning level unless an explicit test hook raises Xray's level later.
+    let (log_key, log_level) = match core {
+        CoreKind::Xray => ("loglevel", "warning"),
+        CoreKind::SingBox => ("level", "warn"),
+    };
+    let log = object.entry("log").or_insert_with(|| json!({}));
+    if !log.is_object() {
+        *log = json!({});
+    }
+    if let Some(log) = log.as_object_mut() {
+        log.insert(log_key.into(), json!(log_level));
+    }
+
     let mut has_socks = false;
     let mut has_http = false;
     let mut has_inbounds_array = false;
@@ -1559,6 +1575,23 @@ mod tests {
             prepared["policy"]["system"]["statsOutboundUplink"],
             json!(true)
         );
+    }
+
+    #[test]
+    fn custom_config_log_levels_are_kept_at_warning() {
+        let mut xray = default_profile().config;
+        xray["log"] = json!({ "loglevel": "debug", "access": "/tmp/a.log" });
+        let prepared =
+            prepare_config(CoreKind::Xray, &xray, &AppSettings::default(), 12345).unwrap();
+        assert_eq!(prepared["log"]["loglevel"], json!("warning"));
+        assert_eq!(prepared["log"]["access"], json!("/tmp/a.log"));
+
+        let mut singbox = default_profiles().remove(1).config;
+        singbox["log"] = json!({ "level": "trace", "timestamp": true });
+        let prepared =
+            prepare_config(CoreKind::SingBox, &singbox, &AppSettings::default(), 23456).unwrap();
+        assert_eq!(prepared["log"]["level"], json!("warn"));
+        assert_eq!(prepared["log"]["timestamp"], json!(true));
     }
 
     #[test]

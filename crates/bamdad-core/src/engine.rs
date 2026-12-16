@@ -573,8 +573,33 @@ where
 {
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
+        let mut window = Instant::now();
+        let mut forwarded = 0u32;
+        let mut suppressed = 0u32;
         while let Ok(Some(line)) = lines.next_line().await {
+            if window.elapsed() >= Duration::from_secs(1) {
+                if suppressed > 0 {
+                    let _ = events.send(EngineEvent::Log {
+                        stream,
+                        line: format!("{suppressed} log lines suppressed"),
+                    });
+                    suppressed = 0;
+                }
+                window = Instant::now();
+                forwarded = 0;
+            }
+            if forwarded >= 30 {
+                suppressed = suppressed.saturating_add(1);
+                continue;
+            }
             let _ = events.send(EngineEvent::Log { stream, line });
+            forwarded = forwarded.saturating_add(1);
+        }
+        if suppressed > 0 {
+            let _ = events.send(EngineEvent::Log {
+                stream,
+                line: format!("{suppressed} log lines suppressed"),
+            });
         }
     });
 }

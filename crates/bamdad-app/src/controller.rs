@@ -30,6 +30,13 @@ static VPN_SOCKS_PORT: AtomicU16 = AtomicU16::new(10808);
 /// local proxy inbound is available. Update checks/downloads try this first
 /// and fall back to a direct connection.
 static ACTIVE_HTTP_PROXY_PORT: AtomicU16 = AtomicU16::new(0);
+/// Latest resolved profile-endpoint bypass routes for Android VpnService
+/// builders. DNS resolution happens off the UI thread; this cache keeps the
+/// synchronous configure path limited to JSON serialization.
+#[cfg(target_os = "android")]
+static ANDROID_ENDPOINT_BYPASSES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+#[cfg(target_os = "android")]
+static ANDROID_ENDPOINT_BYPASS_GENERATION: AtomicU64 = AtomicU64::new(0);
 static NATIVE_RUNTIME: Mutex<Option<tokio::runtime::Handle>> = Mutex::new(None);
 static NATIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
@@ -3848,7 +3855,25 @@ fn bypasses_country(settings: &config::AppSettings, code: &str) -> bool {
 
 fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Profile]) {
     #[cfg(not(target_os = "android"))]
-    let _ = profiles;
+    {
+        let _ = profiles;
+        apply_tunnel_options_with_bypass(settings, &[]);
+    }
+    #[cfg(target_os = "android")]
+    {
+        let cached = ANDROID_ENDPOINT_BYPASSES
+            .lock()
+            .map(|bypass| bypass.clone())
+            .unwrap_or_default();
+        apply_tunnel_options_with_bypass(settings, &cached);
+        schedule_android_tunnel_bypass_refresh(settings, profiles);
+    }
+}
+
+fn apply_tunnel_options_with_bypass(
+    settings: &config::AppSettings,
+    endpoint_bypass: &[String],
+) {
     let dns: Vec<&str> = settings
         .custom_dns
         .split(|character: char| character == ',' || character.is_whitespace())
@@ -3856,10 +3881,9 @@ fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Prof
         .filter(|value| !value.is_empty())
         .collect();
     let mut bypass = effective_bypass(settings);
-    #[cfg(target_os = "android")]
-    for cidr in profile_endpoint_bypasses(profiles, Duration::from_secs(2)) {
-        if !bypass.contains(&cidr) {
-            bypass.push(cidr);
+    for cidr in endpoint_bypass {
+        if !bypass.contains(cidr) {
+            bypass.push(cidr.clone());
         }
     }
     let json = serde_json::json!({
@@ -3870,6 +3894,33 @@ fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Prof
     })
     .to_string();
     crate::configure_tunnel(&json);
+}
+
+/// Resolve profile endpoints off the UI thread and reconfigure the current
+/// TunnelOptions when done. A short debounce coalesces rapid settings toggles;
+/// stale generations exit before starting any DNS lookups.
+#[cfg(target_os = "android")]
+fn schedule_android_tunnel_bypass_refresh(
+    settings: &config::AppSettings,
+    profiles: &[config::Profile],
+) {
+    let generation = ANDROID_ENDPOINT_BYPASS_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let settings = settings.clone();
+    let profiles = profiles.to_vec();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        if ANDROID_ENDPOINT_BYPASS_GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let cidrs = profile_endpoint_bypasses(&profiles, Duration::from_secs(2));
+        if ANDROID_ENDPOINT_BYPASS_GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        if let Ok(mut cache) = ANDROID_ENDPOINT_BYPASSES.lock() {
+            *cache = cidrs.clone();
+        }
+        apply_tunnel_options_with_bypass(&settings, &cidrs);
+    });
 }
 
 /// Applies the OS proxy off the UI thread: `gsettings`/`netsh`/`networksetup`
@@ -9367,7 +9418,6 @@ fn begin_ping_batch(
                 .await;
             }
         }
-        let mut results: Vec<(String, String, i32)> = Vec::new();
         let limit = Arc::new(tokio::sync::Semaphore::new(16));
         // A full-config probe starts a real core per profile, so keep fewer in
         // flight than the lightweight merged batch.
@@ -9391,6 +9441,9 @@ fn begin_ping_batch(
                         let id = profile.id;
                         let core = profile.core;
                         let config = profile.config;
+                        let ui_weak = weak.clone();
+                        let ui_store = store.clone();
+                        let ui_pings = pings.clone();
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let result = tokio::task::spawn_blocking(move || {
@@ -9400,7 +9453,7 @@ fn begin_ping_batch(
                             .unwrap_or_else(|error| {
                                 Err(CoreError::Spawn(format!("probe task failed: {error}")))
                             });
-                            ping_entry(id, result)
+                            post_ping_result(ui_weak, ui_store, ui_pings, ping_entry(id, result));
                         }));
                     } else {
                         batch.push(httpprobe::BatchJob {
@@ -9413,6 +9466,9 @@ fn begin_ping_batch(
                 PingMode::ActiveProxy => {
                     let permit = limit.clone();
                     let port = settings.socks_port;
+                    let ui_weak = weak.clone();
+                    let ui_store = store.clone();
+                    let ui_pings = pings.clone();
                     handles.push(tokio::spawn(async move {
                         let _permit = permit.acquire().await.ok();
                         let result = tokio::task::spawn_blocking(move || {
@@ -9425,13 +9481,21 @@ fn begin_ping_batch(
                         .unwrap_or_else(|error| {
                             Err(CoreError::Spawn(format!("probe task failed: {error}")))
                         });
-                        ping_entry(profile.id, result)
+                        post_ping_result(
+                            ui_weak,
+                            ui_store,
+                            ui_pings,
+                            ping_entry(profile.id, result),
+                        );
                     }));
                 }
                 PingMode::Native => {
                     if let Some(raw) = profile.raw_config {
                         let permit = native_limit.clone();
                         let id = profile.id;
+                        let ui_weak = weak.clone();
+                        let ui_store = store.clone();
+                        let ui_pings = pings.clone();
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let result = tokio::task::spawn_blocking(move || {
@@ -9441,7 +9505,7 @@ fn begin_ping_batch(
                             .unwrap_or_else(|error| {
                                 Err(CoreError::Spawn(format!("probe task failed: {error}")))
                             });
-                            ping_entry(id, result)
+                            post_ping_result(ui_weak, ui_store, ui_pings, ping_entry(id, result));
                         }));
                     }
                 }
@@ -9450,6 +9514,9 @@ fn begin_ping_batch(
                     {
                         let permit = openvpn_limit.clone();
                         let profile = profile;
+                        let ui_weak = weak.clone();
+                        let ui_store = store.clone();
+                        let ui_pings = pings.clone();
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let id = profile.id.clone();
@@ -9460,13 +9527,16 @@ fn begin_ping_batch(
                             .unwrap_or_else(|error| {
                                 Err(CoreError::Spawn(format!("probe task failed: {error}")))
                             });
-                            ping_entry(id, result)
+                            post_ping_result(ui_weak, ui_store, ui_pings, ping_entry(id, result));
                         }));
                     }
                     #[cfg(not(target_os = "android"))]
                     {
                         let permit = openvpn_limit.clone();
                         let profile = profile;
+                        let ui_weak = weak.clone();
+                        let ui_store = store.clone();
+                        let ui_pings = pings.clone();
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let id = profile.id.clone();
@@ -9477,7 +9547,7 @@ fn begin_ping_batch(
                             .unwrap_or_else(|error| {
                                 Err(CoreError::Spawn(format!("probe task failed: {error}")))
                             });
-                            ping_entry(id, result)
+                            post_ping_result(ui_weak, ui_store, ui_pings, ping_entry(id, result));
                         }));
                     }
                 }
@@ -9511,20 +9581,8 @@ fn begin_ping_batch(
         }
 
         for handle in handles {
-            if let Ok(entry) = handle.await {
-                results.push(entry);
-            }
+            let _ = handle.await;
         }
-
-        let _ = slint::invoke_from_event_loop(move || {
-            if let Some(ui) = weak.upgrade() {
-                for (id, text, state) in results {
-                    pings.lock().unwrap().insert(id.clone(), (text, state));
-                    mark_ping_dirty(&id);
-                }
-                refresh_groups(&ui, &store, &pings);
-            }
-        });
     });
 }
 
@@ -9662,6 +9720,21 @@ fn set_ping(
     pings.lock().unwrap().insert(id.to_string(), (text, state));
     mark_ping_dirty(id);
     refresh_groups(ui, store, pings);
+}
+
+/// Publish one finished probe result on the UI thread immediately. Individual
+/// probe tasks used to collect results and paint them only after the whole
+/// batch finished, so a slow config hid every faster result.
+fn post_ping_result(
+    weak: Weak<AppWindow>,
+    store: Arc<Mutex<Store>>,
+    pings: PingState,
+    entry: (String, String, i32),
+) {
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        set_ping(&ui, &store, &pings, &entry.0, entry.1, entry.2);
+    });
 }
 
 /// A second tap this soon after a start is an accidental double-click, not a

@@ -11,7 +11,7 @@ use std::os::fd::BorrowedFd;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bamdad_core::engine::{EngineEvent, LogStream};
 use bamdad_core::paths;
@@ -95,8 +95,11 @@ pub fn start(fd: i32, socks_port: u16) -> bool {
         .arg("4m")
         .arg("--tcp-sndbuf")
         .arg("4m")
+        // Per-flow info logs arrive faster than Android can process them and
+        // saturate the Slint event loop (freezing the UI). Only warnings and
+        // errors are useful for diagnostics from the forwarder.
         .arg("--loglevel")
-        .arg("info")
+        .arg("warn")
         .stdin(tun_stdio)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -149,10 +152,36 @@ fn spawn_monitor() {
     });
 }
 
+fn verbose_transport_line(line: &str) -> bool {
+    line.contains("\"level\":\"info\"") || line.contains("\"level\":\"debug\"")
+}
+
 fn spawn_reader<R: Read + Send + 'static>(reader: R) {
     std::thread::spawn(move || {
+        let mut window = Instant::now();
+        let mut forwarded = 0u32;
+        let mut suppressed = 0u32;
         for line in BufReader::new(reader).lines().map_while(Result::ok) {
+            if verbose_transport_line(&line) {
+                continue;
+            }
+            if window.elapsed() >= Duration::from_secs(1) {
+                if suppressed > 208 {
+                    suppressed = 208;
+                }
+                if suppressed > 0 {
+                    log(format!("[tun2socks] {suppressed} log lines suppressed"));
+                    suppressed = 0;
+                }
+                window = Instant::now();
+                forwarded = 0;
+            }
+            if forwarded >= 10 {
+                suppressed = suppressed.saturating_add(1);
+                continue;
+            }
             log(format!("[tun2socks] {line}"));
+            forwarded = forwarded.saturating_add(1);
         }
     });
 }
