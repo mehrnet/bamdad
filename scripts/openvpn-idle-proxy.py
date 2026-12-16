@@ -9,29 +9,21 @@ import argparse
 import socket
 import threading
 import time
-from datetime import datetime
 
 
-def stamp():
-    return datetime.now().strftime("%H:%M:%S.%f")[:-3]
-
-
-def pipe(src, dst, state, lock, key, label):
-    end = "eof"
+def pipe(src, dst, state, lock, key):
     try:
         while True:
             data = src.recv(65536)
             if not data:
                 break
-            print(f"{stamp()} {label} {len(data)} bytes", flush=True)
             with lock:
                 state["last"] = time.monotonic()
                 state[key] += len(data)
             dst.sendall(data)
-    except OSError as error:
-        end = f"error={error}"
+    except OSError:
+        pass
     finally:
-        print(f"{stamp()} pipe {label} ended {end}", flush=True)
         try:
             dst.shutdown(socket.SHUT_WR)
         except OSError:
@@ -44,19 +36,18 @@ def handle(client, target_host, target_port, idle_timeout):
     except OSError:
         client.close()
         return
-    print(f"{stamp()} accepted connection", flush=True)
+    # create_connection applies its timeout to the connected socket; clear it
+    # so the idle loop is the only thing that closes a quiet connection.
+    upstream.settimeout(None)
+    client.settimeout(None)
     state = {"last": time.monotonic(), "client_bytes": 0, "server_bytes": 0}
     lock = threading.Lock()
     workers = [
         threading.Thread(
-            target=pipe,
-            args=(client, upstream, state, lock, "client_bytes", "c->s"),
-            daemon=True,
+            target=pipe, args=(client, upstream, state, lock, "client_bytes"), daemon=True
         ),
         threading.Thread(
-            target=pipe,
-            args=(upstream, client, state, lock, "server_bytes", "s->c"),
-            daemon=True,
+            target=pipe, args=(upstream, client, state, lock, "server_bytes"), daemon=True
         ),
     ]
     for worker in workers:
@@ -74,7 +65,7 @@ def handle(client, target_host, target_port, idle_timeout):
                 break
     finally:
         print(
-            f"{stamp()} close reason={reason} client_bytes={state['client_bytes']} "
+            f"idle proxy close reason={reason} client_bytes={state['client_bytes']} "
             f"server_bytes={state['server_bytes']}",
             flush=True,
         )

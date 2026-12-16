@@ -90,9 +90,6 @@ if(NOT _o3_proto_keepalive MATCHES "Bamdad mobile keepalive cap")
             // the server pushed a long ping interval.
             if (type != LOAD_COMMON_SERVER && keepalive_ping > Time::Duration::seconds(2))
                 keepalive_ping = Time::Duration::seconds(2);
-            OPENVPN_LOG("Bamdad keepalive config type=" << int(type)
-                        << " ping=" << keepalive_ping.to_seconds()
-                        << " timeout=" << keepalive_timeout.to_seconds());
 #endif
 ]=])
   string(REPLACE "${_o3_keepalive_old}" "${_o3_keepalive_new}" _o3_proto_keepalive_patched "${_o3_proto_keepalive}")
@@ -101,44 +98,6 @@ if(NOT _o3_proto_keepalive MATCHES "Bamdad mobile keepalive cap")
   endif()
   file(WRITE "${O3_PROTO}" "${_o3_proto_keepalive_patched}")
   message(STATUS "Patched OpenVPN 3 keepalive: 2 s mobile ping cap")
-endif()
-
-# Temporary keepalive diagnostics (strip before release).
-file(READ "${O3_PROTO}" _o3_proto_keepalive_diag)
-if(NOT _o3_proto_keepalive_diag MATCHES "Bamdad keepalive diag")
-  string(REPLACE
-    "        if (now >= keepalive_xmit && primary)\n        {\n            primary->send_keepalive();\n            update_last_sent();\n        }"
-    "        // Bamdad keepalive diag\n        if (now >= keepalive_xmit && primary)\n        {\n            OPENVPN_LOG(\"Bamdad keepalive send ping=\" << config->keepalive_ping.to_seconds() << \" now=\" << now.raw() << \" xmit=\" << keepalive_xmit.raw());\n            primary->send_keepalive();\n            update_last_sent();\n            OPENVPN_LOG(\"Bamdad keepalive next xmit=\" << keepalive_xmit.raw());\n        }"
-    _o3_proto_keepalive_diag_patched "${_o3_proto_keepalive_diag}")
-  if(_o3_proto_keepalive_diag_patched STREQUAL _o3_proto_keepalive_diag)
-    message(FATAL_ERROR "OpenVPN 3 keepalive diagnostics patch did not apply")
-  endif()
-  file(WRITE "${O3_PROTO}" "${_o3_proto_keepalive_diag_patched}")
-endif()
-
-file(READ "${O3_PROTO}" _o3_proto_keepalive_send)
-if(NOT _o3_proto_keepalive_send MATCHES "Bamdad keepalive sendpath")
-  string(REPLACE
-    "                // send it\n                proto.net_send(key_id_, pkt);\n            }\n        }"
-    "                // Bamdad keepalive sendpath\n                OPENVPN_LOG(\"Bamdad keepalive packet buf=\" << pkt.buf->size() << \" state=\" << state << \" crypto=\" << crypto_flags);\n                proto.net_send(key_id_, pkt);\n            }\n            else\n            {\n                OPENVPN_LOG(\"Bamdad keepalive skipped state=\" << state << \" crypto=\" << crypto_flags << \" invalid=\" << invalidated());\n            }\n        }"
-    _o3_proto_keepalive_send_patched "${_o3_proto_keepalive_send}")
-  if(_o3_proto_keepalive_send_patched STREQUAL _o3_proto_keepalive_send)
-    message(FATAL_ERROR "OpenVPN 3 keepalive sendpath patch did not apply")
-  endif()
-  file(WRITE "${O3_PROTO}" "${_o3_proto_keepalive_send_patched}")
-endif()
-
-set(O3_CLIPROTO "${OPENVPN3_SOURCE}/openvpn/client/cliproto.hpp")
-file(READ "${O3_CLIPROTO}" _o3_cliproto_control_send)
-if(NOT _o3_cliproto_control_send MATCHES "Bamdad control send diag")
-  string(REPLACE
-    "        if (transport->transport_send_const(net_buf))\n            proto_context.update_last_sent();"
-    "        // Bamdad control send diag\n        const bool bamdad_sent = transport->transport_send_const(net_buf);\n        OPENVPN_LOG(\"Bamdad control send size=\" << net_buf.size() << \" ok=\" << bamdad_sent);\n        if (bamdad_sent)\n            proto_context.update_last_sent();"
-    _o3_cliproto_control_send_patched "${_o3_cliproto_control_send}")
-  if(_o3_cliproto_control_send_patched STREQUAL _o3_cliproto_control_send)
-    message(FATAL_ERROR "OpenVPN 3 control send diagnostic patch did not apply")
-  endif()
-  file(WRITE "${O3_CLIPROTO}" "${_o3_cliproto_control_send_patched}")
 endif()
 
 # Static dependencies produced by scripts/build-openvpn3-deps.sh.
