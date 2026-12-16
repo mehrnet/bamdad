@@ -101,8 +101,10 @@ for _ in $(seq 1 15); do
 done
 if ! echo "$PROBE_LOG" | grep -q 'native-probe-ok'; then
     echo 'native-probe-timeout'
+    adb logcat -d -v threadtime > "$OUT/probe-fail-logcat.txt" || true
     echo "probe log: $PROBE_LOG"
-    adb logcat -d | grep -Ei 'BamdadNativeProbe|BamdadAmnezia|GoBackend' | tail -40 || true
+    grep -Ei 'BamdadNativeProbe|BamdadAmnezia|GoBackend|JNI DETECTED|FATAL|runtime.cc|native-probe' \
+        "$OUT/probe-fail-logcat.txt" | tail -160 || true
     exit 1
 fi
 

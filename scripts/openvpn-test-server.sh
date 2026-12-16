@@ -5,6 +5,7 @@ set -euo pipefail
 
 WORK=${BAMDAD_OVPN_DIR:-/tmp/bamdad-ovpn}
 PORT=${BAMDAD_OVPN_PORT:-1194}
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openvpn easy-rsa >/dev/null
@@ -175,7 +176,6 @@ if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
     --writepid "$WORK/server-tcp.pid"
 fi
 if [[ -n "${BAMDAD_OVPN_TCP_IDLE_TIMEOUT:-}" ]]; then
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   sudo python3 "$SCRIPT_DIR/openvpn-idle-proxy.py" \
     --listen-port 443 --target-port "$tcp_server_port" \
     --idle-timeout "$BAMDAD_OVPN_TCP_IDLE_TIMEOUT" \
