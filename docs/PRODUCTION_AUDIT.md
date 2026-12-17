@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.4
+
+- **Update pill progress shape.** The header update badge fill now follows the
+  capsule's rounded left side with a straight vertical progress edge instead of
+  a separate rounded pill; it no longer depends on parent clipping, which the
+  software renderer does not round.
+- **Updates through VPN/proxy connections.** Update checks, checksum fetches,
+  and asset downloads now try the active local HTTP proxy, then its SOCKS5
+  inbound, then direct. The Android switch path no longer clears the new
+  session's local proxy port when the old session emits `Stopped`, and proxy
+  errors are included in the download failure message.
+- **Desktop sidecar updates.** WireGuard/AmneziaWG and OpenVPN sidecars prefer
+  IPv4 in their gVisor netstack when the tunnel has an IPv4 address, and HTTP
+  CONNECT dialing is bounded by the sidecar's dial timeout, preventing
+  dual-stack AAAA attempts from stalling downloads.
+
 ## v2.2.3
 
 - **AmneziaWG/WireGuard probe config preservation.** Endpoint bypass routes
