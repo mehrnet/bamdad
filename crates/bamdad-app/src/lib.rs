@@ -562,6 +562,25 @@ mod android {
             controller::e2e_disconnect();
         }
 
+        extern "system" fn probe_native_smoke(
+            mut env: jni::JNIEnv,
+            _class: JClass,
+            config: JString,
+        ) -> jni::sys::jstring {
+            let raw: String = env
+                .get_string(&config)
+                .map(|value| value.into())
+                .unwrap_or_default();
+            let result = controller::probe_native_for_smoke(&raw);
+            let text = match result {
+                Ok(ms) => format!("ok:{ms}"),
+                Err(error) => format!("error:{error}"),
+            };
+            env.new_string(text)
+                .map(|value| value.into_raw())
+                .unwrap_or(std::ptr::null_mut())
+        }
+
         extern "system" fn split_apps_selected(
             mut env: jni::JNIEnv,
             _class: JClass,
@@ -809,6 +828,11 @@ mod android {
                 name: "nativeE2EDisconnect".into(),
                 sig: "()V".into(),
                 fn_ptr: e2e_disconnect as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeProbeSmoke".into(),
+                sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
+                fn_ptr: probe_native_smoke as *mut c_void,
             },
         ];
         if let Err(error) = env.register_native_methods(class, &methods) {

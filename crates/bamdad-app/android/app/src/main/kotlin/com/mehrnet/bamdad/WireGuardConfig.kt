@@ -19,23 +19,28 @@ object WireGuardConfig {
         val mode = TunnelOptions.splitMode
         val apps = TunnelOptions.splitApps
         val bypass = TunnelOptions.bypass
-        if (dns.isEmpty() && mode == "off" && bypass.isEmpty()) return text
+        val overrideDns = dns.isNotEmpty()
+        val overrideSplit = (mode == "allow" || mode == "exclude") && apps.isNotEmpty()
+        if (!overrideDns && !overrideSplit && bypass.isEmpty()) return text
         val kept = text.lines().filterNot { line ->
-            when (line.substringBefore('=').trim().lowercase()) {
-                "dns", "includedapplications", "excludedapplications" -> true
-                else -> false
-            }
+            if (!line.contains('=')) return@filterNot false
+            val key = line.substringBefore('=').trim().lowercase()
+            (overrideDns && key == "dns") ||
+                (overrideSplit &&
+                    (key == "includedapplications" || key == "excludedapplications"))
         }.toMutableList()
         val options = mutableListOf<String>()
-        if (dns.isNotEmpty()) options += "DNS = ${dns.joinToString(", ")}"
+        if (overrideDns) options += "DNS = ${dns.joinToString(", ")}"
         if (mode == "allow" && apps.isNotEmpty()) {
             options += "IncludedApplications = ${apps.joinToString(", ")}"
         }
         if (mode == "exclude" && apps.isNotEmpty()) {
             options += "ExcludedApplications = ${apps.joinToString(", ")}"
         }
-        val index = kept.indexOfFirst { it.trim().equals("[Interface]", ignoreCase = true) }
-        if (index >= 0) kept.addAll(index + 1, options)
+        if (options.isNotEmpty()) {
+            val index = kept.indexOfFirst { it.trim().equals("[Interface]", ignoreCase = true) }
+            if (index >= 0) kept.addAll(index + 1, options)
+        }
         applyBypass(kept, bypass)
         return kept.joinToString("\n")
     }

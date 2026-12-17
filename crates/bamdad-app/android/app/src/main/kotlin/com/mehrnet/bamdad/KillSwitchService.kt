@@ -19,7 +19,13 @@ class KillSwitchService : VpnService() {
         @Volatile
         private var active = false
 
+        @Volatile
+        private var instance: KillSwitchService? = null
+
         fun isActive(): Boolean = active
+
+        /** Exclude a probe socket from the sinkhole VPN when it owns the slot. */
+        fun protectSocket(fd: Int): Boolean = instance?.protect(fd) == true
 
         fun start(context: Context) {
             val intent = Intent(context, KillSwitchService::class.java)
@@ -47,6 +53,7 @@ class KillSwitchService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         BamdadNotification.ensureChannel(this)
     }
 
@@ -105,6 +112,9 @@ class KillSwitchService : VpnService() {
     override fun onDestroy() {
         runCatching { tun?.close() }
         tun = null
+        if (instance === this) {
+            instance = null
+        }
         active = false
         super.onDestroy()
     }

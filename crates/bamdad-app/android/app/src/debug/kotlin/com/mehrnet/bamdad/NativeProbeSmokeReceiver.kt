@@ -40,6 +40,7 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
             return
         }
         val path = intent.getStringExtra("path") ?: return
+        val rust = intent.getBooleanExtra("rust", false)
         val kind = intent.getStringExtra("kind") ?: "wireguard"
         val username = intent.getStringExtra("username").orEmpty()
         val password = intent.getStringExtra("password").orEmpty()
@@ -48,6 +49,15 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
             try {
                 val config = runCatching { File(path).readText() }.getOrNull() ?: run {
                     Log.e(TAG, "native-probe-failed cannot read $path")
+                    return@Thread
+                }
+                if (rust) {
+                    val result = MainActivity.nativeProbeSmoke(config)
+                    if (result.startsWith("ok:")) {
+                        Log.i(TAG, "native-probe-rust-ok ms=${result.removePrefix("ok:")}")
+                    } else {
+                        Log.e(TAG, "native-probe-rust-failed $result")
+                    }
                     return@Thread
                 }
                 val port = if (kind == "openvpn") {

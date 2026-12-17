@@ -34,7 +34,9 @@ adb shell am force-stop com.mehrnet.bamdad || true
 DATA_DIR=/data/user/0/com.mehrnet.bamdad/files
 adb shell run-as com.mehrnet.bamdad mkdir -p "$DATA_DIR"
 AWG_CLIENT=${BAMDAD_AWG_CLIENT_CONF:-/tmp/bamdad-awg/client.conf}
+AWG_DUAL=${BAMDAD_AWG_DUAL_CONF:-/tmp/bamdad-awg/client-dual.conf}
 test -f "$AWG_CLIENT"
+test -f "$AWG_DUAL"
 python3 - "$AWG_CLIENT" > "$OUT/profiles.json" <<'PY'
 import json, sys
 conf = open(sys.argv[1]).read()
@@ -71,6 +73,8 @@ adb shell "run-as com.mehrnet.bamdad sh -c 'cat > $DATA_DIR/profiles.json'" \
     < "$OUT/profiles.json"
 adb push "$AWG_CLIENT" /data/local/tmp/bamdad-probe.conf >/dev/null
 adb shell run-as com.mehrnet.bamdad cp /data/local/tmp/bamdad-probe.conf "$DATA_DIR/probe.conf"
+adb push "$AWG_DUAL" /data/local/tmp/bamdad-probe-dual.conf >/dev/null
+adb shell run-as com.mehrnet.bamdad cp /data/local/tmp/bamdad-probe-dual.conf "$DATA_DIR/probe-dual.conf"
 adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
@@ -181,6 +185,37 @@ if ! echo "$CONNECTED_PROBE_LOG" | grep -q 'native-probe-ok'; then
     exit 1
 fi
 echo 'connected-native-probe-ok'
+
+# Exercise the production Rust probe path (not just the debug receiver's
+# direct HTTPS request) with a dual-stack profile while the live tunnel is up.
+echo 'native-probe-rust: starting production userspace AmneziaWG probe'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es path "$DATA_DIR/probe-dual.conf" --ez rust true >/dev/null
+RUST_PROBE_LOG=""
+for _ in $(seq 1 20); do
+    RUST_PROBE_LOG=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
+    if echo "$RUST_PROBE_LOG" | grep -q 'native-probe-rust-ok'; then
+        echo "$RUST_PROBE_LOG" | grep 'native-probe-rust-ok' | tail -1
+        break
+    fi
+    if echo "$RUST_PROBE_LOG" | grep -q 'native-probe-rust-failed'; then
+        echo "$RUST_PROBE_LOG" | grep 'native-probe-rust-failed' | tail -1
+        adb logcat -d -v threadtime > "$OUT/rust-probe-fail-logcat.txt" || true
+        grep -Ei 'BamdadNativeProbe|BamdadAmnezia|BamdadTunnel|GoBackend|native probe|native-probe' \
+            "$OUT/rust-probe-fail-logcat.txt" | tail -160 || true
+        exit 1
+    fi
+    sleep 2
+done
+if ! echo "$RUST_PROBE_LOG" | grep -q 'native-probe-rust-ok'; then
+    echo 'native-probe-rust-timeout'
+    adb logcat -d -v threadtime > "$OUT/rust-probe-fail-logcat.txt" || true
+    grep -Ei 'BamdadNativeProbe|BamdadAmnezia|BamdadTunnel|GoBackend|native probe|native-probe' \
+        "$OUT/rust-probe-fail-logcat.txt" | tail -160 || true
+    exit 1
+fi
+echo 'native-probe-rust-ok'
 
 # Bypass routes: user bypass CIDRs and the profile endpoint (10.0.2.2/32, kept
 # reachable off the tunnel so probes and handshakes do not loop back into it)

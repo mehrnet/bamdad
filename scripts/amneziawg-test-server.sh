@@ -92,6 +92,14 @@ chmod 600 "$WORK/awg0.conf"
 } > "$WORK/client.conf"
 chmod 600 "$WORK/client.conf"
 
+# A common provider profile shape: both IPv4 and IPv6 tunnel addresses are
+# configured, while the server only carries IPv4. Normal Android dialing falls
+# back quickly; the gVisor netstack probe must not stall on AAAA targets.
+sed -e 's#^Address = .*#Address = 10.77.77.2/32, fd77::2/128#' \
+    -e 's#^AllowedIPs = .*#AllowedIPs = 0.0.0.0/0, ::/0#' \
+    "$WORK/client.conf" > "$WORK/client-dual.conf"
+chmod 600 "$WORK/client-dual.conf"
+
 sudo env PATH="$WORK/bin:$PATH" WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go \
   awg-quick up "$WORK/awg0.conf"
 

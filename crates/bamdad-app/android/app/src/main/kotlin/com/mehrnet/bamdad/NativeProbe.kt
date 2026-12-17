@@ -39,6 +39,14 @@ object NativeProbe {
 
     /** Called from Go probe sockets to keep their transport off the active VPN. */
     @JvmStatic
-    fun protectProbeSocket(fd: Int): Boolean =
-        MainActivity.bindSocketToPhysicalNetwork(fd)
+    fun protectProbeSocket(fd: Int): Boolean {
+        // Prefer the live VpnService's own protection: it uses the exact
+        // underlying physical network Android chose for the tunnel, which is
+        // more reliable than guessing among multiple physical networks.
+        if (BamdadVpnService.protectSocket(fd)) return true
+        if (OpenVpnService.protectSocket(fd)) return true
+        if (KillSwitchService.protectSocket(fd)) return true
+        if (org.amnezia.awg.backend.GoBackend.protectSocket(fd)) return true
+        return MainActivity.bindSocketToPhysicalNetwork(fd)
+    }
 }

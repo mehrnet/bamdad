@@ -9307,9 +9307,22 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
     let port = crate::probe_native_config(&request)
         .and_then(|value| value.trim().parse::<u16>().ok())
         .filter(|port| *port > 0)
-        .ok_or_else(|| CoreError::Spawn("native probe backend did not start".to_string()))?;
+        .ok_or_else(|| {
+            crate::logcat("native probe: backend did not start");
+            CoreError::Spawn("native probe backend did not start".to_string())
+        })?;
     let _guard = NativeProbeGuard(port);
-    httpprobe::measure(httpprobe::Route::Socks(port), timeout)
+    let result = httpprobe::measure(httpprobe::Route::Socks(port), timeout);
+    if let Err(error) = &result {
+        crate::logcat(&format!("native probe: failed: {error}"));
+    }
+    result
+}
+
+/// Debug smoke bridge: exercise the production Android userspace-probe path.
+#[cfg(target_os = "android")]
+pub(crate) fn probe_native_for_smoke(raw: &str) -> Result<u64, CoreError> {
+    probe_native(raw, Duration::from_secs(15))
 }
 
 #[cfg(target_os = "android")]
@@ -9686,7 +9699,7 @@ fn begin_ping_batch(
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let result = tokio::task::spawn_blocking(move || {
-                                probe_native(&raw, Duration::from_secs(10))
+                                probe_native(&raw, Duration::from_secs(15))
                             })
                             .await
                             .unwrap_or_else(|error| {

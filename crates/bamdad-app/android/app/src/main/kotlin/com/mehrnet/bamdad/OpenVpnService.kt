@@ -52,6 +52,9 @@ class OpenVpnService : VpnService() {
         /** True once the service is gone and the VPN slot is free. */
         fun released(): Boolean = instance == null
 
+        /** Exclude a probe socket from this live VPN when it owns the slot. */
+        fun protectSocket(fd: Int): Boolean = instance?.protect(fd) == true
+
         private fun update(newStatus: TunnelStatus) {
             status = newStatus
         }

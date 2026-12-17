@@ -90,9 +90,12 @@ func probeNetstack(addresses string, dns string, mtu int32) (tun.Device, *netsta
 	}
 	resolvers := probeAddrs(dns)
 	if len(resolvers) == 0 {
-		// A config without DNS still gets a usable resolver; the query itself
+		// A config without DNS still gets usable resolvers; the query itself
 		// travels through the probe tunnel, so a broken tunnel still fails.
-		resolvers = []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+		resolvers = []netip.Addr{
+			netip.MustParseAddr("1.1.1.1"),
+			netip.MustParseAddr("8.8.8.8"),
+		}
 	}
 	if mtu <= 0 {
 		mtu = 1280
@@ -105,7 +108,30 @@ func probeNetstack(addresses string, dns string, mtu int32) (tun.Device, *netsta
 	return dev, tnet, true
 }
 
-func probeServe(tnet *netstack.Net, closeFn func()) int32 {
+// probeDialNetwork prefers IPv4 whenever the config has an IPv4 tunnel
+// address. The gVisor netstack returns AAAA targets before A targets when an
+// IPv6 address is configured; on a dual-stack profile whose server only
+// carries IPv4, trying several IPv6 addresses first can burn the whole probe
+// timeout even though normal Android dialing falls back immediately.
+func probeDialNetwork(addresses string) string {
+	hasV4, hasV6 := false, false
+	for _, addr := range probeAddrs(addresses) {
+		if addr.Is4() {
+			hasV4 = true
+		} else if addr.Is6() {
+			hasV6 = true
+		}
+	}
+	if hasV4 {
+		return "tcp4"
+	}
+	if hasV6 {
+		return "tcp6"
+	}
+	return "tcp"
+}
+
+func probeServe(tnet *netstack.Net, closeFn func(), dialNetwork string) int32 {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		probeLog("SOCKS listener failed: %v", err)
@@ -127,7 +153,7 @@ func probeServe(tnet *netstack.Net, closeFn func()) int32 {
 	probePorts[port] = handle
 	probeMu.Unlock()
 
-	go probeAccept(ctx, handle, tnet)
+	go probeAccept(ctx, handle, tnet, dialNetwork)
 	return port
 }
 
@@ -190,7 +216,7 @@ func probeStart(settings string, addresses string, dns string, mtu int32) int32 
 		dev.Close()
 		return -1
 	}
-	return probeServe(tnet, func() { dev.Close() })
+	return probeServe(tnet, func() { dev.Close() }, probeDialNetwork(addresses))
 }
 
 // probeStartPacket runs a tunnel whose IP packets arrive on an existing file
@@ -245,7 +271,7 @@ func probeStartPacket(fd int32, addresses string, dns string, mtu int32) int32 {
 	return probeServe(tnet, func() {
 		_ = file.Close()
 		tunDev.Close()
-	})
+	}, probeDialNetwork(addresses))
 }
 
 func probeStop(port int32) {
@@ -269,7 +295,7 @@ func probeStop(port int32) {
 	}
 }
 
-func probeAccept(ctx context.Context, handle *probeTunnel, tnet *netstack.Net) {
+func probeAccept(ctx context.Context, handle *probeTunnel, tnet *netstack.Net, dialNetwork string) {
 	for {
 		client, err := handle.listener.Accept()
 		if err != nil {
@@ -284,7 +310,7 @@ func probeAccept(ctx context.Context, handle *probeTunnel, tnet *netstack.Net) {
 		handle.clients[client] = struct{}{}
 		handle.mu.Unlock()
 		go func() {
-			probeSocks(ctx, tnet, client)
+			probeSocks(ctx, tnet, client, dialNetwork)
 			handle.mu.Lock()
 			if handle.clients != nil {
 				delete(handle.clients, client)
@@ -295,7 +321,7 @@ func probeAccept(ctx context.Context, handle *probeTunnel, tnet *netstack.Net) {
 	}
 }
 
-func probeSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
+func probeSocks(ctx context.Context, tnet *netstack.Net, client net.Conn, dialNetwork string) {
 	_ = client.SetDeadline(time.Now().Add(probeDialTimeout))
 	var greeting [2]byte
 	if _, err := io.ReadFull(client, greeting[:]); err != nil || greeting[0] != 5 {
@@ -326,7 +352,7 @@ func probeSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
 	_ = client.SetDeadline(time.Time{})
 	dialCtx, cancel := context.WithTimeout(ctx, probeDialTimeout)
 	defer cancel()
-	remote, err := tnet.DialContext(dialCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	remote, err := tnet.DialContext(dialCtx, dialNetwork, net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
 		_, _ = client.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
 		return

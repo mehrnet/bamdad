@@ -48,7 +48,14 @@ public final class GoBackend implements Backend {
     private static final String TAG = "AmneziaWG/GoBackend";
     @Nullable private static AlwaysOnCallback alwaysOnCallback;
     private static GhettoCompletableFuture<VpnService> vpnService = new GhettoCompletableFuture<>();
+    @Nullable private static android.net.VpnService activeVpnService;
     private final Context context;
+
+    /** Exclude a userspace probe socket from the live WireGuard/AmneziaWG VPN. */
+    public static boolean protectSocket(final int fd) {
+        final android.net.VpnService service = activeVpnService;
+        return service != null && service.protect(fd);
+    }
     @Nullable private Config currentConfig;
     @Nullable private Tunnel currentTunnel;
     private int currentTunnelHandle = -1;
@@ -524,12 +531,16 @@ public final class GoBackend implements Backend {
 
         @Override
         public void onCreate() {
+            activeVpnService = this;
             vpnService.complete(this);
             super.onCreate();
         }
 
         @Override
         public void onDestroy() {
+            if (activeVpnService == this) {
+                activeVpnService = null;
+            }
             if (owner != null) {
                 final Tunnel tunnel = owner.currentTunnel;
                 if (tunnel != null) {

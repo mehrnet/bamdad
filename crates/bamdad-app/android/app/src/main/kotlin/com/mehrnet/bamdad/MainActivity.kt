@@ -295,6 +295,10 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         external fun nativeE2EDisconnect()
 
+        /** Debug-only smoke hook: run the production Rust userspace probe. */
+        @JvmStatic
+        external fun nativeProbeSmoke(config: String): String
+
         @JvmStatic
         fun nativeLibraryDir(): String =
             instance?.applicationInfo?.nativeLibraryDir ?: ""
@@ -317,11 +321,15 @@ class MainActivity : NativeActivity() {
                     if (!vpnActive) {
                         active
                     } else {
-                        manager.allNetworks.firstOrNull { network ->
-                            val caps = manager.getNetworkCapabilities(network) ?: return@firstOrNull false
+                        val candidates = manager.allNetworks.filter { network ->
+                            val caps = manager.getNetworkCapabilities(network) ?: return@filter false
                             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                                 !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                        } ?: active
+                        }
+                        candidates.firstOrNull { network ->
+                            manager.getNetworkCapabilities(network)
+                                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                        } ?: candidates.firstOrNull() ?: active
                     }
                 val descriptor = ParcelFileDescriptor.fromFd(fd)
                 try {

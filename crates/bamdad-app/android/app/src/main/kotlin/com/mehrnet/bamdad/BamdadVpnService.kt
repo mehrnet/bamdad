@@ -254,6 +254,9 @@ class BamdadVpnService : VpnService() {
         /** True once the service is gone and the VPN slot is free. */
         fun released(): Boolean = instance == null
 
+        /** Exclude a probe socket from this live VPN when it owns the slot. */
+        fun protectSocket(fd: Int): Boolean = instance?.protect(fd) == true
+
         fun start(context: Context, socksPort: Int) {
             startRequested = true
             Log.i(TAG, "start requested (socks $socksPort)")
