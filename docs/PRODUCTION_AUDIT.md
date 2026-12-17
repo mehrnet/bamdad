@@ -22,6 +22,23 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.3
+
+- **AmneziaWG/WireGuard probe config preservation.** Endpoint bypass routes
+  no longer strip profile `DNS` or per-app split lines from a WireGuard/AmneziaWG
+  config; app-wide DNS and split settings only override them when explicitly set.
+- **Dual-stack probe dialing.** The gVisor userspace probe now prefers IPv4
+  when the profile has an IPv4 tunnel address, avoiding multi-second IPv6 dial
+  stalls on IPv4-only servers, and falls back to two public resolvers when the
+  config has no DNS.
+- **Probe socket protection.** Probe sockets ask the live `VpnService` to
+  protect them first (using the exact underlying network Android selected) and
+  only then fall back to a validated non-VPN physical network.
+- **Production probe regression coverage.** The Android AmneziaWG smoke now
+  exercises the production Rust probe path with a dual-stack profile while the
+  live tunnel is up; native probe start/measure failures are logged and the UI
+  probe timeout is 15 s.
+
 ## v2.2.2
 
 - **OpenVPN TCP keepalive cap.** On Android, the OpenVPN 3 client now sends
