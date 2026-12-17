@@ -312,6 +312,7 @@ export component UpdatePill inherits Rectangle {
     width: (root.compact ? root.compact-width : root.full-width) * Theme.font-scale;
     height: 34px;
     border-radius: 17px;
+    clip: true;
     background: root.state == 4 ? (touch.pressed ? Theme.update-strong : Theme.update)
         : root.state == 5 ? Theme.danger-soft
         : Theme.update-soft;
@@ -320,13 +321,20 @@ export component UpdatePill inherits Rectangle {
         : root.state == 5 ? Theme.danger
         : Theme.update-border;
 
+    // The fill is a clipped-progress shape: its left side follows the capsule
+    // curve and its leading edge is a straight vertical cut. Giving the fill a
+    // full pill radius made it look like a separate pill floating inside the
+    // badge, and software renderers do not clip children to a rounded parent.
     if root.state == 1 || root.state == 2 : Rectangle {
         x: 1px;
         y: 1px;
         height: parent.height - 2px;
         width: Math.max(0px, Math.min(parent.width - 2px, (parent.width - 2px) * root.progress));
-        border-radius: 16px;
         background: Theme.update-border;
+        border-top-left-radius: 16px;
+        border-bottom-left-radius: 16px;
+        border-top-right-radius: root.progress >= 0.999 ? 16px : 0px;
+        border-bottom-right-radius: root.progress >= 0.999 ? 16px : 0px;
     }
 
     HorizontalLayout {

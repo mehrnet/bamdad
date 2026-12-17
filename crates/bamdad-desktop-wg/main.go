@@ -44,6 +44,46 @@ const (
 	configMaxBytes = 1 << 20
 )
 
+type dialNetworkPrefs struct {
+	tcp string
+	udp string
+}
+
+var activeDialPrefs atomic.Pointer[dialNetworkPrefs]
+
+// setDialAddresses picks the transport family the gVisor netstack should try
+// first. gVisor orders AAAA before A whenever an IPv6 address is configured,
+// even when the tunnel/server only has IPv4 egress; a handful of unreachable
+// AAAA attempts can then outlast the caller's whole timeout.
+func setDialAddresses(addresses []netip.Addr) {
+	hasV4, hasV6 := false, false
+	for _, address := range addresses {
+		if address.Is4() {
+			hasV4 = true
+		} else if address.Is6() {
+			hasV6 = true
+		}
+	}
+	prefs := &dialNetworkPrefs{tcp: "tcp", udp: "udp"}
+	if hasV4 {
+		prefs.tcp, prefs.udp = "tcp4", "udp4"
+	} else if hasV6 {
+		prefs.tcp, prefs.udp = "tcp6", "udp6"
+	}
+	activeDialPrefs.Store(prefs)
+}
+
+func preferredNetwork(base string) string {
+	prefs := activeDialPrefs.Load()
+	if prefs == nil {
+		return base
+	}
+	if strings.HasPrefix(base, "udp") {
+		return prefs.udp
+	}
+	return prefs.tcp
+}
+
 type peerConfig struct {
 	publicKey  string
 	preshared  string
@@ -76,6 +116,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	setDialAddresses(config.addresses)
 
 	netDev, tnet, err := netstack.CreateNetTUN(config.addresses, config.dns, config.mtu)
 	if err != nil {
@@ -156,7 +197,7 @@ func serveHTTPProxy(ctx context.Context, listener net.Listener, tnet *netstack.N
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(dialCtx context.Context, network, address string) (net.Conn, error) {
-			return tnet.DialContext(dialCtx, network, address)
+			return tnet.DialContext(dialCtx, preferredNetwork(network), address)
 		},
 		ForceAttemptHTTP2: false,
 		DisableKeepAlives: true,
@@ -215,7 +256,9 @@ func handleHTTPConnect(writer http.ResponseWriter, request *http.Request, tnet *
 		return
 	}
 	defer client.Close()
-	remote, err := tnet.DialContext(request.Context(), "tcp", request.Host)
+	dialCtx, cancel := context.WithTimeout(request.Context(), socksTimeout)
+	defer cancel()
+	remote, err := tnet.DialContext(dialCtx, preferredNetwork("tcp"), request.Host)
 	if err != nil {
 		_, _ = client.Write([]byte("HTTP/1.1 502 Bad Gateway\r\n\r\n"))
 		return
@@ -534,7 +577,7 @@ func handleSocks(ctx context.Context, tnet *netstack.Net, client net.Conn) {
 	case 1:
 		dialCtx, cancel := context.WithTimeout(ctx, socksTimeout)
 		defer cancel()
-		remote, err := tnet.DialContext(dialCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+		remote, err := tnet.DialContext(dialCtx, preferredNetwork("tcp"), net.JoinHostPort(host, strconv.Itoa(int(port))))
 		if err != nil {
 			writeSocksReply(client, 5, nil)
 			return
@@ -648,7 +691,7 @@ func (a *udpAssociation) handleDatagram(
 	flow := a.flows[key]
 	if flow == nil {
 		dialCtx, cancel := context.WithTimeout(ctx, socksTimeout)
-		remote, err := tnet.DialContext(dialCtx, "udp", key)
+		remote, err := tnet.DialContext(dialCtx, preferredNetwork("udp"), key)
 		cancel()
 		if err != nil {
 			a.mu.Unlock()

@@ -4265,27 +4265,66 @@ fn push_log_via_current(logs: &LogBuffer, line: String) {
     });
 }
 
-fn update_proxy_port() -> Option<u16> {
-    if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
-        return None;
-    }
-    let port = ACTIVE_HTTP_PROXY_PORT.load(Ordering::Relaxed);
-    (port > 0).then_some(port)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UpdateProxy {
+    Http(u16),
+    Socks(u16),
+    Direct,
 }
 
-fn proxy_attempt_ports(active: Option<u16>) -> Vec<Option<u16>> {
-    let mut ports = Vec::new();
-    if let Some(port) = active {
-        ports.push(Some(port));
+impl UpdateProxy {
+    fn label(self) -> String {
+        match self {
+            Self::Http(port) => format!("http proxy 127.0.0.1:{port}"),
+            Self::Socks(port) => format!("socks5 proxy 127.0.0.1:{port}"),
+            Self::Direct => "direct".to_string(),
+        }
     }
-    ports.push(None);
-    ports
+
+    fn uri(self) -> Option<String> {
+        match self {
+            Self::Http(port) => Some(format!("http://127.0.0.1:{port}")),
+            Self::Socks(port) => Some(format!("socks5://127.0.0.1:{port}")),
+            Self::Direct => None,
+        }
+    }
+}
+
+fn update_proxy_routes_for(
+    proxy_active: bool,
+    http_port: u16,
+    socks_port: u16,
+) -> Vec<UpdateProxy> {
+    let mut routes = Vec::new();
+    if proxy_active {
+        if http_port > 0 {
+            routes.push(UpdateProxy::Http(http_port));
+        }
+        if socks_port > 0 && socks_port != http_port {
+            routes.push(UpdateProxy::Socks(socks_port));
+        }
+    }
+    routes.push(UpdateProxy::Direct);
+    routes
+}
+
+fn update_proxy_routes() -> Vec<UpdateProxy> {
+    // Native Android tunnels carry the app's own sockets through the VpnService,
+    // so a direct request already uses the tunnel. Proxy/sidecar connections
+    // disallow the app from the VPN and expose local loopback inbounds instead.
+    let http_port = ACTIVE_HTTP_PROXY_PORT.load(Ordering::Relaxed);
+    let proxy_active = !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) && http_port > 0;
+    update_proxy_routes_for(
+        proxy_active,
+        http_port,
+        VPN_SOCKS_PORT.load(Ordering::Relaxed),
+    )
 }
 
 fn update_agent(
     timeout: Duration,
     connect_timeout: Option<Duration>,
-    proxy_port: Option<u16>,
+    route: UpdateProxy,
 ) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new()
         .timeout(timeout)
@@ -4293,35 +4332,56 @@ fn update_agent(
     if let Some(connect_timeout) = connect_timeout {
         builder = builder.timeout_connect(connect_timeout);
     }
-    if let Some(port) = proxy_port {
-        if let Ok(proxy) = ureq::Proxy::new(format!("http://127.0.0.1:{port}")) {
+    if let Some(uri) = route.uri() {
+        if let Ok(proxy) = ureq::Proxy::new(uri) {
             builder = builder.proxy(proxy);
         }
     }
     builder.build()
 }
 
-fn fetch_release() -> Option<ReleaseInfo> {
-    for port in proxy_attempt_ports(update_proxy_port()) {
-        let agent = update_agent(Duration::from_secs(20), None, port);
-        let response = agent
+fn fetch_release_result() -> Result<ReleaseInfo, String> {
+    let mut errors = Vec::new();
+    for route in update_proxy_routes() {
+        let agent = update_agent(Duration::from_secs(20), None, route);
+        let response = match agent
             .get("https://api.github.com/repos/mehrnet/bamdad/releases/latest")
             .set("Accept", "application/vnd.github+json")
             .call()
-            .ok();
-        let Some(response) = response else { continue };
-        let Ok(body) = response.into_string() else {
-            continue;
+        {
+            Ok(response) => response,
+            Err(error) => {
+                errors.push(format!("{}: {error}", route.label()));
+                continue;
+            }
         };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&body) else {
-            continue;
+        let body = match response.into_string() {
+            Ok(body) => body,
+            Err(error) => {
+                errors.push(format!("{}: {error}", route.label()));
+                continue;
+            }
         };
-        let Some(release) = parse_release(&value) else {
-            continue;
+        let value = match serde_json::from_str::<serde_json::Value>(&body) {
+            Ok(value) => value,
+            Err(error) => {
+                errors.push(format!(
+                    "{}: invalid release response: {error}",
+                    route.label()
+                ));
+                continue;
+            }
         };
-        return Some(release);
+        if let Some(release) = parse_release(&value) {
+            return Ok(release);
+        }
+        errors.push(format!("{}: unexpected release response", route.label()));
     }
-    None
+    Err(errors.join("; "))
+}
+
+fn fetch_release() -> Option<ReleaseInfo> {
+    fetch_release_result().ok()
 }
 
 fn parse_release(value: &serde_json::Value) -> Option<ReleaseInfo> {
@@ -4485,7 +4545,8 @@ fn start_update_download_async() {
 }
 
 fn prepare_download() -> Result<UpdateDownloadRecord, String> {
-    let release = fetch_release().ok_or_else(|| "could not read the latest release".to_string())?;
+    let release = fetch_release_result()
+        .map_err(|error| format!("could not read the latest release ({error})"))?;
     if !version_is_newer(&release.version, env!("CARGO_PKG_VERSION")) {
         return Err("Bamdad is already up to date".to_string());
     }
@@ -4529,12 +4590,12 @@ fn spawn_update_download_worker(record: UpdateDownloadRecord) {
 }
 
 fn open_update_request(url: &str, downloaded: u64) -> Result<ureq::Response, String> {
-    let mut last_error = String::new();
-    for port in proxy_attempt_ports(update_proxy_port()) {
+    let mut errors = Vec::new();
+    for route in update_proxy_routes() {
         let agent = update_agent(
             Duration::from_secs(900),
             Some(Duration::from_secs(20)),
-            port,
+            route,
         );
         let mut request = agent.get(url);
         let range = format!("bytes={downloaded}-");
@@ -4547,12 +4608,12 @@ fn open_update_request(url: &str, downloaded: u64) -> Result<ureq::Response, Str
                 if status == 200 || status == 206 {
                     return Ok(response);
                 }
-                last_error = format!("server returned HTTP {status}");
+                errors.push(format!("{}: server returned HTTP {status}", route.label()));
             }
-            Err(error) => last_error = format!("connection failed: {error}"),
+            Err(error) => errors.push(format!("{}: connection failed: {error}", route.label())),
         }
     }
-    Err(last_error)
+    Err(errors.join("; "))
 }
 
 fn run_update_download_worker(mut record: UpdateDownloadRecord) {
@@ -5020,18 +5081,18 @@ fn update_asset_name(version: &str) -> Option<String> {
 }
 
 fn download_string(url: &str) -> Result<String, String> {
-    let mut last_error = String::new();
-    for port in proxy_attempt_ports(update_proxy_port()) {
-        let agent = update_agent(Duration::from_secs(30), None, port);
+    let mut errors = Vec::new();
+    for route in update_proxy_routes() {
+        let agent = update_agent(Duration::from_secs(30), None, route);
         match agent.get(url).call() {
             Ok(response) => match response.into_string() {
                 Ok(body) => return Ok(body),
-                Err(error) => last_error = error.to_string(),
+                Err(error) => errors.push(format!("{}: {error}", route.label())),
             },
-            Err(error) => last_error = error.to_string(),
+            Err(error) => errors.push(format!("{}: {error}", route.label())),
         }
     }
-    Err(last_error)
+    Err(errors.join("; "))
 }
 
 fn checksum_for(checksums: &str, name: &str) -> Option<String> {
@@ -11020,15 +11081,18 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
     match event {
         EngineEvent::State(state) => match state {
             EngineState::Stopped => {
-                ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 // A start in flight emits Stopped from the engine it just
                 // stopped (the actor answers Stop with Stopped when there is
                 // no session yet). Applying that would flip a fresh native
                 // connect to "Disconnected", clear NATIVE_TUNNEL_ACTIVE and
-                // drop every event the new backend sends.
+                // drop every event the new backend sends. It must also not
+                // clear the new proxy's local inbound port, or updates and
+                // subscription fetches fall back to a direct connection that
+                // bypasses the live proxy VPN.
                 if SWITCHING.load(Ordering::SeqCst) || STARTING.load(Ordering::SeqCst) {
                     return;
                 }
+                ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 ui.set_connected(false);
                 ui.set_busy(false);
                 clear_last_network();
@@ -11251,7 +11315,9 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 }
             }
             EngineState::Stopping => {
-                ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
+                if !SWITCHING.load(Ordering::SeqCst) {
+                    ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
+                }
                 if SWITCHING.load(Ordering::SeqCst) {
                     ui.set_busy(true);
                     ui.set_status_text("Switching…".into());
@@ -13422,12 +13488,23 @@ mod tests {
     }
 
     #[test]
-    fn update_network_prefers_the_active_proxy_with_direct_fallback() {
+    fn update_network_prefers_the_active_proxies_with_direct_fallback() {
         assert_eq!(
-            super::proxy_attempt_ports(Some(10809)),
-            vec![Some(10809), None]
+            super::update_proxy_routes_for(true, 10809, 10808),
+            vec![
+                super::UpdateProxy::Http(10809),
+                super::UpdateProxy::Socks(10808),
+                super::UpdateProxy::Direct,
+            ]
         );
-        assert_eq!(super::proxy_attempt_ports(None), vec![None]);
+        assert_eq!(
+            super::update_proxy_routes_for(true, 10809, 10809),
+            vec![super::UpdateProxy::Http(10809), super::UpdateProxy::Direct]
+        );
+        assert_eq!(
+            super::update_proxy_routes_for(false, 10809, 10808),
+            vec![super::UpdateProxy::Direct]
+        );
         let release: serde_json::Value = serde_json::json!({
             "tag_name": "v2.3.0",
             "html_url": "https://github.com/mehrnet/bamdad/releases/tag/v2.3.0",
