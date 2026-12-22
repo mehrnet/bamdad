@@ -75,6 +75,9 @@ static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
 /// Canonical English connection status; translated on every paint and when the
 /// locale changes, so OS/UI language switches update it without a reconnect.
 static STATUS_TEXT: Mutex<String> = Mutex::new(String::new());
+/// Live model handles so an OS locale change can rebuild translated row text.
+static CURRENT_STORE: Mutex<Option<Arc<Mutex<Store>>>> = Mutex::new(None);
+static CURRENT_PINGS: Mutex<Option<PingState>> = Mutex::new(None);
 
 #[derive(Default)]
 struct TrafficHistory {
@@ -2126,6 +2129,8 @@ pub fn init(
     let logs: LogBuffer = Arc::new(Mutex::new(Vec::new()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
+    *CURRENT_STORE.lock().unwrap() = Some(store.clone());
+    *CURRENT_PINGS.lock().unwrap() = Some(pings.clone());
     start_update_check(logs.clone());
     restore_update_download(ui, logs.clone());
     report_update_result(ui, &logs);
@@ -2133,8 +2138,8 @@ pub fn init(
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
     let language = store.lock().unwrap().settings.language.clone();
-    seed(ui, &store, &pings);
     crate::i18n::apply_preference(ui, &language);
+    seed(ui, &store, &pings);
     sync_status_language(ui);
     start_locale_watch(ui.as_weak(), store.clone());
     start_user_ip_watch(ui);
@@ -2548,6 +2553,8 @@ pub(crate) fn init_attached(
     let store = Arc::new(Mutex::new(load_store()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
+    *CURRENT_STORE.lock().unwrap() = Some(store.clone());
+    *CURRENT_PINGS.lock().unwrap() = Some(pings.clone());
     start_update_check(logs.clone());
     restore_update_download(ui, logs.clone());
     report_update_result(ui, &logs);
@@ -2555,8 +2562,8 @@ pub(crate) fn init_attached(
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
     let language = store.lock().unwrap().settings.language.clone();
-    seed(ui, &store, &pings);
     crate::i18n::apply_preference(ui, &language);
+    seed(ui, &store, &pings);
     sync_status_language(ui);
     seed_last_user_ip(ui);
     prefetch_dns(&store, &runtime);
@@ -5311,7 +5318,7 @@ fn start_locale_watch(weak: Weak<AppWindow>, store: Arc<Mutex<Store>>) {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     crate::i18n::apply_preference(&ui, crate::i18n::SYSTEM_LANGUAGE);
-                    sync_status_language(&ui);
+                    refresh_language_models(&ui);
                 }
             });
         }
@@ -5328,7 +5335,7 @@ pub(crate) fn system_locale_changed() {
         if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
             if crate::i18n::preference_is_system() {
                 crate::i18n::apply_preference(&ui, crate::i18n::SYSTEM_LANGUAGE);
-                sync_status_language(&ui);
+                refresh_language_models(&ui);
             }
         }
     });
@@ -6122,6 +6129,18 @@ fn sync_status_language(ui: &AppWindow) {
         set_status(ui, "Disconnected");
     } else {
         ui.set_status_text(crate::i18n::tr(&current).into());
+    }
+}
+
+/// Rebuild translated profile/group rows after a locale switch.
+fn refresh_language_models(ui: &AppWindow) {
+    sync_status_language(ui);
+    let store = CURRENT_STORE.lock().ok().and_then(|slot| slot.clone());
+    let pings = CURRENT_PINGS.lock().ok().and_then(|slot| slot.clone());
+    if let (Some(store), Some(pings)) = (store, pings) {
+        if let Ok(guard) = store.lock() {
+            publish_groups(ui, &guard, &pings);
+        }
     }
 }
 
@@ -7281,7 +7300,7 @@ fn setup_callbacks(
             }
             ui.set_language(language.clone().into());
             let selected = crate::i18n::apply_preference(&ui, &language);
-            sync_status_language(&ui);
+            refresh_language_models(&ui);
             push_log(
                 &ui,
                 &logs,
@@ -11705,9 +11724,9 @@ fn apply_backup(
             settings.compact_layout,
         )
     };
+    crate::i18n::apply_preference(ui, &language);
     seed(ui, store, pings);
     apply_theme(ui, &theme, &accent);
-    crate::i18n::apply_preference(ui, &language);
     ui.set_theme_mode(theme.into());
     ui.set_accent_mode(accent.into());
     ui.set_language(crate::i18n::normalize_preference(&language).into());
