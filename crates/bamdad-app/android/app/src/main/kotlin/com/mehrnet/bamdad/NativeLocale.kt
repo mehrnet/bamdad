@@ -31,13 +31,13 @@ object NativeLocale {
         }.getOrDefault(base)
     }
 
-    fun string(base: Context, @StringRes id: Int, vararg args: Any): String =
+    fun string(base: Context, @StringRes id: Int, vararg args: Any?): String =
         context(base).getString(id, *args)
 
     fun quantityString(
         base: Context,
         @androidx.annotation.PluralsRes id: Int,
         quantity: Int,
-        vararg args: Any,
+        vararg args: Any?,
     ): String = context(base).resources.getQuantityString(id, quantity, *args)
 }
