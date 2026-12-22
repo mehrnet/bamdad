@@ -836,7 +836,7 @@ export component ConnectOrb inherits Rectangle {
 }
 
 export component PingButton inherits Rectangle {
-    in property <string> text: "Ping";
+    in property <string> text: @tr("Ping");
     /// 0 idle, 1 testing, 2 good, 3 medium, 4 bad
     in property <int> state: 0;
     callback clicked();

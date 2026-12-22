@@ -774,3 +774,42 @@ msgstr "این اشتراک از HTTP ساده استفاده می‌کند. ن�
 
 msgid "This log contains sensitive information about your connections and subscriptions since about 5 minutes ago. Anyone with the file can read provider URLs, server addresses, and errors. Share the raw log?"
 msgstr "این گزارش شامل اطلاعات حساس درباره اتصال‌ها و اشتراک‌های شما از حدود ۵ دقیقه پیش است. هر کسی که فایل را داشته باشد می‌تواند نشانی ارائه‌دهنده، نشانی سرورها و خطاها را بخواند. گزارش خام به اشتراک گذاشته شود؟"
+
+msgid "Ping"
+msgstr "پینگ"
+
+msgid "timeout"
+msgstr "بدون پاسخ"
+
+msgid "Expired"
+msgstr "منقضی شده"
+
+msgid "1 Day Left"
+msgstr "۱ روز باقی‌مانده"
+
+msgid "{} Hour Left"
+msgstr "{} ساعت باقی‌مانده"
+
+msgid "{} Hours Left"
+msgstr "{} ساعت باقی‌مانده"
+
+msgid "{} Day Left"
+msgstr "{} روز باقی‌مانده"
+
+msgid "{} Days Left"
+msgstr "{} روز باقی‌مانده"
+
+msgid "No profile selected"
+msgstr "پروفایلی انتخاب نشده"
+
+msgid "Select a profile to see its route"
+msgstr "برای مشاهده مسیر یک پروفایل انتخاب کنید"
+
+msgid "Waiting for the provider…"
+msgstr "در انتظار ارائه‌دهنده…"
+
+msgid "Subscription failed"
+msgstr "اشتراک ناموفق بود"
+
+msgid "Subscription unavailable"
+msgstr "اشتراک در دسترس نیست"

@@ -5848,12 +5848,13 @@ fn node_row(
         .unwrap_or_default()
         .to_string();
     let detail = match profile.subscription_state.as_deref() {
-        Some("loading") => "Waiting for the provider…".to_string(),
-        Some(state) if state.starts_with("failed:") => state
-            .strip_prefix("failed:")
-            .unwrap_or("Subscription failed")
-            .to_string(),
-        Some(_) => "Subscription unavailable".to_string(),
+        Some("loading") => crate::i18n::tr("Waiting for the provider…"),
+        Some(state) if state.starts_with("failed:") => crate::i18n::tr(
+            state
+                .strip_prefix("failed:")
+                .unwrap_or("Subscription failed"),
+        ),
+        Some(_) => crate::i18n::tr("Subscription unavailable"),
         None => {
             if profile.protocol.eq_ignore_ascii_case("custom") && endpoint == "custom config" {
                 format!(
@@ -5922,9 +5923,9 @@ fn group_ping(nodes: &[&config::Profile], pings: &HashMap<String, (String, i32)>
     } else if let Some((ms, state)) = best {
         (format!("{ms} ms"), state)
     } else if timeout {
-        ("timeout".to_string(), 4)
+        (crate::i18n::tr("timeout"), 4)
     } else {
-        ("Ping".to_string(), 0)
+        (crate::i18n::tr("Ping"), 0)
     }
 }
 
@@ -6011,27 +6012,41 @@ pub(crate) fn subscription_display(meta: &config::SubscriptionMeta) -> Subscript
 fn expiry_label(expire: i64) -> String {
     let remaining = expire - unix_now() as i64;
     if remaining <= 0 {
-        return "Expired".to_string();
+        return crate::i18n::tr("Expired");
     }
     if remaining < 86_400 {
         let hours = ((remaining + 3_599) / 3_600).max(1);
         if hours >= 24 {
-            return "1 Day Left".to_string();
+            return crate::i18n::tr("1 Day Left");
         }
-        return format!("{hours} Hour{} Left", if hours == 1 { "" } else { "s" });
+        return crate::i18n::tr_fmt(
+            if hours == 1 {
+                "{} Hour Left"
+            } else {
+                "{} Hours Left"
+            },
+            &[&hours.to_string()],
+        );
     }
     let days = (remaining + 86_399) / 86_400;
-    format!("{days} Day{} Left", if days == 1 { "" } else { "s" })
+    crate::i18n::tr_fmt(
+        if days == 1 {
+            "{} Day Left"
+        } else {
+            "{} Days Left"
+        },
+        &[&days.to_string()],
+    )
 }
 
 fn empty_profile_row() -> ProfileRow {
     ProfileRow {
         id: "".into(),
-        name: "No profile selected".into(),
-        plain_name: "No profile selected".into(),
+        name: crate::i18n::tr("No profile selected").into(),
+        plain_name: crate::i18n::tr("No profile selected").into(),
         name_lines: Default::default(),
         has_flags: false,
-        detail: "Select a profile to see its route".into(),
+        detail: crate::i18n::tr("Select a profile to see its route").into(),
         endpoint: "".into(),
         address: "".into(),
         country: "".into(),
@@ -6403,7 +6418,7 @@ fn initial_ping(profile: &config::Profile) -> String {
     {
         "—".to_string()
     } else {
-        "Ping".to_string()
+        crate::i18n::tr("Ping")
     }
 }
 
@@ -9466,7 +9481,7 @@ fn ping_entry(id: String, result: Result<u64, CoreError>) -> (String, String, i3
             let ms = ms.max(1);
             (id, format!("{ms} ms"), latency_state(ms))
         }
-        Err(_) => (id, "timeout".to_string(), 4),
+        Err(_) => (id, crate::i18n::tr("timeout"), 4),
     }
 }
 
