@@ -22,6 +22,22 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.6
+
+- **Android native string localization.** Dialogs, pickers, toasts, package
+  installer errors, notification channels/statuses, and kill-switch text now
+  use Android string resources with Persian translations. Kotlin native UI
+  follows the same resolved app language as Slint (including explicit language
+  choices) through a localized resource context.
+- **Localized update download text.** Update progress, pause/retry, checksum,
+  install-ready, and update-failure messages now use the shared Rust catalog.
+- **Desktop text size setting.** Appearance now offers Default / Large / Extra
+  large text scaling, persisted in settings, multiplied with Android system
+  font scale, and treated as device-local during backup import.
+- **Audit cleanup.** Recorded that Android crash diagnostics already capture
+  uncaught exceptions and previous `ApplicationExitInfo` reasons (ANR, native
+  crash, low memory) into the opt-in local diagnostics export.
+
 ## v2.2.5
 
 - **OS-following UI localization.** Settings now has a Language selector with
@@ -1166,18 +1182,21 @@ before it can be enabled without making profiles unrecoverable.
 
 ## Open — accessibility, localization, telemetry (medium)
 
-- The main controls now expose Slint accessibility roles and labels: buttons,
-  radio-style choice pills and accent swatches, switches, profile list items,
-  the connect controls, and `banner`/`main` landmarks. A full screen-reader
-  pass with Orca/Narrator/VoiceOver is still needed, and some dialog-only
-  controls still rely on visible text.
-- Font sizes are fixed px values; a large-text/UI-scale mode is not available.
-- UI strings are English-only; profile names already support RTL, but the shell
-  does not.
+- The main controls expose Slint accessibility roles and labels and native
+  Android dialogs include content descriptions. A full screen-reader pass with
+  Orca/Narrator/VoiceOver is still needed, and some custom dialog controls
+  still rely on visible text.
+- Appearance has Default / Large / Extra large text scaling (persisted and
+  multiplied with Android system font scale). A full responsive layout pass
+  at extreme accessibility font scales is still desirable.
+- Bundled `en`/`fa` translations cover the Slint shell, Android native
+  resources and Rust user-facing messages; untranslated content falls back to
+  English. Full RTL shell mirroring (three-pane layout direction) remains a
+  design follow-up.
 - **Export diagnostics** is an opt-in local bundle with app/core versions,
-  platform, non-secret settings, the redacted log, and a redacted tail of
-  `crash.log`. Rust panics are recorded locally; there is no ANR capture and no
-  remote telemetry. Any remote reporting should stay opt-in.
+  platform, non-secret settings, the redacted log, and crash/previous-exit
+  records (`ApplicationExitInfo`: ANR, native/Java crash, low memory). There is
+  no remote telemetry; any remote reporting must stay opt-in.
 
 ## Open — CI matrix (medium)
 
