@@ -218,10 +218,9 @@ mod tests {
     fn explicit_preference_overrides_os_locale() {
         assert_eq!(resolve_language("en", &["fa-IR".to_string()]), "en");
         assert_eq!(resolve_language("fa-IR", &["en-US".to_string()]), "fa");
-        assert_eq!(
-            resolve_language(" C ", &["fa".to_string()]),
-            SYSTEM_LANGUAGE
-        );
+        // An unsupported explicit value is sanitized to `system`, which then
+        // resolves through the OS locale list.
+        assert_eq!(resolve_language(" C ", &["fa".to_string()]), "fa");
     }
 
     #[test]
