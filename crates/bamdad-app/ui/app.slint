@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, HighlightLine, HopInfo, LicenseRow, LintLine, ManualDraft, ProfileRow, RouteLayerData, SplitApp } from "models.slint";
+import { GroupRow, HighlightLine, HopInfo, LanguageOption, LicenseRow, LintLine, ManualDraft, ProfileRow, RouteLayerData, SplitApp } from "models.slint";
 import {
     Badge,
     Card,
@@ -67,7 +67,7 @@ component TopBar inherits Rectangle {
             alignment: start;
 
             Text {
-                text: root.settings ? "Settings" : "Profiles";
+                text: root.settings ? @tr("Settings") : @tr("Profiles");
                 color: Theme.text;
                 font-size: Theme.font-brand;
                 font-weight: 700;
@@ -84,22 +84,22 @@ component TopBar inherits Rectangle {
         }
         if !root.settings : HeaderButton {
             icon: @image-url("icons/plus.svg");
-            label: "Add profile";
+            label: @tr("Add profile");
             clicked => { root.add(self.absolute-position.x, self.absolute-position.y); }
         }
         if root.settings : HeaderButton {
             icon: @image-url("icons/back.svg");
-            label: "Back to profiles";
+            label: @tr("Back to profiles");
             clicked => { root.close-settings(); }
         }
         if !root.settings : HeaderButton {
             icon: @image-url("icons/settings.svg");
-            label: "Settings";
+            label: @tr("Settings");
             clicked => { root.open-settings(); }
         }
         if root.show-close : HeaderButton {
             icon: @image-url("icons/close.svg");
-            label: "Close";
+            label: @tr("Close");
             tint: #ff6470;
             clicked => { root.close(); }
         }
@@ -288,27 +288,27 @@ component ImportMenu inherits Rectangle {
 
             MenuItem {
                 icon: @image-url("icons/folder.svg");
-                text: "Add from file or zip";
+                text: @tr("Add from file or zip");
                 clicked => { root.import-file(); }
             }
             if root.mobile : MenuItem {
                 icon: @image-url("icons/qr.svg");
-                text: "Add from QR code";
+                text: @tr("Add from QR code");
                 clicked => { root.import-qr(); }
             }
             MenuItem {
                 icon: @image-url("icons/clipboard.svg");
-                text: "Add from clipboard";
+                text: @tr("Add from clipboard");
                 clicked => { root.paste(); }
             }
             MenuItem {
                 icon: @image-url("icons/globe.svg");
-                text: "Add from URL";
+                text: @tr("Add from URL");
                 clicked => { root.open-url(); }
             }
             MenuItem {
                 icon: @image-url("icons/wrench.svg");
-                text: "Create manually";
+                text: @tr("Create manually");
                 clicked => { root.manual(); }
             }
         }
@@ -341,14 +341,14 @@ component ImportDialog inherits Rectangle {
             spacing: 10px;
 
             Text {
-                text: "Add profile";
+                text: @tr("Add profile");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 vertical-stretch: 0;
             }
             Text {
-                text: "Paste a share link or subscription URL. Full WireGuard/AmneziaWG/OpenVPN configs and native JSON are also accepted.";
+                text: @tr("Paste a share link or subscription URL. Full WireGuard/AmneziaWG/OpenVPN configs and native JSON are also accepted.");
                 color: Theme.muted;
                 font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
@@ -365,12 +365,12 @@ component ImportDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     width: 96px;
-                    text: "Add";
+                    text: @tr("Add");
                     enabled: root.link-input != "";
                     clicked => {
                         root.import(root.link-input);
@@ -450,14 +450,14 @@ component CreateManualDialog inherits Rectangle {
             spacing: 10px;
 
             Text {
-                text: "Create profile";
+                text: @tr("Create profile");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 vertical-stretch: 0;
             }
             Text {
-                text: "Enter the connection details. To paste a whole config instead, use Add from clipboard.";
+                text: @tr("Enter the connection details. To paste a whole config instead, use Add from clipboard.");
                 color: Theme.muted;
                 font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
@@ -491,37 +491,37 @@ component CreateManualDialog inherits Rectangle {
                     if root.protocol == "wg" || root.protocol == "amneziawg" : VerticalLayout {
                         spacing: 9px;
                         FormField {
-                            label: "NAME (OPTIONAL)";
+                            label: @tr("NAME (OPTIONAL)");
                             text <=> root.name;
                             placeholder: "Home server";
                         }
                         FormField {
-                            label: "INTERFACE ADDRESS";
+                            label: @tr("INTERFACE ADDRESS");
                             text <=> root.wg-address;
                             placeholder: "10.0.0.2/32";
                         }
                         FormField {
-                            label: "PRIVATE KEY";
+                            label: @tr("PRIVATE KEY");
                             text <=> root.wg-private-key;
                             placeholder: "Base64 private key";
                         }
                         FormField {
-                            label: "PEER PUBLIC KEY";
+                            label: @tr("PEER PUBLIC KEY");
                             text <=> root.wg-peer-key;
                             placeholder: "Base64 public key";
                         }
                         FormField {
-                            label: "ENDPOINT";
+                            label: @tr("ENDPOINT");
                             text <=> root.wg-endpoint;
                             placeholder: "vpn.example.com:51820";
                         }
                         FormField {
-                            label: "ALLOWED IPS";
+                            label: @tr("ALLOWED IPS");
                             text <=> root.wg-allowed-ips;
                             placeholder: "0.0.0.0/0, ::/0";
                         }
                         FormField {
-                            label: "DNS (OPTIONAL)";
+                            label: @tr("DNS (OPTIONAL)");
                             text <=> root.wg-dns;
                             placeholder: "1.1.1.1";
                         }
@@ -529,13 +529,13 @@ component CreateManualDialog inherits Rectangle {
                             spacing: 12px;
                             FormField {
                                 horizontal-stretch: 1;
-                                label: "MTU";
+                                label: @tr("MTU");
                                 text <=> root.wg-mtu;
                                 placeholder: "1420";
                             }
                             FormField {
                                 horizontal-stretch: 1;
-                                label: "KEEPALIVE";
+                                label: @tr("KEEPALIVE");
                                 text <=> root.wg-keepalive;
                                 placeholder: "25";
                             }
@@ -543,18 +543,18 @@ component CreateManualDialog inherits Rectangle {
                         if !root.two-col : VerticalLayout {
                             spacing: 9px;
                             FormField {
-                                label: "MTU";
+                                label: @tr("MTU");
                                 text <=> root.wg-mtu;
                                 placeholder: "1420";
                             }
                             FormField {
-                                label: "KEEPALIVE";
+                                label: @tr("KEEPALIVE");
                                 text <=> root.wg-keepalive;
                                 placeholder: "25";
                             }
                         }
                         FormField {
-                            label: "PRESHARED KEY (OPTIONAL)";
+                            label: @tr("PRESHARED KEY (OPTIONAL)");
                             text <=> root.wg-preshared-key;
                             placeholder: "Base64 preshared key";
                         }
@@ -589,19 +589,19 @@ component CreateManualDialog inherits Rectangle {
                     if root.protocol != "wg" : VerticalLayout {
                         spacing: 9px;
                         FormField {
-                            label: "NAME (OPTIONAL)";
+                            label: @tr("NAME (OPTIONAL)");
                             text <=> root.name;
                             placeholder: "My server";
                         }
                         if !root.two-col : VerticalLayout {
                             spacing: 9px;
                             FormField {
-                                label: "SERVER ADDRESS";
+                                label: @tr("SERVER ADDRESS");
                                 text <=> root.address;
                                 placeholder: "vpn.example.com";
                             }
                             FormField {
-                                label: "PORT";
+                                label: @tr("PORT");
                                 text <=> root.port;
                                 placeholder: "443";
                             }
@@ -610,31 +610,31 @@ component CreateManualDialog inherits Rectangle {
                             spacing: 12px;
                             FormField {
                                 horizontal-stretch: 1;
-                                label: "SERVER ADDRESS";
+                                label: @tr("SERVER ADDRESS");
                                 text <=> root.address;
                                 placeholder: "vpn.example.com";
                             }
                             FormField {
                                 width: 120px;
-                                label: "PORT";
+                                label: @tr("PORT");
                                 text <=> root.port;
                                 placeholder: "443";
                             }
                         }
                         FormField {
-                            label: root.protocol == "vmess" ? "UUID" : (root.protocol == "ss" || root.protocol == "trojan" ? "PASSWORD" : "UUID / PASSWORD");
+                            label: root.protocol == "vmess" ? @tr("UUID") : (root.protocol == "ss" || root.protocol == "trojan" ? @tr("PASSWORD") : @tr("UUID / PASSWORD"));
                             text <=> root.secret;
                             placeholder: "Required";
                         }
                         if root.protocol == "ss" : FormField {
-                            label: "METHOD";
+                            label: @tr("METHOD");
                             text <=> root.method;
                             placeholder: "aes-256-gcm";
                         }
                         if root.protocol == "vmess" : VerticalLayout {
                             spacing: 9px;
                             FormField {
-                                label: "ALTER ID";
+                                label: @tr("ALTER ID");
                                 text <=> root.vmess-alter-id;
                                 placeholder: "0";
                             }
@@ -672,24 +672,24 @@ component CreateManualDialog inherits Rectangle {
                                 }
                             }
                             if root.security != "none" : FormField {
-                                label: "SNI (OPTIONAL)";
+                                label: @tr("SNI (OPTIONAL)");
                                 text <=> root.sni;
                                 placeholder: "vpn.example.com";
                             }
                             if root.security == "reality" : VerticalLayout {
                                 spacing: 9px;
                                 FormField {
-                                    label: "REALITY PUBLIC KEY";
+                                    label: @tr("REALITY PUBLIC KEY");
                                     text <=> root.reality-public-key;
                                     placeholder: "Base64 public key";
                                 }
                                 FormField {
-                                    label: "REALITY SHORT ID";
+                                    label: @tr("REALITY SHORT ID");
                                     text <=> root.reality-short-id;
                                     placeholder: "Hex short id";
                                 }
                                 FormField {
-                                    label: "SPIDER X (OPTIONAL)";
+                                    label: @tr("SPIDER X (OPTIONAL)");
                                     text <=> root.spider-x;
                                     placeholder: "/";
                                 }
@@ -697,12 +697,12 @@ component CreateManualDialog inherits Rectangle {
                             if root.security != "none" : VerticalLayout {
                                 spacing: 9px;
                                 FormField {
-                                    label: "FINGERPRINT";
+                                    label: @tr("FINGERPRINT");
                                     text <=> root.fingerprint;
                                     placeholder: "chrome";
                                 }
                                 FormField {
-                                    label: "ALPN (COMMA SEPARATED)";
+                                    label: @tr("ALPN (COMMA SEPARATED)");
                                     text <=> root.alpn;
                                     placeholder: "h2, http/1.1";
                                 }
@@ -710,14 +710,14 @@ component CreateManualDialog inherits Rectangle {
                                     spacing: 10px;
                                     cross-axis-alignment: center;
                                     Text {
-                                        text: "Allow insecure TLS";
+                                        text: @tr("Allow insecure TLS");
                                         color: Theme.text;
                                         font-size: 14px * Theme.font-scale;
                                         horizontal-stretch: 1;
                                         vertical-alignment: center;
                                     }
                                     Switch {
-                                        label: "Allow insecure TLS";
+                                        label: @tr("Allow insecure TLS");
                                         checked: root.allow-insecure;
                                         toggled => { root.allow-insecure = !root.allow-insecure; }
                                     }
@@ -748,14 +748,14 @@ component CreateManualDialog inherits Rectangle {
                                 spacing: 10px;
                                 cross-axis-alignment: center;
                                 Text {
-                                    text: "gRPC multi mode";
+                                    text: @tr("gRPC multi mode");
                                     color: Theme.text;
                                     font-size: 14px * Theme.font-scale;
                                     horizontal-stretch: 1;
                                     vertical-alignment: center;
                                 }
                                 Switch {
-                                    label: "gRPC multi mode";
+                                    label: @tr("gRPC multi mode");
                                     checked: root.grpc-multi;
                                     toggled => { root.grpc-multi = !root.grpc-multi; }
                                 }
@@ -763,28 +763,28 @@ component CreateManualDialog inherits Rectangle {
                             if root.network == "ws" : VerticalLayout {
                                 spacing: 9px;
                                 FormField {
-                                    label: "WS EARLY DATA (BYTES, OPTIONAL)";
+                                    label: @tr("WS EARLY DATA (BYTES, OPTIONAL)");
                                     text <=> root.ws-early-data;
                                     placeholder: "2048";
                                 }
                                 FormField {
-                                    label: "WS EARLY DATA HEADER (OPTIONAL)";
+                                    label: @tr("WS EARLY DATA HEADER (OPTIONAL)");
                                     text <=> root.ws-early-data-header;
                                     placeholder: "Sec-WebSocket-Protocol";
                                 }
                             }
                             if root.network != "tcp" || root.header-type == "http" : FormField {
-                                label: "HOST HEADER (OPTIONAL)";
+                                label: @tr("HOST HEADER (OPTIONAL)");
                                 text <=> root.host;
                                 placeholder: "cdn.example.com";
                             }
                             if root.network == "grpc" : FormField {
-                                label: "SERVICE NAME";
+                                label: @tr("SERVICE NAME");
                                 text <=> root.path;
                                 placeholder: "grpc";
                             }
                             if root.network == "ws" || root.network == "h2" || root.network == "xhttp" : FormField {
-                                label: "PATH";
+                                label: @tr("PATH");
                                 text <=> root.path;
                                 placeholder: "/ws";
                             }
@@ -809,12 +809,12 @@ component CreateManualDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     width: 96px;
-                    text: "Create";
+                    text: @tr("Create");
                     enabled: root.protocol == "wg" || root.protocol == "amneziawg"
                         ? root.wg-private-key != "" && root.wg-peer-key != "" && root.wg-endpoint != ""
                         : root.address != "" && root.port != "" && root.secret != "";
@@ -895,13 +895,13 @@ component SubscriptionDialog inherits Rectangle {
             spacing: 10px;
 
             Text {
-                text: "Add subscription";
+                text: @tr("Add subscription");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
-                text: "Paste a subscription URL. Base64 and plain link lists are supported.";
+                text: @tr("Paste a subscription URL. Base64 and plain link lists are supported.");
                 color: Theme.muted;
                 font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
@@ -916,12 +916,12 @@ component SubscriptionDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     width: 96px;
-                    text: "Add";
+                    text: @tr("Add");
                     enabled: root.url != "";
                     clicked => { root.add(root.url); }
                 }
@@ -958,13 +958,13 @@ component EditGroupDialog inherits Rectangle {
             spacing: 9px;
 
             Text {
-                text: "Modify profile";
+                text: @tr("Modify profile");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
-                text: "NAME";
+                text: @tr("NAME");
                 color: Theme.muted;
                 font-size: 10px * Theme.font-scale;
                 font-weight: 700;
@@ -974,7 +974,7 @@ component EditGroupDialog inherits Rectangle {
                 placeholder: "Profile name";
             }
             Text {
-                text: "SUBSCRIPTION URL";
+                text: @tr("SUBSCRIPTION URL");
                 color: Theme.muted;
                 font-size: 10px * Theme.font-scale;
                 font-weight: 700;
@@ -984,7 +984,7 @@ component EditGroupDialog inherits Rectangle {
                 placeholder: "https://example.com/sub";
             }
             Text {
-                text: "AUTO UPDATE (HOURS)";
+                text: @tr("AUTO UPDATE (HOURS)");
                 color: Theme.muted;
                 font-size: 10px * Theme.font-scale;
                 font-weight: 700;
@@ -1000,12 +1000,12 @@ component EditGroupDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     width: 96px;
-                    text: "Save";
+                    text: @tr("Save");
                     enabled: root.name != "";
                     clicked => {
                         root.save(root.group-id, root.name, root.url, root.interval);
@@ -1044,32 +1044,32 @@ component GroupActionsMenu inherits Rectangle {
 
             MenuItem {
                 icon: @image-url("icons/pencil.svg");
-                text: root.subscription ? "Modify subscription" : "Modify profile";
+                text: root.subscription ? @tr("Modify subscription") : @tr("Modify profile");
                 clicked => { root.rename(); }
             }
             if root.subscription : MenuItem {
                 icon: @image-url("icons/reload.svg");
-                text: "Update subscription";
+                text: @tr("Update subscription");
                 clicked => { root.refresh(); }
             }
             if root.subscription : MenuItem {
                 icon: @image-url("icons/trash.svg");
-                text: "Delete subscription";
+                text: @tr("Delete subscription");
                 clicked => { root.delete(); }
             }
             if !root.subscription : MenuItem {
                 icon: @image-url("icons/trash.svg");
-                text: "Delete all configs";
+                text: @tr("Delete all configs");
                 clicked => { root.clear(); }
             }
             MenuItem {
                 icon: @image-url("icons/sliders.svg");
-                text: "Sort by latency";
+                text: @tr("Sort by latency");
                 clicked => { root.sort-latency(); }
             }
             MenuItem {
                 icon: @image-url("icons/reset.svg");
-                text: "Sort by original order";
+                text: @tr("Sort by original order");
                 clicked => { root.original-order(); }
             }
         }
@@ -1103,27 +1103,27 @@ component ConfigActionsMenu inherits Rectangle {
 
             if root.credentials-able : MenuItem {
                 icon: @image-url("icons/sliders.svg");
-                text: "Credentials";
+                text: @tr("Credentials");
                 clicked => { root.credentials(); }
             }
             MenuItem {
                 icon: @image-url("icons/wrench.svg");
-                text: "Edit config";
+                text: @tr("Edit config");
                 clicked => { root.edit-config(); }
             }
             MenuItem {
                 icon: @image-url("icons/upload.svg");
-                text: "Share config";
+                text: @tr("Share config");
                 clicked => { root.share-config(); }
             }
             MenuItem {
                 icon: @image-url("icons/pencil.svg");
-                text: "Rename config";
+                text: @tr("Rename config");
                 clicked => { root.rename(); }
             }
             MenuItem {
                 icon: @image-url("icons/trash.svg");
-                text: "Delete config";
+                text: @tr("Delete config");
                 clicked => { root.delete(); }
             }
         }
@@ -1206,7 +1206,7 @@ component ConfigEditorDialog inherits Rectangle {
                 cross-axis-alignment: center;
                 vertical-stretch: 0;
                 Text {
-                    text: "Edit config · " + root.name;
+                    text: @tr("Edit config · ") + root.name;
                     color: Theme.text;
                     font-size: 18px * Theme.font-scale;
                     font-weight: 700;
@@ -1235,17 +1235,17 @@ component ConfigEditorDialog inherits Rectangle {
                 }
                 HeaderButton {
                     icon: @image-url("icons/check.svg");
-                    label: "Save";
+                    label: @tr("Save");
                     clicked => { root.save(root.text); }
                 }
                 HeaderButton {
                     icon: @image-url("icons/close.svg");
-                    label: "Close";
+                    label: @tr("Close");
                     clicked => { root.close(); }
                 }
             }
             Text {
-                text: "Accepts a share link, a native config, or a full Xray/sing-box JSON. Live checks run against " + root.core + " · " + root.protocol + "; problems update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.";
+                text: @tr("Accepts a share link, a native config, or a full Xray/sing-box JSON. Live checks run against ") + root.core + @tr(" · ") + root.protocol + @tr("; problems update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group.");
                 color: Theme.muted;
                 font-size: 12px * Theme.font-scale;
                 wrap: word-wrap;
@@ -1257,7 +1257,7 @@ component ConfigEditorDialog inherits Rectangle {
                 vertical-stretch: 1;
 
                 Text {
-                    text: "EDIT";
+                    text: @tr("EDIT");
                     color: Theme.muted;
                     font-size: 10px * Theme.font-scale;
                     font-weight: 700;
@@ -1278,7 +1278,7 @@ component ConfigEditorDialog inherits Rectangle {
                 spacing: 6px;
                 cross-axis-alignment: center;
                 Text {
-                    text: "PROBLEMS";
+                    text: @tr("PROBLEMS");
                     color: Theme.muted;
                     font-size: 10px * Theme.font-scale;
                     font-weight: 700;
@@ -1295,7 +1295,7 @@ component ConfigEditorDialog inherits Rectangle {
                     horizontal-stretch: 1;
                 }
                 Text {
-                    text: root.core + " · " + root.protocol;
+                    text: root.core + @tr(" · ") + root.protocol;
                     color: Theme.text-2;
                     font-size: 10px * Theme.font-scale;
                     vertical-alignment: center;
@@ -1314,7 +1314,7 @@ component ConfigEditorDialog inherits Rectangle {
                     y: 0px;
                     width: parent.width - 24px;
                     height: parent.height;
-                    text: "No syntax problems detected in this config.";
+                    text: @tr("No syntax problems detected in this config.");
                     color: Theme.success;
                     font-size: 11px * Theme.font-scale;
                     vertical-alignment: center;
@@ -1357,14 +1357,14 @@ component CredentialsDialog inherits Rectangle {
             padding: 18px;
             spacing: 9px;
             Text {
-                text: "Credentials · " + root.name;
+                text: @tr("Credentials · ") + root.name;
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
                 overflow: elide;
             }
             Text {
-                text: "OpenVPN auth-user-pass";
+                text: @tr("OpenVPN auth-user-pass");
                 color: Theme.muted;
                 font-size: 12px * Theme.font-scale;
             }
@@ -1377,12 +1377,12 @@ component CredentialsDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     width: 96px;
-                    text: "Save";
+                    text: @tr("Save");
                     clicked => { root.save(root.username, root.password); }
                 }
             }
@@ -1420,7 +1420,7 @@ component RenameDialog inherits Rectangle {
                 font-weight: 700;
             }
             Text {
-                text: "NAME";
+                text: @tr("NAME");
                 color: Theme.muted;
                 font-size: 10px * Theme.font-scale;
                 font-weight: 700;
@@ -1434,12 +1434,12 @@ component RenameDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     width: 96px;
-                    text: "Save";
+                    text: @tr("Save");
                     enabled: root.name != "";
                     clicked => { root.save(root.name); }
                 }
@@ -1511,7 +1511,7 @@ component WarningDialog inherits Rectangle {
                     x: 26px;
                     width: parent.width - 26px;
                     height: parent.height;
-                    text: "Don't show this again";
+                    text: @tr("Don't show this again");
                     color: Theme.text-2;
                     font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
@@ -1522,7 +1522,7 @@ component WarningDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 84px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
@@ -1558,13 +1558,13 @@ component CloseDialog inherits Rectangle {
             spacing: 12px;
 
             Text {
-                text: "Close Bamdad?";
+                text: @tr("Close Bamdad?");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
             }
             Text {
-                text: "Are you sure you want to close this app? The active connection will be disconnected and the system proxy will be restored.";
+                text: @tr("Are you sure you want to close this app? The active connection will be disconnected and the system proxy will be restored.");
                 color: Theme.text-2;
                 font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
@@ -1575,12 +1575,12 @@ component CloseDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 92px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 PrimaryButton {
                     width: 116px;
-                    text: "Close app";
+                    text: @tr("Close app");
                     clicked => { root.confirm(); }
                 }
             }
@@ -1617,7 +1617,7 @@ component HopIpRow inherits Rectangle {
         y: 24px;
         width: parent.width - 66px;
         height: 22px;
-        text: root.value == "" ? "Not available" : root.display;
+        text: root.value == "" ? @tr("Not available") : root.display;
         color: root.value == "" ? Theme.muted : Theme.text;
         font-size: 13px * Theme.font-scale;
         font-family: "monospace";
@@ -1629,7 +1629,7 @@ component HopIpRow inherits Rectangle {
         x: parent.width - 46px;
         y: (parent.height - 32px) / 2;
         icon: @image-url("icons/clipboard.svg");
-        label: "Copy " + root.label;
+        label: @tr("Copy ") + root.label;
         button-size: 32px;
         clicked => { root.copy(root.value); }
     }
@@ -1681,7 +1681,7 @@ component HopDetailsDialog inherits Rectangle {
                     colorize: root.accent;
                 }
                 Text {
-                    text: root.label + " details";
+                    text: root.label + @tr(" details");
                     color: Theme.text;
                     font-size: 18px * Theme.font-scale;
                     font-weight: 700;
@@ -1691,7 +1691,7 @@ component HopDetailsDialog inherits Rectangle {
                 }
                 HeaderButton {
                     icon: @image-url("icons/close.svg");
-                    label: "Close";
+                    label: @tr("Close");
                     clicked => { root.close(); }
                 }
             }
@@ -1707,7 +1707,7 @@ component HopDetailsDialog inherits Rectangle {
                     code: root.code;
                 }
                 Text {
-                    text: root.country == "" ? "Location unknown" : root.country;
+                    text: root.country == "" ? @tr("Location unknown") : root.country;
                     color: Theme.text-2;
                     font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
@@ -1718,21 +1718,21 @@ component HopDetailsDialog inherits Rectangle {
 
             Text {
                 text: root.reveal
-                    ? "Addresses are visible. Copy still works without revealing them."
-                    : "Addresses are masked. Reveal them with the eye, or copy without exposing them.";
+                    ? @tr("Addresses are visible. Copy still works without revealing them.")
+                    : @tr("Addresses are masked. Reveal them with the eye, or copy without exposing them.");
                 color: Theme.muted;
                 font-size: 11px * Theme.font-scale;
                 wrap: word-wrap;
             }
 
             HopIpRow {
-                label: "IPV4";
+                label: @tr("IPV4");
                 value: root.ipv4;
                 display: root.reveal ? root.ipv4 : root.ipv4-mask;
                 copy(value) => { root.copy(value); }
             }
             HopIpRow {
-                label: "IPV6";
+                label: @tr("IPV6");
                 value: root.ipv6;
                 display: root.reveal ? root.ipv6 : root.ipv6-mask;
                 copy(value) => { root.copy(value); }
@@ -1743,7 +1743,7 @@ component HopDetailsDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 172px;
-                    text: root.reveal ? "Hide addresses" : "Reveal addresses";
+                    text: root.reveal ? @tr("Hide addresses") : @tr("Reveal addresses");
                     show-icon: true;
                     icon: root.reveal
                         ? @image-url("icons/eye-off.svg")
@@ -1789,7 +1789,7 @@ component GithubDialog inherits Rectangle {
                     colorize: Theme.text;
                 }
                 Text {
-                    text: "Open the Bamdad GitHub?";
+                    text: @tr("Open the Bamdad GitHub?");
                     color: Theme.text;
                     font-size: 18px * Theme.font-scale;
                     font-weight: 700;
@@ -1798,7 +1798,7 @@ component GithubDialog inherits Rectangle {
                 }
             }
             Text {
-                text: "Do you want to open this project's GitHub in your browser? You can also copy the address instead.";
+                text: @tr("Do you want to open this project's GitHub in your browser? You can also copy the address instead.");
                 color: Theme.text-2;
                 font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
@@ -1816,17 +1816,17 @@ component GithubDialog inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 SecondaryButton {
                     width: 88px;
-                    text: "Cancel";
+                    text: @tr("Cancel");
                     clicked => { root.close(); }
                 }
                 SecondaryButton {
                     width: 104px;
-                    text: "Copy URL";
+                    text: @tr("Copy URL");
                     clicked => { root.copy(root.url); }
                 }
                 PrimaryButton {
                     width: 156px;
-                    text: "Open in browser";
+                    text: @tr("Open in browser");
                     clicked => { root.open(root.url); }
                 }
             }
@@ -1858,7 +1858,7 @@ component LogFullscreen inherits Rectangle {
             spacing: 8px;
             cross-axis-alignment: center;
             Text {
-                text: "Logs";
+                text: @tr("Logs");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
@@ -1867,7 +1867,7 @@ component LogFullscreen inherits Rectangle {
             }
             HeaderButton {
                 icon: @image-url("icons/close.svg");
-                label: "Close";
+                label: @tr("Close");
                 clicked => { root.close(); }
             }
         }
@@ -1920,7 +1920,7 @@ component LicensesFullscreen inherits Rectangle {
             spacing: 8px;
             cross-axis-alignment: center;
             Text {
-                text: "Open-source licenses";
+                text: @tr("Open-source licenses");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
@@ -1929,7 +1929,7 @@ component LicensesFullscreen inherits Rectangle {
             }
             HeaderButton {
                 icon: @image-url("icons/close.svg");
-                label: "Close";
+                label: @tr("Close");
                 clicked => { root.close(); }
             }
         }
@@ -1987,7 +1987,7 @@ component LicensesFullscreen inherits Rectangle {
         }
 
         Text {
-            text: "Full license texts ship with every release in THIRD_PARTY_NOTICES.md.";
+            text: @tr("Full license texts ship with every release in THIRD_PARTY_NOTICES.md.");
             color: Theme.muted;
             font-size: 11px * Theme.font-scale;
             wrap: word-wrap;
@@ -2036,37 +2036,37 @@ component LeftRail inherits FloatingPane {
         Rectangle { height: 24px; background: transparent; }
 
         NavItem {
-            label: "Profiles";
+            label: @tr("Profiles");
             icon: @image-url("icons/profiles.svg");
             active: root.page == 0;
             clicked => { root.navigate(0); }
         }
         NavItem {
-            label: "Network";
+            label: @tr("Network");
             icon: @image-url("icons/globe.svg");
             active: root.page == 1;
             clicked => { root.navigate(1); }
         }
         NavItem {
-            label: "Appearance";
+            label: @tr("Appearance");
             icon: @image-url("icons/appearance.svg");
             active: root.page == 2;
             clicked => { root.navigate(2); }
         }
         NavItem {
-            label: "Logs";
+            label: @tr("Logs");
             icon: @image-url("icons/terminal.svg");
             active: root.page == 3;
             clicked => { root.navigate(3); }
         }
         NavItem {
-            label: "Backup";
+            label: @tr("Backup");
             icon: @image-url("icons/folder.svg");
             active: root.page == 4;
             clicked => { root.navigate(4); }
         }
         NavItem {
-            label: "About";
+            label: @tr("About");
             icon: @image-url("icons/info.svg");
             active: root.page == 5;
             clicked => { root.navigate(5); }
@@ -2083,7 +2083,7 @@ component LeftRail inherits FloatingPane {
 
             LogoMark { mark-size: 15px; }
             Text {
-                text: "Bamdad " + root.version;
+                text: @tr("Bamdad ") + root.version;
                 color: Theme.muted;
                 font-size: 11px * Theme.font-scale;
                 vertical-alignment: center;
@@ -2777,7 +2777,7 @@ component RoutePath inherits Rectangle {
                 y: 4px;
                 width: 62px;
                 height: 22px;
-                text: Math.round(root.map-zoom * 100) + "%";
+                text: Math.round(root.map-zoom * 100) + @tr("%");
                 color: Theme.text;
                 font-size: 11px * Theme.font-scale;
                 font-weight: 700;
@@ -2931,7 +2931,7 @@ component ProfileInspector inherits Rectangle {
                 Rectangle { horizontal-stretch: 1; }
                 HeaderButton {
                     icon: @image-url("icons/close.svg");
-                    label: "Close";
+                    label: @tr("Close");
                     tint: #ff6470;
                     button-size: 28px;
                     clicked => { root.close(); }
@@ -2939,7 +2939,7 @@ component ProfileInspector inherits Rectangle {
             }
 
             if root.profile.placeholder : Text {
-                text: "Select a profile to inspect its route.";
+                text: @tr("Select a profile to inspect its route.");
                 color: Theme.muted;
                 font-size: 13px * Theme.font-scale;
                 wrap: word-wrap;
@@ -2981,26 +2981,26 @@ component ProfileInspector inherits Rectangle {
                         }
                         HeaderButton {
                             icon: @image-url("icons/wrench.svg");
-                            label: "Edit config";
+                            label: @tr("Edit config");
                             button-size: 30px;
                             clicked => { root.edit(); }
                         }
                         HeaderButton {
                             icon: @image-url("icons/pencil.svg");
-                            label: "Rename profile";
+                            label: @tr("Rename profile");
                             button-size: 30px;
                             clicked => { root.rename(); }
                         }
                         HeaderButton {
                             icon: @image-url("icons/qr.svg");
-                            label: "Share / QR";
+                            label: @tr("Share / QR");
                             tint: #5aa9ff;
                             button-size: 30px;
                             clicked => { root.share(); }
                         }
                         HeaderButton {
                             icon: @image-url("icons/trash.svg");
-                            label: "Delete profile";
+                            label: @tr("Delete profile");
                             tint: #ff6470;
                             button-size: 30px;
                             clicked => { root.delete(); }
@@ -3069,8 +3069,8 @@ component ProfileInspector inherits Rectangle {
                                 colorize: #08111b;
                             }
                             Text {
-                                text: root.connected ? "DISCONNECT · " + root.uptime
-                                    : root.busy ? "CANCEL" : "CONNECT";
+                                text: root.connected ? @tr("DISCONNECT · ") + root.uptime
+                                    : root.busy ? @tr("CANCEL") : @tr("CONNECT");
                                 color: #08111b;
                                 font-size: 14px * Theme.font-scale;
                                 font-weight: 800;
@@ -3173,13 +3173,13 @@ component ProfileInspector inherits Rectangle {
                             flag-x: root.user-flag-x,
                             flag-y: root.user-flag-y,
                             code: root.user-country-code,
-                            label: "USER",
+                            label: @tr("USER"),
                             value: root.show-ip
                                 ? (root.user-ipv4 != "" ? root.user-ipv4
-                                    : root.user-ipv6 != "" ? root.user-ipv6 : "Local")
+                                    : root.user-ipv6 != "" ? root.user-ipv6 : @tr("Local"))
                                 : (root.user-ipv4 != "" ? root.user-ipv4-mask
-                                    : root.user-ipv6 != "" ? root.user-ipv6-mask : "Local"),
-                            detail: root.user-country == "" ? "This device" : root.user-country,
+                                    : root.user-ipv6 != "" ? root.user-ipv6-mask : @tr("Local")),
+                            detail: root.user-country == "" ? @tr("This device") : root.user-country,
                             role: 0,
                         };
                         endpoint-hop: {
@@ -3189,14 +3189,14 @@ component ProfileInspector inherits Rectangle {
                             flag-x: root.endpoint-flag-x,
                             flag-y: root.endpoint-flag-y,
                             code: root.endpoint-country-code,
-                            label: "SERVER",
-                            value: root.endpoint-resolving ? "Resolving…"
+                            label: @tr("SERVER"),
+                            value: root.endpoint-resolving ? @tr("Resolving…")
                                 : root.endpoint-ip != ""
                                     ? (root.show-ip ? root.endpoint-ip : root.endpoint-mask)
-                                    : "Unresolved",
-                            detail: root.endpoint-resolving ? "Looking up endpoint"
+                                    : @tr("Unresolved"),
+                            detail: root.endpoint-resolving ? @tr("Looking up endpoint")
                                 : root.endpoint-country != "" ? root.endpoint-country
-                                : root.endpoint-ip != "" ? "Server location unknown"
+                                : root.endpoint-ip != "" ? @tr("Server location unknown")
                                 : root.profile.endpoint,
                             role: 1,
                         };
@@ -3207,12 +3207,12 @@ component ProfileInspector inherits Rectangle {
                             flag-x: root.outbound-flag-x,
                             flag-y: root.outbound-flag-y,
                             code: root.outbound-country-code,
-                            label: "EXIT",
+                            label: @tr("EXIT"),
                             value: root.show-ip
-                                ? (root.outbound-ip == "" ? "—" : root.outbound-ip)
+                                ? (root.outbound-ip == "" ? @tr("—") : root.outbound-ip)
                                 : (root.ipv4-mask != "" ? root.ipv4-mask
-                                    : root.ipv6-mask != "" ? root.ipv6-mask : "—"),
-                            detail: root.outbound-country == "" ? "Exit" : root.outbound-country,
+                                    : root.ipv6-mask != "" ? root.ipv6-mask : @tr("—")),
+                            detail: root.outbound-country == "" ? @tr("Exit") : root.outbound-country,
                             role: 2,
                         };
                         route-visible: root.route-visible;
@@ -3261,7 +3261,7 @@ component QrDialog inherits Rectangle {
             spacing: 10px;
 
             Text {
-                text: "Share / QR";
+                text: @tr("Share / QR");
                 color: Theme.text;
                 font-size: 18px * Theme.font-scale;
                 font-weight: 700;
@@ -3294,12 +3294,12 @@ component QrDialog inherits Rectangle {
                 spacing: 7px;
                 SecondaryButton {
                     horizontal-stretch: 1;
-                    text: "Copy / Share";
+                    text: @tr("Copy / Share");
                     clicked => { root.share(); }
                 }
                 SecondaryButton {
                     width: 92px;
-                    text: "Close";
+                    text: @tr("Close");
                     clicked => { root.close(); }
                 }
             }
@@ -3379,6 +3379,8 @@ export component AppWindow inherits Window {
     in-out property <bool> palette-dark: true;
     in-out property <bool> palette-black: false;
     in-out property <string> accent-mode: "cyan";
+    in-out property <string> language: "system";
+    in-out property <[LanguageOption]> languages;
     in-out property <bool> compact-layout: false;
     in-out property <bool> mobile: false;
     in-out property <string> app-version: "";
@@ -3528,6 +3530,7 @@ export component AppWindow inherits Window {
     callback split-icons-width(length);
     callback set-theme-mode(string);
     callback set-accent-mode(string);
+    callback set-language(string);
     callback set-compact-layout(bool);
     callback set-custom-csd(bool);
     callback share-raw-logs();
@@ -3848,6 +3851,8 @@ export component AppWindow inherits Window {
                                 system-proxy <=> root.system-proxy;
                                 theme <=> root.theme-mode;
                                 accent <=> root.accent-mode;
+                                language <=> root.language;
+                                languages: root.languages;
                                 compact-layout <=> root.compact-layout;
                                 custom-csd <=> root.custom-csd;
                                 set-compact-layout(value) => { root.set-compact-layout(value); }
@@ -3866,6 +3871,7 @@ export component AppWindow inherits Window {
                                 split-icons-width(width) => { root.split-icons-width(width); }
                                 set-theme(mode) => { root.set-theme-mode(mode); }
                                 set-accent(name) => { root.set-accent-mode(name); }
+                                set-language(code) => { root.set-language(code); }
                                 set-kill-switch(enabled) => { root.set-kill-switch(enabled); }
                                 set-tunnel-mode(enabled) => { root.set-tunnel-mode(enabled); }
                                 set-allow-lan(enabled) => { root.set-allow-lan(enabled); }
@@ -4073,7 +4079,7 @@ export component AppWindow inherits Window {
             x: root.workspace-x + root.workspace-width - root.workspace-pad - 30px;
             y: root.inset-top + root.workspace-pad + 4px;
             icon: @image-url("icons/close.svg");
-            label: "Close";
+            label: @tr("Close");
             tint: #ff6470;
             button-size: 28px;
             clicked => { root.request-close(); }
@@ -4460,8 +4466,8 @@ export component AppWindow inherits Window {
         if root.hop-dialog-open : HopDetailsDialog {
             phone: root.phone;
             role: root.hop-dialog-role;
-            label: root.hop-dialog-role == 0 ? "USER"
-                : root.hop-dialog-role == 1 ? "SERVER" : "EXIT";
+            label: root.hop-dialog-role == 0 ? @tr("USER")
+                : root.hop-dialog-role == 1 ? @tr("SERVER") : @tr("EXIT");
             flag: root.hop-dialog-role == 0 ? root.user-flag
                 : root.hop-dialog-role == 1 ? root.endpoint-flag : root.outbound-flag;
             flag-x: root.hop-dialog-role == 0 ? root.user-flag-x

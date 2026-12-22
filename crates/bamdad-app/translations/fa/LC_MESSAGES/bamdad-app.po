@@ -1,0 +1,647 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: bamdad-app\n"
+"Language: fa\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Bamdad "
+msgstr "بم‌داد "
+
+msgid " update available; download update"
+msgstr " به‌روزرسانی موجود است؛ برای دانلود کلیک کنید"
+
+msgid "Downloading update "
+msgstr "در حال دانلود به‌روزرسانی "
+
+msgid " percent; pause download"
+msgstr " درصد؛ توقف دانلود"
+
+msgid "Update download paused at "
+msgstr "دانلود به‌روزرسانی متوقف شد در "
+
+msgid " percent; resume download"
+msgstr " درصد؛ ادامه دانلود"
+
+msgid "Verifying update"
+msgstr "بررسی به‌روزرسانی"
+
+msgid "Install update "
+msgstr "نصب به‌روزرسانی "
+
+msgid "Update download failed; retry"
+msgstr "دانلود به‌روزرسانی ناموفق بود؛ دوباره تلاش کنید"
+
+msgid "Update"
+msgstr "به‌روزرسانی"
+
+msgid "New update"
+msgstr "به‌روزرسانی جدید"
+
+msgid "Downloading {}%"
+msgstr "دانلود {}٪"
+
+msgid "{}%"
+msgstr "{}٪"
+
+msgid "Bamdad {} is available"
+msgstr "بم‌داد {} موجود است"
+
+msgid "%"
+msgstr "٪"
+
+msgid "Paused"
+msgstr "متوقف"
+
+msgid "Paused {}%"
+msgstr "متوقف در {}٪"
+
+msgid "Verify"
+msgstr "بررسی"
+
+msgid "Verifying..."
+msgstr "در حال بررسی..."
+
+msgid "Install"
+msgstr "نصب"
+
+msgid "Install update"
+msgstr "نصب به‌روزرسانی"
+
+msgid "Retry"
+msgstr "تلاش مجدد"
+
+msgid "Retry update"
+msgstr "تلاش مجدد برای به‌روزرسانی"
+
+msgid "Cancel connection"
+msgstr "لغو اتصال"
+
+msgid "Disconnect"
+msgstr "قطع اتصال"
+
+msgid "Connect"
+msgstr "اتصال"
+
+msgid "Test latency: "
+msgstr "آزمون تأخیر: "
+
+msgid "Profile actions"
+msgstr "عملیات پروفایل"
+
+msgid "Location and IP address; activate to reveal"
+msgstr "موقعیت و نشانی IP؛ برای نمایش فعال کنید"
+
+msgid "••••••"
+msgstr "••••••"
+
+msgid "Reveal "
+msgstr "نمایش "
+
+msgid "Collapse"
+msgstr "جمع کردن"
+
+msgid "Expand"
+msgstr "باز کردن"
+
+msgid "Refresh subscription"
+msgstr "بازخوانی اشتراک"
+
+msgid "Provider page"
+msgstr "صفحه ارائه‌دهنده"
+
+msgid "Telegram support"
+msgstr "پشتیبانی تلگرام"
+
+msgid "Support"
+msgstr "پشتیبانی"
+
+msgid "ANNOUNCEMENT"
+msgstr "اطلاعیه"
+
+msgid "Open announcement"
+msgstr "باز کردن اطلاعیه"
+
+msgid "Edit "
+msgstr "ویرایش "
+
+msgid "Save "
+msgstr "ذخیره "
+
+msgid "Profiles"
+msgstr "پروفایل‌ها"
+
+msgid "Add profile"
+msgstr "افزودن پروفایل"
+
+msgid "Close"
+msgstr "بستن"
+
+msgid "Appearance"
+msgstr "ظاهر"
+
+msgid "System"
+msgstr "سیستم"
+
+msgid "Dark"
+msgstr "تیره"
+
+msgid "Light"
+msgstr "روشن"
+
+msgid "Black"
+msgstr "سیاه"
+
+msgid "ACCENT"
+msgstr "رنگ تأکیدی"
+
+msgid "LANGUAGE"
+msgstr "زبان"
+
+msgid "LAYOUT"
+msgstr "چیدمان"
+
+msgid "Comfortable"
+msgstr "راحت"
+
+msgid "Compact"
+msgstr "فشرده"
+
+msgid "WINDOW FRAME"
+msgstr "قاب پنجره"
+
+msgid "Custom controls"
+msgstr "کنترل‌های سفارشی"
+
+msgid "System frame"
+msgstr "قاب سیستم"
+
+msgid "Custom controls appear in the three-pane desktop workspace."
+msgstr "کنترل‌های سفارشی در فضای کاری سه‌ستونه دسکتاپ نمایش داده می‌شوند."
+
+msgid "Network"
+msgstr "شبکه"
+
+msgid "SOCKS PORT"
+msgstr "پورت SOCKS"
+
+msgid "HTTP PORT"
+msgstr "پورت HTTP"
+
+msgid "CUSTOM DNS"
+msgstr "DNS سفارشی"
+
+msgid "BYPASS ROUTES"
+msgstr "مسیرهای دور زدن تونل"
+
+msgid "CUSTOM SUBSCRIPTION UA"
+msgstr "UA سفارشی اشتراک"
+
+msgid "Iran (IR)"
+msgstr "ایران (IR)"
+
+msgid "Bypass Iran"
+msgstr "دور زدن ایران"
+
+msgid "China (CN)"
+msgstr "چین (CN)"
+
+msgid "Bypass China"
+msgstr "دور زدن چین"
+
+msgid "Russia (RU)"
+msgstr "روسیه (RU)"
+
+msgid "Bypass Russia"
+msgstr "دور زدن روسیه"
+
+msgid "Off"
+msgstr "خاموش"
+
+msgid "Only selected"
+msgstr "فقط انتخاب‌شده‌ها"
+
+msgid "Exclude selected"
+msgstr "به‌جز انتخاب‌شده‌ها"
+
+msgid "No apps selected"
+msgstr "هیچ برنامه‌ای انتخاب نشده"
+
+msgid "Select apps"
+msgstr "انتخاب برنامه‌ها"
+
+msgid "Allow LAN"
+msgstr "اجازه به شبکه محلی"
+
+msgid "Reach printers, routers, and other devices on the local network while connected. Applies on the next connect."
+msgstr "در هنگام اتصال به چاپگرها، روترها و دیگر دستگاه‌های شبکه محلی دسترسی داشته باشید. در اتصال بعدی اعمال می‌شود."
+
+msgid "Kill switch"
+msgstr "کلید قطع اضطراری"
+
+msgid "No leaks if the tunnel drops: Android keeps the VPN slot with a blackhole, and desktop tunnel mode stays up with traffic blocked when the core fails."
+msgstr "در صورت قطع تونل نشتی رخ نمی‌دهد: اندروید جایگاه VPN را با یک سیاه‌چاله حفظ می‌کند و حالت تونل دسکتاپ هنگام از کار افتادن هسته با مسدود کردن ترافیک فعال می‌ماند."
+
+msgid "Set system proxy"
+msgstr "تنظیم پروکسی سیستم"
+
+msgid "Point the OS proxy at 127.0.0.1"
+msgstr "پروکسی سیستم‌عامل را به 127.0.0.1 متصل کنید"
+
+msgid "System proxy"
+msgstr "پروکسی سیستم"
+
+msgid "Tunnel mode"
+msgstr "حالت تونل"
+
+msgid "Route all desktop traffic through the tunnel. Needs the privileged TUN helper (approval is requested when connecting) and applies on the next connect."
+msgstr "تمام ترافیک دسکتاپ را از تونل عبور بدهید. به کمک‌کننده TUN با دسترسی ویژه نیاز دارد (هنگام اتصال تأیید خواسته می‌شود) و در اتصال بعدی اعمال می‌شود."
+
+msgid "TUNNEL ROUTES"
+msgstr "مسیرهای تونل"
+
+msgid "Backup"
+msgstr "پشتیبان‌گیری"
+
+msgid "Full backup of profiles, subscriptions, order and preferences. The file contains credentials, so store it securely."
+msgstr "پشتیبان کامل پروفایل‌ها، اشتراک‌ها، ترتیب و تنظیمات. این فایل حاوی اعتبارنامه‌ها است؛ آن را در جای امن نگهداری کنید."
+
+msgid "Export backup"
+msgstr "خروجی پشتیبان"
+
+msgid "Import backup"
+msgstr "ورود پشتیبان"
+
+msgid "Logs"
+msgstr "گزارش‌ها"
+
+msgid "Full"
+msgstr "کامل"
+
+msgid "Test"
+msgstr "آزمون"
+
+msgid "Clear"
+msgstr "پاک کردن"
+
+msgid "Copy"
+msgstr "کپی"
+
+msgid "Share"
+msgstr "اشتراک‌گذاری"
+
+msgid "Raw"
+msgstr "خام"
+
+msgid "Export diagnostics"
+msgstr "خروجی تشخیص"
+
+msgid "About"
+msgstr "درباره"
+
+msgid " is available"
+msgstr " موجود است"
+
+msgid "Download and install"
+msgstr "دانلود و نصب"
+
+msgid "Release page"
+msgstr "صفحه انتشار"
+
+msgid "Pause"
+msgstr "توقف"
+
+msgid "Resume"
+msgstr "ادامه"
+
+msgid "Install now"
+msgstr "نصب اکنون"
+
+msgid "Cancel"
+msgstr "لغو"
+
+msgid "Check for updates"
+msgstr "بررسی به‌روزرسانی‌ها"
+
+msgid "Xray and sing-box are installed separately (scripts/fetch-xray.sh, scripts/fetch-singbox.sh or BAMDAD_XRAY_BIN / BAMDAD_SINGBOX_BIN). WireGuard and OpenVPN 3 are bundled with the Android app."
+msgstr "Xray و sing-box جداگانه نصب می‌شوند (scripts/fetch-xray.sh، scripts/fetch-singbox.sh یا BAMDAD_XRAY_BIN / BAMDAD_SINGBOX_BIN). WireGuard و OpenVPN 3 همراه برنامه اندروید ارائه می‌شوند."
+
+msgid "Open-source licenses"
+msgstr "مجوزهای متن‌باز"
+
+msgid "Settings"
+msgstr "تنظیمات"
+
+msgid "Back to profiles"
+msgstr "بازگشت به پروفایل‌ها"
+
+msgid "Add from file or zip"
+msgstr "افزودن از فایل یا ZIP"
+
+msgid "Add from QR code"
+msgstr "افزودن از کد QR"
+
+msgid "Add from clipboard"
+msgstr "افزودن از کلیپ‌بورد"
+
+msgid "Add from URL"
+msgstr "افزودن از نشانی"
+
+msgid "Create manually"
+msgstr "ساخت دستی"
+
+msgid "Paste a share link or subscription URL. Full WireGuard/AmneziaWG/OpenVPN configs and native JSON are also accepted."
+msgstr "نشانی اشتراک یا لینک را جای‌گذاری کنید. پیکربندی‌های کامل WireGuard/AmneziaWG/OpenVPN و JSON بومی نیز پذیرفته می‌شوند."
+
+msgid "Add"
+msgstr "افزودن"
+
+msgid "Create profile"
+msgstr "ساخت پروفایل"
+
+msgid "Enter the connection details. To paste a whole config instead, use Add from clipboard."
+msgstr "جزئیات اتصال را وارد کنید. برای جای‌گذاری کل پیکربندی از «افزودن از کلیپ‌بورد» استفاده کنید."
+
+msgid "NAME (OPTIONAL)"
+msgstr "نام (اختیاری)"
+
+msgid "INTERFACE ADDRESS"
+msgstr "نشانی رابط"
+
+msgid "PRIVATE KEY"
+msgstr "کلید خصوصی"
+
+msgid "PEER PUBLIC KEY"
+msgstr "کلید عمومی همتا"
+
+msgid "ENDPOINT"
+msgstr "نقطه اتصال"
+
+msgid "ALLOWED IPS"
+msgstr "IPهای مجاز"
+
+msgid "DNS (OPTIONAL)"
+msgstr "DNS (اختیاری)"
+
+msgid "MTU"
+msgstr "MTU"
+
+msgid "KEEPALIVE"
+msgstr "نگه‌داشتن اتصال"
+
+msgid "PRESHARED KEY (OPTIONAL)"
+msgstr "کلید از پیش مشترک (اختیاری)"
+
+msgid "SERVER ADDRESS"
+msgstr "نشانی سرور"
+
+msgid "PORT"
+msgstr "پورت"
+
+msgid "UUID"
+msgstr "UUID"
+
+msgid "PASSWORD"
+msgstr "رمز عبور"
+
+msgid "UUID / PASSWORD"
+msgstr "UUID / رمز عبور"
+
+msgid "METHOD"
+msgstr "روش"
+
+msgid "ALTER ID"
+msgstr "شناسه جایگزین"
+
+msgid "SNI (OPTIONAL)"
+msgstr "SNI (اختیاری)"
+
+msgid "REALITY PUBLIC KEY"
+msgstr "کلید عمومی REALITY"
+
+msgid "REALITY SHORT ID"
+msgstr "شناسه کوتاه REALITY"
+
+msgid "SPIDER X (OPTIONAL)"
+msgstr "SPIDER X (اختیاری)"
+
+msgid "FINGERPRINT"
+msgstr "اثر انگشت"
+
+msgid "ALPN (COMMA SEPARATED)"
+msgstr "ALPN (با کاما جدا کنید)"
+
+msgid "Allow insecure TLS"
+msgstr "اجازه TLS ناامن"
+
+msgid "gRPC multi mode"
+msgstr "حالت چندگانه gRPC"
+
+msgid "WS EARLY DATA (BYTES, OPTIONAL)"
+msgstr "داده اولیه WS (بایت، اختیاری)"
+
+msgid "WS EARLY DATA HEADER (OPTIONAL)"
+msgstr "هدر داده اولیه WS (اختیاری)"
+
+msgid "HOST HEADER (OPTIONAL)"
+msgstr "هدر میزبان (اختیاری)"
+
+msgid "SERVICE NAME"
+msgstr "نام سرویس"
+
+msgid "PATH"
+msgstr "مسیر"
+
+msgid "Create"
+msgstr "ساخت"
+
+msgid "Add subscription"
+msgstr "افزودن اشتراک"
+
+msgid "Paste a subscription URL. Base64 and plain link lists are supported."
+msgstr "نشانی اشتراک را جای‌گذاری کنید. فهرست لینک‌های Base64 و ساده پشتیبانی می‌شوند."
+
+msgid "Modify profile"
+msgstr "ویرایش پروفایل"
+
+msgid "NAME"
+msgstr "نام"
+
+msgid "SUBSCRIPTION URL"
+msgstr "نشانی اشتراک"
+
+msgid "AUTO UPDATE (HOURS)"
+msgstr "به‌روزرسانی خودکار (ساعت)"
+
+msgid "Save"
+msgstr "ذخیره"
+
+msgid "Modify subscription"
+msgstr "ویرایش اشتراک"
+
+msgid "Update subscription"
+msgstr "به‌روزرسانی اشتراک"
+
+msgid "Delete subscription"
+msgstr "حذف اشتراک"
+
+msgid "Delete all configs"
+msgstr "حذف همه پیکربندی‌ها"
+
+msgid "Sort by latency"
+msgstr "مرتب‌سازی بر اساس تأخیر"
+
+msgid "Sort by original order"
+msgstr "مرتب‌سازی اصلی"
+
+msgid "Credentials"
+msgstr "اعتبارنامه‌ها"
+
+msgid "Edit config"
+msgstr "ویرایش پیکربندی"
+
+msgid "Share config"
+msgstr "اشتراک‌گذاری پیکربندی"
+
+msgid "Rename config"
+msgstr "تغییر نام پیکربندی"
+
+msgid "Delete config"
+msgstr "حذف پیکربندی"
+
+msgid "Edit config · "
+msgstr "ویرایش پیکربندی · "
+
+msgid "Accepts a share link, a native config, or a full Xray/sing-box JSON. Live checks run against "
+msgstr "لینک اشتراک، پیکربندی بومی یا JSON کامل Xray/sing-box را می‌پذیرد. بررسی‌های زنده روی "
+
+msgid "; problems update as you type. Editing detaches this profile from its subscription/source and moves it to the Default group."
+msgstr "؛ مشکلات هنگام تایپ به‌روز می‌شوند. ویرایش این پروفایل را از اشتراک/منبع جدا کرده و به گروه پیش‌فرض منتقل می‌کند."
+
+msgid "EDIT"
+msgstr "ویرایش"
+
+msgid "PROBLEMS"
+msgstr "مشکلات"
+
+msgid "No syntax problems detected in this config."
+msgstr "هیچ خطای نحوی در این پیکربندی پیدا نشد."
+
+msgid "Credentials · "
+msgstr "اعتبارنامه‌ها · "
+
+msgid "OpenVPN auth-user-pass"
+msgstr "احراز هویت OpenVPN"
+
+msgid "Don't show this again"
+msgstr "دیگر نشان نده"
+
+msgid "Close Bamdad?"
+msgstr "بم‌داد بسته شود؟"
+
+msgid "Are you sure you want to close this app? The active connection will be disconnected and the system proxy will be restored."
+msgstr "آیا مطمئن هستید که می‌خواهید این برنامه را ببندید؟ اتصال فعال قطع شده و پروکسی سیستم بازگردانده می‌شود."
+
+msgid "Close app"
+msgstr "بستن برنامه"
+
+msgid "Not available"
+msgstr "در دسترس نیست"
+
+msgid "Copy "
+msgstr "کپی "
+
+msgid " details"
+msgstr " جزئیات"
+
+msgid "Location unknown"
+msgstr "مکان نامشخص"
+
+msgid "Addresses are visible. Copy still works without revealing them."
+msgstr "نشانی‌ها قابل مشاهده‌اند. کپی همچنان بدون نمایش آن‌ها کار می‌کند."
+
+msgid "Addresses are masked. Reveal them with the eye, or copy without exposing them."
+msgstr "نشانی‌ها پنهان شده‌اند. با نماد چشم آن‌ها را نمایش دهید یا بدون نمایش کپی کنید."
+
+msgid "IPV4"
+msgstr "IPV4"
+
+msgid "IPV6"
+msgstr "IPV6"
+
+msgid "Hide addresses"
+msgstr "پنهان کردن نشانی‌ها"
+
+msgid "Reveal addresses"
+msgstr "نمایش نشانی‌ها"
+
+msgid "Open the Bamdad GitHub?"
+msgstr "صفحه GitHub بم‌داد باز شود؟"
+
+msgid "Do you want to open this project's GitHub in your browser? You can also copy the address instead."
+msgstr "آیا می‌خواهید صفحه GitHub این پروژه را در مرورگر باز کنید؟ می‌توانید به‌جای آن نشانی را کپی کنید."
+
+msgid "Copy URL"
+msgstr "کپی نشانی"
+
+msgid "Open in browser"
+msgstr "باز کردن در مرورگر"
+
+msgid "Full license texts ship with every release in THIRD_PARTY_NOTICES.md."
+msgstr "متن کامل مجوزها در هر انتشار در فایل THIRD_PARTY_NOTICES.md ارائه می‌شود."
+
+msgid "Select a profile to inspect its route."
+msgstr "برای مشاهده مسیر، یک پروفایل انتخاب کنید."
+
+msgid "Rename profile"
+msgstr "تغییر نام پروفایل"
+
+msgid "Share / QR"
+msgstr "اشتراک / QR"
+
+msgid "Delete profile"
+msgstr "حذف پروفایل"
+
+msgid "DISCONNECT · "
+msgstr "قطع اتصال · "
+
+msgid "CANCEL"
+msgstr "لغو"
+
+msgid "CONNECT"
+msgstr "اتصال"
+
+msgid "USER"
+msgstr "کاربر"
+
+msgid "Local"
+msgstr "محلی"
+
+msgid "This device"
+msgstr "این دستگاه"
+
+msgid "SERVER"
+msgstr "سرور"
+
+msgid "Resolving…"
+msgstr "در حال یافتن…"
+
+msgid "Unresolved"
+msgstr "یافت نشد"
+
+msgid "Looking up endpoint"
+msgstr "جستجوی نقطه اتصال"
+
+msgid "Server location unknown"
+msgstr "مکان سرور نامشخص"
+
+msgid "EXIT"
+msgstr "خروجی"
+
+msgid "Exit"
+msgstr "خروجی"
+
+msgid "Copy / Share"
+msgstr "کپی / اشتراک"

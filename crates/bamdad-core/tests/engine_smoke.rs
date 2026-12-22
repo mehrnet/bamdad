@@ -46,6 +46,7 @@ async fn starts_core_and_queries_stats() {
         api_addr: "127.0.0.1".to_string(),
         theme: "system".to_string(),
         accent: "cyan".to_string(),
+        language: "system".to_string(),
         kill_switch: false,
         custom_dns: String::new(),
         split_mode: "off".to_string(),

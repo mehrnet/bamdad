@@ -266,32 +266,32 @@ export component UpdatePill inherits Rectangle {
     accessible-role: button;
     accessible-enabled: root.state != 3;
     accessible-label: root.state == 0
-        ? "Bamdad " + root.version + " update available; download update"
+        ? @tr("Bamdad ") + root.version + @tr(" update available; download update")
         : root.state == 1
-            ? "Downloading update " + root.percent + " percent; pause download"
+            ? @tr("Downloading update ") + root.percent + @tr(" percent; pause download")
             : root.state == 2
-                ? "Update download paused at " + root.percent + " percent; resume download"
+                ? @tr("Update download paused at ") + root.percent + @tr(" percent; resume download")
                 : root.state == 3
-                    ? "Verifying update"
+                    ? @tr("Verifying update")
                     : root.state == 4
-                        ? "Install update " + root.version
+                        ? @tr("Install update ") + root.version
                         : root.state == 5
-                            ? "Update download failed; retry"
+                            ? @tr("Update download failed; retry")
                             : "";
 
     private property <int> percent: Math.round(root.progress * 100);
     private property <string> label: root.state == 0
-        ? (root.compact ? "Update" : "New update")
+        ? (root.compact ? @tr("Update") : @tr("New update"))
         : root.state == 1
-            ? (root.compact ? root.percent + "%" : "Downloading " + root.percent + "%")
+            ? (root.compact ? @tr("{}%", root.percent) : @tr("Downloading {}%", root.percent))
             : root.state == 2
-                ? (root.compact ? "Paused" : "Paused " + root.percent + "%")
+                ? (root.compact ? @tr("Paused") : @tr("Paused {}%", root.percent))
                 : root.state == 3
-                    ? (root.compact ? "Verify" : "Verifying...")
+                    ? (root.compact ? @tr("Verify") : @tr("Verifying..."))
                     : root.state == 4
-                        ? (root.compact ? "Install" : "Install update")
+                        ? (root.compact ? @tr("Install") : @tr("Install update"))
                         : root.state == 5
-                            ? (root.compact ? "Retry" : "Retry update")
+                            ? (root.compact ? @tr("Retry") : @tr("Retry update"))
                             : "";
     private property <length> full-width: root.state == 0 ? 132px
         : root.state == 1 ? 154px
@@ -808,8 +808,8 @@ export component ConnectOrb inherits Rectangle {
 
     accessible-role: button;
     accessible-label: root.busy
-        ? "Cancel connection"
-        : (root.connected ? "Disconnect" : "Connect");
+        ? @tr("Cancel connection")
+        : (root.connected ? @tr("Disconnect") : @tr("Connect"));
     width: orb-size;
     height: orb-size;
     border-radius: orb-size / 2;
@@ -842,7 +842,7 @@ export component PingButton inherits Rectangle {
     callback clicked();
 
     accessible-role: button;
-    accessible-label: "Test latency: " + root.text;
+    accessible-label: @tr("Test latency: ") + root.text;
     width: 70px;
     height: 30px;
     border-radius: 8px;
@@ -936,7 +936,7 @@ component MenuDots inherits Rectangle {
     callback clicked();
 
     accessible-role: button;
-    accessible-label: "Profile actions";
+    accessible-label: @tr("Profile actions");
     width: 28px;
     height: 28px;
     background: transparent;
@@ -1196,8 +1196,8 @@ export component ConnectSquare inherits Rectangle {
 
     accessible-role: button;
     accessible-label: root.busy
-        ? "Cancel connection"
-        : (root.connected ? "Disconnect" : "Connect");
+        ? @tr("Cancel connection")
+        : (root.connected ? @tr("Disconnect") : @tr("Connect"));
     width: button-size;
     height: button-size;
     border-radius: button-size * 0.24;
@@ -1248,7 +1248,7 @@ export component LocationChip inherits Rectangle {
     callback toggle();
 
     accessible-role: button;
-    accessible-label: "Location and IP address; activate to reveal";
+    accessible-label: @tr("Location and IP address; activate to reveal");
     height: 30px;
     border-radius: 8px;
     background: Theme.surface-2;
@@ -1276,7 +1276,7 @@ export component LocationChip inherits Rectangle {
             horizontal-stretch: 1;
         }
         Text {
-            text: root.revealed ? root.ip : "••••••";
+            text: root.revealed ? root.ip : @tr("••••••");
             color: Theme.text;
             font-size: 12px * Theme.font-scale;
             font-weight: 600;
@@ -1321,7 +1321,7 @@ export component InfoRow inherits Rectangle {
             vertical-alignment: center;
         }
         Text {
-            text: (root.revealable && !root.revealed) ? "••••••" : root.value;
+            text: (root.revealable && !root.revealed) ? @tr("••••••") : root.value;
             color: Theme.text;
             font-size: 12px * Theme.font-scale;
             font-weight: 600;
@@ -1338,7 +1338,7 @@ export component InfoRow inherits Rectangle {
 
     if root.revealable : TouchArea {
         accessible-role: button;
-        accessible-label: "Reveal " + root.label;
+        accessible-label: @tr("Reveal ") + root.label;
         mouse-cursor: pointer;
         clicked => { root.toggle(); }
     }
@@ -1420,7 +1420,7 @@ export component GroupCard inherits Rectangle {
                 icon: root.group-data.expanded
                     ? @image-url("icons/chevron-down.svg")
                     : @image-url("icons/chevron-right.svg");
-                label: root.group-data.expanded ? "Collapse" : "Expand";
+                label: root.group-data.expanded ? @tr("Collapse") : @tr("Expand");
                 tint: Theme.muted;
                 icon-size: 13px;
                 clicked => { root.toggle(root.group-data.id); }
@@ -1510,7 +1510,7 @@ export component GroupCard inherits Rectangle {
                 }
                 if root.group-data.update-state != 1 : PlainIconButton {
                     icon: @image-url("icons/reload.svg");
-                    label: "Refresh subscription";
+                    label: @tr("Refresh subscription");
                     icon-size: 15px;
                     tint: root.group-data.update-state == 2 ? Theme.success
                         : root.group-data.update-state == 3 ? Theme.danger
@@ -1533,20 +1533,20 @@ export component GroupCard inherits Rectangle {
                 }
                 if root.group-data.web != "" : PlainIconButton {
                     icon: @image-url("icons/info.svg");
-                    label: "Provider page";
+                    label: @tr("Provider page");
                     icon-size: 15px;
                     clicked => { root.open-url(root.group-data.web); }
                 }
                 if root.group-data.support != "" && root.group-data.support-telegram : PlainIconButton {
                     icon: @image-url("icons/telegram.svg");
-                    label: "Telegram support";
+                    label: @tr("Telegram support");
                     tint: #29a9eb;
                     icon-size: 15px;
                     clicked => { root.open-url(root.group-data.support); }
                 }
                 if root.group-data.support != "" && !root.group-data.support-telegram : PlainIconButton {
                     icon: @image-url("icons/link.svg");
-                    label: "Support";
+                    label: @tr("Support");
                     icon-size: 15px;
                     clicked => { root.open-url(root.group-data.support); }
                 }
@@ -1568,7 +1568,7 @@ export component GroupCard inherits Rectangle {
                 ann-label := Text {
                     x: 8px;
                     y: 6px;
-                    text: "ANNOUNCEMENT";
+                    text: @tr("ANNOUNCEMENT");
                     color: Theme.accent;
                     font-size: 9px * Theme.font-scale;
                     font-weight: 800;
@@ -1590,7 +1590,7 @@ export component GroupCard inherits Rectangle {
                     button-size: 22px;
                     icon-size: 15px;
                     icon: @image-url("icons/link.svg");
-                    label: "Open announcement";
+                    label: @tr("Open announcement");
                     tint: Theme.accent;
                     clicked => { root.open-url(root.group-data.announce-url); }
                 }
@@ -1807,7 +1807,7 @@ export component IpRow inherits Rectangle {
                     overflow: elide;
                 }
                 if root.ipv4 == "" && root.ipv6 == "" : Text {
-                    text: root.dot-count == 0 ? "." : root.dot-count == 1 ? ".." : "...";
+                    text: root.dot-count == 0 ? @tr(".") : root.dot-count == 1 ? @tr("..") : @tr("...");
                     color: Theme.muted;
                     font-size: 12px * Theme.font-scale;
                     vertical-alignment: center;
@@ -1841,7 +1841,7 @@ export component EditField inherits VerticalLayout {
         }
         HeaderButton {
             icon: @image-url("icons/pencil.svg");
-            label: "Edit " + root.label;
+            label: @tr("Edit ") + root.label;
             button-size: 34px;
             clicked => {
                 root.draft = root.value;
@@ -1861,7 +1861,7 @@ export component EditField inherits VerticalLayout {
         }
         HeaderButton {
             icon: @image-url("icons/check.svg");
-            label: "Save " + root.label;
+            label: @tr("Save ") + root.label;
             button-size: 34px;
             clicked => {
                 if (root.commit(root.value, root.draft)) { root.editing = false; }

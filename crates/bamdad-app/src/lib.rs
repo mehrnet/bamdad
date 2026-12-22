@@ -17,6 +17,7 @@ pub(crate) mod country_names;
 mod desktop_tun;
 mod flags;
 pub(crate) mod globe;
+mod i18n;
 mod licenses;
 mod persist;
 #[cfg(target_os = "android")]
@@ -562,6 +563,10 @@ mod android {
             controller::e2e_disconnect();
         }
 
+        extern "system" fn native_locale_changed(_env: jni::JNIEnv, _class: JClass) {
+            controller::system_locale_changed();
+        }
+
         extern "system" fn probe_native_smoke(
             mut env: jni::JNIEnv,
             _class: JClass,
@@ -834,6 +839,11 @@ mod android {
                 sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
                 fn_ptr: probe_native_smoke as *mut c_void,
             },
+            NativeMethod {
+                name: "nativeLocaleChanged".into(),
+                sig: "()V".into(),
+                fn_ptr: native_locale_changed as *mut c_void,
+            },
         ];
         if let Err(error) = env.register_native_methods(class, &methods) {
             eprintln!("bamdad: could not register tunnel natives: {error}");
@@ -946,6 +956,18 @@ mod android {
 
     pub(super) fn system_theme() -> Option<String> {
         android_string_call("systemTheme")
+    }
+
+    pub(super) fn preferred_locales() -> Vec<String> {
+        android_string_call("preferredLocales")
+            .map(|text| {
+                text.split(',')
+                    .map(str::trim)
+                    .filter(|tag| !tag.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     pub(super) fn font_scale() -> f32 {

@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.LocaleList
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.widget.Toast
@@ -73,6 +74,11 @@ class MainActivity : NativeActivity() {
             }
             e2eReceiver = receiver
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        nativeLocaleChanged()
     }
 
     override fun onDestroy() {
@@ -298,6 +304,10 @@ class MainActivity : NativeActivity() {
         /** Debug-only smoke hook: run the production Rust userspace probe. */
         @JvmStatic
         external fun nativeProbeSmoke(config: String): String
+
+        /** Registered by Rust; the OS/app locale list changed at runtime. */
+        @JvmStatic
+        external fun nativeLocaleChanged()
 
         @JvmStatic
         fun nativeLibraryDir(): String =
@@ -708,6 +718,11 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         fun fontScale(): Float =
             instance?.resources?.configuration?.fontScale ?: 1f
+
+        /** Ordered BCP 47 locales for the app, including system/per-app choices. */
+        @JvmStatic
+        fun preferredLocales(): String =
+            LocaleList.getDefault().toLanguageTags()
 
         /** Opens the downloaded APK in the system package installer. */
         @JvmStatic

@@ -1,6 +1,6 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { GroupRow, SplitApp } from "models.slint";
+import { GroupRow, LanguageOption, SplitApp } from "models.slint";
 import {
     AccentSwatch,
     Badge,
@@ -101,7 +101,7 @@ export component ProfilesPage inherits Rectangle {
                     alignment: start;
 
                     Text {
-                        text: "Profiles";
+                        text: @tr("Profiles");
                         color: Theme.text;
                         font-size: 20px * Theme.font-scale;
                         font-weight: 700;
@@ -117,14 +117,14 @@ export component ProfilesPage inherits Rectangle {
                 }
                 add-button := HeaderButton {
                     icon: @image-url("icons/plus.svg");
-                    label: "Add profile";
+                    label: @tr("Add profile");
                     clicked => {
                         root.add(self.absolute-position.x, self.absolute-position.y);
                     }
                 }
                 if root.show-close : HeaderButton {
                     icon: @image-url("icons/close.svg");
-                    label: "Close";
+                    label: @tr("Close");
                     tint: #ff6470;
                     clicked => { root.close(); }
                 }
@@ -224,6 +224,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> tunnel-routes;
     in-out property <string> theme: "system";
     in-out property <string> accent: "cyan";
+    in-out property <string> language: "system";
+    in property <[LanguageOption]> languages;
     in property <bool> kill-switch: false;
     in property <bool> tunnel-mode: false;
     in-out property <bool> allow-lan: false;
@@ -245,6 +247,7 @@ export component SettingsPage inherits Rectangle {
     callback split-icons-width(length);
     callback set-theme(string);
     callback set-accent(string);
+    callback set-language(string);
     callback full-logs();
     callback clear-logs();
     callback test-proxy();
@@ -299,7 +302,7 @@ export component SettingsPage inherits Rectangle {
                         cross-axis-alignment: center;
                         SectionIcon { source: @image-url("icons/appearance.svg"); tint: Theme.accent; }
                         Text {
-                            text: "Appearance";
+                            text: @tr("Appearance");
                             color: Theme.text;
                             font-size: 16px * Theme.font-scale;
                             font-weight: 600;
@@ -309,7 +312,7 @@ export component SettingsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: 6px;
                         ChoicePill {
-                            text: "System";
+                            text: @tr("System");
                             horizontal-stretch: 1;
                             active: root.theme == "system";
                             show-icon: true;
@@ -317,7 +320,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { root.set-theme("system"); }
                         }
                         ChoicePill {
-                            text: "Dark";
+                            text: @tr("Dark");
                             horizontal-stretch: 1;
                             active: root.theme == "dark";
                             show-icon: true;
@@ -325,7 +328,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { root.set-theme("dark"); }
                         }
                         ChoicePill {
-                            text: "Light";
+                            text: @tr("Light");
                             horizontal-stretch: 1;
                             active: root.theme == "light";
                             show-icon: true;
@@ -333,7 +336,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { root.set-theme("light"); }
                         }
                         ChoicePill {
-                            text: "Black";
+                            text: @tr("Black");
                             horizontal-stretch: 1;
                             active: root.theme == "black";
                             show-icon: true;
@@ -343,7 +346,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     Rectangle { height: 2px; background: transparent; }
                     Text {
-                        text: "ACCENT";
+                        text: @tr("ACCENT");
                         color: Theme.muted;
                         font-size: 10px * Theme.font-scale;
                         font-weight: 700;
@@ -362,7 +365,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     Rectangle { height: 2px; background: transparent; }
                     Text {
-                        text: "LAYOUT";
+                        text: @tr("LANGUAGE");
                         color: Theme.muted;
                         font-size: 10px * Theme.font-scale;
                         font-weight: 700;
@@ -370,13 +373,35 @@ export component SettingsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: 6px;
                         ChoicePill {
-                            text: "Comfortable";
+                            text: @tr("System");
+                            horizontal-stretch: 1;
+                            active: root.language == "system";
+                            clicked => { root.set-language("system"); }
+                        }
+                        for lang in root.languages : ChoicePill {
+                            text: lang.name;
+                            horizontal-stretch: 1;
+                            active: root.language == lang.code;
+                            clicked => { root.set-language(lang.code); }
+                        }
+                    }
+                    Rectangle { height: 2px; background: transparent; }
+                    Text {
+                        text: @tr("LAYOUT");
+                        color: Theme.muted;
+                        font-size: 10px * Theme.font-scale;
+                        font-weight: 700;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ChoicePill {
+                            text: @tr("Comfortable");
                             horizontal-stretch: 1;
                             active: !root.compact-layout;
                             clicked => { root.set-compact-layout(false); }
                         }
                         ChoicePill {
-                            text: "Compact";
+                            text: @tr("Compact");
                             horizontal-stretch: 1;
                             active: root.compact-layout;
                             clicked => { root.set-compact-layout(true); }
@@ -385,7 +410,7 @@ export component SettingsPage inherits Rectangle {
                     if !root.mobile : VerticalLayout {
                         spacing: 6px;
                         Text {
-                            text: "WINDOW FRAME";
+                            text: @tr("WINDOW FRAME");
                             color: Theme.muted;
                             font-size: 10px * Theme.font-scale;
                             font-weight: 700;
@@ -393,20 +418,20 @@ export component SettingsPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: 6px;
                             ChoicePill {
-                                text: "Custom controls";
+                                text: @tr("Custom controls");
                                 horizontal-stretch: 1;
                                 active: root.custom-csd;
                                 clicked => { root.set-custom-csd(true); }
                             }
                             ChoicePill {
-                                text: "System frame";
+                                text: @tr("System frame");
                                 horizontal-stretch: 1;
                                 active: !root.custom-csd;
                                 clicked => { root.set-custom-csd(false); }
                             }
                         }
                         Text {
-                            text: "Custom controls appear in the three-pane desktop workspace.";
+                            text: @tr("Custom controls appear in the three-pane desktop workspace.");
                             color: Theme.muted;
                             font-size: 11px * Theme.font-scale;
                             wrap: word-wrap;
@@ -425,7 +450,7 @@ export component SettingsPage inherits Rectangle {
                         cross-axis-alignment: center;
                         SectionIcon { source: @image-url("icons/sliders.svg"); tint: Theme.accent; }
                         Text {
-                            text: "Network";
+                            text: @tr("Network");
                             color: Theme.text;
                             font-size: 16px * Theme.font-scale;
                             font-weight: 600;
@@ -436,7 +461,7 @@ export component SettingsPage inherits Rectangle {
                     if !root.two-col : VerticalLayout {
                         spacing: 10px;
                         EditField {
-                            label: "SOCKS PORT";
+                            label: @tr("SOCKS PORT");
                             value: root.socks-port;
                             commit(old, new) => {
                                 root.socks-port = new;
@@ -446,7 +471,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         EditField {
-                            label: "HTTP PORT";
+                            label: @tr("HTTP PORT");
                             value: root.http-port;
                             commit(old, new) => {
                                 root.http-port = new;
@@ -460,7 +485,7 @@ export component SettingsPage inherits Rectangle {
                         spacing: 12px;
                         EditField {
                             horizontal-stretch: 1;
-                            label: "SOCKS PORT";
+                            label: @tr("SOCKS PORT");
                             value: root.socks-port;
                             commit(old, new) => {
                                 root.socks-port = new;
@@ -471,7 +496,7 @@ export component SettingsPage inherits Rectangle {
                         }
                         EditField {
                             horizontal-stretch: 1;
-                            label: "HTTP PORT";
+                            label: @tr("HTTP PORT");
                             value: root.http-port;
                             commit(old, new) => {
                                 root.http-port = new;
@@ -485,7 +510,7 @@ export component SettingsPage inherits Rectangle {
                     VerticalLayout {
                         spacing: 10px;
                         EditField {
-                            label: "CUSTOM DNS";
+                            label: @tr("CUSTOM DNS");
                             value: root.custom-dns;
                             placeholder: "1.1.1.1, 8.8.8.8";
                             commit(old, new) => {
@@ -496,7 +521,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         EditField {
-                            label: "BYPASS ROUTES";
+                            label: @tr("BYPASS ROUTES");
                             value: root.bypass-cidrs;
                             placeholder: "192.168.0.0/16, 10.0.0.0/8";
                             commit(old, new) => {
@@ -507,7 +532,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                         EditField {
-                            label: "CUSTOM SUBSCRIPTION UA";
+                            label: @tr("CUSTOM SUBSCRIPTION UA");
                             value: root.subscription-ua;
                             placeholder: root.subscription-ua-default;
                             commit(old, new) => {
@@ -522,7 +547,7 @@ export component SettingsPage inherits Rectangle {
                             spacing: 8px;
                             cross-axis-alignment: center;
                             Text {
-                                text: "Iran (IR)";
+                                text: @tr("Iran (IR)");
                                 color: Theme.text-2;
                                 font-size: 13px * Theme.font-scale;
                                 vertical-alignment: center;
@@ -530,7 +555,7 @@ export component SettingsPage inherits Rectangle {
                             }
                             Switch {
                                 checked: root.bypass-ir;
-                                label: "Bypass Iran";
+                                label: @tr("Bypass Iran");
                                 toggled => { root.set-bypass-country("IR", !root.bypass-ir); }
                             }
                         }
@@ -538,7 +563,7 @@ export component SettingsPage inherits Rectangle {
                             spacing: 8px;
                             cross-axis-alignment: center;
                             Text {
-                                text: "China (CN)";
+                                text: @tr("China (CN)");
                                 color: Theme.text-2;
                                 font-size: 13px * Theme.font-scale;
                                 vertical-alignment: center;
@@ -546,7 +571,7 @@ export component SettingsPage inherits Rectangle {
                             }
                             Switch {
                                 checked: root.bypass-cn;
-                                label: "Bypass China";
+                                label: @tr("Bypass China");
                                 toggled => { root.set-bypass-country("CN", !root.bypass-cn); }
                             }
                         }
@@ -554,7 +579,7 @@ export component SettingsPage inherits Rectangle {
                             spacing: 8px;
                             cross-axis-alignment: center;
                             Text {
-                                text: "Russia (RU)";
+                                text: @tr("Russia (RU)");
                                 color: Theme.text-2;
                                 font-size: 13px * Theme.font-scale;
                                 vertical-alignment: center;
@@ -562,7 +587,7 @@ export component SettingsPage inherits Rectangle {
                             }
                             Switch {
                                 checked: root.bypass-ru;
-                                label: "Bypass Russia";
+                                label: @tr("Bypass Russia");
                                 toggled => { root.set-bypass-country("RU", !root.bypass-ru); }
                             }
                         }
@@ -573,17 +598,17 @@ export component SettingsPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
                             ChoicePill {
-                                text: "Off";
+                                text: @tr("Off");
                                 active: root.split-mode == "off";
                                 clicked => { root.split-mode = "off"; root.set-split-mode("off"); }
                             }
                             ChoicePill {
-                                text: "Only selected";
+                                text: @tr("Only selected");
                                 active: root.split-mode == "allow";
                                 clicked => { root.split-mode = "allow"; root.set-split-mode("allow"); }
                             }
                             ChoicePill {
-                                text: "Exclude selected";
+                                text: @tr("Exclude selected");
                                 active: root.split-mode == "exclude";
                                 clicked => { root.split-mode = "exclude"; root.set-split-mode("exclude"); }
                             }
@@ -606,7 +631,7 @@ export component SettingsPage inherits Rectangle {
                                     width: parent.width - 22px;
                                     height: parent.height - 8px;
                                     text: root.split-apps-text == ""
-                                        ? "No apps selected"
+                                        ? @tr("No apps selected")
                                         : root.split-apps-text;
                                     color: root.split-apps-text == "" ? Theme.muted : Theme.text;
                                     font-size: Theme.font-ui;
@@ -652,7 +677,7 @@ export component SettingsPage inherits Rectangle {
                             }
                             SecondaryButton {
                                 width: 100px;
-                                text: "Select apps";
+                                text: @tr("Select apps");
                                 clicked => { root.pick-split-apps(root.split-apps-text); }
                             }
                         }
@@ -665,19 +690,19 @@ export component SettingsPage inherits Rectangle {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             Text {
-                                text: "Allow LAN";
+                                text: @tr("Allow LAN");
                                 color: Theme.text;
                                 font-size: 15px * Theme.font-scale;
                             }
                             Text {
-                                text: "Reach printers, routers, and other devices on the local network while connected. Applies on the next connect.";
+                                text: @tr("Reach printers, routers, and other devices on the local network while connected. Applies on the next connect.");
                                 color: Theme.muted;
                                 font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
                         Switch {
-                            label: "Allow LAN";
+                            label: @tr("Allow LAN");
                             checked: root.allow-lan;
                             toggled => { root.set-allow-lan(!root.allow-lan); }
                         }
@@ -689,19 +714,19 @@ export component SettingsPage inherits Rectangle {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             Text {
-                                text: "Kill switch";
+                                text: @tr("Kill switch");
                                 color: Theme.text;
                                 font-size: 15px * Theme.font-scale;
                             }
                             Text {
-                                text: "No leaks if the tunnel drops: Android keeps the VPN slot with a blackhole, and desktop tunnel mode stays up with traffic blocked when the core fails.";
+                                text: @tr("No leaks if the tunnel drops: Android keeps the VPN slot with a blackhole, and desktop tunnel mode stays up with traffic blocked when the core fails.");
                                 color: Theme.muted;
                                 font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
                         Switch {
-                            label: "Kill switch";
+                            label: @tr("Kill switch");
                             checked: root.kill-switch;
                             toggled => { root.set-kill-switch(!root.kill-switch); }
                         }
@@ -713,19 +738,19 @@ export component SettingsPage inherits Rectangle {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             Text {
-                                text: "Set system proxy";
+                                text: @tr("Set system proxy");
                                 color: Theme.text;
                                 font-size: 15px * Theme.font-scale;
                             }
                             Text {
-                                text: "Point the OS proxy at 127.0.0.1";
+                                text: @tr("Point the OS proxy at 127.0.0.1");
                                 color: Theme.muted;
                                 font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
                         Switch {
-                            label: "System proxy";
+                            label: @tr("System proxy");
                             checked: root.system-proxy;
                             toggled => {
                                 root.system-proxy = !root.system-proxy;
@@ -740,25 +765,25 @@ export component SettingsPage inherits Rectangle {
                             horizontal-stretch: 1;
                             spacing: 2px;
                             Text {
-                                text: "Tunnel mode";
+                                text: @tr("Tunnel mode");
                                 color: Theme.text;
                                 font-size: 15px * Theme.font-scale;
                             }
                             Text {
-                                text: "Route all desktop traffic through the tunnel. Needs the privileged TUN helper (approval is requested when connecting) and applies on the next connect.";
+                                text: @tr("Route all desktop traffic through the tunnel. Needs the privileged TUN helper (approval is requested when connecting) and applies on the next connect.");
                                 color: Theme.muted;
                                 font-size: 12px * Theme.font-scale;
                                 wrap: word-wrap;
                             }
                         }
                         Switch {
-                            label: "Tunnel mode";
+                            label: @tr("Tunnel mode");
                             checked: root.tunnel-mode;
                             toggled => { root.set-tunnel-mode(!root.tunnel-mode); }
                         }
                     }
                     if !root.mobile : EditField {
-                        label: "TUNNEL ROUTES";
+                        label: @tr("TUNNEL ROUTES");
                         value: root.tunnel-routes;
                         placeholder: "192.168.0.0/16, 10.0.0.0/8";
                         commit(old, new) => {
@@ -781,7 +806,7 @@ export component SettingsPage inherits Rectangle {
                         cross-axis-alignment: center;
                         SectionIcon { source: @image-url("icons/folder.svg"); tint: Theme.accent; }
                         Text {
-                            text: "Backup";
+                            text: @tr("Backup");
                             color: Theme.text;
                             font-size: 16px * Theme.font-scale;
                             font-weight: 600;
@@ -789,7 +814,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                     Text {
-                        text: "Full backup of profiles, subscriptions, order and preferences. The file contains credentials, so store it securely.";
+                        text: @tr("Full backup of profiles, subscriptions, order and preferences. The file contains credentials, so store it securely.");
                         color: Theme.muted;
                         font-size: 12px * Theme.font-scale;
                         wrap: word-wrap;
@@ -797,12 +822,12 @@ export component SettingsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         SecondaryButton {
-                            text: "Export backup";
+                            text: @tr("Export backup");
                             horizontal-stretch: 1;
                             clicked => { root.export-backup(); }
                         }
                         SecondaryButton {
-                            text: "Import backup";
+                            text: @tr("Import backup");
                             horizontal-stretch: 1;
                             clicked => { root.import-backup(); }
                         }
@@ -820,7 +845,7 @@ export component SettingsPage inherits Rectangle {
                         cross-axis-alignment: center;
                         SectionIcon { source: @image-url("icons/terminal.svg"); tint: Theme.accent; }
                         Text {
-                            text: "Logs";
+                            text: @tr("Logs");
                             color: Theme.text;
                             font-size: 16px * Theme.font-scale;
                             font-weight: 600;
@@ -828,17 +853,17 @@ export component SettingsPage inherits Rectangle {
                         }
                         SecondaryButton {
                             width: 56px;
-                            text: "Full";
+                            text: @tr("Full");
                             clicked => { root.full-logs(); }
                         }
                         SecondaryButton {
                             width: 64px;
-                            text: "Test";
+                            text: @tr("Test");
                             clicked => { root.test-proxy(); }
                         }
                         SecondaryButton {
                             width: 64px;
-                            text: "Clear";
+                            text: @tr("Clear");
                             clicked => { root.clear-logs(); }
                         }
                     }
@@ -864,23 +889,23 @@ export component SettingsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         SecondaryButton {
-                            text: "Copy";
+                            text: @tr("Copy");
                             horizontal-stretch: 1;
                             clicked => { root.copy-logs(); }
                         }
                         SecondaryButton {
-                            text: "Share";
+                            text: @tr("Share");
                             horizontal-stretch: 1;
                             clicked => { root.share-logs(); }
                         }
                         SecondaryButton {
-                            text: "Raw";
+                            text: @tr("Raw");
                             horizontal-stretch: 1;
                             clicked => { root.share-raw-logs(); }
                         }
                     }
                     SecondaryButton {
-                        text: "Export diagnostics";
+                        text: @tr("Export diagnostics");
                         clicked => { root.diagnostics(); }
                     }
                 }
@@ -896,7 +921,7 @@ export component SettingsPage inherits Rectangle {
                         cross-axis-alignment: center;
                         SectionIcon { source: @image-url("icons/moon.svg"); tint: Theme.accent; }
                         Text {
-                            text: "About";
+                            text: @tr("About");
                             color: Theme.text;
                             font-size: 16px * Theme.font-scale;
                             font-weight: 600;
@@ -940,7 +965,7 @@ export component SettingsPage inherits Rectangle {
                             spacing: 6px;
 
                             Text {
-                                text: "Bamdad " + root.update-version + " is available";
+                                text: @tr("Bamdad {} is available", root.update-version);
                                 color: Theme.text;
                                 font-size: 12px * Theme.font-scale;
                                 horizontal-stretch: 1;
@@ -950,13 +975,13 @@ export component SettingsPage inherits Rectangle {
                             if root.update-download-state == 0 : HorizontalLayout {
                                 spacing: 6px;
                                 SecondaryButton {
-                                    text: "Download and install";
+                                    text: @tr("Download and install");
                                     horizontal-stretch: 1;
                                     clicked => { root.start-update-download(); }
                                 }
                                 SecondaryButton {
                                     width: 104px;
-                                    text: "Release page";
+                                    text: @tr("Release page");
                                     clicked => { root.open-update(); }
                                 }
                             }
@@ -988,28 +1013,28 @@ export component SettingsPage inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: 6px;
                                     if root.update-download-state == 1 : SecondaryButton {
-                                        text: "Pause";
+                                        text: @tr("Pause");
                                         horizontal-stretch: 1;
                                         clicked => { root.pause-update-download(); }
                                     }
                                     if root.update-download-state == 2 : SecondaryButton {
-                                        text: "Resume";
+                                        text: @tr("Resume");
                                         horizontal-stretch: 1;
                                         clicked => { root.resume-update-download(); }
                                     }
                                     if root.update-download-state == 4 : SecondaryButton {
-                                        text: "Install now";
+                                        text: @tr("Install now");
                                         horizontal-stretch: 1;
                                         clicked => { root.install-update(); }
                                     }
                                     if root.update-download-state == 5 : SecondaryButton {
-                                        text: "Retry";
+                                        text: @tr("Retry");
                                         horizontal-stretch: 1;
                                         clicked => { root.start-update-download(); }
                                     }
                                     SecondaryButton {
                                         width: 84px;
-                                        text: "Cancel";
+                                        text: @tr("Cancel");
                                         clicked => { root.cancel-update-download(); }
                                     }
                                 }
@@ -1017,12 +1042,12 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                     SecondaryButton {
-                        text: "Check for updates";
+                        text: @tr("Check for updates");
                         horizontal-stretch: 1;
                         clicked => { root.check-updates(); }
                     }
                     Text {
-                        text: "Xray and sing-box are installed separately (scripts/fetch-xray.sh, scripts/fetch-singbox.sh or BAMDAD_XRAY_BIN / BAMDAD_SINGBOX_BIN). WireGuard and OpenVPN 3 are bundled with the Android app.";
+                        text: @tr("Xray and sing-box are installed separately (scripts/fetch-xray.sh, scripts/fetch-singbox.sh or BAMDAD_XRAY_BIN / BAMDAD_SINGBOX_BIN). WireGuard and OpenVPN 3 are bundled with the Android app.");
                         color: Theme.muted;
                         font-size: 12px * Theme.font-scale;
                         wrap: word-wrap;
@@ -1030,7 +1055,7 @@ export component SettingsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         SecondaryButton {
-                            text: "Open-source licenses";
+                            text: @tr("Open-source licenses");
                             width: 200px;
                             horizontal-stretch: root.phone ? 1 : 0;
                             clicked => { root.open-licenses(); }

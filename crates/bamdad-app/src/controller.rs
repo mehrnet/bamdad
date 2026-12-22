@@ -19,7 +19,8 @@ use bamdad_core::system_proxy::{self, ProxySettings};
 use bamdad_core::{binary, link, paths, probe, CoreKind};
 
 use crate::{
-    AppWindow, GroupRow, HighlightLine, HighlightRun, LintLine, NameLine, NamePart, ProfileRow,
+    AppWindow, GroupRow, HighlightLine, HighlightRun, LanguageOption, LintLine, NameLine, NamePart,
+    ProfileRow,
 };
 
 pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
@@ -2128,7 +2129,10 @@ pub fn init(
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
+    let language = store.lock().unwrap().settings.language.clone();
     seed(ui, &store, &pings);
+    crate::i18n::apply_preference(ui, &language);
+    start_locale_watch(ui.as_weak(), store.clone());
     start_user_ip_watch(ui);
     prefetch_dns(&store, &runtime);
     // A native tunnel outlives the activity. Reset the event dedupe so the
@@ -2546,7 +2550,9 @@ pub(crate) fn init_attached(
 
     set_import_context(ui.as_weak(), store.clone(), pings.clone(), logs.clone());
     *ENGINE_HANDLE.lock().unwrap() = Some(engine.clone());
+    let language = store.lock().unwrap().settings.language.clone();
     seed(ui, &store, &pings);
+    crate::i18n::apply_preference(ui, &language);
     seed_last_user_ip(ui);
     prefetch_dns(&store, &runtime);
     {
@@ -5273,6 +5279,54 @@ fn apply_font_scale(ui: &AppWindow) {
     let _ = ui;
 }
 
+/// Follow OS locale changes while the language preference is `system`.
+/// Windows/macOS expose the preferred UI languages through OS APIs, so poll
+/// them cheaply; Linux reads the process locale environment (which normally
+/// only changes on restart). Android notifies us from onConfigurationChanged.
+#[cfg(not(target_os = "android"))]
+fn start_locale_watch(weak: Weak<AppWindow>, store: Arc<Mutex<Store>>) {
+    std::thread::spawn(move || {
+        let mut last = crate::i18n::system_locales();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let current = crate::i18n::system_locales();
+            if current == last {
+                continue;
+            }
+            last = current;
+            let preference = store
+                .lock()
+                .ok()
+                .map(|guard| guard.settings.language.clone())
+                .unwrap_or_default();
+            if crate::i18n::normalize_preference(&preference) != crate::i18n::SYSTEM_LANGUAGE {
+                continue;
+            }
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    crate::i18n::apply_preference(&ui, crate::i18n::SYSTEM_LANGUAGE);
+                }
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+fn start_locale_watch(_weak: Weak<AppWindow>, _store: Arc<Mutex<Store>>) {}
+
+/// Called from Android MainActivity.onConfigurationChanged.
+pub(crate) fn system_locale_changed() {
+    let _ = slint::invoke_from_event_loop(|| {
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
+            if crate::i18n::preference_is_system() {
+                crate::i18n::apply_preference(&ui, crate::i18n::SYSTEM_LANGUAGE);
+            }
+        }
+    });
+}
+
 fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     let store = store.lock().unwrap();
 
@@ -5335,6 +5389,15 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     apply_tunnel_options(&store.settings, &store.profiles);
     ui.set_theme_mode(store.settings.theme.clone().into());
     apply_theme(ui, &store.settings.theme, &store.settings.accent);
+    ui.set_language(crate::i18n::normalize_preference(&store.settings.language).into());
+    let languages = crate::i18n::available_languages()
+        .into_iter()
+        .map(|(code, name)| LanguageOption {
+            code: code.into(),
+            name: name.into(),
+        })
+        .collect::<Vec<_>>();
+    ui.set_languages(ModelRc::new(VecModel::from(languages)));
     #[cfg(target_os = "android")]
     crate::android::apply_launcher_accent(&store.settings.accent);
     let active_profile = store
@@ -7158,6 +7221,28 @@ fn setup_callbacks(
                 &ui.get_total_down_text(),
                 &ui.get_total_up_text(),
                 accent,
+            );
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
+        ui.on_set_language(move |code| {
+            let Some(ui) = weak.upgrade() else { return };
+            let language = crate::i18n::normalize_preference(code.as_str());
+            {
+                let mut guard = store.lock().unwrap();
+                guard.settings.language = language.clone();
+                crate::persist::save(&guard);
+            }
+            ui.set_language(language.clone().into());
+            let selected = crate::i18n::apply_preference(&ui, &language);
+            push_log(
+                &ui,
+                &logs,
+                format!("language: {selected} (setting {})", language),
             );
         });
     }
@@ -11559,7 +11644,7 @@ fn apply_backup(
         ui.set_status_text("Disconnect first".into());
         return;
     }
-    let (theme, accent, compact) = {
+    let (theme, accent, language, compact) = {
         let mut guard = store.lock().unwrap();
         *guard = imported;
         crate::persist::save(&guard);
@@ -11567,13 +11652,16 @@ fn apply_backup(
         (
             settings.theme.clone(),
             settings.accent.clone(),
+            settings.language.clone(),
             settings.compact_layout,
         )
     };
     seed(ui, store, pings);
     apply_theme(ui, &theme, &accent);
+    crate::i18n::apply_preference(ui, &language);
     ui.set_theme_mode(theme.into());
     ui.set_accent_mode(accent.into());
+    ui.set_language(crate::i18n::normalize_preference(&language).into());
     ui.set_compact_layout(compact);
     ui.set_settings_scroll_y(0.0);
     ui.set_status_text("Backup imported".into());

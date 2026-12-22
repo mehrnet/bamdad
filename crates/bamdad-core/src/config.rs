@@ -27,6 +27,10 @@ pub struct AppSettings {
     pub theme: String,
     #[serde(default = "default_accent")]
     pub accent: String,
+    /// `system` follows the OS preferred locale (with English fallback);
+    /// an explicit language code overrides it until changed in settings.
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default)]
     pub kill_switch: bool,
     #[serde(default)]
@@ -82,6 +86,7 @@ impl Default for AppSettings {
             api_addr: default_api_addr(),
             theme: default_theme(),
             accent: default_accent(),
+            language: default_language(),
             kill_switch: false,
             custom_dns: String::new(),
             split_mode: default_split_mode(),
@@ -191,6 +196,9 @@ fn default_theme() -> String {
 
 fn default_accent() -> String {
     "cyan".to_string()
+}
+fn default_language() -> String {
+    "system".to_string()
 }
 
 fn default_split_mode() -> String {
