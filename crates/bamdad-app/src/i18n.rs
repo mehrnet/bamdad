@@ -148,7 +148,7 @@ pub(crate) fn apply_preference(ui: &AppWindow, preference: &str) -> String {
 pub(crate) fn preference_is_system() -> bool {
     PREFERENCE
         .read()
-        .map(|preference| preference == SYSTEM_LANGUAGE)
+        .map(|preference| preference.as_str() == SYSTEM_LANGUAGE)
         .unwrap_or(true)
 }
 
