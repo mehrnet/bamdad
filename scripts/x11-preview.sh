@@ -205,6 +205,12 @@ sleep 1.5
 import -window "$win" "$OUT/bamdad-appearance.png"
 echo "captured $OUT/bamdad-appearance.png"
 
+# Switch language live from Settings -> Appearance (Persian pill) and capture.
+xdotool mousemove --window "$win" 980 400 click 1
+sleep 1.5
+import -window "$win" "$OUT/bamdad-appearance-language-switched.png"
+echo "captured $OUT/bamdad-appearance-language-switched.png"
+
 # A third launch opens the QR dialog for the selected profile.
 kill "$app" 2>/dev/null || true
 wait "$app" 2>/dev/null || true
