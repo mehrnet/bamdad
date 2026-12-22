@@ -31,10 +31,10 @@ object BamdadNotification {
         val manager = manager(context)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            context.getString(R.string.notification_channel_name),
+            NativeLocale.string(context, R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = context.getString(R.string.notification_channel_description)
+            description = NativeLocale.string(context, R.string.notification_channel_description)
             setShowBadge(false)
         }
         manager.createNotificationChannel(channel)
@@ -112,7 +112,7 @@ object BamdadNotification {
         // accent-tinted icon reads as a status colour the user cannot change.
         return Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(Icon.createWithBitmap(notificationIcon(context)))
-            .setContentTitle(title.ifBlank { context.getString(R.string.app_name) })
+            .setContentTitle(title.ifBlank { NativeLocale.string(context, R.string.app_name) })
             .setContentText(text)
             .setSubText(transport)
             .setContentIntent(pending)

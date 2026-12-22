@@ -85,8 +85,8 @@ class TunnelService : Service() {
                         log("invalid native profile payload")
                         runCatching {
                             startForegroundCompat(
-                                TunnelProfile("", getString(R.string.app_name), TunnelTransport.PROXY, ""),
-                                getString(R.string.profile_invalid),
+                                TunnelProfile("", NativeLocale.string(this, R.string.app_name), TunnelTransport.PROXY, ""),
+                                NativeLocale.string(this, R.string.profile_invalid),
                             )
                         }
                         MainActivity.nativeTunnelEvent(
@@ -98,7 +98,7 @@ class TunnelService : Service() {
                 profile = parsed
                 log("service start ${parsed.name} (${parsed.transport})")
                 try {
-                    startForegroundCompat(parsed, getString(R.string.notification_connecting))
+                    startForegroundCompat(parsed, NativeLocale.string(this, R.string.notification_connecting))
                 } catch (error: Throwable) {
                     log("startForeground failed: ${error.message}")
                     MainActivity.nativeTunnelEvent(
@@ -208,13 +208,13 @@ class TunnelService : Service() {
 
     private fun statusText(status: TunnelStatus): String {
         if (status.state == TunnelState.ERROR) {
-            return status.error ?: getString(R.string.notification_connection_failed)
+            return status.error ?: NativeLocale.string(this, R.string.notification_connection_failed)
         }
         if (status.state != TunnelState.UP) {
             return when (status.state) {
-                TunnelState.CONNECTING -> getString(R.string.notification_connecting)
-                TunnelState.DISCONNECTING -> getString(R.string.notification_disconnecting)
-                else -> getString(R.string.notification_disconnected)
+                TunnelState.CONNECTING -> NativeLocale.string(this, R.string.notification_connecting)
+                TunnelState.DISCONNECTING -> NativeLocale.string(this, R.string.notification_disconnecting)
+                else -> NativeLocale.string(this, R.string.notification_disconnected)
             }
         }
         return "↓ ${formatBytes(status.rxBytes)}   ↑ ${formatBytes(status.txBytes)}"
@@ -226,7 +226,7 @@ class TunnelService : Service() {
         TunnelTransport.AMNEZIAWG -> "AmneziaWG"
         TunnelTransport.OPENVPN -> "OpenVPN"
         TunnelTransport.IPSEC -> "IPSec"
-        TunnelTransport.PROXY -> getString(R.string.transport_proxy)
+        TunnelTransport.PROXY -> NativeLocale.string(this, R.string.transport_proxy)
     }
 
     private fun startForegroundCompat(profile: TunnelProfile, text: String) {

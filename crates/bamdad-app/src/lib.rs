@@ -958,6 +958,10 @@ mod android {
         android_string_call("systemTheme")
     }
 
+    pub(super) fn set_native_locale(language: &str) {
+        let _ = android_string_arg_call("setNativeLocale", language);
+    }
+
     pub(super) fn preferred_locales() -> Vec<String> {
         android_string_call("preferredLocales")
             .map(|text| {

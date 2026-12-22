@@ -86,7 +86,7 @@ object ConfigEditorDialog {
             } else {
                 Toast.makeText(
                     activity,
-                    activity.getString(R.string.invalid_config_syntax),
+                    NativeLocale.string(activity, R.string.invalid_config_syntax),
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -94,14 +94,14 @@ object ConfigEditorDialog {
 
         val title = text(
             activity,
-            activity.getString(R.string.edit_config_title, name),
+            NativeLocale.string(activity, R.string.edit_config_title, name),
             18f,
             palette.text,
             bold = true,
         )
         val hint = text(
             activity,
-            activity.getString(R.string.edit_config_detach_hint),
+            NativeLocale.string(activity, R.string.edit_config_detach_hint),
             12f,
             palette.muted,
         )
@@ -111,7 +111,7 @@ object ConfigEditorDialog {
             imageTintList = ColorStateList.valueOf(palette.accentInk)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            contentDescription = activity.getString(R.string.save_config)
+            contentDescription = NativeLocale.string(activity, R.string.save_config)
             background = rounded(palette.accent, dp(12), palette.accent)
             isClickable = true
             setOnClickListener { saveConfig() }
@@ -121,7 +121,7 @@ object ConfigEditorDialog {
             imageTintList = ColorStateList.valueOf(palette.muted)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            contentDescription = activity.getString(R.string.discard_changes)
+            contentDescription = NativeLocale.string(activity, R.string.discard_changes)
             background = null
             isClickable = true
             setOnClickListener { dialog.dismiss() }

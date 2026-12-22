@@ -202,7 +202,7 @@ class BamdadVpnService : VpnService() {
             BamdadNotification.TUNNEL_ID,
             activeProfile,
             notificationText(),
-            getString(R.string.transport_proxy),
+            NativeLocale.string(this, R.string.transport_proxy),
             activeAccent,
         )
     }
@@ -213,7 +213,7 @@ class BamdadVpnService : VpnService() {
             BamdadNotification.TUNNEL_ID,
             activeProfile,
             notificationText(),
-            getString(R.string.transport_proxy),
+            NativeLocale.string(this, R.string.transport_proxy),
             activeAccent,
         )
     }

@@ -52,7 +52,7 @@ object FileImporter {
                 val bytes = activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: return@thread
                 if (bytes.size > MAX_ZIP_BYTES) {
-                    toast(activity, activity.getString(R.string.file_too_large))
+                    toast(activity, NativeLocale.string(activity, R.string.file_too_large))
                     return@thread
                 }
                 val name = displayName(activity, uri) ?: "imported"
@@ -65,7 +65,7 @@ object FileImporter {
                 }
             } catch (error: Throwable) {
                 Log.e(TAG, "import failed", error)
-                toast(activity, activity.getString(R.string.import_failed_detail, error.message))
+                toast(activity, NativeLocale.string(activity, R.string.import_failed_detail, error.message))
             }
         }
     }
@@ -80,11 +80,11 @@ object FileImporter {
         val zip = try {
             ZipFile(file)
         } catch (error: Throwable) {
-            Toast.makeText(activity, activity.getString(R.string.invalid_zip), Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, NativeLocale.string(activity, R.string.invalid_zip), Toast.LENGTH_LONG).show()
             return
         }
         if (zip.isEncrypted) {
-            promptPassword(activity, zip, group, activity.getString(R.string.zip_password_protected))
+            promptPassword(activity, zip, group, NativeLocale.string(activity, R.string.zip_password_protected))
         } else {
             extract(activity, zip, group, null)
         }
@@ -98,22 +98,22 @@ object FileImporter {
     ) {
         Handler(Looper.getMainLooper()).post {
             val input = EditText(activity).apply {
-                hint = activity.getString(R.string.zip_password)
+                hint = NativeLocale.string(activity, R.string.zip_password)
                 setSingleLine(true)
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             }
             AlertDialog.Builder(activity)
-                .setTitle(activity.getString(R.string.zip_password))
+                .setTitle(NativeLocale.string(activity, R.string.zip_password))
                 .setMessage(message)
                 .setView(input)
-                .setPositiveButton(activity.getString(R.string.import_action)) { _, _ ->
+                .setPositiveButton(NativeLocale.string(activity, R.string.import_action)) { _, _ ->
                     val password = input.text.toString()
                     thread(name = "bamdad-zip") {
                         extract(activity, zip, group, password)
                     }
                 }
-                .setNegativeButton(activity.getString(R.string.cancel), null)
+                .setNegativeButton(NativeLocale.string(activity, R.string.cancel), null)
                 .show()
         }
     }
@@ -168,24 +168,24 @@ object FileImporter {
                 count++
             }
             if (files.length() == 0) {
-                toast(activity, activity.getString(R.string.no_supported_configs_in_zip))
+                toast(activity, NativeLocale.string(activity, R.string.no_supported_configs_in_zip))
                 return
             }
             MainActivity.nativeImportConfigs(group, files.toString())
             toast(
                 activity,
-                activity.resources.getQuantityString(R.plurals.imported_configs, count, count),
+                NativeLocale.quantityString(activity, R.plurals.imported_configs, count, count),
             )
         } catch (error: ZipException) {
             if (error.type == ZipException.Type.WRONG_PASSWORD) {
-                promptPassword(activity, zip, group, activity.getString(R.string.wrong_password_retry))
+                promptPassword(activity, zip, group, NativeLocale.string(activity, R.string.wrong_password_retry))
             } else {
                 Log.e(TAG, "zip extraction failed", error)
-                toast(activity, activity.getString(R.string.zip_error, error.message))
+                toast(activity, NativeLocale.string(activity, R.string.zip_error, error.message))
             }
         } catch (error: Throwable) {
             Log.e(TAG, "zip extraction failed", error)
-            toast(activity, activity.getString(R.string.zip_error, error.message))
+            toast(activity, NativeLocale.string(activity, R.string.zip_error, error.message))
         }
     }
 

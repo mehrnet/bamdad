@@ -129,6 +129,8 @@ pub(crate) fn apply_preference(ui: &AppWindow, preference: &str) -> String {
         .unwrap_or(true);
     if changed {
         let _ = slint::select_bundled_translation(&selected);
+        #[cfg(target_os = "android")]
+        crate::android::set_native_locale(&selected);
         if let Ok(mut current) = APPLIED.write() {
             *current = selected.clone();
         }

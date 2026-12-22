@@ -124,7 +124,7 @@ object SplitAppsDialog {
             visible.clear()
             visible.addAll(ordered())
             adapter?.notifyDataSetChanged()
-            counter?.text = activity.getString(R.string.selected_count, selected.size)
+            counter?.text = NativeLocale.string(activity, R.string.selected_count, selected.size)
         }
 
         val dialog = Dialog(activity)
@@ -138,10 +138,10 @@ object SplitAppsDialog {
         }
 
         // Header -----------------------------------------------------------------
-        val title = text(activity, activity.getString(R.string.split_tunneling), 18f, palette.text, bold = true)
+        val title = text(activity, NativeLocale.string(activity, R.string.split_tunneling), 18f, palette.text, bold = true)
         val subtitle = text(
             activity,
-            activity.getString(R.string.split_tunneling_subtitle),
+            NativeLocale.string(activity, R.string.split_tunneling_subtitle),
             12f,
             palette.muted,
         )
@@ -151,7 +151,7 @@ object SplitAppsDialog {
             addView(subtitle)
         }
         val close = text(activity, "✕", 20f, palette.muted).apply {
-            contentDescription = activity.getString(R.string.close_picker)
+            contentDescription = NativeLocale.string(activity, R.string.close_picker)
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(2), dp(2), dp(2))
             isClickable = true
@@ -168,7 +168,7 @@ object SplitAppsDialog {
 
         // Search + sort ----------------------------------------------------------
         val search = EditText(activity).apply {
-            hint = activity.getString(R.string.search_apps)
+            hint = NativeLocale.string(activity, R.string.search_apps)
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             setTextColor(palette.text)
@@ -224,7 +224,7 @@ object SplitAppsDialog {
         )
 
         // Selection actions ------------------------------------------------------
-        val selectAll = text(activity, activity.getString(R.string.select_all), 12f, palette.accent, bold = true).apply {
+        val selectAll = text(activity, NativeLocale.string(activity, R.string.select_all), 12f, palette.accent, bold = true).apply {
             setPadding(dp(2), dp(8), dp(10), dp(8))
             isClickable = true
             setOnClickListener {
@@ -232,7 +232,7 @@ object SplitAppsDialog {
                 refresh()
             }
         }
-        val clearAll = text(activity, activity.getString(R.string.clear), 12f, palette.muted, bold = true).apply {
+        val clearAll = text(activity, NativeLocale.string(activity, R.string.clear), 12f, palette.muted, bold = true).apply {
             setPadding(dp(2), dp(8), dp(10), dp(8))
             isClickable = true
             setOnClickListener {
@@ -242,7 +242,7 @@ object SplitAppsDialog {
         }
         val counterView = text(
             activity,
-            activity.getString(R.string.selected_count, selected.size),
+            NativeLocale.string(activity, R.string.selected_count, selected.size),
             12f,
             palette.muted,
         ).apply {
@@ -349,14 +349,14 @@ object SplitAppsDialog {
         list.adapter = adapter
 
         // Footer -----------------------------------------------------------------
-        val cancel = text(activity, activity.getString(R.string.cancel), 14f, palette.text, bold = true).apply {
+        val cancel = text(activity, NativeLocale.string(activity, R.string.cancel), 14f, palette.text, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(18), dp(10), dp(18), dp(10))
             background = rounded(Color.TRANSPARENT, dp(10), palette.border)
             isClickable = true
             setOnClickListener { dialog.dismiss() }
         }
-        val save = text(activity, activity.getString(R.string.save), 14f, palette.accentInk, bold = true).apply {
+        val save = text(activity, NativeLocale.string(activity, R.string.save), 14f, palette.accentInk, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(22), dp(10), dp(22), dp(10))
             background = rounded(palette.accent, dp(10), palette.accent)
