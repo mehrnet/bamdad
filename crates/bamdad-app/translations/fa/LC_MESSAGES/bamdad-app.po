@@ -828,3 +828,75 @@ msgstr "بزرگ"
 
 msgid "Extra large"
 msgstr "خیلی بزرگ"
+
+msgid "Paused · "
+msgstr "متوقف · "
+
+msgid "{} / {} · {}%"
+msgstr "{} / {} · {}٪"
+
+msgid "{} downloaded"
+msgstr "{} دانلود شد"
+
+msgid "could not read the latest release ({})"
+msgstr "خواندن آخرین انتشار ممکن نشد ({})"
+
+msgid "Bamdad is already up to date"
+msgstr "بم‌داد هم‌اکنون به‌روز است"
+
+msgid "no update asset for this platform"
+msgstr "فایل به‌روزرسانی برای این سکو وجود ندارد"
+
+msgid "release asset {} is missing"
+msgstr "فایل انتشار {} موجود نیست"
+
+msgid "release checksums are missing"
+msgstr "چک‌سام انتشار موجود نیست"
+
+msgid "checksum for {} is missing"
+msgstr "چک‌سام برای {} موجود نیست"
+
+msgid "Update failed: {}"
+msgstr "به‌روزرسانی ناموفق بود: {}"
+
+msgid "Could not save update: {}"
+msgstr "ذخیره به‌روزرسانی ممکن نشد: {}"
+
+msgid "{}. Retry or cancel."
+msgstr "{}. دوباره تلاش کنید یا لغو کنید."
+
+msgid "Retrying in {}s · {}"
+msgstr "تلاش مجدد تا {} ثانیه دیگر · {}"
+
+msgid "Verifying update…"
+msgstr "در حال بررسی به‌روزرسانی…"
+
+msgid "Checksum verification failed. Retry or cancel."
+msgstr "بررسی چک‌سام ناموفق بود. دوباره تلاش کنید یا لغو کنید."
+
+msgid "Ready to install"
+msgstr "آماده نصب"
+
+msgid "Opening installer for Bamdad {}"
+msgstr "در حال باز کردن نصب‌کننده بم‌داد {}"
+
+msgid "Preparing update to Bamdad {}…"
+msgstr "در حال آماده‌سازی به‌روزرسانی به بم‌داد {}…"
+
+msgid "the downloaded update file is missing"
+msgstr "فایل به‌روزرسانی دانلودشده پیدا نشد"
+
+msgid "the download is not finished yet"
+msgstr "دانلود هنوز کامل نشده است"
+
+msgid "there is no downloaded update"
+msgstr "هیچ به‌روزرسانی دانلودی وجود ندارد"
+
+msgid "Updated to Bamdad {}"
+msgstr "به بم‌داد {} به‌روزرسانی شد"
+
+msgid "Update failed; previous version restored"
+msgstr "به‌روزرسانی ناموفق بود؛ نسخه قبلی بازگردانده شد"
+
+msgid "Updated {}"
+msgstr "{} به‌روزرسانی شد"

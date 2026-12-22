@@ -4524,15 +4524,21 @@ fn download_progress(downloaded: u64, total: u64) -> f32 {
 }
 
 fn download_progress_text(downloaded: u64, total: u64, prefix: &str) -> String {
+    let prefix = crate::i18n::tr(prefix);
     if total > 0 {
         let percent = ((downloaded.min(total) as f64 / total as f64) * 100.0).round() as u32;
-        format!(
-            "{prefix}{} / {} · {percent}%",
-            format_bytes(downloaded),
-            format_bytes(total)
-        )
+        let text = crate::i18n::tr_fmt(
+            "{} / {} · {}%",
+            &[
+                &format_bytes(downloaded),
+                &format_bytes(total),
+                &percent.to_string(),
+            ],
+        );
+        format!("{prefix}{text}")
     } else {
-        format!("{prefix}{} downloaded", format_bytes(downloaded))
+        let text = crate::i18n::tr_fmt("{} downloaded", &[&format_bytes(downloaded)]);
+        format!("{prefix}{text}")
     }
 }
 
@@ -4556,33 +4562,34 @@ fn start_update_download_async() {
             }
             Err(message) => {
                 publish_download_ui(5, 0.0, message.clone());
-                update_notice(format!("Update failed: {message}"), 3);
+                update_notice(crate::i18n::tr_fmt("Update failed: {}", &[&message]), 3);
             }
         });
     });
 }
 
 fn prepare_download() -> Result<UpdateDownloadRecord, String> {
-    let release = fetch_release_result()
-        .map_err(|error| format!("could not read the latest release ({error})"))?;
+    let release = fetch_release_result().map_err(|error| {
+        crate::i18n::tr_fmt("could not read the latest release ({})", &[&error])
+    })?;
     if !version_is_newer(&release.version, env!("CARGO_PKG_VERSION")) {
-        return Err("Bamdad is already up to date".to_string());
+        return Err(crate::i18n::tr("Bamdad is already up to date"));
     }
     let asset_name = update_asset_name(&release.version)
-        .ok_or_else(|| "no update asset for this platform".to_string())?;
+        .ok_or_else(|| crate::i18n::tr("no update asset for this platform"))?;
     let asset = release
         .assets
         .iter()
         .find(|asset| asset.name == asset_name)
-        .ok_or_else(|| format!("release asset {asset_name} is missing"))?;
+        .ok_or_else(|| crate::i18n::tr_fmt("release asset {} is missing", &[&asset_name]))?;
     let sums = release
         .assets
         .iter()
         .find(|asset| asset.name == "SHA256SUMS")
-        .ok_or_else(|| "release checksums are missing".to_string())?;
+        .ok_or_else(|| crate::i18n::tr("release checksums are missing"))?;
     let checksums = download_string(&sums.url)?;
     let sha256 = checksum_for(&checksums, &asset.name)
-        .ok_or_else(|| format!("checksum for {} is missing", asset.name))?;
+        .ok_or_else(|| crate::i18n::tr_fmt("checksum for {} is missing", &[&asset.name]))?;
     let updates = paths::data_dir().join("updates");
     std::fs::create_dir_all(&updates).map_err(|error| error.to_string())?;
     Ok(UpdateDownloadRecord {
@@ -4721,7 +4728,14 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
                     {
                         Ok(file) => file,
                         Err(error) => {
-                            publish_download_ui(5, 0.0, format!("Could not save update: {error}"));
+                            publish_download_ui(
+                                5,
+                                0.0,
+                                crate::i18n::tr_fmt(
+                                    "Could not save update: {}",
+                                    &[&error.to_string()],
+                                ),
+                            );
                             return;
                         }
                     };
@@ -4732,7 +4746,11 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
                         file.seek(SeekFrom::Start(downloaded))
                     };
                     if let Err(error) = seek_result {
-                        publish_download_ui(5, 0.0, format!("Could not save update: {error}"));
+                        publish_download_ui(
+                            5,
+                            0.0,
+                            crate::i18n::tr_fmt("Could not save update: {}", &[&error.to_string()]),
+                        );
                         return;
                     }
                     let mut reader = response.into_reader();
@@ -4802,7 +4820,7 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
                 publish_download_ui(
                     5,
                     download_progress(downloaded, total),
-                    format!("{reason}. Retry or cancel."),
+                    crate::i18n::tr_fmt("{}. Retry or cancel.", &[&reason]),
                 );
                 return;
             }
@@ -4810,9 +4828,12 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
             publish_download_ui(
                 1,
                 download_progress(downloaded, total),
-                format!(
-                    "Retrying in {wait}s · {}",
-                    download_progress_text(downloaded, total, "")
+                crate::i18n::tr_fmt(
+                    "Retrying in {}s · {}",
+                    &[
+                        &wait.to_string(),
+                        &download_progress_text(downloaded, total, ""),
+                    ],
                 ),
             );
             for _ in 0..(wait * 4) {
@@ -4829,19 +4850,23 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
         }
 
         // Complete: verify before exposing the installer.
-        publish_download_ui(3, 1.0, "Verifying update…".to_string());
+        publish_download_ui(3, 1.0, crate::i18n::tr("Verifying update…"));
         let actual = sha256_file(&part).unwrap_or_default();
         if !actual.eq_ignore_ascii_case(&record.sha256) || actual.is_empty() {
             let _ = std::fs::remove_file(&part);
             publish_download_ui(
                 5,
                 0.0,
-                "Checksum verification failed. Retry or cancel.".to_string(),
+                crate::i18n::tr("Checksum verification failed. Retry or cancel."),
             );
             return;
         }
         if let Err(error) = std::fs::rename(&part, &final_path) {
-            publish_download_ui(5, 0.0, format!("Could not save update: {error}"));
+            publish_download_ui(
+                5,
+                0.0,
+                crate::i18n::tr_fmt("Could not save update: {}", &[&error.to_string()]),
+            );
             return;
         }
         record.completed = true;
@@ -4849,7 +4874,7 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
         record.total = downloaded;
         *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
         save_download_record(&Some(record.clone()));
-        publish_download_ui(4, 1.0, "Ready to install".to_string());
+        publish_download_ui(4, 1.0, crate::i18n::tr("Ready to install"));
         return;
     }
 }
@@ -4881,7 +4906,7 @@ fn resume_update_download_async() {
         return;
     };
     if record.completed {
-        publish_download_ui(4, 1.0, "Ready to install".to_string());
+        publish_download_ui(4, 1.0, crate::i18n::tr("Ready to install"));
         return;
     }
     record.paused = false;
@@ -4933,11 +4958,17 @@ fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<
                         {
                             #[cfg(target_os = "android")]
                             {
-                                format!("Opening installer for Bamdad {}", record.version)
+                                crate::i18n::tr_fmt(
+                                    "Opening installer for Bamdad {}",
+                                    &[&record.version],
+                                )
                             }
                             #[cfg(not(target_os = "android"))]
                             {
-                                format!("Preparing update to Bamdad {}…", record.version)
+                                crate::i18n::tr_fmt(
+                                    "Preparing update to Bamdad {}…",
+                                    &[&record.version],
+                                )
                             }
                         },
                         1,
@@ -4952,11 +4983,11 @@ fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<
                         crate::updater::apply(&path, &record.version)
                     }
                 } else {
-                    Err("the downloaded update file is missing".to_string())
+                    Err(crate::i18n::tr("the downloaded update file is missing"))
                 }
             }
-            Some(_) => Err("the download is not finished yet".to_string()),
-            None => Err("there is no downloaded update".to_string()),
+            Some(_) => Err(crate::i18n::tr("the download is not finished yet")),
+            None => Err(crate::i18n::tr("there is no downloaded update")),
         };
         let _ = slint::invoke_from_event_loop(move || {
             let weak = CURRENT_UI.lock().unwrap().clone();
@@ -4975,7 +5006,11 @@ fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<
                 }
                 Err(message) => {
                     push_log(&ui, &logs, format!("update install failed: {message}"));
-                    show_toast(&ui, format!("Update failed: {message}"), 3);
+                    show_toast(
+                        &ui,
+                        crate::i18n::tr_fmt("Update failed: {}", &[&message]),
+                        3,
+                    );
                 }
             }
         });
@@ -5017,12 +5052,16 @@ fn report_update_result(ui: &AppWindow, logs: &LogBuffer) {
     if let Some(result) = crate::updater::take_result() {
         if let Some(version) = result.strip_prefix("ok ").map(str::trim) {
             push_log(ui, logs, format!("update completed: Bamdad {version}"));
-            show_toast(ui, format!("Updated to Bamdad {version}"), 2);
+            show_toast(
+                ui,
+                crate::i18n::tr_fmt("Updated to Bamdad {}", &[&version]),
+                2,
+            );
         } else if let Some(reason) = result.strip_prefix("failed ").map(str::trim) {
             push_log(ui, logs, format!("update failed: {reason}"));
             show_toast(
                 ui,
-                "Update failed; previous version restored".to_string(),
+                crate::i18n::tr("Update failed; previous version restored"),
                 3,
             );
         }
@@ -5048,7 +5087,7 @@ fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
     if record.completed {
         ui.set_update_download_state(4);
         ui.set_update_download_progress(1.0);
-        ui.set_update_download_text("Ready to install".into());
+        ui.set_update_download_text(crate::i18n::tr("Ready to install").into());
     } else if record.paused {
         let part = update_download_part_path(&record.asset);
         let downloaded = std::fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
@@ -6210,8 +6249,8 @@ fn finish_group_update(
         publish_groups(ui, &guard, pings);
     }
     match state {
-        2 => show_toast(ui, format!("Updated {label}"), 2),
-        3 => show_toast(ui, format!("Update failed: {label}"), 3),
+        2 => show_toast(ui, crate::i18n::tr_fmt("Updated {}", &[label]), 2),
+        3 => show_toast(ui, crate::i18n::tr_fmt("Update failed: {}", &[label]), 3),
         _ => {}
     }
     let weak = ui.as_weak();
