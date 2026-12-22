@@ -22,6 +22,29 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.5
+
+- **OS-following UI localization.** Settings now has a Language selector with
+  **System** as the persisted default (`system`) plus explicit bundled
+  languages. In System mode the ordered OS preferred locales are resolved to
+  the best bundled catalog with English fallback; explicit choices override
+  the OS.
+- **Bundled Slint catalogs.** Slint UI strings use `@tr()` and `.po` catalogs
+  bundled at build time. Added a Persian (`fa`) catalog covering navigation,
+  profile/settings chrome, dialogs, probe buttons, subscription expiry and
+  Rust status/toast/dialog messages, with missing entries falling back to
+  English.
+- **Live locale changes.** Android handles locale/layoutDirection in
+  `onConfigurationChanged` and notifies Rust, which reselects the catalog and
+  rebuilds translated profile models/status. Windows/macOS poll OS preferred
+  UI languages while System is selected; Linux rereads the locale environment
+  at launch. Explicit language choices are stored in `AppSettings` and remain
+  fixed across OS changes.
+- **Locale screenshot coverage.** Desktop UI CI captures Persian settings and
+  profile screens from the OS locale environment, an unsupported-locale
+  English fallback, and a live in-app switch to Persian through the language
+  selector.
+
 ## v2.2.4
 
 - **Update pill progress shape.** The header update badge fill now follows the
