@@ -6236,11 +6236,8 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
     } else {
         store.default_group_name.clone()
     };
-    let mut groups: Vec<(String, String, Vec<&config::Profile>)> = vec![(
-        "default".to_string(),
-        default_group,
-        Vec::new(),
-    )];
+    let mut groups: Vec<(String, String, Vec<&config::Profile>)> =
+        vec![("default".to_string(), default_group, Vec::new())];
     let mut index: HashMap<String, usize> = HashMap::new();
     index.insert("default".to_string(), 0);
 
