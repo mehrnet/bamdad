@@ -2124,8 +2124,8 @@ pub fn init(
     events: Receiver<EngineEvent>,
 ) {
     SESSION_START.get_or_init(Instant::now);
-    apply_font_scale(ui);
     let store = Arc::new(Mutex::new(load_store()));
+    apply_font_scale(ui, &store.lock().unwrap().settings.text_scale);
     let logs: LogBuffer = Arc::new(Mutex::new(Vec::new()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
@@ -2549,8 +2549,8 @@ pub(crate) fn init_attached(
     events: Receiver<EngineEvent>,
 ) {
     *NATIVE_RUNTIME.lock().unwrap() = Some(runtime.clone());
-    apply_font_scale(ui);
     let store = Arc::new(Mutex::new(load_store()));
+    apply_font_scale(ui, &store.lock().unwrap().settings.text_scale);
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
     *CURRENT_STORE.lock().unwrap() = Some(store.clone());
@@ -5284,11 +5284,31 @@ impl Sha256 {
     }
 }
 
-fn apply_font_scale(ui: &AppWindow) {
+fn normalize_text_scale(value: &str) -> &'static str {
+    match value {
+        "large" => "large",
+        "xlarge" => "xlarge",
+        _ => "default",
+    }
+}
+
+fn text_scale_factor(value: &str) -> f32 {
+    match normalize_text_scale(value) {
+        "large" => 1.15,
+        "xlarge" => 1.3,
+        _ => 1.0,
+    }
+}
+
+fn apply_font_scale(ui: &AppWindow, text_scale: &str) {
+    let text_scale = normalize_text_scale(text_scale);
     #[cfg(target_os = "android")]
-    ui.set_font_scale(crate::android::font_scale());
+    let base = crate::android::font_scale();
     #[cfg(not(target_os = "android"))]
-    let _ = ui;
+    let base = 1.0;
+    let scale = (base * text_scale_factor(text_scale)).clamp(0.85, 1.5);
+    ui.set_text_scale(text_scale.into());
+    ui.set_font_scale(scale);
 }
 
 /// Follow OS locale changes while the language preference is `system`.
@@ -5404,6 +5424,7 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_theme_mode(store.settings.theme.clone().into());
     apply_theme(ui, &store.settings.theme, &store.settings.accent);
     ui.set_language(crate::i18n::normalize_preference(&store.settings.language).into());
+    ui.set_text_scale(normalize_text_scale(&store.settings.text_scale).into());
     let languages = crate::i18n::available_languages()
         .into_iter()
         .map(|(code, name)| LanguageOption {
@@ -7308,6 +7329,22 @@ fn setup_callbacks(
                 &logs,
                 format!("language: {selected} (setting {})", language),
             );
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        ui.on_set_text_scale(move |scale| {
+            let Some(ui) = weak.upgrade() else { return };
+            let scale = normalize_text_scale(scale.as_str());
+            {
+                let mut guard = store.lock().unwrap();
+                guard.settings.text_scale = scale.to_string();
+                crate::persist::save(&guard);
+            }
+            ui.set_text_scale(scale.into());
+            apply_font_scale(&ui, scale);
         });
     }
 
@@ -11728,6 +11765,8 @@ fn apply_backup(
     };
     crate::i18n::apply_preference(ui, &language);
     seed(ui, store, pings);
+    let text_scale = store.lock().unwrap().settings.text_scale.clone();
+    apply_font_scale(ui, &text_scale);
     apply_theme(ui, &theme, &accent);
     ui.set_theme_mode(theme.into());
     ui.set_accent_mode(accent.into());
@@ -12781,6 +12820,17 @@ mod tests {
         let mut invalid = config::SubscriptionMeta::default();
         super::parse_subscription_userinfo("reset_day=32", &mut invalid);
         assert_eq!(invalid.reset_day, None);
+    }
+
+    #[test]
+    fn text_scale_options_normalize_and_map_to_factors() {
+        assert_eq!(super::normalize_text_scale("default"), "default");
+        assert_eq!(super::normalize_text_scale("large"), "large");
+        assert_eq!(super::normalize_text_scale("xlarge"), "xlarge");
+        assert_eq!(super::normalize_text_scale("huge"), "default");
+        assert_eq!(super::text_scale_factor("default"), 1.0);
+        assert_eq!(super::text_scale_factor("large"), 1.15);
+        assert_eq!(super::text_scale_factor("xlarge"), 1.3);
     }
 
     #[test]

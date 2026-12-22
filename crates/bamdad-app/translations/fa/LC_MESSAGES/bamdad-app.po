@@ -816,3 +816,15 @@ msgstr "اشتراک در دسترس نیست"
 
 msgid "Default"
 msgstr "پیش‌فرض"
+
+msgid "TEXT SIZE"
+msgstr "اندازه متن"
+
+msgid "Default"
+msgstr "پیش‌فرض"
+
+msgid "Large"
+msgstr "بزرگ"
+
+msgid "Extra large"
+msgstr "خیلی بزرگ"

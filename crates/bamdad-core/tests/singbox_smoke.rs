@@ -46,6 +46,7 @@ async fn starts_singbox_and_reads_clash_api() {
         theme: "system".to_string(),
         accent: "cyan".to_string(),
         language: "system".to_string(),
+        text_scale: "default".to_string(),
         kill_switch: false,
         custom_dns: String::new(),
         split_mode: "off".to_string(),

@@ -31,6 +31,10 @@ pub struct AppSettings {
     /// an explicit language code overrides it until changed in settings.
     #[serde(default = "default_language")]
     pub language: String,
+    /// `default`, `large`, or `xlarge`: extra text scaling on top of the OS
+    /// font scale / Android accessibility setting.
+    #[serde(default = "default_text_scale")]
+    pub text_scale: String,
     #[serde(default)]
     pub kill_switch: bool,
     #[serde(default)]
@@ -87,6 +91,7 @@ impl Default for AppSettings {
             theme: default_theme(),
             accent: default_accent(),
             language: default_language(),
+            text_scale: default_text_scale(),
             kill_switch: false,
             custom_dns: String::new(),
             split_mode: default_split_mode(),
@@ -199,6 +204,9 @@ fn default_accent() -> String {
 }
 fn default_language() -> String {
     "system".to_string()
+}
+fn default_text_scale() -> String {
+    "default".to_string()
 }
 
 fn default_split_mode() -> String {

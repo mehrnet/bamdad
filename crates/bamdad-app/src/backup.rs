@@ -44,6 +44,7 @@ pub fn keep_device_local(imported: &mut Store, current: &Store) {
     target.tunnel_mode = local.tunnel_mode;
     target.tunnel_routes = local.tunnel_routes.clone();
     target.compact_layout = local.compact_layout;
+    target.text_scale = local.text_scale.clone();
     target.custom_csd = local.custom_csd;
     target.raw_logs_warning = local.raw_logs_warning;
     target.http_warning = local.http_warning;
@@ -88,6 +89,7 @@ mod tests {
         current.settings.kill_switch = true;
         current.settings.tunnel_mode = true;
         current.settings.compact_layout = true;
+        current.settings.text_scale = "large".into();
         current.settings.custom_csd = false;
 
         let mut backup = Store::default();
@@ -96,6 +98,7 @@ mod tests {
         backup.settings.kill_switch = false;
         backup.settings.tunnel_mode = false;
         backup.settings.compact_layout = false;
+        backup.settings.text_scale = "xlarge".into();
         backup.settings.custom_csd = true;
 
         let mut imported = parse(&serialize(&backup).unwrap()).unwrap();
@@ -105,6 +108,7 @@ mod tests {
         assert!(imported.settings.kill_switch);
         assert!(imported.settings.tunnel_mode);
         assert!(imported.settings.compact_layout);
+        assert_eq!(imported.settings.text_scale, "large");
         assert!(!imported.settings.custom_csd);
     }
 

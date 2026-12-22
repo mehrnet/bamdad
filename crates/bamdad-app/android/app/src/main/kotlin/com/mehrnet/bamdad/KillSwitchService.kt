@@ -93,9 +93,9 @@ class KillSwitchService : VpnService() {
         BamdadNotification.startForeground(
             this,
             BamdadNotification.KILL_SWITCH_ID,
-            "Bamdad",
-            "Traffic blocked",
-            "Kill switch",
+            getString(R.string.app_name),
+            getString(R.string.notification_traffic_blocked),
+            getString(R.string.notification_kill_switch),
             "orange",
         )
     }

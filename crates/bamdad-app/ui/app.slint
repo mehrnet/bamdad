@@ -3381,6 +3381,7 @@ export component AppWindow inherits Window {
     in-out property <string> accent-mode: "cyan";
     in-out property <string> language: "system";
     in-out property <[LanguageOption]> languages;
+    in-out property <string> text-scale: "default";
     in-out property <bool> compact-layout: false;
     in-out property <bool> mobile: false;
     in-out property <string> app-version: "";
@@ -3531,6 +3532,7 @@ export component AppWindow inherits Window {
     callback set-theme-mode(string);
     callback set-accent-mode(string);
     callback set-language(string);
+    callback set-text-scale(string);
     callback set-compact-layout(bool);
     callback set-custom-csd(bool);
     callback share-raw-logs();
@@ -3853,6 +3855,7 @@ export component AppWindow inherits Window {
                                 accent <=> root.accent-mode;
                                 language <=> root.language;
                                 languages: root.languages;
+                                text-scale <=> root.text-scale;
                                 compact-layout <=> root.compact-layout;
                                 custom-csd <=> root.custom-csd;
                                 set-compact-layout(value) => { root.set-compact-layout(value); }
@@ -3872,6 +3875,7 @@ export component AppWindow inherits Window {
                                 set-theme(mode) => { root.set-theme-mode(mode); }
                                 set-accent(name) => { root.set-accent-mode(name); }
                                 set-language(code) => { root.set-language(code); }
+                                set-text-scale(scale) => { root.set-text-scale(scale); }
                                 set-kill-switch(enabled) => { root.set-kill-switch(enabled); }
                                 set-tunnel-mode(enabled) => { root.set-tunnel-mode(enabled); }
                                 set-allow-lan(enabled) => { root.set-allow-lan(enabled); }

@@ -84,14 +84,24 @@ object ConfigEditorDialog {
             if (ok) {
                 dialog.dismiss()
             } else {
-                Toast.makeText(activity, "Invalid config — check the syntax", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    activity,
+                    activity.getString(R.string.invalid_config_syntax),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
 
-        val title = text(activity, "Edit config · $name", 18f, palette.text, bold = true)
+        val title = text(
+            activity,
+            activity.getString(R.string.edit_config_title, name),
+            18f,
+            palette.text,
+            bold = true,
+        )
         val hint = text(
             activity,
-            "Editing detaches this profile from its subscription and moves it to the Default group.",
+            activity.getString(R.string.edit_config_detach_hint),
             12f,
             palette.muted,
         )
@@ -101,7 +111,7 @@ object ConfigEditorDialog {
             imageTintList = ColorStateList.valueOf(palette.accentInk)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            contentDescription = "Save config"
+            contentDescription = activity.getString(R.string.save_config)
             background = rounded(palette.accent, dp(12), palette.accent)
             isClickable = true
             setOnClickListener { saveConfig() }
@@ -111,7 +121,7 @@ object ConfigEditorDialog {
             imageTintList = ColorStateList.valueOf(palette.muted)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            contentDescription = "Discard changes"
+            contentDescription = activity.getString(R.string.discard_changes)
             background = null
             isClickable = true
             setOnClickListener { dialog.dismiss() }

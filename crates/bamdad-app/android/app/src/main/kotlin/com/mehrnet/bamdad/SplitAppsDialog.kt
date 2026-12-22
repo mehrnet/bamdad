@@ -46,13 +46,13 @@ object SplitAppsDialog {
         val icon: Drawable?,
     )
 
-    private enum class Sort(val label: String) {
-        NAME_ASC("Name A→Z"),
-        NAME_DESC("Name Z→A"),
-        PACKAGE_ASC("Package A→Z"),
-        SYSTEM_FIRST("System first"),
-        USER_FIRST("User first"),
-        SELECTED_FIRST("Selected first"),
+    private enum class Sort(val labelRes: Int) {
+        NAME_ASC(R.string.sort_name_asc),
+        NAME_DESC(R.string.sort_name_desc),
+        PACKAGE_ASC(R.string.sort_package_asc),
+        SYSTEM_FIRST(R.string.sort_system_first),
+        USER_FIRST(R.string.sort_user_first),
+        SELECTED_FIRST(R.string.sort_selected_first),
     }
 
     private data class Palette(
@@ -124,7 +124,7 @@ object SplitAppsDialog {
             visible.clear()
             visible.addAll(ordered())
             adapter?.notifyDataSetChanged()
-            counter?.text = "${selected.size} selected"
+            counter?.text = activity.getString(R.string.selected_count, selected.size)
         }
 
         val dialog = Dialog(activity)
@@ -138,10 +138,10 @@ object SplitAppsDialog {
         }
 
         // Header -----------------------------------------------------------------
-        val title = text(activity, "Split tunneling", 18f, palette.text, bold = true)
+        val title = text(activity, activity.getString(R.string.split_tunneling), 18f, palette.text, bold = true)
         val subtitle = text(
             activity,
-            "Choose which apps use the VPN",
+            activity.getString(R.string.split_tunneling_subtitle),
             12f,
             palette.muted,
         )
@@ -151,6 +151,7 @@ object SplitAppsDialog {
             addView(subtitle)
         }
         val close = text(activity, "✕", 20f, palette.muted).apply {
+            contentDescription = activity.getString(R.string.close_picker)
             gravity = Gravity.CENTER
             setPadding(dp(10), dp(2), dp(2), dp(2))
             isClickable = true
@@ -167,7 +168,7 @@ object SplitAppsDialog {
 
         // Search + sort ----------------------------------------------------------
         val search = EditText(activity).apply {
-            hint = "Search apps"
+            hint = activity.getString(R.string.search_apps)
             setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             setTextColor(palette.text)
@@ -186,14 +187,20 @@ object SplitAppsDialog {
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        val sortButton = text(activity, "⇅ ${sort.label}", 12f, palette.accent, bold = true).apply {
+        val sortButton = text(
+            activity,
+            "⇅ ${activity.getString(sort.labelRes)}",
+            12f,
+            palette.accent,
+            bold = true,
+        ).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(9), dp(12), dp(9))
             background = rounded(palette.surface2, dp(10), palette.border)
             isClickable = true
             setOnClickListener {
                 sort = Sort.values()[(sort.ordinal + 1) % Sort.values().size]
-                text = "⇅ ${sort.label}"
+                text = "⇅ ${activity.getString(sort.labelRes)}"
                 refresh()
             }
         }
@@ -217,7 +224,7 @@ object SplitAppsDialog {
         )
 
         // Selection actions ------------------------------------------------------
-        val selectAll = text(activity, "Select all", 12f, palette.accent, bold = true).apply {
+        val selectAll = text(activity, activity.getString(R.string.select_all), 12f, palette.accent, bold = true).apply {
             setPadding(dp(2), dp(8), dp(10), dp(8))
             isClickable = true
             setOnClickListener {
@@ -225,7 +232,7 @@ object SplitAppsDialog {
                 refresh()
             }
         }
-        val clearAll = text(activity, "Clear", 12f, palette.muted, bold = true).apply {
+        val clearAll = text(activity, activity.getString(R.string.clear), 12f, palette.muted, bold = true).apply {
             setPadding(dp(2), dp(8), dp(10), dp(8))
             isClickable = true
             setOnClickListener {
@@ -233,7 +240,12 @@ object SplitAppsDialog {
                 refresh()
             }
         }
-        val counterView = text(activity, "${selected.size} selected", 12f, palette.muted).apply {
+        val counterView = text(
+            activity,
+            activity.getString(R.string.selected_count, selected.size),
+            12f,
+            palette.muted,
+        ).apply {
             gravity = Gravity.END
         }
         counter = counterView
@@ -337,14 +349,14 @@ object SplitAppsDialog {
         list.adapter = adapter
 
         // Footer -----------------------------------------------------------------
-        val cancel = text(activity, "Cancel", 14f, palette.text, bold = true).apply {
+        val cancel = text(activity, activity.getString(R.string.cancel), 14f, palette.text, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(18), dp(10), dp(18), dp(10))
             background = rounded(Color.TRANSPARENT, dp(10), palette.border)
             isClickable = true
             setOnClickListener { dialog.dismiss() }
         }
-        val save = text(activity, "Save", 14f, palette.accentInk, bold = true).apply {
+        val save = text(activity, activity.getString(R.string.save), 14f, palette.accentInk, bold = true).apply {
             gravity = Gravity.CENTER
             setPadding(dp(22), dp(10), dp(22), dp(10))
             background = rounded(palette.accent, dp(10), palette.accent)

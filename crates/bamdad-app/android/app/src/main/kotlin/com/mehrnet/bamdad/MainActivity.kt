@@ -127,10 +127,10 @@ class MainActivity : NativeActivity() {
                     runCatching {
                         contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json) }
                     }.onSuccess {
-                        Toast.makeText(this, "Backup exported", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, getString(R.string.backup_exported), Toast.LENGTH_SHORT).show()
                     }.onFailure { error ->
                         Log.e(TAG, "backup export failed", error)
-                        Toast.makeText(this, "Backup export failed", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, getString(R.string.backup_export_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -145,7 +145,7 @@ class MainActivity : NativeActivity() {
                         if (text != null) nativeImportBackup(text)
                     }.onFailure { error ->
                         Log.e(TAG, "backup import failed", error)
-                        Toast.makeText(this, "Backup import failed", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, getString(R.string.backup_import_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -730,7 +730,7 @@ class MainActivity : NativeActivity() {
             val activity = instance ?: return "the app window is gone"
             return try {
                 val file = File(path)
-                if (!file.isFile) return "the downloaded APK is missing"
+                if (!file.isFile) return activity.getString(R.string.downloaded_apk_missing)
                 val uri = FileProvider.getUriForFile(
                     activity,
                     "${activity.packageName}.fileprovider",
@@ -745,7 +745,7 @@ class MainActivity : NativeActivity() {
                 ""
             } catch (error: Throwable) {
                 Log.e(TAG, "could not open the package installer", error)
-                "could not open the package installer: ${error.message}"
+                activity.getString(R.string.package_installer_could_not_open, error.message)
             }
         }
 
@@ -780,8 +780,8 @@ class MainActivity : NativeActivity() {
             Handler(Looper.getMainLooper()).post {
                 val clipboard =
                     activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Bamdad logs", text))
-                Toast.makeText(activity, "Bamdad logs copied", Toast.LENGTH_SHORT).show()
+                clipboard.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.bamdad_logs), text))
+                Toast.makeText(activity, activity.getString(R.string.bamdad_logs_copied), Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -802,15 +802,17 @@ class MainActivity : NativeActivity() {
                     )
                     val intent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Bamdad logs")
+                        putExtra(Intent.EXTRA_SUBJECT, activity.getString(R.string.bamdad_logs))
                         putExtra(Intent.EXTRA_STREAM, uri)
-                        clipData = ClipData.newRawUri("Bamdad logs", uri)
+                        clipData = ClipData.newRawUri(activity.getString(R.string.bamdad_logs), uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    activity.startActivity(Intent.createChooser(intent, "Share Bamdad logs"))
+                    activity.startActivity(
+                        Intent.createChooser(intent, activity.getString(R.string.share_logs_chooser)),
+                    )
                 } catch (error: Throwable) {
                     Log.e(TAG, "shareLogs failed", error)
-                    Toast.makeText(activity, "Could not share logs", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, activity.getString(R.string.could_not_share_logs), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -820,7 +822,7 @@ class MainActivity : NativeActivity() {
         fun shareConfig(payload: String) {
             val activity = instance ?: return
             val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
-            val name = json.optString("name", "Bamdad config")
+            val name = json.optString("name", activity.getString(R.string.bamdad_config))
             val text = json.optString("text")
             if (text.isBlank()) return
             Handler(Looper.getMainLooper()).post {
@@ -831,10 +833,12 @@ class MainActivity : NativeActivity() {
                         putExtra(Intent.EXTRA_TEXT, text)
                     }
                     Log.i(TAG, "share config text: $name")
-                    activity.startActivity(Intent.createChooser(intent, "Share config"))
+                    activity.startActivity(
+                        Intent.createChooser(intent, activity.getString(R.string.share_config_chooser)),
+                    )
                 } catch (error: Throwable) {
                     Log.e(TAG, "shareConfig failed", error)
-                    Toast.makeText(activity, "Could not share config", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, activity.getString(R.string.could_not_share_config), Toast.LENGTH_SHORT).show()
                 }
             }
         }
