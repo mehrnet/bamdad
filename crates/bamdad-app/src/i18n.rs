@@ -159,6 +159,40 @@ pub(crate) fn current_language() -> String {
         .unwrap_or_else(|_| DEFAULT_LANGUAGE.to_string())
 }
 
+include!(concat!(env!("OUT_DIR"), "/rust_translations.rs"));
+
+fn lookup(language: &str, source: &str) -> Option<&'static str> {
+    RUST_TRANSLATIONS
+        .iter()
+        .find(|(code, _)| *code == language)
+        .and_then(|(_, entries)| {
+            entries
+                .iter()
+                .find(|(msgid, _)| *msgid == source)
+                .map(|(_, translated)| *translated)
+        })
+}
+
+/// Translate a Rust/controller user-facing string using the active catalog.
+/// Unknown strings and logs deliberately fall back to English.
+pub(crate) fn tr(source: &str) -> String {
+    let language = current_language();
+    lookup(&language, source)
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| source.to_string())
+}
+
+/// Translate a template and fill positional `{}` placeholders in order.
+pub(crate) fn tr_fmt(source: &str, args: &[&str]) -> String {
+    let mut text = tr(source);
+    for arg in args {
+        if let Some(index) = text.find("{}") {
+            text.replace_range(index..index + 2, arg);
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,6 +222,13 @@ mod tests {
             resolve_language(" C ", &["fa".to_string()]),
             SYSTEM_LANGUAGE
         );
+    }
+
+    #[test]
+    fn rust_catalog_lookup_uses_active_language_and_falls_back_to_source() {
+        assert_eq!(lookup("fa", "Disconnected"), Some("قطع اتصال"));
+        assert_eq!(lookup("fa", "not a catalog key"), None);
+        assert_eq!(lookup("en", "Disconnected"), None);
     }
 
     #[test]

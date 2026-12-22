@@ -645,3 +645,132 @@ msgstr "خروجی"
 
 msgid "Copy / Share"
 msgstr "کپی / اشتراک"
+
+msgid "VPN taken over"
+msgstr "VPN توسط برنامه دیگری تصاحب شد"
+
+msgid "Import failed"
+msgstr "ورود ناموفق"
+
+msgid "Imported"
+msgstr "وارد شد"
+
+msgid "Invalid config"
+msgstr "پیکربندی نامعتبر"
+
+msgid "Config updated"
+msgstr "پیکربندی به‌روزرسانی شد"
+
+msgid "Connected"
+msgstr "متصل"
+
+msgid "Connecting…"
+msgstr "در حال اتصال…"
+
+msgid "Core error"
+msgstr "خطای هسته"
+
+msgid "Disconnected"
+msgstr "قطع اتصال"
+
+msgid "Switching…"
+msgstr "در حال تغییر…"
+
+msgid "Stopping…"
+msgstr "در حال توقف…"
+
+msgid "Restart to apply the window frame"
+msgstr "برای اعمال قاب پنجره برنامه را دوباره اجرا کنید"
+
+msgid "Tunnel mode unavailable"
+msgstr "حالت تونل در دسترس نیست"
+
+msgid "Backup failed"
+msgstr "پشتیبان‌گیری ناموفق"
+
+msgid "Invalid profile"
+msgstr "پروفایل نامعتبر"
+
+msgid "Connection timed out"
+msgstr "زمان اتصال به پایان رسید"
+
+msgid "Connected · tunnel failed"
+msgstr "متصل · تونل ناموفق"
+
+msgid "OpenVPN TAP is not supported"
+msgstr "OpenVPN TAP پشتیبانی نمی‌شود"
+
+msgid "OpenVPN sidecar missing"
+msgstr "کمک‌کننده OpenVPN یافت نشد"
+
+msgid "Native tunnel failed"
+msgstr "تونل بومی ناموفق بود"
+
+msgid "WireGuard sidecar missing"
+msgstr "کمک‌کننده WireGuard یافت نشد"
+
+msgid "Invalid backup"
+msgstr "پشتیبان نامعتبر"
+
+msgid "Disconnect first"
+msgstr "ابتدا قطع اتصال کنید"
+
+msgid "Backup imported"
+msgstr "پشتیبان وارد شد"
+
+msgid "Diagnostics failed"
+msgstr "تهیه تشخیص ناموفق بود"
+
+msgid "Bamdad is up to date"
+msgstr "بم‌داد به‌روز است"
+
+msgid "Could not check for updates"
+msgstr "بررسی به‌روزرسانی ممکن نشد"
+
+msgid "Copied to the clipboard"
+msgstr "در کلیپ‌بورد کپی شد"
+
+msgid "Backup exported"
+msgstr "پشتیبان صادر شد"
+
+msgid "Backup export failed"
+msgstr "صدور پشتیبان ناموفق بود"
+
+msgid "Backup import failed"
+msgstr "ورود پشتیبان ناموفق بود"
+
+msgid "Could not share logs"
+msgstr "اشتراک‌گذاری گزارش‌ها ممکن نشد"
+
+msgid "Could not share config"
+msgstr "اشتراک‌گذاری پیکربندی ممکن نشد"
+
+msgid "Share raw logs?"
+msgstr "گزارش‌های خام به اشتراک گذاشته شود؟"
+
+msgid "Export backup?"
+msgstr "پشتیبان صادر شود؟"
+
+msgid "Import backup?"
+msgstr "پشتیبان وارد شود؟"
+
+msgid "Unencrypted subscription"
+msgstr "اشتراک رمزنگاری‌نشده"
+
+msgid "Share raw log"
+msgstr "اشتراک گزارش خام"
+
+msgid "Continue"
+msgstr "ادامه"
+
+msgid "The backup includes subscription URLs, server credentials and all preferences in plain text. Store it somewhere safe."
+msgstr "پشتیبان شامل نشانی اشتراک‌ها، اعتبارنامه‌های سرور و همه تنظیمات به‌صورت متن ساده است. آن را در جای امن نگهداری کنید."
+
+msgid "This replaces all profiles, subscriptions and preferences in Bamdad. Export the current state first if you need it."
+msgstr "این کار همه پروفایل‌ها، اشتراک‌ها و تنظیمات بم‌داد را جایگزین می‌کند. اگر به وضعیت فعلی نیاز دارید ابتدا از آن پشتیبان بگیرید."
+
+msgid "This subscription uses plain HTTP. The provider URL and any credentials can be read or changed on the network. Continue?"
+msgstr "این اشتراک از HTTP ساده استفاده می‌کند. نشانی ارائه‌دهنده و هر اعتبارنامه‌ای در شبکه قابل خواندن یا تغییر است. ادامه می‌دهید؟"
+
+msgid "This log contains sensitive information about your connections and subscriptions since about 5 minutes ago. Anyone with the file can read provider URLs, server addresses, and errors. Share the raw log?"
+msgstr "این گزارش شامل اطلاعات حساس درباره اتصال‌ها و اشتراک‌های شما از حدود ۵ دقیقه پیش است. هر کسی که فایل را داشته باشد می‌تواند نشانی ارائه‌دهنده، نشانی سرورها و خطاها را بخواند. گزارش خام به اشتراک گذاشته شود؟"

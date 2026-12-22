@@ -72,6 +72,9 @@ static EDITOR_CONTEXT: Mutex<(String, String)> = Mutex::new((String::new(), Stri
 /// select/connect callbacks during e2e tests.
 static CURRENT_UI: Mutex<Option<Weak<AppWindow>>> = Mutex::new(None);
 static TRAFFIC_HISTORY: Mutex<Option<TrafficHistory>> = Mutex::new(None);
+/// Canonical English connection status; translated on every paint and when the
+/// locale changes, so OS/UI language switches update it without a reconnect.
+static STATUS_TEXT: Mutex<String> = Mutex::new(String::new());
 
 #[derive(Default)]
 struct TrafficHistory {
@@ -332,7 +335,7 @@ pub(crate) fn vpn_revoked(reason: &str) {
         let Some(ui) = ui.upgrade() else { return };
         ui.set_connected(false);
         ui.set_busy(false);
-        ui.set_status_text("VPN taken over".into());
+        set_status(&ui, "VPN taken over");
         set_network_text(&ui, "", "");
         set_outbound_location(&ui, None);
         push_log(
@@ -452,7 +455,7 @@ pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = ui.upgrade() {
                 push_log(&ui, &logs, "import found no supported configs".to_string());
-                ui.set_status_text("Import failed".into());
+                set_status(&ui, "Import failed");
             }
         });
         return 0;
@@ -489,7 +492,7 @@ pub(crate) fn import_native_files(group: &str, files_json: &str) -> usize {
                     if count == 1 { "" } else { "s" }
                 ),
             );
-            ui.set_status_text("Imported".into());
+            set_status(&ui, "Imported");
         }
     });
     count
@@ -1910,7 +1913,7 @@ fn apply_edited_config(
         Err(error) => {
             drop(guard);
             push_log(ui, logs, format!("config update failed: {error}"));
-            ui.set_status_text("Invalid config".into());
+            set_status(&ui, "Invalid config");
             return false;
         }
     };
@@ -1928,7 +1931,7 @@ fn apply_edited_config(
     if reconnect {
         push_log(ui, logs, "reconnect to apply the edited config".to_string());
     }
-    ui.set_status_text("Config updated".into());
+    set_status(&ui, "Config updated");
     true
 }
 
@@ -1978,7 +1981,7 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             push_log(&ui, &logs, format!("config update failed: {error}"));
-            ui.set_status_text("Invalid config".into());
+            set_status(&ui, "Invalid config");
         });
         return false;
     }
@@ -2002,7 +2005,7 @@ pub(crate) fn native_config_edited(id: String, text: String) -> bool {
                 "reconnect to apply the edited config".to_string(),
             );
         }
-        ui.set_status_text("Config updated".into());
+        set_status(&ui, "Config updated");
     });
     true
 }
@@ -2132,6 +2135,7 @@ pub fn init(
     let language = store.lock().unwrap().settings.language.clone();
     seed(ui, &store, &pings);
     crate::i18n::apply_preference(ui, &language);
+    sync_status_language(ui);
     start_locale_watch(ui.as_weak(), store.clone());
     start_user_ip_watch(ui);
     prefetch_dns(&store, &runtime);
@@ -2455,7 +2459,7 @@ pub fn init(
     if let Ok(tunnel) = std::env::var("BAMDAD_PREVIEW_TUNNEL") {
         ui.set_connected(true);
         ui.set_busy(false);
-        ui.set_status_text("Connected".into());
+        set_status(&ui, "Connected");
         ui.set_tunnel_ip(tunnel.into());
         set_network_text(&ui, "203.0.113.7", "");
         ui.set_total_down_text("11.0 MB".into());
@@ -2495,7 +2499,7 @@ pub fn init(
     if std::env::var("BAMDAD_PREVIEW_CONNECTING").is_ok() {
         ui.set_connected(false);
         ui.set_busy(true);
-        ui.set_status_text("Connecting…".into());
+        set_status(&ui, "Connecting…");
         ui.set_total_down_text("0 B".into());
         ui.set_total_up_text("0 B".into());
     }
@@ -2553,6 +2557,7 @@ pub(crate) fn init_attached(
     let language = store.lock().unwrap().settings.language.clone();
     seed(ui, &store, &pings);
     crate::i18n::apply_preference(ui, &language);
+    sync_status_language(ui);
     seed_last_user_ip(ui);
     prefetch_dns(&store, &runtime);
     {
@@ -2575,7 +2580,7 @@ pub(crate) fn init_attached(
                 SWITCHING.store(false, Ordering::SeqCst);
                 ui.set_connected(true);
                 ui.set_busy(false);
-                ui.set_status_text("Connected".into());
+                set_status(&ui, "Connected");
                 // Only a running session has a public exit to show. Seeding
                 // this unconditionally would show the previous session's exit
                 // IP and flag after a disconnect happened while the activity
@@ -2586,7 +2591,7 @@ pub(crate) fn init_attached(
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
-                ui.set_status_text("Connecting…".into());
+                set_status(&ui, "Connecting…");
             }
             EngineState::Stopping => {
                 // `stop_connection` paints the disconnected bar immediately.
@@ -2601,7 +2606,7 @@ pub(crate) fn init_attached(
                 ui.set_tunnel_ip("".into());
                 set_network_text(ui, "", "");
                 set_outbound_location(ui, None);
-                ui.set_status_text("Core error".into());
+                set_status(&ui, "Core error");
                 idle = true;
             }
             EngineState::Stopped => {
@@ -2613,20 +2618,20 @@ pub(crate) fn init_attached(
                     // UI.
                     ui.set_connected(false);
                     ui.set_busy(true);
-                    ui.set_status_text(
+                    set_status(
+                        &ui,
                         if SWITCHING.load(Ordering::SeqCst) {
                             "Switching…"
                         } else {
                             "Connecting…"
-                        }
-                        .into(),
+                        },
                     );
                 } else {
                     NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
                     clear_last_network();
                     ui.set_connected(false);
                     ui.set_busy(false);
-                    ui.set_status_text("Disconnected".into());
+                    set_status(&ui, "Disconnected");
                     set_network_text(ui, "", "");
                     set_outbound_location(ui, None);
                     idle = true;
@@ -5306,6 +5311,7 @@ fn start_locale_watch(weak: Weak<AppWindow>, store: Arc<Mutex<Store>>) {
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     crate::i18n::apply_preference(&ui, crate::i18n::SYSTEM_LANGUAGE);
+                    sync_status_language(&ui);
                 }
             });
         }
@@ -5322,6 +5328,7 @@ pub(crate) fn system_locale_changed() {
         if let Some(ui) = weak.and_then(|weak| weak.upgrade()) {
             if crate::i18n::preference_is_system() {
                 crate::i18n::apply_preference(&ui, crate::i18n::SYSTEM_LANGUAGE);
+                sync_status_language(&ui);
             }
         }
     });
@@ -6083,9 +6090,29 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
     command.spawn().map(|_| ())
 }
 
+fn set_status(ui: &AppWindow, text: impl AsRef<str>) {
+    let text = text.as_ref();
+    if let Ok(mut current) = STATUS_TEXT.lock() {
+        *current = text.to_string();
+    }
+    ui.set_status_text(crate::i18n::tr(text).into());
+}
+
+fn sync_status_language(ui: &AppWindow) {
+    let current = STATUS_TEXT
+        .lock()
+        .map(|text| text.clone())
+        .unwrap_or_default();
+    if current.is_empty() {
+        set_status(ui, "Disconnected");
+    } else {
+        ui.set_status_text(crate::i18n::tr(&current).into());
+    }
+}
+
 fn show_toast(ui: &AppWindow, text: String, tone: i32) {
     let generation = TOAST_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-    ui.set_toast_text(text.into());
+    ui.set_toast_text(crate::i18n::tr(&text).into());
     ui.set_toast_tone(tone);
     ui.set_toast_progress(1.0);
     ui.set_toast_open(true);
@@ -6815,7 +6842,7 @@ fn setup_callbacks(
                 ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
                 drop(guard);
                 push_log(&ui, &logs, format!("imported {name} ({label})"));
-                ui.set_status_text("Imported".into());
+                set_status(&ui, "Imported");
                 notify_probe_bypass_change(&ui, &logs);
                 return;
             }
@@ -6869,11 +6896,11 @@ fn setup_callbacks(
                             &logs,
                             "import failed: JSON config needs an \"outbounds\" array".to_string(),
                         );
-                        ui.set_status_text("Import failed".into());
+                        set_status(&ui, "Import failed");
                     }
                     Err(error) => {
                         push_log(&ui, &logs, format!("import failed: {error}"));
-                        ui.set_status_text("Import failed".into());
+                        set_status(&ui, "Import failed");
                     }
                 }
                 return;
@@ -6892,7 +6919,7 @@ fn setup_callbacks(
                 ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
                 drop(guard);
                 push_log(&ui, &logs, format!("imported {name} ({label})"));
-                ui.set_status_text("Imported".into());
+                set_status(&ui, "Imported");
                 notify_probe_bypass_change(&ui, &logs);
                 return;
             }
@@ -6932,7 +6959,7 @@ fn setup_callbacks(
                 }
                 Err(error) => {
                     push_log(&ui, &logs, format!("import failed: {error}"));
-                    ui.set_status_text("Import failed".into());
+                    set_status(&ui, "Import failed");
                 }
             }
         });
@@ -7194,7 +7221,7 @@ fn setup_callbacks(
                     &logs,
                     "window frame saved; restart Bamdad to apply it".to_string(),
                 );
-                ui.set_status_text("Restart to apply the window frame".into());
+                set_status(&ui, "Restart to apply the window frame");
             }
         });
     }
@@ -7239,6 +7266,7 @@ fn setup_callbacks(
             }
             ui.set_language(language.clone().into());
             let selected = crate::i18n::apply_preference(&ui, &language);
+            sync_status_language(&ui);
             push_log(
                 &ui,
                 &logs,
@@ -7313,7 +7341,7 @@ fn setup_callbacks(
                 ui.set_tunnel_mode(enabled);
                 if let Err(error) = &probe {
                     push_log(&ui, &logs, format!("tunnel mode unavailable: {error}"));
-                    ui.set_status_text("Tunnel mode unavailable".into());
+                    set_status(&ui, "Tunnel mode unavailable");
                 }
                 push_log(
                     &ui,
@@ -7618,7 +7646,7 @@ fn setup_callbacks(
                         Ok(json) => save_backup_file(&ui, &logs, &json),
                         Err(error) => {
                             push_log(&ui, &logs, format!("backup export: {error}"));
-                            ui.set_status_text("Backup failed".into());
+                            set_status(&ui, "Backup failed");
                         }
                     }
                 }
@@ -7966,7 +7994,7 @@ fn setup_callbacks(
                 Ok(value) => value,
                 Err(error) => {
                     push_log(&ui, &logs, format!("create profile: {error}"));
-                    ui.set_status_text("Invalid profile".into());
+                    set_status(&ui, "Invalid profile");
                     return false;
                 }
             };
@@ -7982,7 +8010,7 @@ fn setup_callbacks(
                     &logs,
                     "create profile: could not parse the generated config",
                 );
-                ui.set_status_text("Invalid profile".into());
+                set_status(&ui, "Invalid profile");
                 return false;
             };
             let label = profile.name.clone();
@@ -7996,7 +8024,7 @@ fn setup_callbacks(
             ui.set_selected_id(guard.selected_id.clone().unwrap_or_default().into());
             drop(guard);
             push_log(&ui, &logs, format!("imported {label}"));
-            ui.set_status_text("Imported".into());
+            set_status(&ui, "Imported");
             notify_probe_bypass_change(&ui, &logs);
             true
         });
@@ -10118,7 +10146,7 @@ fn spawn_start_watchdog(
             *BUSY_SINCE.lock().unwrap() = None;
             push_log(&ui, &logs, "connection timed out".to_string());
             ui.set_busy(false);
-            ui.set_status_text("Connection timed out".into());
+            set_status(&ui, "Connection timed out");
             if native {
                 // Keep no gate open for a backend that is being abandoned:
                 // a late UP would otherwise turn the bar green after the
@@ -10147,11 +10175,14 @@ fn cancel_starting(ui: &AppWindow, was_connected: bool) {
     *BUSY_SINCE.lock().unwrap() = None;
     ui.set_busy(false);
     ui.set_connected(was_connected);
-    ui.set_status_text(if was_connected {
-        "Connected".into()
-    } else {
-        "Disconnected".into()
-    });
+    set_status(
+        &ui,
+        if was_connected {
+            "Connected"
+        } else {
+            "Disconnected"
+        },
+    );
     // Entering the busy state stops the sinkhole; an aborted start (no profile,
     // credentials dialog) must hand the VPN slot back when disconnected.
     if !was_connected && KILL_SWITCH.load(Ordering::SeqCst) {
@@ -10225,7 +10256,7 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
                 Err(error) => {
                     push_log(&ui, &logs, format!("tunnel mode: {error}"));
                     if ui.get_connected() {
-                        ui.set_status_text("Connected · tunnel failed".into());
+                        set_status(&ui, "Connected · tunnel failed");
                     }
                 }
             }
@@ -10352,11 +10383,14 @@ fn enter_starting_state(ui: &AppWindow, switching: bool) {
     STARTING.store(true, Ordering::SeqCst);
     ui.set_connected(false);
     ui.set_busy(true);
-    ui.set_status_text(if switching {
-        "Switching…".into()
-    } else {
-        "Connecting…".into()
-    });
+    set_status(
+        &ui,
+        if switching {
+            "Switching…"
+        } else {
+            "Connecting…"
+        },
+    );
     ui.set_total_down_text("0 B".into());
     ui.set_total_up_text("0 B".into());
     ui.set_tunnel_ip("".into());
@@ -10523,7 +10557,7 @@ fn start_connection(
             let message =
                 "This OpenVPN profile uses TAP (layer 2); Bamdad supports IP (layer 3) profiles only";
             push_log(ui, logs, message.to_string());
-            ui.set_status_text("OpenVPN TAP is not supported".into());
+            set_status(&ui, "OpenVPN TAP is not supported");
             cancel_starting(ui, was_connected);
             return;
         }
@@ -10601,7 +10635,7 @@ fn start_connection(
                         logs,
                         "OpenVPN sidecar not found (bamdad-ovpn)".to_string(),
                     );
-                    ui.set_status_text("OpenVPN sidecar missing".into());
+                    set_status(&ui, "OpenVPN sidecar missing");
                     cancel_starting(ui, was_connected);
                     return;
                 };
@@ -10708,7 +10742,7 @@ fn start_connection(
                                 Ok(message) => {
                                     ui.set_connected(true);
                                     ui.set_busy(false);
-                                    ui.set_status_text("Connected".into());
+                                    set_status(&ui, "Connected");
                                     *BUSY_SINCE.lock().unwrap() = None;
                                     clear_last_network();
                                     ui.set_total_down_text("0 B".into());
@@ -10736,7 +10770,7 @@ fn start_connection(
                                 Err(error) => {
                                     push_log(&ui, &logs, format!("native OpenVPN tunnel: {error}"));
                                     ui.set_busy(false);
-                                    ui.set_status_text("Native tunnel failed".into());
+                                    set_status(&ui, "Native tunnel failed");
                                 }
                             }
                         });
@@ -10825,7 +10859,7 @@ fn start_connection(
                         logs,
                         "WireGuard sidecar not found (bamdad-wg)".to_string(),
                     );
-                    ui.set_status_text("WireGuard sidecar missing".into());
+                    set_status(&ui, "WireGuard sidecar missing");
                     cancel_starting(ui, was_connected);
                     return;
                 };
@@ -10962,7 +10996,7 @@ fn start_connection(
                 profile.core.managed_path().display()
             ),
         );
-        ui.set_status_text(format!("{} missing", profile.core.label()).into());
+        set_status(&ui, format!("{} missing", profile.core.label()));
         cancel_starting(ui, was_connected);
         return;
     };
@@ -11077,7 +11111,7 @@ fn stop_connection(
     // lag by the termination grace time and made the button feel stuck.
     ui.set_connected(false);
     ui.set_busy(false);
-    ui.set_status_text("Disconnected".into());
+    set_status(&ui, "Disconnected");
     ui.set_tunnel_ip("".into());
     set_network_text(ui, "", "");
     set_outbound_location(ui, None);
@@ -11181,7 +11215,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 ui.set_connected(false);
                 ui.set_busy(false);
                 clear_last_network();
-                ui.set_status_text("Disconnected".into());
+                set_status(&ui, "Disconnected");
                 ui.set_total_down_text("0 B".into());
                 ui.set_total_up_text("0 B".into());
                 ui.set_tunnel_ip("".into());
@@ -11226,13 +11260,13 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
-                ui.set_status_text(
+                set_status(
+                    &ui,
                     if SWITCHING.load(Ordering::SeqCst) {
                         "Switching…"
                     } else {
                         "Connecting…"
-                    }
-                    .into(),
+                    },
                 );
                 ui.set_total_down_text("0 B".into());
                 ui.set_total_up_text("0 B".into());
@@ -11243,7 +11277,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
             EngineState::Running => {
                 SWITCHING.store(false, Ordering::SeqCst);
                 ui.set_connected(true);
-                ui.set_status_text("Connected".into());
+                set_status(&ui, "Connected");
                 set_traffic_totals(ui, 0, 0);
                 start_spark_animation(ui.as_weak());
                 *BUSY_SINCE.lock().unwrap() = None;
@@ -11391,7 +11425,7 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                                 push_log(&ui, &logs, message);
                                 if let Some(status) = status {
                                     if ui.get_connected() {
-                                        ui.set_status_text(status.into());
+                                        set_status(&ui, status);
                                     }
                                 }
                             }
@@ -11405,11 +11439,11 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 }
                 if SWITCHING.load(Ordering::SeqCst) {
                     ui.set_busy(true);
-                    ui.set_status_text("Switching…".into());
+                    set_status(&ui, "Switching…");
                     return;
                 }
                 ui.set_busy(true);
-                ui.set_status_text("Stopping…".into());
+                set_status(&ui, "Stopping…");
                 crate::stop_android_vpn();
                 #[cfg(not(target_os = "android"))]
                 stop_desktop_tunnel_async();
@@ -11450,15 +11484,15 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 // busy) is more useful than a generic "Core error"; long
                 // engine diagnostics stay in the log.
                 let short = !message.is_empty() && message.chars().count() <= 48;
-                ui.set_status_text(
+                set_status(
+                    &ui,
                     if short {
                         message.clone()
                     } else if blocked {
                         "Core error · traffic blocked".to_string()
                     } else {
                         "Core error".to_string()
-                    }
-                    .into(),
+                    },
                 );
                 set_network_text(ui, "", "");
                 set_outbound_location(ui, None);
@@ -11590,9 +11624,9 @@ fn open_warning_with(
     allow_dont_show: bool,
 ) {
     *WARNING_ACTION.lock().unwrap() = Some(action);
-    ui.set_warn_title(title.into());
-    ui.set_warn_body(body.into());
-    ui.set_warn_confirm_label(confirm_label.into());
+    ui.set_warn_title(crate::i18n::tr(title).into());
+    ui.set_warn_body(crate::i18n::tr(&body).into());
+    ui.set_warn_confirm_label(crate::i18n::tr(confirm_label).into());
     ui.set_warn_dont_show(false);
     ui.set_warn_allow_dont_show(allow_dont_show);
     ui.set_warn_open(true);
@@ -11609,13 +11643,13 @@ fn request_backup_import(
         Ok(store) => store,
         Err(error) => {
             push_log(ui, logs, format!("backup import: {error}"));
-            ui.set_status_text("Invalid backup".into());
+            set_status(&ui, "Invalid backup");
             return;
         }
     };
     if ui.get_connected() {
         push_log(ui, logs, "disconnect before importing a backup".to_string());
-        ui.set_status_text("Disconnect first".into());
+        set_status(&ui, "Disconnect first");
         return;
     }
     if let Ok(current) = store.lock() {
@@ -11641,7 +11675,7 @@ fn apply_backup(
 ) {
     if ui.get_connected() {
         push_log(ui, logs, "disconnect before importing a backup".to_string());
-        ui.set_status_text("Disconnect first".into());
+        set_status(&ui, "Disconnect first");
         return;
     }
     let (theme, accent, language, compact) = {
@@ -11664,7 +11698,7 @@ fn apply_backup(
     ui.set_language(crate::i18n::normalize_preference(&language).into());
     ui.set_compact_layout(compact);
     ui.set_settings_scroll_y(0.0);
-    ui.set_status_text("Backup imported".into());
+    set_status(&ui, "Backup imported");
     push_log(ui, logs, "backup imported".to_string());
 }
 
@@ -11798,7 +11832,7 @@ fn save_diagnostics_file(ui: &AppWindow, logs: &LogBuffer, text: &str) {
             Ok(()) => push_log(ui, logs, format!("diagnostics saved to {}", path.display())),
             Err(error) => {
                 push_log(ui, logs, format!("diagnostics export failed: {error}"));
-                ui.set_status_text("Diagnostics failed".into());
+                set_status(&ui, "Diagnostics failed");
             }
         }
     }
@@ -11828,7 +11862,7 @@ fn save_backup_file(ui: &AppWindow, logs: &LogBuffer, json: &str) {
             Ok(()) => push_log(ui, logs, format!("backup saved to {}", path.display())),
             Err(error) => {
                 push_log(ui, logs, format!("backup export failed: {error}"));
-                ui.set_status_text("Backup failed".into());
+                set_status(&ui, "Backup failed");
             }
         }
     }

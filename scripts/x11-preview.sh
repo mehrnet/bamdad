@@ -150,6 +150,9 @@ capture_window update-header-progress 1280 BAMDAD_PREVIEW_UPDATE_STATE=1
 capture_window update-header-ready 420 BAMDAD_PREVIEW_UPDATE_STATE=4
 capture_window update-download 420 BAMDAD_PREVIEW_PAGE=5 BAMDAD_PREVIEW_SETTINGS_SCROLL=-1400 BAMDAD_PREVIEW_UPDATE_STATE=1
 capture_window update-paused 420 BAMDAD_PREVIEW_PAGE=5 BAMDAD_PREVIEW_SETTINGS_SCROLL=-1400 BAMDAD_PREVIEW_UPDATE_STATE=2
+capture_window locale-persian 420 BAMDAD_PREVIEW_PAGE=2 LANGUAGE= LC_ALL= LANG=fa_IR.UTF-8
+capture_window locale-persian-profiles 420 LANGUAGE= LC_ALL= LANG=fa_IR.UTF-8
+capture_window locale-fallback 420 BAMDAD_PREVIEW_PAGE=2 LANGUAGE= LC_ALL= LANG=de_DE.UTF-8
 capture_window connecting 420 BAMDAD_PREVIEW_CONNECTING=1
 capture_window connecting-wide 900 BAMDAD_PREVIEW_CONNECTING=1
 capture_window subscription 1280 BAMDAD_PREVIEW_SELECT=preview-sub-premium BAMDAD_PREVIEW_EXPAND=sub-premium
