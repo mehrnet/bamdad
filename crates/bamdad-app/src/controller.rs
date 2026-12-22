@@ -6231,9 +6231,14 @@ fn finish_group_update(
 
 fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
     let pings = pings.lock().unwrap();
+    let default_group = if store.default_group_name == "Default" {
+        crate::i18n::tr("Default")
+    } else {
+        store.default_group_name.clone()
+    };
     let mut groups: Vec<(String, String, Vec<&config::Profile>)> = vec![(
         "default".to_string(),
-        store.default_group_name.clone(),
+        default_group,
         Vec::new(),
     )];
     let mut index: HashMap<String, usize> = HashMap::new();

@@ -813,3 +813,6 @@ msgstr "اشتراک ناموفق بود"
 
 msgid "Subscription unavailable"
 msgstr "اشتراک در دسترس نیست"
+
+msgid "Default"
+msgstr "پیش‌فرض"
