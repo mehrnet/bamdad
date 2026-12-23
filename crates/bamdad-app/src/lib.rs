@@ -171,6 +171,7 @@ fn run_ui(ui: AppWindow, runtime: tokio::runtime::Runtime) -> anyhow::Result<()>
     ui.run()?;
 
     // Clean shutdown: stop the child, restore the OS proxy/VPN, drain the runtime.
+    controller::cancel_reconnect();
     persist::flush();
     engine.stop();
     stop_android_vpn();
@@ -697,6 +698,7 @@ mod android {
             let state_code = match status.state {
                 TunnelState::Down => 0u8,
                 TunnelState::Connecting => 1,
+                TunnelState::Reconnecting => 5,
                 TunnelState::Up => 2,
                 TunnelState::Disconnecting => 3,
                 TunnelState::Error => 4,
@@ -706,6 +708,9 @@ mod android {
                     TunnelState::Down => EngineEvent::State(bamdad_core::EngineState::Stopped),
                     TunnelState::Connecting => {
                         EngineEvent::State(bamdad_core::EngineState::Starting)
+                    }
+                    TunnelState::Reconnecting => {
+                        EngineEvent::State(bamdad_core::EngineState::Reconnecting)
                     }
                     TunnelState::Up => EngineEvent::State(bamdad_core::EngineState::Running),
                     TunnelState::Disconnecting => {

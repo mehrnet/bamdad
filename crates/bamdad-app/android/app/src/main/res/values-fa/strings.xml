@@ -47,6 +47,7 @@
     <string name="notification_traffic_blocked">ترافیک مسدود است</string>
     <string name="notification_kill_switch">کلید قطع اضطراری</string>
     <string name="notification_connecting">در حال اتصال…</string>
+    <string name="notification_reconnecting">در حال اتصال مجدد…</string>
     <string name="notification_disconnecting">در حال قطع اتصال…</string>
     <string name="notification_disconnected">قطع اتصال</string>
     <string name="notification_connection_failed">اتصال ناموفق بود</string>

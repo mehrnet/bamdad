@@ -141,6 +141,7 @@ class TunnelService : Service() {
             lastLoggedState = status.state
             when (status.state) {
                 TunnelState.ERROR -> log("error: ${status.error}")
+                TunnelState.RECONNECTING -> log("reconnecting")
                 TunnelState.UP -> log("up ${status.endpoint} ${status.localAddress}")
                 else -> Unit
             }
@@ -213,6 +214,7 @@ class TunnelService : Service() {
         if (status.state != TunnelState.UP) {
             return when (status.state) {
                 TunnelState.CONNECTING -> NativeLocale.string(this, R.string.notification_connecting)
+                TunnelState.RECONNECTING -> NativeLocale.string(this, R.string.notification_reconnecting)
                 TunnelState.DISCONNECTING -> NativeLocale.string(this, R.string.notification_disconnecting)
                 else -> NativeLocale.string(this, R.string.notification_disconnected)
             }

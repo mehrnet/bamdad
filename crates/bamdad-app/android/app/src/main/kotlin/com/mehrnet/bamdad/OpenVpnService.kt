@@ -339,7 +339,12 @@ class OpenVpnService : VpnService() {
             // The core is restarting after a transport loss. Keep the service
             // (and the core) alive so its 5 s reconnect can run; stopping here
             // killed every restart and turned a transient drop into "failed".
-            update(TunnelStatus(TunnelState.CONNECTING, endpoint = status.endpoint))
+            update(
+                TunnelStatus(
+                    if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                    endpoint = status.endpoint,
+                ),
+            )
         }
     }
 
@@ -367,15 +372,26 @@ class OpenVpnService : VpnService() {
             }
             "TRANSPORT_ERROR", "TUN_ERROR", "TUN_IFACE_DISABLED", "CLIENT_RESTART" -> {
                 // Nonfatal: the client schedules a restart. Keep the UI in
-                // Connecting instead of Disconnected while it does.
+                // Reconnecting (or Connecting before the first handshake)
+                // instead of Disconnected while it does.
                 restarting = true
                 if (!terminal) {
-                    update(TunnelStatus(TunnelState.CONNECTING, endpoint = status.endpoint))
+                    update(
+                        TunnelStatus(
+                            if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                            endpoint = status.endpoint,
+                        ),
+                    )
                 }
             }
             "DISCONNECTED" -> {
                 if (!terminal && restarting && reconnects < MAX_RECONNECTS) {
-                    update(TunnelStatus(TunnelState.CONNECTING, endpoint = status.endpoint))
+                    update(
+                        TunnelStatus(
+                            if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                            endpoint = status.endpoint,
+                        ),
+                    )
                 } else {
                     updateUnlessFailed(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
                 }
@@ -400,14 +416,26 @@ class OpenVpnService : VpnService() {
                             ),
                         )
                     } else {
-                        update(TunnelStatus(TunnelState.CONNECTING, endpoint = status.endpoint))
+                        update(
+                            TunnelStatus(
+                                if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                                endpoint = status.endpoint,
+                            ),
+                        )
                     }
                 }
             }
             "CONNECTING", "RESOLVE", "WAIT", "WAIT_PROXY", "AUTH", "AUTH_PENDING", "GET_CONFIG",
             "ASSIGN_IP", "ADD_ROUTES", "RESUME", "RELAY",
             -> if (!terminal && status.state != TunnelState.UP) {
-                update(TunnelStatus(TunnelState.CONNECTING, endpoint = status.endpoint))
+                val reconnecting =
+                    hadConnection && (restarting || status.state == TunnelState.RECONNECTING)
+                update(
+                    TunnelStatus(
+                        if (reconnecting) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                        endpoint = status.endpoint,
+                    ),
+                )
             }
             else -> if (fatal) {
                 restarting = false

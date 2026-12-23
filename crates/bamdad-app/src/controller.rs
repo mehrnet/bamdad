@@ -114,6 +114,16 @@ static PENDING_CONNECT: Mutex<Option<String>> = Mutex::new(None);
 static SESSION: AtomicU64 = AtomicU64::new(0);
 /// When the current busy phase started, for double-click protection.
 static BUSY_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+/// Whether the user currently wants a live connection. Used to distinguish an
+/// unexpected drop from a deliberate disconnect before auto-reconnecting.
+static WANT_CONNECTED: AtomicBool = AtomicBool::new(false);
+/// True while an automatic reconnect is waiting or in flight.
+static RECONNECTING: AtomicBool = AtomicBool::new(false);
+static RECONNECT_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
+/// Invalidates pending reconnect timers when the user disconnects or a new
+/// attempt supersedes them.
+static RECONNECT_EPOCH: AtomicU64 = AtomicU64::new(0);
+const MAX_RECONNECT_ATTEMPTS: u32 = 5;
 /// Ping results arrive one by one; rebuilding the whole row model for each of
 /// them is O(n²) on ping-all. Coalesce into at most one rebuild per 120 ms,
 /// with a trailing refresh so the last result is never lost.
@@ -315,6 +325,7 @@ fn read_import_entries(path: &std::path::Path) -> Result<(String, Vec<serde_json
 /// core and reset the bar so Bamdad does not keep a tunnel/notification alive
 /// after the system moved on.
 pub(crate) fn vpn_revoked(reason: &str) {
+    cancel_reconnect();
     EXTERNAL_TAKEOVER.store(true, Ordering::SeqCst);
     if let Some(engine) = ENGINE_HANDLE.lock().unwrap().clone() {
         engine.stop();
@@ -2183,7 +2194,13 @@ pub fn init(
         logs.clone(),
         pings.clone(),
     );
-    start_bridge(ui.as_weak(), events, logs.clone(), store.clone());
+    start_bridge(
+        ui.as_weak(),
+        engine.clone(),
+        events,
+        logs.clone(),
+        store.clone(),
+    );
     schedule_subscription_refresh(ui, &store, &pings, &logs);
     if KILL_SWITCH.load(Ordering::SeqCst) {
         crate::start_kill_switch();
@@ -2588,6 +2605,9 @@ pub(crate) fn init_attached(
             EngineState::Running => {
                 STARTING.store(false, Ordering::SeqCst);
                 SWITCHING.store(false, Ordering::SeqCst);
+                WANT_CONNECTED.store(true, Ordering::SeqCst);
+                RECONNECTING.store(false, Ordering::SeqCst);
+                RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
                 ui.set_connected(true);
                 ui.set_busy(false);
                 set_status(&ui, "Connected");
@@ -2598,10 +2618,28 @@ pub(crate) fn init_attached(
                 seed_last_network(ui);
             }
             EngineState::Starting => {
+                WANT_CONNECTED.store(true, Ordering::SeqCst);
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
-                set_status(&ui, "Connecting…");
+                set_status(
+                    &ui,
+                    if RECONNECTING.load(Ordering::SeqCst) {
+                        "Reconnecting…"
+                    } else {
+                        "Connecting…"
+                    },
+                );
+            }
+            EngineState::Reconnecting => {
+                WANT_CONNECTED.store(true, Ordering::SeqCst);
+                clear_last_network();
+                ui.set_connected(false);
+                ui.set_busy(true);
+                ui.set_tunnel_ip("".into());
+                set_network_text(ui, "", "");
+                set_outbound_location(ui, None);
+                set_status(&ui, "Reconnecting…");
             }
             EngineState::Stopping => {
                 // `stop_connection` paints the disconnected bar immediately.
@@ -2610,6 +2648,7 @@ pub(crate) fn init_attached(
                 clear_last_network();
             }
             EngineState::Error(_) => {
+                cancel_reconnect();
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(false);
@@ -2628,15 +2667,19 @@ pub(crate) fn init_attached(
                     // UI.
                     ui.set_connected(false);
                     ui.set_busy(true);
+                    WANT_CONNECTED.store(true, Ordering::SeqCst);
                     set_status(
                         &ui,
                         if SWITCHING.load(Ordering::SeqCst) {
                             "Switching…"
+                        } else if RECONNECTING.load(Ordering::SeqCst) {
+                            "Reconnecting…"
                         } else {
                             "Connecting…"
                         },
                     );
                 } else {
+                    cancel_reconnect();
                     NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
                     clear_last_network();
                     ui.set_connected(false);
@@ -2661,13 +2704,13 @@ pub(crate) fn init_attached(
 
     setup_callbacks(
         ui,
-        engine,
+        engine.clone(),
         runtime,
         store.clone(),
         logs.clone(),
         pings.clone(),
     );
-    start_bridge(ui.as_weak(), events, logs, store);
+    start_bridge(ui.as_weak(), engine, events, logs, store);
 }
 
 fn set_last_network(ipv4: Option<&str>, ipv6: Option<&str>, country: Option<&str>) {
@@ -5029,6 +5072,7 @@ fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<
 /// this process to exit before replacing any binaries.
 #[cfg(not(target_os = "android"))]
 fn prepare_desktop_update(engine: &EngineHandle, logs: &LogBuffer, version: &str) {
+    cancel_reconnect();
     push_log_via_current(
         logs,
         format!("preparing update to {version}: stopping connection"),
@@ -10247,10 +10291,98 @@ fn should_ignore_toggle(busy: bool, connected: bool, since: Option<Duration>) ->
     busy && !connected && since.is_some_and(|elapsed| elapsed < Duration::from_millis(700))
 }
 
+fn reconnect_delay(attempt: u32) -> Duration {
+    let seconds = match attempt {
+        0 | 1 => 1,
+        2 => 2,
+        3 => 4,
+        4 => 8,
+        _ => 10,
+    };
+    Duration::from_secs(seconds)
+}
+
+fn should_schedule_reconnect(
+    was_connected: bool,
+    want_connected: bool,
+    external_takeover: bool,
+    attempts: u32,
+) -> bool {
+    was_connected && want_connected && !external_takeover && attempts < MAX_RECONNECT_ATTEMPTS
+}
+
+fn reset_reconnect_state() {
+    RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst);
+    RECONNECTING.store(false, Ordering::SeqCst);
+    RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
+}
+
+/// Stops any pending or active automatic reconnect before a deliberate
+/// disconnect or process shutdown.
+pub(crate) fn cancel_reconnect() {
+    WANT_CONNECTED.store(false, Ordering::SeqCst);
+    reset_reconnect_state();
+}
+
+fn schedule_reconnect(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    reason: &str,
+    was_connected: bool,
+    external_takeover: bool,
+) -> bool {
+    if !should_schedule_reconnect(
+        was_connected,
+        WANT_CONNECTED.load(Ordering::SeqCst),
+        external_takeover,
+        RECONNECT_ATTEMPTS.load(Ordering::SeqCst),
+    ) {
+        return false;
+    }
+    let attempt = RECONNECT_ATTEMPTS.load(Ordering::SeqCst) + 1;
+    RECONNECT_ATTEMPTS.store(attempt, Ordering::SeqCst);
+    RECONNECTING.store(true, Ordering::SeqCst);
+    let epoch = RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    let delay = reconnect_delay(attempt);
+    ui.set_connected(false);
+    ui.set_busy(true);
+    set_status(ui, "Reconnecting…");
+    push_log(
+        ui,
+        logs,
+        format!(
+            "connection dropped ({reason}); reconnecting attempt {attempt}/{MAX_RECONNECT_ATTEMPTS} in {}s",
+            delay.as_secs()
+        ),
+    );
+    let weak = ui.as_weak();
+    let logs = logs.clone();
+    let store = store.clone();
+    let engine = engine.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if RECONNECT_EPOCH.load(Ordering::SeqCst) != epoch
+                || !WANT_CONNECTED.load(Ordering::SeqCst)
+                || !RECONNECTING.load(Ordering::SeqCst)
+                || ui.get_connected()
+            {
+                return;
+            }
+            start_connection_inner(&ui, &store, &engine, &logs, false, true);
+        });
+    });
+    true
+}
+
 /// Fails a start that never reaches `Running`: without this the bar can sit in
 /// "Connecting…" forever, which is exactly when users start double-clicking.
 fn spawn_start_watchdog(
     ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
     engine: &EngineHandle,
     logs: &LogBuffer,
     native: bool,
@@ -10258,6 +10390,7 @@ fn spawn_start_watchdog(
 ) {
     let weak = ui.as_weak();
     let logs = logs.clone();
+    let store = store.clone();
     let engine = engine.clone();
     let started = session();
     std::thread::spawn(move || {
@@ -10273,9 +10406,9 @@ fn spawn_start_watchdog(
             STARTING.store(false, Ordering::SeqCst);
             SWITCHING.store(false, Ordering::SeqCst);
             *BUSY_SINCE.lock().unwrap() = None;
-            push_log(&ui, &logs, "connection timed out".to_string());
-            ui.set_busy(false);
-            set_status(&ui, "Connection timed out");
+            let reconnecting = RECONNECTING.load(Ordering::SeqCst);
+            let reason = "connection timed out".to_string();
+            push_log(&ui, &logs, reason.clone());
             if native {
                 // Keep no gate open for a backend that is being abandoned:
                 // a late UP would otherwise turn the bar green after the
@@ -10291,6 +10424,13 @@ fn spawn_start_watchdog(
             } else {
                 engine.stop();
             }
+            if schedule_reconnect(&ui, &store, &engine, &logs, &reason, reconnecting, false) {
+                return;
+            }
+            WANT_CONNECTED.store(false, Ordering::SeqCst);
+            reset_reconnect_state();
+            ui.set_busy(false);
+            set_status(&ui, "Connection timed out");
         });
     });
 }
@@ -10304,6 +10444,10 @@ fn cancel_starting(ui: &AppWindow, was_connected: bool) {
     *BUSY_SINCE.lock().unwrap() = None;
     ui.set_busy(false);
     ui.set_connected(was_connected);
+    if !was_connected {
+        WANT_CONNECTED.store(false, Ordering::SeqCst);
+        reset_reconnect_state();
+    }
     set_status(
         &ui,
         if was_connected {
@@ -10506,7 +10650,7 @@ fn session() -> u64 {
     SESSION.load(Ordering::SeqCst)
 }
 
-fn enter_starting_state(ui: &AppWindow, switching: bool) {
+fn enter_starting_state(ui: &AppWindow, switching: bool, reconnecting: bool) {
     let _ = new_session();
     *BUSY_SINCE.lock().unwrap() = Some(Instant::now());
     STARTING.store(true, Ordering::SeqCst);
@@ -10516,6 +10660,8 @@ fn enter_starting_state(ui: &AppWindow, switching: bool) {
         &ui,
         if switching {
             "Switching…"
+        } else if reconnecting {
+            "Reconnecting…"
         } else {
             "Connecting…"
         },
@@ -10626,6 +10772,26 @@ fn start_connection(
     logs: &LogBuffer,
     switching: bool,
 ) {
+    start_connection_inner(ui, store, engine, logs, switching, false);
+}
+
+fn start_connection_inner(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    switching: bool,
+    reconnecting: bool,
+) {
+    WANT_CONNECTED.store(true, Ordering::SeqCst);
+    if reconnecting {
+        RECONNECTING.store(true, Ordering::SeqCst);
+        RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst);
+    } else {
+        RECONNECTING.store(false, Ordering::SeqCst);
+        RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
+        RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst);
+    }
     // Flip the bar into the yellow connecting state before locking the store
     // or doing any engine work: the click must be acknowledged on the next
     // frame even when another thread holds the store lock.
@@ -10636,7 +10802,7 @@ fn start_connection(
     if switching {
         SWITCHING.store(true, Ordering::SeqCst);
     }
-    enter_starting_state(ui, switching);
+    enter_starting_state(ui, switching, reconnecting);
 
     let (settings, profile, profiles) = {
         let guard = store.lock().unwrap();
@@ -10747,7 +10913,7 @@ fn start_connection(
                 }
                 crate::start_native_tunnel(&start_json);
             });
-            spawn_start_watchdog(ui, engine, logs, true, Duration::from_secs(20));
+            spawn_start_watchdog(ui, store, engine, logs, true, Duration::from_secs(20));
             return;
         }
         #[cfg(not(target_os = "android"))]
@@ -10969,7 +11135,7 @@ fn start_connection(
                     }),
                 };
                 engine.start(spec);
-                spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(120));
+                spawn_start_watchdog(ui, store, engine, logs, false, Duration::from_secs(120));
                 return;
             }
             let desktop_sidecar = matches!(
@@ -11037,7 +11203,7 @@ fn start_connection(
                     }),
                 };
                 engine.start(spec);
-                spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(20));
+                spawn_start_watchdog(ui, store, engine, logs, false, Duration::from_secs(20));
                 return;
             }
             push_log(
@@ -11184,7 +11350,7 @@ fn start_connection(
     };
 
     engine.start(spec);
-    spawn_start_watchdog(ui, engine, logs, false, Duration::from_secs(20));
+    spawn_start_watchdog(ui, store, engine, logs, false, Duration::from_secs(20));
 }
 
 #[cfg(not(target_os = "android"))]
@@ -11220,6 +11386,7 @@ fn stop_connection(
     engine: &EngineHandle,
     logs: &LogBuffer,
 ) {
+    cancel_reconnect();
     NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
     ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
     let _ = new_session();
@@ -11268,6 +11435,7 @@ fn stop_connection(
 
 fn start_bridge(
     weak: Weak<AppWindow>,
+    engine: EngineHandle,
     events: Receiver<EngineEvent>,
     logs: LogBuffer,
     store: Arc<Mutex<Store>>,
@@ -11275,11 +11443,12 @@ fn start_bridge(
     std::thread::spawn(move || {
         while let Ok(event) = events.recv() {
             let weak = weak.clone();
+            let engine = engine.clone();
             let logs = logs.clone();
             let store = store.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
-                    apply_event(&ui, &logs, &store, event);
+                    apply_event(&ui, &engine, &logs, &store, event);
                 }
             });
         }
@@ -11325,7 +11494,13 @@ fn proxy_probe(port: u16) -> ProxyProbe {
     }
 }
 
-fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, event: EngineEvent) {
+fn apply_event(
+    ui: &AppWindow,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    store: &Arc<Mutex<Store>>,
+    event: EngineEvent,
+) {
     match event {
         EngineEvent::State(state) => match state {
             EngineState::Stopped => {
@@ -11340,11 +11515,17 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 if SWITCHING.load(Ordering::SeqCst) || STARTING.load(Ordering::SeqCst) {
                     return;
                 }
+                let had_live_tunnel = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+                    && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) != 0;
+                let was_connected = ui.get_connected() || had_live_tunnel;
+                if RECONNECTING.load(Ordering::SeqCst) && !was_connected {
+                    // A reconnect attempt's old backend is finishing teardown.
+                    return;
+                }
                 ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 ui.set_connected(false);
                 ui.set_busy(false);
                 clear_last_network();
-                set_status(&ui, "Disconnected");
                 ui.set_total_down_text("0 B".into());
                 ui.set_total_up_text("0 B".into());
                 ui.set_tunnel_ip("".into());
@@ -11383,6 +11564,20 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                     }
                 }
                 let _ = system_proxy::disable();
+                if schedule_reconnect(
+                    &ui,
+                    store,
+                    engine,
+                    logs,
+                    "connection closed",
+                    was_connected,
+                    external_takeover,
+                ) {
+                    return;
+                }
+                WANT_CONNECTED.store(false, Ordering::SeqCst);
+                reset_reconnect_state();
+                set_status(&ui, "Disconnected");
             }
             EngineState::Starting => {
                 STARTING.store(false, Ordering::SeqCst);
@@ -11393,6 +11588,8 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                     &ui,
                     if SWITCHING.load(Ordering::SeqCst) {
                         "Switching…"
+                    } else if RECONNECTING.load(Ordering::SeqCst) {
+                        "Reconnecting…"
                     } else {
                         "Connecting…"
                     },
@@ -11403,8 +11600,25 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 set_network_text(ui, "", "");
                 set_outbound_location(ui, None);
             }
+            EngineState::Reconnecting => {
+                STARTING.store(false, Ordering::SeqCst);
+                SWITCHING.store(false, Ordering::SeqCst);
+                clear_last_network();
+                ui.set_connected(false);
+                ui.set_busy(true);
+                set_status(&ui, "Reconnecting…");
+                ui.set_tunnel_ip("".into());
+                set_network_text(ui, "", "");
+                set_outbound_location(ui, None);
+            }
             EngineState::Running => {
                 SWITCHING.store(false, Ordering::SeqCst);
+                STARTING.store(false, Ordering::SeqCst);
+                WANT_CONNECTED.store(true, Ordering::SeqCst);
+                RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
+                if RECONNECTING.swap(false, Ordering::SeqCst) {
+                    push_log(ui, logs, "reconnected".to_string());
+                }
                 ui.set_connected(true);
                 set_status(&ui, "Connected");
                 set_traffic_totals(ui, 0, 0);
@@ -11578,6 +11792,10 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 stop_desktop_tunnel_async();
             }
             EngineState::Error(message) => {
+                let had_live_tunnel = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+                    && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) != 0;
+                let was_connected =
+                    ui.get_connected() || RECONNECTING.load(Ordering::SeqCst) || had_live_tunnel;
                 ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 let proxy_failure = PROXY_FAILURE.swap(false, Ordering::SeqCst);
                 STARTING.store(false, Ordering::SeqCst);
@@ -11609,20 +11827,6 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 if !blocked {
                     stop_desktop_tunnel_async();
                 }
-                // A short, user-facing reason (VPN permission denied, slot
-                // busy) is more useful than a generic "Core error"; long
-                // engine diagnostics stay in the log.
-                let short = !message.is_empty() && message.chars().count() <= 48;
-                set_status(
-                    &ui,
-                    if short {
-                        message.clone()
-                    } else if blocked {
-                        "Core error · traffic blocked".to_string()
-                    } else {
-                        "Core error".to_string()
-                    },
-                );
                 set_network_text(ui, "", "");
                 set_outbound_location(ui, None);
                 #[cfg(not(target_os = "android"))]
@@ -11653,6 +11857,40 @@ fn apply_event(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, even
                 // Android: for core failures the existing TUN stays up as a
                 // blackhole so apps cannot fall back to the physical network.
                 push_log(ui, logs, message.clone());
+                if schedule_reconnect(
+                    &ui,
+                    store,
+                    engine,
+                    logs,
+                    &message,
+                    was_connected,
+                    external_takeover,
+                ) {
+                    return;
+                }
+                if was_connected && WANT_CONNECTED.load(Ordering::SeqCst) {
+                    push_log(
+                        ui,
+                        logs,
+                        format!("reconnect failed after {MAX_RECONNECT_ATTEMPTS} attempts"),
+                    );
+                }
+                WANT_CONNECTED.store(false, Ordering::SeqCst);
+                reset_reconnect_state();
+                // A short, user-facing reason (VPN permission denied, slot
+                // busy) is more useful than a generic "Core error"; long
+                // engine diagnostics stay in the log.
+                let short = !message.is_empty() && message.chars().count() <= 48;
+                set_status(
+                    &ui,
+                    if short {
+                        message.clone()
+                    } else if blocked {
+                        "Core error · traffic blocked".to_string()
+                    } else {
+                        "Core error".to_string()
+                    },
+                );
             }
         },
         EngineEvent::Log { stream, line } => {
@@ -12440,7 +12678,8 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 mod tests {
     use super::{
         display_name, group_model, inline_openvpn_auth_refs, mask_ipv4, mask_ipv6,
-        openvpn_needs_auth, openvpn_uses_tap, should_ignore_toggle,
+        openvpn_needs_auth, openvpn_uses_tap, reconnect_delay, should_ignore_toggle,
+        should_schedule_reconnect, MAX_RECONNECT_ATTEMPTS,
     };
     use bamdad_core::config::{self, Store};
     use bamdad_core::CoreKind;
@@ -14040,6 +14279,31 @@ mod tests {
         assert_eq!(super::latency_ms("—"), None);
         assert_eq!(super::latency_ms("…"), None);
         assert_eq!(super::latency_ms("timeout"), None);
+    }
+
+    #[test]
+    fn reconnect_policy_backs_off_and_respects_user_actions() {
+        assert_eq!(reconnect_delay(1).as_secs(), 1);
+        assert_eq!(reconnect_delay(2).as_secs(), 2);
+        assert_eq!(reconnect_delay(3).as_secs(), 4);
+        assert_eq!(reconnect_delay(4).as_secs(), 8);
+        assert_eq!(reconnect_delay(5).as_secs(), 10);
+        assert!(should_schedule_reconnect(true, true, false, 0));
+        assert!(should_schedule_reconnect(
+            true,
+            true,
+            false,
+            MAX_RECONNECT_ATTEMPTS - 1
+        ));
+        assert!(!should_schedule_reconnect(
+            true,
+            true,
+            false,
+            MAX_RECONNECT_ATTEMPTS
+        ));
+        assert!(!should_schedule_reconnect(false, true, false, 0));
+        assert!(!should_schedule_reconnect(true, false, false, 0));
+        assert!(!should_schedule_reconnect(true, true, true, 0));
     }
 
     #[test]

@@ -667,6 +667,9 @@ msgstr "متصل"
 msgid "Connecting…"
 msgstr "در حال اتصال…"
 
+msgid "Reconnecting…"
+msgstr "در حال اتصال مجدد…"
+
 msgid "Core error"
 msgstr "خطای هسته"
 

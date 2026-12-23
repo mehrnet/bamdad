@@ -371,10 +371,15 @@ can block, and only the current attempt may change it.
   forever behind a bar that cannot stop it.
 - An OpenVPN **transport drop after connecting** is a reconnect, not a failure:
   the VpnService stays alive across the core's tun teardown, the bar shows
-  Connecting, and the core re-establishes on its own schedule. Only when its
-  retry budget is exhausted is a `OpenVPN connection lost` error reported and
-  the core stopped. The TCP reconnect path is covered by an emulator smoke
-  that drops a live server and restores it, then runs three stop/start cycles.
+  **Reconnecting…**, and the core re-establishes on its own schedule. Only when
+  its retry budget is exhausted is a `OpenVPN connection lost` error reported
+  and the core stopped. The TCP reconnect path is covered by an emulator smoke
+  that drops a live server and restores it, asserts the Reconnecting state,
+  then runs three stop/start cycles.
+- An unexpected core, sidecar, or native tunnel drop after a connection is
+  established also enters **Reconnecting…** and retries with backoff (up to
+  five attempts). Deliberate disconnects, startup failures before the first
+  connection, and external VPN takeovers do not auto-reconnect.
 - Each OpenVPN session is tagged with a native generation. A destroyed
   service's late events or tun requests are dropped, so a rapid profile
   switch cannot feed the old core's state into the next session. The native

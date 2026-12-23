@@ -154,6 +154,10 @@ if ! grep -q 'event TRANSPORT_ERROR' "$OUT/logcat-drop.txt"; then
     echo 'transport-drop-not-seen'
     exit 1
 fi
+if ! grep -q 'BamdadTunnel: reconnecting' "$OUT/logcat-drop.txt"; then
+    echo 'reconnecting-state-not-shown'
+    exit 1
+fi
 
 # Bring the listener back; the client retries every few seconds.
 sudo truncate -s 0 "$WORK/server-tcp.log" 2>/dev/null || true
