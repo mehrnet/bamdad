@@ -484,12 +484,13 @@ pub fn tunnel_latency(
         )));
     }
 
-    let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{http_port}"))
+    let proxy = ureq::Proxy::new(&format!("http://127.0.0.1:{http_port}"))
         .map_err(|error| CoreError::Spawn(format!("probe proxy: {error}")))?;
-    let agent = ureq::AgentBuilder::new()
-        .proxy(proxy)
-        .timeout(Duration::from_millis(2_000))
-        .build();
+    let agent = crate::http::agent_builder()
+        .proxy(Some(proxy))
+        .timeout_global(Some(Duration::from_millis(2_000)))
+        .build()
+        .new_agent();
 
     // Pre-warm: find a target that answers and prime the pooled TLS
     // connection. The warm-up request itself is not part of the result.
@@ -554,7 +555,7 @@ fn measure_best_of_three(agent: &ureq::Agent, target: &'static str) -> Option<u6
 
 fn fetch_204(agent: &ureq::Agent, url: &str) -> bool {
     match agent.get(url).call() {
-        Ok(response) => (200..400).contains(&response.status()),
+        Ok(response) => (200..400).contains(&response.status().as_u16()),
         Err(_) => false,
     }
 }
