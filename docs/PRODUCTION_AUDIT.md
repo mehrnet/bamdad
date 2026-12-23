@@ -22,6 +22,26 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.7
+
+- **ZIP 9 migration.** Upgraded `zip` to 9 with deflate-only features, adapted
+  to fallible decoded entry names in ZIP import and the Windows updater, and
+  added updater archive extraction tests for safe extraction and unsafe-path
+  rejection.
+- **ureq 3 migration.** Upgraded `ureq` to 3 with an explicit pure-Rust ring
+  TLS provider, webpki roots, gzip, and SOCKS proxy support. Shared agent
+  configuration disables implicit environment proxies, uses `socks5h://` to
+  keep remote DNS resolution, and migrated headers, bodies, timeouts, and
+  response status handling across updates, subscriptions, and probes.
+- **Android toolchain modernization.** Upgraded AGP to 9.5.1, Gradle to
+  9.6.0, and built-in Kotlin with KGP 2.5.0; removed the incompatible
+  `kotlin-android` plugin, raised compileSdk to 37.2 and build-tools to 36.0.0,
+  and updated CI SDK/Gradle setup. Also refreshed AndroidX annotation,
+  collection, core, coroutines, and zip4j to current stable releases.
+- **Validated release matrix.** Native CI, desktop live probes, self-update
+  handoffs, release dry-run Android APKs, and the full Android emulator smoke
+  matrix were exercised after the migrations.
+
 ## v2.2.6
 
 - **Android native string localization.** Dialogs, pickers, toasts, package
