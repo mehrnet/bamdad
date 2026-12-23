@@ -284,7 +284,10 @@ fn read_import_entries(path: &std::path::Path) -> Result<(String, Vec<serde_json
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().replace('\\', "/");
+        let name = entry
+            .name()
+            .map_err(|error| error.to_string())?
+            .replace('\\', "/");
         if name.starts_with("__MACOSX/")
             || name
                 .rsplit('/')

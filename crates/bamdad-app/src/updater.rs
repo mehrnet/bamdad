@@ -321,24 +321,21 @@ fn windows_installed() -> bool {
     normalize(parent) == normalize(&expected)
 }
 
-#[cfg(windows)]
-fn extract_zip(asset: &Path, updates: &Path, version: &str) -> Result<PathBuf, String> {
-    let stage = updates.join(format!("extract-{version}"));
-    let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(&stage).map_err(|error| error.to_string())?;
-    let file = File::open(asset).map_err(|error| error.to_string())?;
-    let mut archive = zip::ZipArchive::new(BufReader::new(file))
+fn extract_zip_archive<R: io::Read + io::Seek>(reader: R, stage: &Path) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(reader)
         .map_err(|error| format!("could not open the update archive: {error}"))?;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
             .map_err(|error| format!("could not read update archive: {error}"))?;
-        let name = entry.name().to_string();
-        let relative = Path::new(&name);
-        if relative.components().any(|component| {
-            !matches!(component, Component::Normal(_) | Component::CurDir)
-        }) {
-            let _ = fs::remove_dir_all(&stage);
+        let name = entry
+            .name()
+            .map_err(|error| format!("could not read update archive entry name: {error}"))?;
+        let relative = Path::new(name.as_ref());
+        if relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
+        {
             return Err("the update archive contains an unsafe path".to_string());
         }
         let destination = stage.join(relative);
@@ -351,6 +348,19 @@ fn extract_zip(asset: &Path, updates: &Path, version: &str) -> Result<PathBuf, S
             let mut output = File::create(&destination).map_err(|error| error.to_string())?;
             io::copy(&mut entry, &mut output).map_err(|error| error.to_string())?;
         }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn extract_zip(asset: &Path, updates: &Path, version: &str) -> Result<PathBuf, String> {
+    let stage = updates.join(format!("extract-{version}"));
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(|error| error.to_string())?;
+    let file = File::open(asset).map_err(|error| error.to_string())?;
+    if let Err(error) = extract_zip_archive(BufReader::new(file), &stage) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
     }
     Ok(stage)
 }
@@ -443,3 +453,61 @@ fn apply_windows_portable(
     ))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn extracts_safe_update_archive() {
+        let dir = std::env::temp_dir().join(format!(
+            "bamdad-update-extract-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .add_directory("bin/", SimpleFileOptions::default())
+            .unwrap();
+        writer
+            .start_file("bin/bamdad", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"#!/bin/sh\necho ok\n").unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+
+        extract_zip_archive(Cursor::new(bytes), &dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("bin").join("bamdad")).unwrap(),
+            "#!/bin/sh\necho ok\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_unsafe_update_archive_path() {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("../outside.txt", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"escape").unwrap();
+        let bytes = writer.finish().unwrap().into_inner();
+        let dir = std::env::temp_dir().join(format!(
+            "bamdad-update-unsafe-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let error = extract_zip_archive(Cursor::new(bytes), &dir).unwrap_err();
+        assert!(error.contains("unsafe path"));
+        assert!(!dir.parent().unwrap().join("outside.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
