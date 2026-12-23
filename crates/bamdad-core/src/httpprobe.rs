@@ -591,10 +591,11 @@ const MAX_HEADER_BYTES: usize = 32 * 1024;
 
 /// A warm HTTP/1.1 connection to the probe target.
 ///
-/// ureq 2.x does not return proxied connections to its pool: the return key
-/// omits the proxy while the lookup key includes it. That made every sample pay
-/// a fresh SOCKS + TLS handshake and inflated the displayed latency. This type
-/// owns the SOCKS/TLS connection and reuses it for the warm-up and all samples.
+/// ureq 2.x did not return proxied connections to its pool: the return key
+/// omitted the proxy while the lookup key included it. That made every sample
+/// pay a fresh SOCKS + TLS handshake and inflated the displayed latency. This
+/// type owns the SOCKS/TLS connection and reuses it for the warm-up and all
+/// samples.
 struct ProbeConnection {
     stream: StreamOwned<ClientConnection, TcpStream>,
 }
@@ -698,7 +699,9 @@ fn tls_config() -> Arc<ClientConfig> {
             let mut roots = RootCertStore::empty();
             roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             Arc::new(
-                ClientConfig::builder()
+                ClientConfig::builder_with_provider(crate::http::crypto_provider())
+                    .with_safe_default_protocol_versions()
+                    .expect("ring provider supports the default TLS versions")
                     .with_root_certificates(roots)
                     .with_no_client_auth(),
             )

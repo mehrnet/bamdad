@@ -8,6 +8,7 @@ pub mod config;
 pub mod device;
 pub mod engine;
 pub mod error;
+pub mod http;
 pub mod httpprobe;
 pub mod kind;
 pub mod link;

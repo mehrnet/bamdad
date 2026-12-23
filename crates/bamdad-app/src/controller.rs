@@ -2891,18 +2891,19 @@ fn doh_lookup(
     url.query_pairs_mut()
         .append_pair("name", host)
         .append_pair("type", kind);
-    let mut builder = ureq::AgentBuilder::new().timeout(Duration::from_secs(4));
+    let mut builder =
+        bamdad_core::http::agent_builder().timeout_global(Some(Duration::from_secs(4)));
     if let Some(port) = socks_port {
-        let proxy = ureq::Proxy::new(&format!("socks5://127.0.0.1:{port}")).ok()?;
-        builder = builder.proxy(proxy);
+        let proxy = ureq::Proxy::new(&format!("socks5h://127.0.0.1:{port}")).ok()?;
+        builder = builder.proxy(Some(proxy));
     }
-    let agent = builder.build();
-    let response = agent
+    let agent = builder.build().new_agent();
+    let mut response = agent
         .get(url.as_str())
-        .set("Accept", "application/dns-json")
+        .header("Accept", "application/dns-json")
         .call()
         .ok()?;
-    let body = response.into_string().ok()?;
+    let body = response.body_mut().read_to_string().ok()?;
     let value: serde_json::Value = serde_json::from_str(&body).ok()?;
     parse_doh_answer(&value, record_type)
 }
@@ -3218,12 +3219,12 @@ fn system_prefers_dark() -> bool {
 /// Cloudflare's trace endpoint answers on a fixed IP, so it works even when
 /// DNS inside the tunnel is slow or broken.
 fn fetch_trace_ip(url: &str, ipv6: bool, socks_port: Option<u16>) -> Option<std::net::IpAddr> {
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(4))
-        .timeout(Duration::from_secs(7));
+    let mut builder = bamdad_core::http::agent_builder()
+        .timeout_connect(Some(Duration::from_secs(4)))
+        .timeout_global(Some(Duration::from_secs(7)));
     if let Some(port) = socks_port {
-        match ureq::Proxy::new(format!("socks5://127.0.0.1:{port}")) {
-            Ok(proxy) => builder = builder.proxy(proxy),
+        match ureq::Proxy::new(&format!("socks5h://127.0.0.1:{port}")) {
+            Ok(proxy) => builder = builder.proxy(Some(proxy)),
             Err(error) => {
                 #[cfg(target_os = "android")]
                 crate::logcat(&format!("public exit: bad proxy: {error}"));
@@ -3231,8 +3232,8 @@ fn fetch_trace_ip(url: &str, ipv6: bool, socks_port: Option<u16>) -> Option<std:
             }
         }
     }
-    let agent = builder.build();
-    let response = match agent.get(url).call() {
+    let agent = builder.build().new_agent();
+    let mut response = match agent.get(url).call() {
         Ok(response) => response,
         Err(error) => {
             #[cfg(target_os = "android")]
@@ -3240,7 +3241,7 @@ fn fetch_trace_ip(url: &str, ipv6: bool, socks_port: Option<u16>) -> Option<std:
             return None;
         }
     };
-    let body = match response.into_string() {
+    let body = match response.body_mut().read_to_string() {
         Ok(body) => body,
         Err(error) => {
             #[cfg(target_os = "android")]
@@ -3337,16 +3338,17 @@ fn extract_user_ip(body: &str, ipv6: bool) -> Option<std::net::IpAddr> {
 }
 
 fn fetch_direct_text(url: &str) -> Option<String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(3))
-        .timeout(Duration::from_secs(5))
-        .build();
-    let response = agent
+    let agent = bamdad_core::http::agent_builder()
+        .timeout_connect(Some(Duration::from_secs(3)))
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .new_agent();
+    let mut response = agent
         .get(url)
-        .set("User-Agent", concat!("Bamdad/", env!("CARGO_PKG_VERSION")))
+        .header("User-Agent", concat!("Bamdad/", env!("CARGO_PKG_VERSION")))
         .call()
         .ok()?;
-    response.into_string().ok()
+    response.body_mut().read_to_string().ok()
 }
 
 fn fetch_user_ip(ipv6: bool) -> Option<std::net::IpAddr> {
@@ -4305,7 +4307,7 @@ impl UpdateProxy {
     fn uri(self) -> Option<String> {
         match self {
             Self::Http(port) => Some(format!("http://127.0.0.1:{port}")),
-            Self::Socks(port) => Some(format!("socks5://127.0.0.1:{port}")),
+            Self::Socks(port) => Some(format!("socks5h://127.0.0.1:{port}")),
             Self::Direct => None,
         }
     }
@@ -4347,27 +4349,27 @@ fn update_agent(
     connect_timeout: Option<Duration>,
     route: UpdateProxy,
 ) -> ureq::Agent {
-    let mut builder = ureq::AgentBuilder::new()
-        .timeout(timeout)
-        .user_agent(&bamdad_core::device::user_agent());
+    let mut builder = bamdad_core::http::agent_builder()
+        .timeout_global(Some(timeout))
+        .user_agent(bamdad_core::device::user_agent());
     if let Some(connect_timeout) = connect_timeout {
-        builder = builder.timeout_connect(connect_timeout);
+        builder = builder.timeout_connect(Some(connect_timeout));
     }
     if let Some(uri) = route.uri() {
-        if let Ok(proxy) = ureq::Proxy::new(uri) {
-            builder = builder.proxy(proxy);
+        if let Ok(proxy) = ureq::Proxy::new(&uri) {
+            builder = builder.proxy(Some(proxy));
         }
     }
-    builder.build()
+    builder.build().new_agent()
 }
 
 fn fetch_release_result() -> Result<ReleaseInfo, String> {
     let mut errors = Vec::new();
     for route in update_proxy_routes() {
         let agent = update_agent(Duration::from_secs(20), None, route);
-        let response = match agent
+        let mut response = match agent
             .get("https://api.github.com/repos/mehrnet/bamdad/releases/latest")
-            .set("Accept", "application/vnd.github+json")
+            .header("Accept", "application/vnd.github+json")
             .call()
         {
             Ok(response) => response,
@@ -4376,7 +4378,7 @@ fn fetch_release_result() -> Result<ReleaseInfo, String> {
                 continue;
             }
         };
-        let body = match response.into_string() {
+        let body = match response.body_mut().read_to_string() {
             Ok(body) => body,
             Err(error) => {
                 errors.push(format!("{}: {error}", route.label()));
@@ -4617,7 +4619,10 @@ fn spawn_update_download_worker(record: UpdateDownloadRecord) {
     });
 }
 
-fn open_update_request(url: &str, downloaded: u64) -> Result<ureq::Response, String> {
+fn open_update_request(
+    url: &str,
+    downloaded: u64,
+) -> Result<ureq::http::Response<ureq::Body>, String> {
     let mut errors = Vec::new();
     for route in update_proxy_routes() {
         let agent = update_agent(
@@ -4628,11 +4633,11 @@ fn open_update_request(url: &str, downloaded: u64) -> Result<ureq::Response, Str
         let mut request = agent.get(url);
         let range = format!("bytes={downloaded}-");
         if downloaded > 0 {
-            request = request.set("Range", &range);
+            request = request.header("Range", &range);
         }
         match request.call() {
             Ok(response) => {
-                let status = response.status();
+                let status = response.status().as_u16();
                 if status == 200 || status == 206 {
                     return Ok(response);
                 }
@@ -4700,7 +4705,7 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
         let failure = match open_update_request(&record.url, downloaded) {
             Err(error) => Some(error),
             Ok(response) => {
-                let status = response.status();
+                let status = response.status().as_u16();
                 if status != 200 && status != 206 {
                     Some(format!("server returned HTTP {status}"))
                 } else {
@@ -4708,14 +4713,12 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
                         downloaded = 0;
                     }
                     let response_total = if status == 206 {
-                        response
-                            .header("Content-Range")
+                        response_header(&response, "Content-Range")
                             .and_then(|value| value.rsplit('/').next())
                             .and_then(|value| value.trim().parse::<u64>().ok())
                             .unwrap_or(0)
                     } else {
-                        response
-                            .header("Content-Length")
+                        response_header(&response, "Content-Length")
                             .and_then(|value| value.trim().parse::<u64>().ok())
                             .unwrap_or(0)
                     };
@@ -4756,7 +4759,7 @@ fn run_update_download_worker(mut record: UpdateDownloadRecord) {
                         );
                         return;
                     }
-                    let mut reader = response.into_reader();
+                    let mut reader = response.into_body().into_reader();
                     let mut buffer = [0u8; 64 * 1024];
                     let mut read_error = None;
                     loop {
@@ -5145,7 +5148,7 @@ fn download_string(url: &str) -> Result<String, String> {
     for route in update_proxy_routes() {
         let agent = update_agent(Duration::from_secs(30), None, route);
         match agent.get(url).call() {
-            Ok(response) => match response.into_string() {
+            Ok(mut response) => match response.body_mut().read_to_string() {
                 Ok(body) => return Ok(body),
                 Err(error) => errors.push(format!("{}: {error}", route.label())),
             },
@@ -9002,11 +9005,14 @@ fn fetch_subscription(
     let proxy_port = proxy_port.filter(|_| !loopback);
     let agent = match proxy_port {
         Some(port) => {
-            let proxy = ureq::Proxy::new(format!("http://127.0.0.1:{port}"))
+            let proxy = ureq::Proxy::new(&format!("http://127.0.0.1:{port}"))
                 .map_err(|error| anyhow::anyhow!("invalid subscription proxy: {error}"))?;
-            ureq::AgentBuilder::new().proxy(proxy).build()
+            bamdad_core::http::agent_builder()
+                .proxy(Some(proxy))
+                .build()
+                .new_agent()
         }
-        None => ureq::agent(),
+        None => bamdad_core::http::agent_builder().build().new_agent(),
     };
     // Providers increasingly gate the payload on device identity. Compute it
     // on this background thread: the model lookup can start a hidden `reg` or
@@ -9015,23 +9021,24 @@ fn fetch_subscription(
     let device_os = bamdad_core::device::os_name();
     let os_release = bamdad_core::device::os_version();
     let device_model = bamdad_core::device::model();
-    let response = agent
+    let mut response = agent
         .get(&request_url)
         // Panels choose the payload by client; identify Bamdad explicitly.
-        .set("User-Agent", user_agent)
-        .set("x-hwid", &hwid)
-        .set("x-device-os", device_os)
-        .set("x-ver-os", &os_release)
-        .set("x-device-model", &device_model)
-        .timeout(Duration::from_secs(25))
+        .header("User-Agent", user_agent)
+        .header("x-hwid", &hwid)
+        .header("x-device-os", device_os)
+        .header("x-ver-os", &os_release)
+        .header("x-device-model", &device_model)
+        .config()
+        .timeout_global(Some(Duration::from_secs(25)))
+        .build()
         .call()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
     let header_meta = subscription_meta_from_headers(&response);
-    let title = response
-        .header("profile-title")
-        .and_then(subscription_title);
+    let title = response_header(&response, "profile-title").and_then(subscription_title);
     let body = response
-        .into_string()
+        .body_mut()
+        .read_to_string()
         .map_err(|error| anyhow::anyhow!("{error}"))?;
 
     // Comments can carry the same metadata for panels that cannot set
@@ -9058,6 +9065,16 @@ fn fetch_subscription(
                 .and_then(|url| url.host_str().map(ToOwned::to_owned))
         });
     Ok((title, meta, nodes))
+}
+
+fn response_header<'a>(
+    response: &'a ureq::http::Response<ureq::Body>,
+    name: &str,
+) -> Option<&'a str> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
 }
 
 /// Decode a provider header value. Panels send non-ASCII titles/names as UTF-8
@@ -9135,28 +9152,25 @@ fn parse_subscription_userinfo(value: &str, meta: &mut config::SubscriptionMeta)
     }
 }
 
-fn subscription_meta_from_headers(response: &ureq::Response) -> config::SubscriptionMeta {
+fn subscription_meta_from_headers(
+    response: &ureq::http::Response<ureq::Body>,
+) -> config::SubscriptionMeta {
     let mut meta = config::SubscriptionMeta {
-        title: response
-            .header("profile-title")
+        title: response_header(response, "profile-title")
             .map(header_text)
             .filter(|text| !text.is_empty()),
-        web_page: response
-            .header("profile-web-page-url")
-            .and_then(provider_url),
-        support: response.header("support-url").and_then(provider_url),
-        update_interval_hours: response
-            .header("profile-update-interval")
+        web_page: response_header(response, "profile-web-page-url").and_then(provider_url),
+        support: response_header(response, "support-url").and_then(provider_url),
+        update_interval_hours: response_header(response, "profile-update-interval")
             .and_then(|value| header_text(value).parse::<u32>().ok())
             .filter(|hours| *hours > 0),
-        announce: response
-            .header("announce")
+        announce: response_header(response, "announce")
             .map(header_text)
             .filter(|text| !text.is_empty()),
-        announce_url: response.header("announce-url").and_then(provider_url),
+        announce_url: response_header(response, "announce-url").and_then(provider_url),
         ..Default::default()
     };
-    if let Some(userinfo) = response.header("subscription-userinfo") {
+    if let Some(userinfo) = response_header(response, "subscription-userinfo") {
         parse_subscription_userinfo(&header_text(userinfo), &mut meta);
     }
     meta
