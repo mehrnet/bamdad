@@ -377,9 +377,11 @@ can block, and only the current attempt may change it.
   that drops a live server and restores it, asserts the Reconnecting state,
   then runs three stop/start cycles.
 - An unexpected core, sidecar, or native tunnel drop after a connection is
-  established also enters **Reconnecting…** and retries with backoff (up to
-  five attempts). Deliberate disconnects, startup failures before the first
-  connection, and external VPN takeovers do not auto-reconnect.
+  established also enters **Reconnecting…** and retries with backoff. The
+  default budget is 30 attempts, configurable under Settings → Network
+  (`Reconnect attempts`, with `0` retrying until you disconnect). Deliberate
+  disconnects, startup failures before the first connection, and external VPN
+  takeovers do not auto-reconnect.
 - Each OpenVPN session is tagged with a native generation. A destroyed
   service's late events or tun requests are dropped, so a rapid profile
   switch cannot feed the old core's state into the next session. The native

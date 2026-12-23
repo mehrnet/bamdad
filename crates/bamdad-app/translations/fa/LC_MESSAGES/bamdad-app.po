@@ -670,6 +670,12 @@ msgstr "در حال اتصال…"
 msgid "Reconnecting…"
 msgstr "در حال اتصال مجدد…"
 
+msgid "RECONNECT ATTEMPTS"
+msgstr "تعداد تلاش‌های اتصال مجدد"
+
+msgid "30 (0 = unlimited)"
+msgstr "30 (0 = نامحدود)"
+
 msgid "Core error"
 msgstr "خطای هسته"
 

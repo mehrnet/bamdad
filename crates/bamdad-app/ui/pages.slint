@@ -205,6 +205,7 @@ export component SettingsPage inherits Rectangle {
     in property <[string]> logs;
     in-out property <string> socks-port;
     in-out property <string> http-port;
+    in-out property <string> reconnect-attempts: "30";
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
     in-out property <bool> custom-csd: true;
@@ -240,7 +241,7 @@ export component SettingsPage inherits Rectangle {
     callback set-custom-csd(bool);
     callback pick-split-apps(string);
     callback open-licenses();
-    callback save-settings(string, string, bool, string, string, string, string, string, string) -> bool;
+    callback save-settings(string, string, bool, string, string, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
     callback set-bypass-country(string, bool);
     callback set-split-mode(string);
@@ -275,6 +276,7 @@ export component SettingsPage inherits Rectangle {
             root.bypass-cidrs,
             root.tunnel-routes,
             root.subscription-ua,
+            root.reconnect-attempts,
         );
     }
 
@@ -539,6 +541,17 @@ export component SettingsPage inherits Rectangle {
 
                     VerticalLayout {
                         spacing: 10px;
+                        EditField {
+                            label: @tr("RECONNECT ATTEMPTS");
+                            value: root.reconnect-attempts;
+                            placeholder: @tr("30 (0 = unlimited)");
+                            commit(old, new) => {
+                                root.reconnect-attempts = new;
+                                if (root.persist()) { return true; }
+                                root.reconnect-attempts = old;
+                                return false;
+                            }
+                        }
                         EditField {
                             label: @tr("CUSTOM DNS");
                             value: root.custom-dns;

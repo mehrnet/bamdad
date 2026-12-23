@@ -123,7 +123,6 @@ static RECONNECT_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
 /// Invalidates pending reconnect timers when the user disconnects or a new
 /// attempt supersedes them.
 static RECONNECT_EPOCH: AtomicU64 = AtomicU64::new(0);
-const MAX_RECONNECT_ATTEMPTS: u32 = 5;
 /// Ping results arrive one by one; rebuilding the whole row model for each of
 /// them is O(n²) on ping-all. Coalesce into at most one rebuild per 120 ms,
 /// with a trailing refresh so the last result is never lost.
@@ -5473,6 +5472,7 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_total_up_text("0 B".into());
     ui.set_socks_port(store.settings.socks_port.to_string().into());
     ui.set_http_port(store.settings.http_port.to_string().into());
+    ui.set_reconnect_attempts(store.settings.reconnect_attempts.to_string().into());
     ui.set_system_proxy(store.settings.system_proxy);
     ui.set_kill_switch(store.settings.kill_switch);
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
@@ -7135,7 +7135,8 @@ fn setup_callbacks(
                   split_apps,
                   bypass_cidrs,
                   tunnel_routes,
-                  subscription_ua|
+                  subscription_ua,
+                  reconnect_attempts|
                   -> bool {
                 let Some(ui) = weak.upgrade() else {
                     return false;
@@ -7151,6 +7152,17 @@ fn setup_callbacks(
                     Ok(port) => port,
                     Err(_) => {
                         push_log(&ui, &logs, "invalid HTTP port".to_string());
+                        return false;
+                    }
+                };
+                let reconnect_attempts: u32 = match reconnect_attempts.trim().parse() {
+                    Ok(attempts) => attempts,
+                    Err(_) => {
+                        push_log(
+                            &ui,
+                            &logs,
+                            "invalid reconnect attempts (use 0 for unlimited)".to_string(),
+                        );
                         return false;
                     }
                 };
@@ -7174,6 +7186,7 @@ fn setup_callbacks(
                     guard.settings.bypass_cidrs = bypass_cidrs.trim().to_string();
                     guard.settings.tunnel_routes = tunnel_routes.trim().to_string();
                     guard.settings.subscription_ua = subscription_ua.trim().to_string();
+                    guard.settings.reconnect_attempts = reconnect_attempts;
                     apply_tunnel_options(&guard.settings, &guard.profiles);
                     crate::persist::save(&guard);
                 }
@@ -7183,6 +7196,7 @@ fn setup_callbacks(
                 ui.set_socks_port(socks_port.to_string().into());
                 ui.set_http_port(http_port.to_string().into());
                 ui.set_subscription_ua(subscription_ua.trim().into());
+                ui.set_reconnect_attempts(reconnect_attempts.to_string().into());
                 push_log(
                     &ui,
                     &logs,
@@ -10307,8 +10321,12 @@ fn should_schedule_reconnect(
     want_connected: bool,
     external_takeover: bool,
     attempts: u32,
+    max_attempts: u32,
 ) -> bool {
-    was_connected && want_connected && !external_takeover && attempts < MAX_RECONNECT_ATTEMPTS
+    was_connected
+        && want_connected
+        && !external_takeover
+        && (max_attempts == 0 || attempts < max_attempts)
 }
 
 fn reset_reconnect_state() {
@@ -10333,11 +10351,16 @@ fn schedule_reconnect(
     was_connected: bool,
     external_takeover: bool,
 ) -> bool {
+    let max_attempts = store
+        .lock()
+        .map(|guard| guard.settings.reconnect_attempts)
+        .unwrap_or(config::DEFAULT_RECONNECT_ATTEMPTS);
     if !should_schedule_reconnect(
         was_connected,
         WANT_CONNECTED.load(Ordering::SeqCst),
         external_takeover,
         RECONNECT_ATTEMPTS.load(Ordering::SeqCst),
+        max_attempts,
     ) {
         return false;
     }
@@ -10346,6 +10369,11 @@ fn schedule_reconnect(
     RECONNECTING.store(true, Ordering::SeqCst);
     let epoch = RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
     let delay = reconnect_delay(attempt);
+    let progress = if max_attempts == 0 {
+        format!("{attempt} (unlimited)")
+    } else {
+        format!("{attempt}/{max_attempts}")
+    };
     ui.set_connected(false);
     ui.set_busy(true);
     set_status(ui, "Reconnecting…");
@@ -10353,7 +10381,7 @@ fn schedule_reconnect(
         ui,
         logs,
         format!(
-            "connection dropped ({reason}); reconnecting attempt {attempt}/{MAX_RECONNECT_ATTEMPTS} in {}s",
+            "connection dropped ({reason}); reconnecting attempt {progress} in {}s",
             delay.as_secs()
         ),
     );
@@ -11869,10 +11897,14 @@ fn apply_event(
                     return;
                 }
                 if was_connected && WANT_CONNECTED.load(Ordering::SeqCst) {
+                    let max_attempts = store
+                        .lock()
+                        .map(|guard| guard.settings.reconnect_attempts)
+                        .unwrap_or(config::DEFAULT_RECONNECT_ATTEMPTS);
                     push_log(
                         ui,
                         logs,
-                        format!("reconnect failed after {MAX_RECONNECT_ATTEMPTS} attempts"),
+                        format!("reconnect failed after {max_attempts} attempts"),
                     );
                 }
                 WANT_CONNECTED.store(false, Ordering::SeqCst);
@@ -12679,7 +12711,7 @@ mod tests {
     use super::{
         display_name, group_model, inline_openvpn_auth_refs, mask_ipv4, mask_ipv6,
         openvpn_needs_auth, openvpn_uses_tap, reconnect_delay, should_ignore_toggle,
-        should_schedule_reconnect, MAX_RECONNECT_ATTEMPTS,
+        should_schedule_reconnect,
     };
     use bamdad_core::config::{self, Store};
     use bamdad_core::CoreKind;
@@ -14288,22 +14320,22 @@ mod tests {
         assert_eq!(reconnect_delay(3).as_secs(), 4);
         assert_eq!(reconnect_delay(4).as_secs(), 8);
         assert_eq!(reconnect_delay(5).as_secs(), 10);
-        assert!(should_schedule_reconnect(true, true, false, 0));
+        assert_eq!(reconnect_delay(6).as_secs(), 10);
+        let limit = config::DEFAULT_RECONNECT_ATTEMPTS;
+        assert!(limit >= 30);
+        assert!(should_schedule_reconnect(true, true, false, 0, limit));
         assert!(should_schedule_reconnect(
             true,
             true,
             false,
-            MAX_RECONNECT_ATTEMPTS - 1
+            limit - 1,
+            limit
         ));
-        assert!(!should_schedule_reconnect(
-            true,
-            true,
-            false,
-            MAX_RECONNECT_ATTEMPTS
-        ));
-        assert!(!should_schedule_reconnect(false, true, false, 0));
-        assert!(!should_schedule_reconnect(true, false, false, 0));
-        assert!(!should_schedule_reconnect(true, true, true, 0));
+        assert!(!should_schedule_reconnect(true, true, false, limit, limit));
+        assert!(should_schedule_reconnect(true, true, false, 1_000, 0));
+        assert!(!should_schedule_reconnect(false, true, false, 0, limit));
+        assert!(!should_schedule_reconnect(true, false, false, 0, limit));
+        assert!(!should_schedule_reconnect(true, true, true, 0, limit));
     }
 
     #[test]
