@@ -57,6 +57,7 @@ async fn starts_core_and_queries_stats() {
         tunnel_mode: false,
         tunnel_routes: String::new(),
         allow_lan: false,
+        reconnect_attempts: config::DEFAULT_RECONNECT_ATTEMPTS,
         compact_layout: false,
         custom_csd: true,
         raw_logs_warning: false,

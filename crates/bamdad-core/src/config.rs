@@ -13,6 +13,10 @@ use crate::link::{self, ProxySpec};
 use crate::paths;
 use crate::transport::{Transport, TunnelProfile};
 
+/// Default number of automatic reconnect attempts after an established
+/// connection drops. Zero means retry until the user disconnects.
+pub const DEFAULT_RECONNECT_ATTEMPTS: u32 = 30;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default = "default_socks_port")]
@@ -60,6 +64,10 @@ pub struct AppSettings {
     /// Keep RFC1918/link-local/ULA destinations on the physical network.
     #[serde(default)]
     pub allow_lan: bool,
+    /// Automatic reconnect attempts after an established connection drops.
+    /// Zero keeps retrying with backoff until the user disconnects.
+    #[serde(default = "default_reconnect_attempts")]
+    pub reconnect_attempts: u32,
     /// Put short paired fields side by side instead of stacking every field.
     #[serde(default)]
     pub compact_layout: bool,
@@ -101,6 +109,7 @@ impl Default for AppSettings {
             tunnel_mode: false,
             tunnel_routes: String::new(),
             allow_lan: false,
+            reconnect_attempts: default_reconnect_attempts(),
             compact_layout: false,
             custom_csd: default_custom_csd(),
             raw_logs_warning: false,
@@ -211,6 +220,10 @@ fn default_text_scale() -> String {
 
 fn default_split_mode() -> String {
     "off".to_string()
+}
+
+fn default_reconnect_attempts() -> u32 {
+    DEFAULT_RECONNECT_ATTEMPTS
 }
 
 fn default_group_name() -> String {
@@ -1561,6 +1574,7 @@ mod tests {
         assert!(settings.bypass_cidrs.is_empty());
         assert!(settings.bypass_countries.is_empty());
         assert_eq!(settings.split_mode, "off");
+        assert_eq!(settings.reconnect_attempts, DEFAULT_RECONNECT_ATTEMPTS);
         // Missing fields use the desktop default, while an explicit opt-out
         // in an existing store is preserved.
         assert_eq!(settings.system_proxy, !cfg!(target_os = "android"));
