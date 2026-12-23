@@ -22,6 +22,23 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.8
+
+- **Reconnecting state and recovery.** Added a `Reconnecting` state across
+  core, Android notifications/localization, and desktop status text. OpenVPN
+  and IPSec transport drops report Reconnecting while recovering, and
+  unexpected drops after an established connection auto-retry with backoff.
+  Deliberate disconnects, startup failures before the first connection, and
+  external VPN takeovers do not auto-reconnect.
+- **Configurable reconnect budget.** Raised the default automatic reconnect
+  budget to 30 attempts and added Settings → Network → Reconnect attempts.
+  `0` retries until the user disconnects; invalid values are rejected and
+  existing stores default compatibly.
+- **Reconnect smoke coverage.** Extended the Android OpenVPN reconnect smoke
+  to assert the Reconnecting state, and covered reconnect policy, configurable
+  limits, unlimited retries, settings defaults, and Persian translations in
+  unit tests.
+
 ## v2.2.7
 
 - **ZIP 9 migration.** Upgraded `zip` to 9 with deflate-only features, adapted
