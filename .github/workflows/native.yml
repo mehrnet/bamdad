@@ -243,7 +243,7 @@ jobs:
       - name: Install Android SDK and NDK
         run: |
           yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+          sdkmanager "platforms;android-37.2" "build-tools;36.0.0" "ndk;27.0.12077973"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2.9.3
@@ -251,7 +251,7 @@ jobs:
           key: native-android-debug
       - uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "9.6.0"
       - uses: cargo-bins/cargo-binstall@v1.30.0
         env:
           BINSTALL_VERSION: "1.17.5"

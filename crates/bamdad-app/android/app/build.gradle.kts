@@ -1,14 +1,15 @@
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "com.mehrnet.bamdad"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "36.0.0"
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
@@ -22,12 +23,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_17)
-        }
     }
 
     val keystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -88,10 +83,10 @@ dependencies {
     // WireGuard and AmneziaWG use the vendored userspace backend.
     implementation(project(":amneziawg-tunnel"))
     implementation(project(":openvpn3-tunnel"))
-    implementation("androidx.annotation:annotation:1.7.1")
+    implementation("androidx.annotation:annotation:1.11.0")
     // ZXing's CaptureManager uses ContextCompat for the camera permission.
-    implementation("androidx.core:core:1.13.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("net.lingala.zip4j:zip4j:2.11.5")
+    implementation("androidx.core:core:1.20.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("net.lingala.zip4j:zip4j:2.12.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

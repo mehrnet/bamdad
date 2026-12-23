@@ -6,9 +6,14 @@ plugins {
 
 android {
     namespace = "org.amnezia.awg.tunnel"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "36.0.0"
     ndkVersion = "27.0.12077973"
+    enableKotlin = false
 
     defaultConfig {
         minSdk = 29
@@ -81,7 +86,7 @@ android {
 }
 
 dependencies {
-    implementation("androidx.annotation:annotation:1.7.1")
-    implementation("androidx.collection:collection:1.4.0")
+    implementation("androidx.annotation:annotation:1.11.0")
+    implementation("androidx.collection:collection:1.7.0")
     compileOnly("com.google.code.findbugs:jsr305:3.0.2")
 }
