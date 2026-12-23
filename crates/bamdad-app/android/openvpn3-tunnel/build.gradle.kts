@@ -4,9 +4,14 @@ plugins {
 
 android {
     namespace = "com.mehrnet.bamdad.openvpn3"
-    compileSdk = 35
-    buildToolsVersion = "35.0.0"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+    buildToolsVersion = "36.0.0"
     ndkVersion = "27.0.12077973"
+    enableKotlin = false
 
     defaultConfig {
         minSdk = 29
