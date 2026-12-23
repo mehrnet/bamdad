@@ -16,6 +16,7 @@ use crate::stats::{self, TrafficTotals};
 pub enum EngineState {
     Stopped,
     Starting,
+    Reconnecting,
     Running,
     Stopping,
     Error(String),

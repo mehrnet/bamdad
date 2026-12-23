@@ -228,6 +228,7 @@ mod tests {
     #[test]
     fn rust_catalog_lookup_uses_active_language_and_falls_back_to_source() {
         assert_eq!(lookup("fa", "Disconnected"), Some("قطع اتصال"));
+        assert_eq!(lookup("fa", "Reconnecting…"), Some("در حال اتصال مجدد…"));
         assert_eq!(lookup("fa", "not a catalog key"), None);
         assert_eq!(lookup("en", "Disconnected"), None);
     }

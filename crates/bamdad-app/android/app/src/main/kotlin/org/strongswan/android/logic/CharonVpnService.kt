@@ -78,6 +78,9 @@ class CharonVpnService : VpnService() {
         var error: String? = null
             private set
 
+        @Volatile
+        private var hadConnection = false
+
         @JvmStatic
         fun getAndroidVersion(): String = Build.VERSION.RELEASE ?: "unknown"
 
@@ -96,6 +99,7 @@ class CharonVpnService : VpnService() {
             pass: String,
         ) {
             state = TunnelState.CONNECTING
+            hadConnection = false
             error = null
             val intent = Intent(context, CharonVpnService::class.java)
                 .setAction(ACTION_CONNECT)
@@ -318,8 +322,13 @@ class CharonVpnService : VpnService() {
     fun updateStatus(code: Int) {
         Log.i(TAG, "state: $code")
         when (code) {
-            CHILD_SA_UP -> publish(TunnelState.UP)
-            CHILD_SA_DOWN -> publish(TunnelState.CONNECTING)
+            CHILD_SA_UP -> {
+                hadConnection = true
+                publish(TunnelState.UP)
+            }
+            CHILD_SA_DOWN -> publish(
+                if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+            )
             AUTH_ERROR -> fail("authentication failed")
             PEER_AUTH_ERROR -> fail("server authentication failed")
             LOOKUP_ERROR -> fail("gateway could not be resolved")

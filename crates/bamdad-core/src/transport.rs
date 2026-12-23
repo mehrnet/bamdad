@@ -50,6 +50,7 @@ pub enum TunnelState {
     #[default]
     Down,
     Connecting,
+    Reconnecting,
     Up,
     Disconnecting,
     Error,

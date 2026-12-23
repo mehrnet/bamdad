@@ -24,6 +24,7 @@ enum class TunnelTransport {
 enum class TunnelState {
     DOWN,
     CONNECTING,
+    RECONNECTING,
     UP,
     DISCONNECTING,
     ERROR;
@@ -31,6 +32,7 @@ enum class TunnelState {
     companion object {
         fun from(value: String): TunnelState = when (value.lowercase()) {
             "connecting" -> CONNECTING
+            "reconnecting" -> RECONNECTING
             "up" -> UP
             "disconnecting" -> DISCONNECTING
             "error" -> ERROR
