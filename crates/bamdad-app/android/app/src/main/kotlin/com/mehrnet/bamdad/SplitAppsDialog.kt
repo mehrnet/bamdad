@@ -75,6 +75,7 @@ object SplitAppsDialog {
         val apps = packageManager.queryIntentActivities(launcher, 0)
             .mapNotNull { it.activityInfo?.applicationInfo }
             .distinctBy { it.packageName }
+            .filterNot { it.packageName == activity.packageName }
             .map { info ->
                 AppEntry(
                     packageName = info.packageName,
@@ -87,7 +88,7 @@ object SplitAppsDialog {
         val selected = current
             .split(',')
             .map { it.trim() }
-            .filter { it.isNotEmpty() }
+            .filter { it.isNotEmpty() && it != activity.packageName }
             .toMutableSet()
 
         var query = ""

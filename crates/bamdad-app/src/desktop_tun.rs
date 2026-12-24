@@ -25,9 +25,9 @@ static ACTIVE: Mutex<Option<Child>> = Mutex::new(None);
 /// Set while a normal tun2socks helper is live with our control/ack files.
 static LIVE: Mutex<Option<LiveControl>> = Mutex::new(None);
 
-#[derive(Default)]
 struct LiveControl {
     sent: HashSet<String>,
+    key: String,
 }
 /// Serializes start and stop. Without it a stop that wins the race while
 /// `start` is still waiting for the helper would see no child, return, and
@@ -119,6 +119,46 @@ fn control_ack_path() -> PathBuf {
 /// True while the normal desktop tunnel helper is live with the control file.
 pub fn active() -> bool {
     LIVE.lock().map(|slot| slot.is_some()).unwrap_or(false)
+}
+
+fn live_key(port: u16, dns: &[String], routes: &[String]) -> String {
+    let mut dns = dns.to_vec();
+    dns.sort();
+    dns.dedup();
+    let mut routes = routes.to_vec();
+    routes.sort();
+    routes.dedup();
+    format!(
+        "port={port}\ndns={}\nroutes={}\n",
+        dns.join(","),
+        routes.join(",")
+    )
+}
+
+/// Whether the live helper already carries the same port, DNS and route split.
+/// Bypass prefixes can be added live through the control file, so a reconnect
+/// can keep the existing TUN instead of briefly restoring physical routing.
+pub fn active_matches(
+    socks_port: u16,
+    dns: &[String],
+    routes: &[String],
+    bypass: &[String],
+) -> bool {
+    let desired_bypass: HashSet<String> = bypass
+        .iter()
+        .map(|cidr| cidr.trim())
+        .filter(|cidr| !cidr.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    let matches = LIVE
+        .lock()
+        .map(|slot| {
+            slot.as_ref().is_some_and(|live| {
+                live.key == live_key(socks_port, dns, routes) && live.sent == desired_bypass
+            })
+        })
+        .unwrap_or(false);
+    matches && helper_running()
 }
 
 /// Process supervision probe for the privileged helper (and the sidecar it
@@ -346,17 +386,20 @@ pub fn start(
     if routes.is_empty() {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         args.push("--default".into());
-        if !bypass.is_empty() {
-            let mut text = String::new();
-            for cidr in bypass {
-                text.push_str(cidr);
-                text.push('\n');
-            }
-            fs::write(&bypass_file, text)
-                .map_err(|error| format!("write {}: {error}", bypass_file.display()))?;
-            args.push("--bypass-file".into());
-            args.push(bypass_file.display().to_string());
+    }
+    // Bypass prefixes are needed in split tunnels too: they are subtracted
+    // from the routed prefixes so endpoints, LAN and country ranges stay on
+    // the physical interface even when they overlap a selected route.
+    if !bypass.is_empty() {
+        let mut text = String::new();
+        for cidr in bypass {
+            text.push_str(cidr);
+            text.push('\n');
         }
+        fs::write(&bypass_file, text)
+            .map_err(|error| format!("write {}: {error}", bypass_file.display()))?;
+        args.push("--bypass-file".into());
+        args.push(bypass_file.display().to_string());
     }
     for server in dns {
         args.push("--dns".into());
@@ -395,11 +438,13 @@ pub fn start(
             }
             *ACTIVE.lock().unwrap() = Some(child);
             *LIVE.lock().unwrap() = Some(LiveControl {
-                sent: if routes.is_empty() {
-                    bypass.iter().cloned().collect()
-                } else {
-                    HashSet::new()
-                },
+                sent: bypass
+                    .iter()
+                    .map(|cidr| cidr.trim())
+                    .filter(|cidr| !cidr.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                key: live_key(socks_port, dns, routes),
             });
             return Ok(format!(
                 "desktop tunnel up: 10.255.0.1/24 via tun2socks on socks 127.0.0.1:{socks_port}"
@@ -501,17 +546,17 @@ pub fn start_native_openvpn(
     if routes.is_empty() {
         #[cfg(target_os = "macos")]
         args.push("--default".into());
-        if !bypass.is_empty() {
-            let mut text = String::new();
-            for cidr in bypass {
-                text.push_str(cidr);
-                text.push('\n');
-            }
-            fs::write(&bypass_file, text)
-                .map_err(|error| format!("write {}: {error}", bypass_file.display()))?;
-            args.push("--bypass-file".into());
-            args.push(bypass_file.display().to_string());
+    }
+    if !bypass.is_empty() {
+        let mut text = String::new();
+        for cidr in bypass {
+            text.push_str(cidr);
+            text.push('\n');
         }
+        fs::write(&bypass_file, text)
+            .map_err(|error| format!("write {}: {error}", bypass_file.display()))?;
+        args.push("--bypass-file".into());
+        args.push(bypass_file.display().to_string());
     }
     for server in dns {
         args.push("--dns".into());

@@ -10920,7 +10920,20 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
                 ),
             );
         }
-        let result = crate::desktop_tun::start(port, &bypass, &dns, &routes);
+        let result = if crate::desktop_tun::active_matches(port, &dns, &routes, &bypass) {
+            // Keep the live TUN across a reconnect so the routing gap stays
+            // blocked; the helper can absorb newly added endpoint bypasses
+            // through its control file.
+            let message = match crate::desktop_tun::add_bypasses(&bypass) {
+                Ok(()) => "desktop tunnel kept across reconnect".to_string(),
+                Err(error) => format!(
+                    "desktop tunnel kept across reconnect (bypass refresh failed: {error})"
+                ),
+            };
+            Ok(message)
+        } else {
+            crate::desktop_tun::start(port, &bypass, &dns, &routes)
+        };
         let _ = slint::invoke_from_event_loop(move || {
             if session() != started {
                 return;
@@ -10932,9 +10945,26 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
                     spawn_desktop_tunnel_supervisor(&ui, &logs, &store, started);
                 }
                 Err(error) => {
+                    // Tunnel mode failed to install the TUN: do not leave the
+                    // bar green while traffic is actually on the physical
+                    // interface. Feed the error through the normal connection
+                    // state machine so reconnect and kill-switch handling run.
                     push_log(&ui, &logs, format!("tunnel mode: {error}"));
-                    if ui.get_connected() {
-                        set_status(&ui, "Connected · tunnel failed");
+                    let engine = ENGINE_HANDLE.lock().unwrap().clone();
+                    if let Some(engine) = engine {
+                        apply_event(
+                            &ui,
+                            &engine,
+                            &logs,
+                            &store,
+                            EngineEvent::State(EngineState::Error(format!(
+                                "desktop tunnel failed: {error}"
+                            ))),
+                        );
+                    } else {
+                        ui.set_connected(false);
+                        ui.set_busy(false);
+                        set_status(&ui, "Tunnel failed");
                     }
                 }
             }
@@ -12470,7 +12500,10 @@ fn apply_event(
                     }
                     #[cfg(not(target_os = "android"))]
                     {
-                        KILL_SWITCH.load(Ordering::SeqCst)
+                        // Only claim traffic is blocked while a live TUN is
+                        // actually holding the route; a failed tunnel start
+                        // has nothing blocking the physical interface yet.
+                        KILL_SWITCH.load(Ordering::SeqCst) && crate::desktop_tun::active()
                     }
                 };
                 // On desktop the TUN can hold the traffic while the core is

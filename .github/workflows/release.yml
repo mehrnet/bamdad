@@ -255,7 +255,7 @@ jobs:
   release:
     name: Create GitHub Release
     needs: [desktop, android]
-    if: ${{ github.event_name == 'push' && !cancelled() && needs.android.result == 'success' }}
+    if: ${{ github.event_name == 'push' && !cancelled() && needs.desktop.result == 'success' && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
