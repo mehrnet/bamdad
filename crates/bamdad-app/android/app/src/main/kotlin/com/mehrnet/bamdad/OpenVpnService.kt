@@ -185,6 +185,10 @@ class OpenVpnService : VpnService() {
         update(newStatus)
     }
 
+    /** State while the core is restarting a previously connected session. */
+    private fun restartState(): TunnelState =
+        if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING
+
     private fun stopSession() {
         runCatching { OpenVpnNative.nativeStop() }
         releaseTun()
@@ -341,7 +345,7 @@ class OpenVpnService : VpnService() {
             // killed every restart and turned a transient drop into "failed".
             update(
                 TunnelStatus(
-                    if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                    restartState(),
                     endpoint = status.endpoint,
                 ),
             )
@@ -378,7 +382,7 @@ class OpenVpnService : VpnService() {
                 if (!terminal) {
                     update(
                         TunnelStatus(
-                            if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                            restartState(),
                             endpoint = status.endpoint,
                         ),
                     )
@@ -388,7 +392,7 @@ class OpenVpnService : VpnService() {
                 if (!terminal && restarting && reconnects < MAX_RECONNECTS) {
                     update(
                         TunnelStatus(
-                            if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                            restartState(),
                             endpoint = status.endpoint,
                         ),
                     )
@@ -418,7 +422,7 @@ class OpenVpnService : VpnService() {
                     } else {
                         update(
                             TunnelStatus(
-                                if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+                                restartState(),
                                 endpoint = status.endpoint,
                             ),
                         )
@@ -428,14 +432,13 @@ class OpenVpnService : VpnService() {
             "CONNECTING", "RESOLVE", "WAIT", "WAIT_PROXY", "AUTH", "AUTH_PENDING", "GET_CONFIG",
             "ASSIGN_IP", "ADD_ROUTES", "RESUME", "RELAY",
             -> if (!terminal && status.state != TunnelState.UP) {
-                val reconnecting =
-                    hadConnection && (restarting || status.state == TunnelState.RECONNECTING)
-                update(
-                    TunnelStatus(
-                        if (reconnecting) TunnelState.RECONNECTING else TunnelState.CONNECTING,
-                        endpoint = status.endpoint,
-                    ),
-                )
+                val next =
+                    if (hadConnection && (restarting || status.state == TunnelState.RECONNECTING)) {
+                        TunnelState.RECONNECTING
+                    } else {
+                        TunnelState.CONNECTING
+                    }
+                update(TunnelStatus(next, endpoint = status.endpoint))
             }
             else -> if (fatal) {
                 restarting = false
