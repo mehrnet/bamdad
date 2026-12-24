@@ -293,11 +293,19 @@ mod tests {
     fn families_do_not_cross_subtract() {
         assert_eq!(
             subtract_routes(
-                &strings(&["198.51.100.0/24", "2001:db8::/32"]),
+                &strings(&["198.51.100.0/24"]),
                 &strings(&["2001:db8::1/128"])
             )
             .unwrap(),
-            strings(&["198.51.100.0/24", "2001:db8::/32"])
+            strings(&["198.51.100.0/24"])
+        );
+        assert_eq!(
+            subtract_routes(
+                &strings(&["2001:db8::/32"]),
+                &strings(&["198.51.100.9/32"])
+            )
+            .unwrap(),
+            strings(&["2001:db8::/32"])
         );
     }
 
