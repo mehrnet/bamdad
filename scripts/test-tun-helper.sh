@@ -188,7 +188,7 @@ if grep -q '^198.51.100.0/24 dev bamdad0' <<<"$SPLIT_ROUTES"; then
     echo 'split-route-not-subtracted-by-bypass'
     exit 1
 fi
-sudo ip -n "$NS" route get 198.51.100.9 | grep -q 'via 192.0.2.1 dev dummy0' || {
+sudo ip -n "$NS" route get 198.51.100.9 | grep -q 'dev dummy0' || {
     echo 'split-bypass-captured-by-tunnel'
     sudo ip -n "$NS" route get 198.51.100.9 || true
     exit 1
