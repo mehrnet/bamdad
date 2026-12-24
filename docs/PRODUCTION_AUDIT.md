@@ -1234,8 +1234,11 @@ unsigned and are tested that way in CI.
 
 ## Open — secrets at rest (medium)
 
-`profiles.json` is plaintext inside the app sandbox. This matches the default
-storage of v2rayNG and v2rayN:
+`profiles.json` is plaintext inside the app sandbox. The data and runtime
+directories are now owner-only (`0700`) and the store, temporary core configs
+and OpenVPN credential files are created `0600` on Unix; probe configs and
+credentials are removed on every exit path. This matches the default storage
+of v2rayNG and v2rayN:
 
 - v2rayNG stores profiles/settings in app-private SharedPreferences/MMKV (and
   exports share links); it does not encrypt them with Android Keystore by

@@ -87,9 +87,47 @@ pub fn core_binary_name() -> &'static str {
     }
 }
 
+/// Tighten a directory created by the app so other local users cannot read
+/// profiles, runtime configs, or credentials inside it.
+#[cfg(unix)]
+fn restrict_directory(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    if permissions.mode() & 0o777 != 0o700 {
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(path, permissions)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn restrict_directory(_path: &std::path::Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Tighten a sensitive file (store, credentials, temporary core config) to
+/// owner read/write only on Unix. Windows inherits the user's profile ACL.
+pub fn restrict_private_file(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        if permissions.mode() & 0o777 != 0o600 {
+            permissions.set_mode(0o600);
+            std::fs::set_permissions(path, permissions)?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
 pub fn ensure_layout() -> std::io::Result<()> {
     for dir in [data_dir(), bin_dir(), assets_dir(), run_dir()] {
-        std::fs::create_dir_all(dir)?;
+        std::fs::create_dir_all(&dir)?;
+        restrict_directory(&dir)?;
     }
     Ok(())
 }

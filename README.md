@@ -187,6 +187,11 @@ contains credentials and subscription tokens in plain text, so it should be
 treated like a password vault. The Android picker uses the system document UI;
 desktop uses the native save/open dialog.
 
+The app's own data and runtime directories are owner-only (`0700` on Unix) and
+`profiles.json`, temporary core configs and OpenVPN credential files are
+created `0600`. Probe configs and probe credentials are removed on success,
+errors and spawn failures, so they do not linger in the runtime directory.
+
 ## Multi-core profiles
 
 A profile is a distinct object with a stable id:
