@@ -206,6 +206,7 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> socks-port;
     in-out property <string> http-port;
     in-out property <string> reconnect-attempts: "30";
+    in-out property <string> reconnect-max-delay: "30";
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
     in-out property <bool> custom-csd: true;
@@ -241,7 +242,7 @@ export component SettingsPage inherits Rectangle {
     callback set-custom-csd(bool);
     callback pick-split-apps(string);
     callback open-licenses();
-    callback save-settings(string, string, bool, string, string, string, string, string, string, string) -> bool;
+    callback save-settings(string, string, bool, string, string, string, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
     callback set-bypass-country(string, bool);
     callback set-split-mode(string);
@@ -277,6 +278,7 @@ export component SettingsPage inherits Rectangle {
             root.tunnel-routes,
             root.subscription-ua,
             root.reconnect-attempts,
+            root.reconnect-max-delay,
         );
     }
 
@@ -549,6 +551,17 @@ export component SettingsPage inherits Rectangle {
                                 root.reconnect-attempts = new;
                                 if (root.persist()) { return true; }
                                 root.reconnect-attempts = old;
+                                return false;
+                            }
+                        }
+                        EditField {
+                            label: @tr("RECONNECT MAX DELAY (S)");
+                            value: root.reconnect-max-delay;
+                            placeholder: "30";
+                            commit(old, new) => {
+                                root.reconnect-max-delay = new;
+                                if (root.persist()) { return true; }
+                                root.reconnect-max-delay = old;
                                 return false;
                             }
                         }

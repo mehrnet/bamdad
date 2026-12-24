@@ -46,6 +46,8 @@ pub enum EngineEvent {
     TunnelInfo {
         local_address: String,
     },
+    /// Whether the host currently has a usable default internet network.
+    NetworkAvailable(bool),
 }
 
 #[derive(Debug, Clone)]

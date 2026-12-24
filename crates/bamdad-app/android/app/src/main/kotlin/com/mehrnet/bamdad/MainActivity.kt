@@ -13,8 +13,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.ConnectivityManager
-import android.net.Uri
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -41,9 +42,11 @@ class MainActivity : NativeActivity() {
     private external fun startTunnelNative(fd: Int, socksPort: Int): Boolean
     private external fun stopTunnelNative()
     private var e2eReceiver: BroadcastReceiver? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         instance = this
+        appContext = applicationContext
         CrashLog.install(this)
         Log.i(TAG, "onCreate")
         super.onCreate(savedInstanceState)
@@ -56,6 +59,7 @@ class MainActivity : NativeActivity() {
         Thread({
             ensureGeoAssets(slowGeo)
         }, "bamdad-geo-assets").apply { isDaemon = true }.start()
+        startNetworkMonitor()
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
@@ -82,9 +86,44 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        stopNetworkMonitor()
         e2eReceiver?.let { runCatching { unregisterReceiver(it) } }
         e2eReceiver = null
         super.onDestroy()
+    }
+
+    private fun startNetworkMonitor() {
+        val manager =
+            applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private fun changed() {
+                notifyNetworkState()
+            }
+
+            override fun onAvailable(network: Network) = changed()
+            override fun onLost(network: Network) = changed()
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed()
+        }
+        runCatching {
+            manager.registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        }.onFailure {
+            Log.w(TAG, "network monitor failed: ${it.message}")
+        }
+    }
+
+    private fun stopNetworkMonitor() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            val manager =
+                applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            manager.unregisterNetworkCallback(callback)
+        }
+    }
+
+    private fun notifyNetworkState() {
+        runCatching { nativeNetworkChanged(networkAvailable()) }
     }
 
     /** Xray reads geodata from <data>/assets. The APK ships the files under
@@ -211,6 +250,9 @@ class MainActivity : NativeActivity() {
         private var instance: MainActivity? = null
 
         @Volatile
+        private var appContext: Context? = null
+
+        @Volatile
         private var pendingVpnPort: Int = 10808
 
         @Volatile
@@ -308,6 +350,28 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; the OS/app locale list changed at runtime. */
         @JvmStatic
         external fun nativeLocaleChanged()
+
+        /** Registered by Rust; the default network became available or lost. */
+        @JvmStatic
+        external fun nativeNetworkChanged(online: Boolean)
+
+        /** Whether Android currently has a usable default internet network. */
+        @JvmStatic
+        fun networkAvailable(): Boolean {
+            val context = appContext ?: return true
+            return try {
+                val manager =
+                    context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val active = manager.activeNetwork ?: return false
+                val caps = manager.getNetworkCapabilities(active) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not inspect network availability: ${error.message}")
+                true
+            }
+        }
 
         /** Resolved UI language from Rust, for native dialogs/toasts/notifications. */
         @JvmStatic

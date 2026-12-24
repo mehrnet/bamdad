@@ -16,6 +16,8 @@ use crate::transport::{Transport, TunnelProfile};
 /// Default number of automatic reconnect attempts after an established
 /// connection drops. Zero means retry until the user disconnects.
 pub const DEFAULT_RECONNECT_ATTEMPTS: u32 = 30;
+/// Default maximum delay between automatic reconnect attempts.
+pub const DEFAULT_RECONNECT_MAX_DELAY_SECS: u32 = 30;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -68,6 +70,9 @@ pub struct AppSettings {
     /// Zero keeps retrying with backoff until the user disconnects.
     #[serde(default = "default_reconnect_attempts")]
     pub reconnect_attempts: u32,
+    /// Upper bound in seconds for the reconnect backoff delay.
+    #[serde(default = "default_reconnect_max_delay_secs")]
+    pub reconnect_max_delay_secs: u32,
     /// Put short paired fields side by side instead of stacking every field.
     #[serde(default)]
     pub compact_layout: bool,
@@ -110,6 +115,7 @@ impl Default for AppSettings {
             tunnel_routes: String::new(),
             allow_lan: false,
             reconnect_attempts: default_reconnect_attempts(),
+            reconnect_max_delay_secs: default_reconnect_max_delay_secs(),
             compact_layout: false,
             custom_csd: default_custom_csd(),
             raw_logs_warning: false,
@@ -224,6 +230,10 @@ fn default_split_mode() -> String {
 
 fn default_reconnect_attempts() -> u32 {
     DEFAULT_RECONNECT_ATTEMPTS
+}
+
+fn default_reconnect_max_delay_secs() -> u32 {
+    DEFAULT_RECONNECT_MAX_DELAY_SECS
 }
 
 fn default_group_name() -> String {
@@ -1575,6 +1585,10 @@ mod tests {
         assert!(settings.bypass_countries.is_empty());
         assert_eq!(settings.split_mode, "off");
         assert_eq!(settings.reconnect_attempts, DEFAULT_RECONNECT_ATTEMPTS);
+        assert_eq!(
+            settings.reconnect_max_delay_secs,
+            DEFAULT_RECONNECT_MAX_DELAY_SECS
+        );
         // Missing fields use the desktop default, while an explicit opt-out
         // in an existing store is preserved.
         assert_eq!(settings.system_proxy, !cfg!(target_os = "android"));

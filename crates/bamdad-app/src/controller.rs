@@ -49,6 +49,8 @@ static NATIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicBool = AtomicBool::new(false);
 static NATIVE_TUNNEL_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether the host currently reports a usable default internet network.
+static NETWORK_ONLINE: AtomicBool = AtomicBool::new(true);
 /// Identifies the newest native exit-IP lookup so older in-flight responses
 /// cannot overwrite a reconnect or route transition.
 static EXIT_IP_LOOKUP: AtomicU64 = AtomicU64::new(0);
@@ -120,6 +122,7 @@ static BUSY_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 struct ReconnectState {
     want_connected: AtomicBool,
     active: AtomicBool,
+    waiting: AtomicBool,
     attempts: AtomicU32,
     epoch: AtomicU64,
 }
@@ -129,6 +132,7 @@ impl ReconnectState {
         Self {
             want_connected: AtomicBool::new(false),
             active: AtomicBool::new(false),
+            waiting: AtomicBool::new(false),
             attempts: AtomicU32::new(0),
             epoch: AtomicU64::new(0),
         }
@@ -140,6 +144,10 @@ impl ReconnectState {
 
     fn is_active(&self) -> bool {
         self.active.load(Ordering::SeqCst)
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.waiting.load(Ordering::SeqCst)
     }
 
     fn attempts(&self) -> u32 {
@@ -161,13 +169,62 @@ impl ReconnectState {
 
     fn on_connected(&self) -> bool {
         self.want_connected.store(true, Ordering::SeqCst);
-        self.attempts.store(0, Ordering::SeqCst);
+        self.waiting.store(false, Ordering::SeqCst);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.active.swap(false, Ordering::SeqCst)
+    }
+
+    fn is_stable_epoch(&self, epoch: u64) -> bool {
+        self.epoch() == epoch && self.wants_connection() && !self.is_active() && !self.is_waiting()
+    }
+
+    fn mark_stable(&self) {
+        self.attempts.store(0, Ordering::SeqCst);
+    }
+
+    fn begin_waiting(&self) -> bool {
+        if self.waiting.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        self.active.store(false, Ordering::SeqCst);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    fn defer_attempt(&self, epoch: u64) -> bool {
+        if !self.is_current_attempt(epoch) {
+            return false;
+        }
+        let _ = self
+            .attempts
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+                Some(value.saturating_sub(1))
+            });
+        self.active.store(false, Ordering::SeqCst);
+        self.waiting.store(true, Ordering::SeqCst);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    fn defer_current_attempt(&self) -> bool {
+        if !self.is_active() || self.is_waiting() {
+            return false;
+        }
+        let _ = self
+            .attempts
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |value| {
+                Some(value.saturating_sub(1))
+            });
+        self.active.store(false, Ordering::SeqCst);
+        self.waiting.store(true, Ordering::SeqCst);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        true
     }
 
     fn reset(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.active.store(false, Ordering::SeqCst);
+        self.waiting.store(false, Ordering::SeqCst);
         self.attempts.store(0, Ordering::SeqCst);
     }
 
@@ -192,13 +249,14 @@ impl ReconnectState {
             return None;
         }
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
+        self.waiting.store(false, Ordering::SeqCst);
         self.active.store(true, Ordering::SeqCst);
         let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
         Some((attempt, epoch))
     }
 
     fn is_current_attempt(&self, epoch: u64) -> bool {
-        self.epoch() == epoch && self.wants_connection() && self.is_active()
+        self.epoch() == epoch && self.wants_connection() && self.is_active() && !self.is_waiting()
     }
 }
 
@@ -2216,6 +2274,7 @@ pub fn init(
     runtime: tokio::runtime::Handle,
     events: Receiver<EngineEvent>,
 ) {
+    NETWORK_ONLINE.store(crate::network_available(), Ordering::SeqCst);
     SESSION_START.get_or_init(Instant::now);
     let store = Arc::new(Mutex::new(load_store()));
     apply_font_scale(ui, &store.lock().unwrap().settings.text_scale);
@@ -2647,6 +2706,7 @@ pub(crate) fn init_attached(
     snapshot: Arc<Mutex<SessionSnapshot>>,
     events: Receiver<EngineEvent>,
 ) {
+    NETWORK_ONLINE.store(crate::network_available(), Ordering::SeqCst);
     *NATIVE_RUNTIME.lock().unwrap() = Some(runtime.clone());
     let store = Arc::new(Mutex::new(load_store()));
     apply_font_scale(ui, &store.lock().unwrap().settings.text_scale);
@@ -5591,6 +5651,7 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_socks_port(store.settings.socks_port.to_string().into());
     ui.set_http_port(store.settings.http_port.to_string().into());
     ui.set_reconnect_attempts(store.settings.reconnect_attempts.to_string().into());
+    ui.set_reconnect_max_delay(store.settings.reconnect_max_delay_secs.to_string().into());
     ui.set_system_proxy(store.settings.system_proxy);
     ui.set_kill_switch(store.settings.kill_switch);
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
@@ -7254,7 +7315,8 @@ fn setup_callbacks(
                   bypass_cidrs,
                   tunnel_routes,
                   subscription_ua,
-                  reconnect_attempts|
+                  reconnect_attempts,
+                  reconnect_max_delay|
                   -> bool {
                 let Some(ui) = weak.upgrade() else {
                     return false;
@@ -7284,6 +7346,17 @@ fn setup_callbacks(
                         return false;
                     }
                 };
+                let reconnect_max_delay: u32 = match reconnect_max_delay.trim().parse() {
+                    Ok(seconds) if (1..=3600).contains(&seconds) => seconds,
+                    _ => {
+                        push_log(
+                            &ui,
+                            &logs,
+                            "invalid reconnect max delay (use 1-3600 seconds)".to_string(),
+                        );
+                        return false;
+                    }
+                };
 
                 {
                     let mut guard = store.lock().unwrap();
@@ -7305,6 +7378,7 @@ fn setup_callbacks(
                     guard.settings.tunnel_routes = tunnel_routes.trim().to_string();
                     guard.settings.subscription_ua = subscription_ua.trim().to_string();
                     guard.settings.reconnect_attempts = reconnect_attempts;
+                    guard.settings.reconnect_max_delay_secs = reconnect_max_delay;
                     apply_tunnel_options(&guard.settings, &guard.profiles);
                     crate::persist::save(&guard);
                 }
@@ -7315,6 +7389,7 @@ fn setup_callbacks(
                 ui.set_http_port(http_port.to_string().into());
                 ui.set_subscription_ua(subscription_ua.trim().into());
                 ui.set_reconnect_attempts(reconnect_attempts.to_string().into());
+                ui.set_reconnect_max_delay(reconnect_max_delay.to_string().into());
                 push_log(
                     &ui,
                     &logs,
@@ -10423,15 +10498,54 @@ fn should_ignore_toggle(busy: bool, connected: bool, since: Option<Duration>) ->
     busy && !connected && since.is_some_and(|elapsed| elapsed < Duration::from_millis(700))
 }
 
-fn reconnect_delay(attempt: u32) -> Duration {
-    let seconds = match attempt {
-        1 => 1,
-        2 => 2,
-        3 => 4,
-        4 => 8,
-        _ => 10,
-    };
-    Duration::from_secs(seconds)
+fn reconnect_delay(attempt: u32, max_delay_secs: u32, jitter_seed: u64) -> Duration {
+    let cap = u64::from(max_delay_secs.max(1));
+    let base = 1u64
+        .checked_shl(attempt.saturating_sub(1).min(30))
+        .unwrap_or(cap)
+        .min(cap);
+    let base_ms = base.saturating_mul(1000);
+    let jitter_span = (base_ms / 4).max(1);
+    Duration::from_millis(base_ms + jitter_seed % jitter_span)
+}
+
+fn reconnect_jitter_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ (u64::from(std::process::id()) << 32)
+}
+
+fn error_is_permanent(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "authentication failed",
+        "server authentication failed",
+        "credentials",
+        "credential",
+        "certificate",
+        "unsupported",
+        "not supported",
+        "invalid config",
+        "invalid profile",
+        "empty openvpn profile",
+        "vpn permission denied",
+        "permission denied for",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn show_waiting_for_network(ui: &AppWindow, logs: &LogBuffer, reason: &str) {
+    ui.set_connected(false);
+    ui.set_busy(true);
+    set_status(ui, "Waiting for network…");
+    push_log(
+        ui,
+        logs,
+        format!("connection paused ({reason}); waiting for network"),
+    );
 }
 
 fn should_schedule_reconnect(
@@ -10462,16 +10576,39 @@ fn schedule_reconnect(
     was_connected: bool,
     external_takeover: bool,
 ) -> bool {
-    let max_attempts = store
+    let (max_attempts, max_delay_secs) = store
         .lock()
-        .map(|guard| guard.settings.reconnect_attempts)
-        .unwrap_or(config::DEFAULT_RECONNECT_ATTEMPTS);
+        .map(|guard| {
+            (
+                guard.settings.reconnect_attempts,
+                guard.settings.reconnect_max_delay_secs,
+            )
+        })
+        .unwrap_or((
+            config::DEFAULT_RECONNECT_ATTEMPTS,
+            config::DEFAULT_RECONNECT_MAX_DELAY_SECS,
+        ));
+    if !should_schedule_reconnect(
+        was_connected,
+        RECONNECT.wants_connection(),
+        external_takeover,
+        RECONNECT.attempts(),
+        max_attempts,
+    ) {
+        return false;
+    }
+    if !NETWORK_ONLINE.load(Ordering::SeqCst) {
+        if RECONNECT.begin_waiting() {
+            show_waiting_for_network(ui, logs, reason);
+        }
+        return true;
+    }
     let Some((attempt, epoch)) =
         RECONNECT.start_next(was_connected, external_takeover, max_attempts)
     else {
         return false;
     };
-    let delay = reconnect_delay(attempt);
+    let delay = reconnect_delay(attempt, max_delay_secs, reconnect_jitter_seed());
     let attempt_label = if max_attempts == 0 {
         format!("{attempt} (unlimited)")
     } else {
@@ -10484,8 +10621,8 @@ fn schedule_reconnect(
         ui,
         logs,
         format!(
-            "connection dropped ({reason}); reconnecting attempt {attempt_label} in {}s",
-            delay.as_secs()
+            "connection dropped ({reason}); reconnecting attempt {attempt_label} in {:.1}s",
+            delay.as_secs_f32()
         ),
     );
     let weak = ui.as_weak();
@@ -10496,6 +10633,12 @@ fn schedule_reconnect(
         std::thread::sleep(delay);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
+            if !NETWORK_ONLINE.load(Ordering::SeqCst) {
+                if RECONNECT.defer_attempt(epoch) {
+                    show_waiting_for_network(&ui, &logs, "network offline");
+                }
+                return;
+            }
             if !RECONNECT.is_current_attempt(epoch) || ui.get_connected() {
                 return;
             }
@@ -11735,6 +11878,25 @@ fn apply_event(
                 if RECONNECT.on_connected() {
                     push_log(ui, logs, "reconnected".to_string());
                 }
+                if RECONNECT.attempts() > 0 {
+                    let stable_epoch = RECONNECT.epoch();
+                    let stable_session = session();
+                    let weak_stable = ui.as_weak();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(30));
+                        let _ = slint::invoke_from_event_loop(move || {
+                            let Some(ui) = weak_stable.upgrade() else {
+                                return;
+                            };
+                            if session() == stable_session
+                                && ui.get_connected()
+                                && RECONNECT.is_stable_epoch(stable_epoch)
+                            {
+                                RECONNECT.mark_stable();
+                            }
+                        });
+                    });
+                }
                 ui.set_connected(true);
                 set_status(&ui, "Connected");
                 set_traffic_totals(ui, 0, 0);
@@ -11972,18 +12134,28 @@ fn apply_event(
                 // Android: for core failures the existing TUN stays up as a
                 // blackhole so apps cannot fall back to the physical network.
                 push_log(ui, logs, message.clone());
-                if schedule_reconnect(
-                    &ui,
-                    store,
-                    engine,
-                    logs,
-                    &message,
-                    was_connected,
-                    external_takeover,
-                ) {
+                let permanent = was_connected && error_is_permanent(&message);
+                if permanent {
+                    push_log(
+                        ui,
+                        logs,
+                        "connection failed permanently; automatic reconnect disabled".to_string(),
+                    );
+                }
+                if !permanent
+                    && schedule_reconnect(
+                        &ui,
+                        store,
+                        engine,
+                        logs,
+                        &message,
+                        was_connected,
+                        external_takeover,
+                    )
+                {
                     return;
                 }
-                if was_connected && RECONNECT.wants_connection() {
+                if was_connected && !permanent && RECONNECT.wants_connection() {
                     let max_attempts = store
                         .lock()
                         .map(|guard| guard.settings.reconnect_attempts)
@@ -12011,6 +12183,16 @@ fn apply_event(
                 );
             }
         },
+        EngineEvent::NetworkAvailable(online) => {
+            NETWORK_ONLINE.store(online, Ordering::SeqCst);
+            if online {
+                if RECONNECT.is_waiting() && RECONNECT.wants_connection() && !ui.get_connected() {
+                    schedule_reconnect(&ui, store, engine, logs, "network restored", true, false);
+                }
+            } else if !ui.get_connected() && RECONNECT.defer_current_attempt() {
+                show_waiting_for_network(ui, logs, "network lost");
+            }
+        }
         EngineEvent::Log { stream, line } => {
             let prefix = match stream {
                 LogStream::Stdout => "[core] ",
@@ -12795,8 +12977,8 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        display_name, group_model, inline_openvpn_auth_refs, mask_ipv4, mask_ipv6,
-        openvpn_needs_auth, openvpn_uses_tap, reconnect_delay, should_ignore_toggle,
+        display_name, error_is_permanent, group_model, inline_openvpn_auth_refs, mask_ipv4,
+        mask_ipv6, openvpn_needs_auth, openvpn_uses_tap, reconnect_delay, should_ignore_toggle,
         should_schedule_reconnect,
     };
     use bamdad_core::config::{self, Store};
@@ -12804,6 +12986,7 @@ mod tests {
     use base64::Engine as _;
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use slint::Model;
 
@@ -14401,12 +14584,16 @@ mod tests {
 
     #[test]
     fn reconnect_policy_backs_off_and_respects_user_actions() {
-        assert_eq!(reconnect_delay(1).as_secs(), 1);
-        assert_eq!(reconnect_delay(2).as_secs(), 2);
-        assert_eq!(reconnect_delay(3).as_secs(), 4);
-        assert_eq!(reconnect_delay(4).as_secs(), 8);
-        assert_eq!(reconnect_delay(5).as_secs(), 10);
-        assert_eq!(reconnect_delay(6).as_secs(), 10);
+        assert_eq!(reconnect_delay(1, 30, 0).as_secs(), 1);
+        assert_eq!(reconnect_delay(2, 30, 0).as_secs(), 2);
+        assert_eq!(reconnect_delay(3, 30, 0).as_secs(), 4);
+        assert_eq!(reconnect_delay(4, 30, 0).as_secs(), 8);
+        assert_eq!(reconnect_delay(5, 30, 0).as_secs(), 16);
+        assert_eq!(reconnect_delay(6, 30, 0).as_secs(), 30);
+        assert_eq!(reconnect_delay(10, 30, 0).as_secs(), 30);
+        let jittered = reconnect_delay(1, 30, 200);
+        assert!(jittered >= Duration::from_millis(1000));
+        assert!(jittered < Duration::from_millis(1250));
         let limit = config::DEFAULT_RECONNECT_ATTEMPTS;
         assert!(limit >= 30);
         assert!(should_schedule_reconnect(true, true, false, 0, limit));
@@ -14422,6 +14609,37 @@ mod tests {
         assert!(!should_schedule_reconnect(false, true, false, 0, limit));
         assert!(!should_schedule_reconnect(true, false, false, 0, limit));
         assert!(!should_schedule_reconnect(true, true, true, 0, limit));
+    }
+
+    #[test]
+    fn permanent_errors_are_not_retried() {
+        assert!(error_is_permanent("authentication failed"));
+        assert!(error_is_permanent("client certificate unavailable"));
+        assert!(error_is_permanent("invalid profile"));
+        assert!(!error_is_permanent(
+            "core exited unexpectedly (exit status: 1)"
+        ));
+        assert!(!error_is_permanent("OpenVPN connection lost"));
+        assert!(!error_is_permanent("WireGuard handshake timed out"));
+    }
+
+    #[test]
+    fn waiting_for_network_does_not_consume_attempts() {
+        let state = super::ReconnectState::new();
+        state.begin_user_attempt();
+        let (attempt, epoch) = state.start_next(true, false, 30).unwrap();
+        assert_eq!(attempt, 1);
+        assert!(state.defer_attempt(epoch));
+        assert_eq!(state.attempts(), 0);
+        assert!(state.is_waiting());
+        assert!(!state.is_active());
+        let (attempt, _) = state.start_next(true, false, 30).unwrap();
+        assert_eq!(attempt, 1);
+        assert!(!state.is_waiting());
+        state.on_connected();
+        assert!(state.is_stable_epoch(state.epoch()));
+        state.mark_stable();
+        assert_eq!(state.attempts(), 0);
     }
 
     #[test]

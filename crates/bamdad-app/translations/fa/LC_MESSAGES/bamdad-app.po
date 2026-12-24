@@ -676,6 +676,12 @@ msgstr "تعداد تلاش‌های اتصال مجدد"
 msgid "30 (0 = unlimited)"
 msgstr "30 (0 = نامحدود)"
 
+msgid "RECONNECT MAX DELAY (S)"
+msgstr "حداکثر تأخیر اتصال مجدد (ثانیه)"
+
+msgid "Waiting for network…"
+msgstr "در انتظار شبکه…"
+
 msgid "Core error"
 msgstr "خطای هسته"
 

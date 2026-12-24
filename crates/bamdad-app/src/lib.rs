@@ -161,6 +161,7 @@ pub(crate) fn build_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
 #[cfg(not(target_os = "android"))]
 fn run_ui(ui: AppWindow, runtime: tokio::runtime::Runtime) -> anyhow::Result<()> {
     let (event_tx, event_rx) = std::sync::mpsc::channel();
+    start_desktop_network_watch(event_tx.clone());
     let _guard = runtime.enter();
     let engine = bamdad_core::engine::spawn(event_tx);
     drop(_guard);
@@ -179,6 +180,57 @@ fn run_ui(ui: AppWindow, runtime: tokio::runtime::Runtime) -> anyhow::Result<()>
     std::thread::sleep(std::time::Duration::from_millis(250));
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
     Ok(())
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_network_available() -> bool {
+    let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
+        return true;
+    };
+    for target in ["1.1.1.1:80", "[2606:4700:4700::1111]:80"] {
+        if socket.connect(target).is_ok() {
+            if let Ok(local) = socket.local_addr() {
+                if !local.ip().is_unspecified() && !local.ip().is_loopback() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "android"))]
+fn start_desktop_network_watch(tx: std::sync::mpsc::Sender<bamdad_core::EngineEvent>) {
+    let mut last = desktop_network_available();
+    let _ = tx.send(bamdad_core::EngineEvent::NetworkAvailable(last));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let online = desktop_network_available();
+        if online == last {
+            continue;
+        }
+        last = online;
+        if tx
+            .send(bamdad_core::EngineEvent::NetworkAvailable(online))
+            .is_err()
+        {
+            break;
+        }
+    });
+}
+
+#[cfg(target_os = "android")]
+fn start_desktop_network_watch(_tx: std::sync::mpsc::Sender<bamdad_core::EngineEvent>) {}
+
+pub(crate) fn network_available() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::network_available()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        desktop_network_available()
+    }
 }
 
 /// Window shape and repaint guards for desktop.
@@ -568,6 +620,14 @@ mod android {
             controller::system_locale_changed();
         }
 
+        extern "system" fn native_network_changed(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            online: jboolean,
+        ) {
+            tunnel::emit_event(EngineEvent::NetworkAvailable(online != 0));
+        }
+
         extern "system" fn probe_native_smoke(
             mut env: jni::JNIEnv,
             _class: JClass,
@@ -849,6 +909,11 @@ mod android {
                 sig: "()V".into(),
                 fn_ptr: native_locale_changed as *mut c_void,
             },
+            NativeMethod {
+                name: "nativeNetworkChanged".into(),
+                sig: "(Z)V".into(),
+                fn_ptr: native_network_changed as *mut c_void,
+            },
         ];
         if let Err(error) = env.register_native_methods(class, &methods) {
             eprintln!("bamdad: could not register tunnel natives: {error}");
@@ -937,6 +1002,10 @@ mod android {
 
     pub(super) fn vpn_captures_app_traffic() -> bool {
         android_bool_call("vpnCapturesAppTraffic").unwrap_or(false)
+    }
+
+    pub(super) fn network_available() -> bool {
+        android_bool_call("networkAvailable").unwrap_or(true)
     }
 
     fn android_string_arg_call(method: &str, value: &str) -> Option<String> {

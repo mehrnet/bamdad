@@ -3375,6 +3375,7 @@ export component AppWindow inherits Window {
     in-out property <string> socks-port: "10808";
     in-out property <string> http-port: "10809";
     in-out property <string> reconnect-attempts: "30";
+    in-out property <string> reconnect-max-delay: "30";
     in-out property <bool> system-proxy: false;
     in-out property <string> theme-mode: "system";
     in-out property <bool> palette-dark: true;
@@ -3524,7 +3525,7 @@ export component AppWindow inherits Window {
     callback add-url(string);
     callback file-import();
     callback scan-qr();
-    callback save-settings(string, string, bool, string, string, string, string, string, string, string) -> bool;
+    callback save-settings(string, string, bool, string, string, string, string, string, string, string, string) -> bool;
     callback set-system-proxy(bool);
     callback set-bypass-country(string, bool);
     callback set-split-mode(string);
@@ -3852,6 +3853,7 @@ export component AppWindow inherits Window {
                                 socks-port <=> root.socks-port;
                                 http-port <=> root.http-port;
                                 reconnect-attempts <=> root.reconnect-attempts;
+                                reconnect-max-delay <=> root.reconnect-max-delay;
                                 system-proxy <=> root.system-proxy;
                                 theme <=> root.theme-mode;
                                 accent <=> root.accent-mode;
@@ -3866,8 +3868,8 @@ export component AppWindow inherits Window {
                                 diagnostics => { root.diagnostics(); }
                                 export-backup => { root.export-backup(); }
                                 import-backup => { root.import-backup(); }
-                                save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect) => {
-                                    return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect);
+                                save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect, delay) => {
+                                    return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect, delay);
                                 }
                                 set-system-proxy(enabled) => { root.set-system-proxy(enabled); }
                                 set-bypass-country(code, enabled) => { root.set-bypass-country(code, enabled); }
