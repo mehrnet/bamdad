@@ -14661,6 +14661,10 @@ mod tests {
         assert!(state.is_current_attempt(next_epoch));
 
         state.on_connected();
+        // Connected alone does not clear the attempt budget; only a stable
+        // 30-second connection does.
+        assert_eq!(state.attempts(), 2);
+        state.mark_stable();
         assert_eq!(state.attempts(), 0);
         assert!(!state.is_active());
 
