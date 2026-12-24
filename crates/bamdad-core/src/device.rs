@@ -61,11 +61,7 @@ fn load_or_create_id() -> String {
         let _ = std::fs::create_dir_all(parent);
     }
     if std::fs::write(&path, &value).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
+        let _ = crate::paths::restrict_private_file(&path);
     }
     value
 }

@@ -9973,14 +9973,17 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
         .ok_or_else(|| CoreError::Spawn("WireGuard sidecar not found (bamdad-wg)".to_string()))?;
     paths::ensure_layout()
         .map_err(|error| CoreError::Spawn(format!("could not create data directory: {error}")))?;
-    let config_path = paths::run_dir().join(format!("probe-wg-{}.conf", config::new_id()));
-    std::fs::write(&config_path, raw)
-        .map_err(|error| CoreError::Spawn(format!("write probe config: {error}")))?;
+    let config = PrivateTempFile::write(
+        &paths::run_dir(),
+        format!("probe-wg-{}.conf", config::new_id()),
+        raw,
+    )
+    .map_err(CoreError::Spawn)?;
     let mut command = Command::new(&binary);
     bamdad_core::process::hide_console(&mut command);
     let mut child = command
         .arg("--config")
-        .arg(&config_path)
+        .arg(config.path())
         .arg("--socks-port")
         .arg("0")
         .arg("--stats-port")
@@ -9990,14 +9993,15 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| CoreError::Spawn(format!("start WireGuard sidecar: {error}")))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| CoreError::Spawn("sidecar has no stdout".to_string()))?;
-    let _guard = DesktopNativeProbe {
-        child,
-        config: config_path,
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CoreError::Spawn("sidecar has no stdout".to_string()));
+        }
     };
+    let _guard = DesktopNativeProbe { child };
     let (sender, receiver) = mpsc::channel::<Option<u16>>();
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
@@ -10031,7 +10035,6 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
 #[cfg(not(target_os = "android"))]
 struct DesktopNativeProbe {
     child: std::process::Child,
-    config: std::path::PathBuf,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -10039,7 +10042,37 @@ impl Drop for DesktopNativeProbe {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = std::fs::remove_file(&self.config);
+    }
+}
+
+/// A temporary file that is owner-only while it exists and removed on every
+/// exit path, including spawn failures and panics.
+#[cfg(not(target_os = "android"))]
+struct PrivateTempFile {
+    path: std::path::PathBuf,
+}
+
+#[cfg(not(target_os = "android"))]
+impl PrivateTempFile {
+    fn write(
+        run_dir: &std::path::Path,
+        name: String,
+        text: &str,
+    ) -> std::result::Result<Self, String> {
+        let path = run_dir.join(name);
+        write_private_text(&path, text)?;
+        Ok(Self { path })
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl Drop for PrivateTempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
@@ -10059,8 +10092,12 @@ fn probe_openvpn_desktop(profile: &config::Profile, timeout: Duration) -> Result
     paths::ensure_layout().map_err(CoreError::Io)?;
     let run_dir = paths::run_dir();
     std::fs::create_dir_all(&run_dir).map_err(CoreError::Io)?;
-    let config_path = run_dir.join(format!("ovpn-probe-{}.ovpn", config::new_id()));
-    std::fs::write(&config_path, raw).map_err(CoreError::Io)?;
+    let config = PrivateTempFile::write(
+        &run_dir,
+        format!("ovpn-probe-{}.ovpn", config::new_id()),
+        &raw,
+    )
+    .map_err(CoreError::Spawn)?;
 
     let socks_port = config::free_port()?;
     let stats_port = config::free_port()?;
@@ -10068,7 +10105,7 @@ fn probe_openvpn_desktop(profile: &config::Profile, timeout: Duration) -> Result
     bamdad_core::process::hide_console(&mut command);
     command
         .arg("--config")
-        .arg(&config_path)
+        .arg(config.path())
         .arg("--socks-port")
         .arg(socks_port.to_string())
         .arg("--stats-port")
@@ -10077,19 +10114,26 @@ fn probe_openvpn_desktop(profile: &config::Profile, timeout: Duration) -> Result
         .stderr(std::process::Stdio::null());
     let user = profile.auth_user.as_deref().unwrap_or_default();
     let pass = profile.auth_pass.as_deref().unwrap_or_default();
-    if !user.is_empty() || !pass.is_empty() {
-        let auth_path = write_ovpn_auth_file(&run_dir, user, pass, "").map_err(CoreError::Spawn)?;
+    let _auth = if !user.is_empty() || !pass.is_empty() {
+        let auth_path =
+            write_ovpn_auth_file(&run_dir, user, pass, "").map_err(CoreError::Spawn)?;
         command.arg("--auth-file").arg(&auth_path);
-    }
+        Some(PrivateTempFile { path: auth_path })
+    } else {
+        None
+    };
     let mut child = command
         .spawn()
         .map_err(|error| CoreError::Spawn(format!("OpenVPN probe: {error}")))?;
-    let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = std::fs::remove_file(&config_path);
-        return Err(CoreError::Spawn("OpenVPN probe has no stdout".into()));
+    let stdout = match child.stdout.take() {
+        Some(stdout) => stdout,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(CoreError::Spawn("OpenVPN probe has no stdout".into()));
+        }
     };
+    let _guard = DesktopNativeProbe { child };
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         use std::io::BufRead;
@@ -10104,18 +10148,13 @@ fn probe_openvpn_desktop(profile: &config::Profile, timeout: Duration) -> Result
         }
     });
 
-    let result = if ready_rx.recv_timeout(timeout).is_ok() {
+    if ready_rx.recv_timeout(timeout).is_ok() {
         httpprobe::measure(httpprobe::Route::Socks(socks_port), Duration::from_secs(10))
     } else {
         Err(CoreError::Spawn(
             "OpenVPN probe did not become ready".to_string(),
         ))
-    };
-
-    let _ = child.kill();
-    let _ = child.wait();
-    let _ = std::fs::remove_file(&config_path);
-    result
+    }
 }
 
 /// Run OpenVPN 3 in userspace (packet socketpair + gVisor netstack), then
@@ -11003,8 +11042,17 @@ fn write_private_text(path: &std::path::Path, text: &str) -> Result<(), String> 
         options.mode(0o600);
     }
     let mut file = options.open(path).map_err(|error| error.to_string())?;
-    file.write_all(text.as_bytes())
-        .map_err(|error| error.to_string())
+    let result = (|| -> Result<(), String> {
+        bamdad_core::paths::restrict_private_file(path).map_err(|error| error.to_string())?;
+        file.write_all(text.as_bytes())
+            .map_err(|error| error.to_string())?;
+        file.flush().map_err(|error| error.to_string())
+    })();
+    if result.is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
+    result
 }
 
 /// Polls the OpenVPN sidecar's /traffic endpoint while a native TUN session is
@@ -11175,12 +11223,20 @@ fn write_ovpn_auth_file(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(&path).map_err(|error| error.to_string())?;
     use std::io::Write as _;
-    writeln!(file, "{user}").map_err(|error| error.to_string())?;
-    writeln!(file, "{pass}").map_err(|error| error.to_string())?;
-    if !response.is_empty() {
-        writeln!(file, "{response}").map_err(|error| error.to_string())?;
+    let mut file = options.open(&path).map_err(|error| error.to_string())?;
+    let written = (|| -> Result<(), String> {
+        writeln!(file, "{user}").map_err(|error| error.to_string())?;
+        writeln!(file, "{pass}").map_err(|error| error.to_string())?;
+        if !response.is_empty() {
+            writeln!(file, "{response}").map_err(|error| error.to_string())?;
+        }
+        file.flush().map_err(|error| error.to_string())
+    })();
+    if let Err(error) = written {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(error);
     }
     Ok(path)
 }

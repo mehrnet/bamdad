@@ -562,7 +562,12 @@ impl Default for Store {
 impl Store {
     pub fn load_or_default(path: &Path) -> Self {
         let mut store = match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| Self::default()),
+            Ok(text) => {
+                // Older builds created the store with the process umask; make
+                // an existing file owner-only as soon as it is opened.
+                let _ = paths::restrict_private_file(path);
+                serde_json::from_str(&text).unwrap_or_else(|_| Self::default())
+            }
             Err(_) => Self::default(),
         };
         store.remove_legacy_defaults();
@@ -612,7 +617,15 @@ impl Store {
         let temp = unique_temp_path(path);
         let written = (|| -> Result<()> {
             use std::io::Write;
-            let mut file = std::fs::File::create(&temp)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&temp)?;
+            paths::restrict_private_file(&temp)?;
             file.write_all(text.as_bytes())?;
             file.sync_all()?;
             Ok(())
@@ -629,6 +642,7 @@ impl Store {
             let _ = std::fs::remove_file(&temp);
             return Err(error.into());
         }
+        paths::restrict_private_file(path)?;
         Ok(())
     }
 
@@ -1537,6 +1551,28 @@ mod tests {
         let reloaded = Store::load_or_default(&path);
         assert_eq!(reloaded.settings.socks_port, 2222);
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn store_permissions_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bamdad-perms-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profiles.json");
+        std::fs::write(&path, "{}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let store = Store::load_or_default(&path);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        store.save(&path).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
