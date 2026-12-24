@@ -156,23 +156,10 @@ impl ReconnectState {
         self.reset();
     }
 
-    fn begin_reconnect_attempt(&self) {
-        self.want_connected.store(true, Ordering::SeqCst);
-        self.active.store(true, Ordering::SeqCst);
-        self.epoch.fetch_add(1, Ordering::SeqCst);
-    }
-
     fn on_connected(&self) -> bool {
         self.want_connected.store(true, Ordering::SeqCst);
         self.attempts.store(0, Ordering::SeqCst);
         self.active.swap(false, Ordering::SeqCst)
-    }
-
-    fn restore_running(&self) {
-        self.want_connected.store(true, Ordering::SeqCst);
-        self.active.store(false, Ordering::SeqCst);
-        self.attempts.store(0, Ordering::SeqCst);
-        self.epoch.fetch_add(1, Ordering::SeqCst);
     }
 
     fn reset(&self) {
@@ -2694,7 +2681,7 @@ pub(crate) fn init_attached(
             EngineState::Running => {
                 STARTING.store(false, Ordering::SeqCst);
                 SWITCHING.store(false, Ordering::SeqCst);
-                RECONNECT.restore_running();
+                RECONNECT.begin_user_attempt();
                 ui.set_connected(true);
                 ui.set_busy(false);
                 set_status(&ui, "Connected");
@@ -10878,9 +10865,7 @@ fn start_connection_inner(
     switching: bool,
     reconnecting: bool,
 ) {
-    if reconnecting {
-        RECONNECT.begin_reconnect_attempt();
-    } else {
+    if !reconnecting {
         RECONNECT.begin_user_attempt();
     }
     // Flip the bar into the yellow connecting state before locking the store

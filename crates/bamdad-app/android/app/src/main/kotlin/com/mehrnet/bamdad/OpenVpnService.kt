@@ -433,8 +433,8 @@ class OpenVpnService : VpnService() {
             "ASSIGN_IP", "ADD_ROUTES", "RESUME", "RELAY",
             -> if (!terminal && status.state != TunnelState.UP) {
                 val next =
-                    if (hadConnection && (restarting || status.state == TunnelState.RECONNECTING)) {
-                        TunnelState.RECONNECTING
+                    if (restarting || status.state == TunnelState.RECONNECTING) {
+                        restartState()
                     } else {
                         TunnelState.CONNECTING
                     }
