@@ -49,6 +49,9 @@ static NATIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
 static SWITCHING: AtomicBool = AtomicBool::new(false);
 static STARTING: AtomicBool = AtomicBool::new(false);
 static NATIVE_TUNNEL_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Identifies the newest native exit-IP lookup so older in-flight responses
+/// cannot overwrite a reconnect or route transition.
+static EXIT_IP_LOOKUP: AtomicU64 = AtomicU64::new(0);
 /// The session that first reached Running for the current native tunnel.
 /// Watchdogs only fail starts that have never connected; a connected tunnel
 /// whose transport is reconnecting must not be torn down at the 20 s mark.
@@ -3660,18 +3663,61 @@ fn fetch_exit_ips_fast(
     (ipv4, ipv6)
 }
 
+fn native_exit_candidate(
+    candidate: Option<std::net::IpAddr>,
+    physical: &str,
+) -> Option<std::net::IpAddr> {
+    candidate.filter(|ip| is_public_ip(*ip) && ip.to_string() != physical)
+}
+
+fn native_exit_route_ready(lookup_session: u64, lookup_id: u64) -> bool {
+    session() == lookup_session
+        && EXIT_IP_LOOKUP.load(Ordering::SeqCst) == lookup_id
+        && NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+        && crate::android_vpn_captures_app_traffic()
+}
+
+fn wait_for_native_exit_route(lookup_session: u64, lookup_id: u64, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if native_exit_route_ready(lookup_session, lookup_id) {
+            // Require the VPN network to remain active across two polls; route
+            // changes can briefly expose the physical default network.
+            std::thread::sleep(Duration::from_millis(180));
+            return native_exit_route_ready(lookup_session, lookup_id);
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(120));
+    }
+}
+
 /// Look up the public exit address while a native tunnel owns the default
 /// route. The app's own sockets go through the tun, so a direct request
 /// reports the address the server assigns to the tunnel.
 fn refresh_native_exit_ips(ui: &AppWindow) {
     let weak = ui.as_weak();
     let lookup_session = session();
+    let lookup_id = EXIT_IP_LOOKUP.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
-        // Give Android a moment to install the routes.
-        std::thread::sleep(Duration::from_millis(900));
+        if !wait_for_native_exit_route(lookup_session, lookup_id, Duration::from_secs(6)) {
+            #[cfg(target_os = "android")]
+            crate::logcat("public exit: VPN route not ready; skipping exit lookup");
+            return;
+        }
         #[cfg(target_os = "android")]
         crate::logcat("public exit: looking up");
         let (ipv4, ipv6) = fetch_exit_ips_fast(None);
+        if !native_exit_route_ready(lookup_session, lookup_id) {
+            #[cfg(target_os = "android")]
+            crate::logcat("public exit: VPN route changed during lookup; discarding");
+            return;
+        }
+        let physical_v4 = LAST_USER_IPV4.lock().unwrap().clone();
+        let physical_v6 = LAST_USER_IPV6.lock().unwrap().clone();
+        let ipv4 = native_exit_candidate(ipv4, &physical_v4);
+        let ipv6 = native_exit_candidate(ipv6, &physical_v6);
         if ipv4.is_none() && ipv6.is_none() {
             return;
         }
@@ -3690,12 +3736,9 @@ fn refresh_native_exit_ips(ui: &AppWindow) {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            // A disconnect or transport switch may have happened while the
-            // lookup was in flight; never apply stale results.
-            if session() != lookup_session
-                || !ui.get_connected()
-                || !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
-            {
+            // A disconnect, reconnect or route transition may have happened
+            // while the lookup was in flight; never apply stale results.
+            if !native_exit_route_ready(lookup_session, lookup_id) || !ui.get_connected() {
                 return;
             }
             set_last_network(v4.as_deref(), v6.as_deref(), country.as_deref());
@@ -14408,6 +14451,17 @@ mod tests {
         assert!(!state.wants_connection());
         assert!(!state.is_current_attempt(stale_epoch));
         assert!(state.start_next(true, false, 30).is_none());
+    }
+
+    #[test]
+    fn native_exit_rejects_physical_and_private_addresses() {
+        use std::net::IpAddr;
+        let public: IpAddr = "8.8.8.8".parse().unwrap();
+        let private: IpAddr = "192.168.1.10".parse().unwrap();
+        assert_eq!(super::native_exit_candidate(Some(public), ""), Some(public));
+        assert_eq!(super::native_exit_candidate(Some(public), "8.8.8.8"), None);
+        assert_eq!(super::native_exit_candidate(Some(private), ""), None);
+        assert_eq!(super::native_exit_candidate(None, ""), None);
     }
 
     #[test]

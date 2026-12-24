@@ -935,6 +935,10 @@ mod android {
         android_bool_call("vpnSlotBusy").unwrap_or(false)
     }
 
+    pub(super) fn vpn_captures_app_traffic() -> bool {
+        android_bool_call("vpnCapturesAppTraffic").unwrap_or(false)
+    }
+
     fn android_string_arg_call(method: &str, value: &str) -> Option<String> {
         with_activity(|env, class| {
             let method_id = env
@@ -1486,6 +1490,16 @@ pub(crate) fn vpn_slot_busy() -> bool {
 
 #[cfg(not(target_os = "android"))]
 pub(crate) fn vpn_slot_busy() -> bool {
+    false
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_vpn_captures_app_traffic() -> bool {
+    android::vpn_captures_app_traffic()
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn android_vpn_captures_app_traffic() -> bool {
     false
 }
 

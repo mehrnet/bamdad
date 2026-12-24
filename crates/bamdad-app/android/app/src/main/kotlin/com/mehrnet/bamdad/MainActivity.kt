@@ -361,6 +361,35 @@ class MainActivity : NativeActivity() {
             }
         }
 
+        /**
+         * True only when Android's active network is a VPN that captures this
+         * app's own traffic. Split tunneling can exclude Bamdad itself (most
+         * notably in allow-only mode), in which case a direct exit-IP probe
+         * would report the physical user address instead of the tunnel exit.
+         */
+        @JvmStatic
+        fun vpnCapturesAppTraffic(): Boolean {
+            val activity = instance ?: return false
+            return try {
+                val manager =
+                    activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val active = manager.activeNetwork ?: return false
+                val caps = manager.getNetworkCapabilities(active) ?: return false
+                if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+                val apps = TunnelOptions.splitApps
+                when (TunnelOptions.splitMode) {
+                    // Bamdad is never allowed into its own allow list; an empty
+                    // allow list means the VPN applies to every app.
+                    "allow" -> apps.isEmpty()
+                    "exclude" -> activity.packageName !in apps
+                    else -> true
+                }
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not inspect the active VPN network: ${error.message}")
+                false
+            }
+        }
+
         /** Version of the bundled WireGuard/AmneziaWG userspace backend. */
         @JvmStatic
         fun wireGuardVersion(): String =
