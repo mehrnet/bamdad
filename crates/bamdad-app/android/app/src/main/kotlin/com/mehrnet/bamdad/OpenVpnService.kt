@@ -31,8 +31,13 @@ class OpenVpnService : VpnService() {
         @Volatile
         private var status = TunnelStatus(TunnelState.DOWN)
 
-        /** Transport errors are followed by one RECONNECTING per retry. */
-        private const val MAX_RECONNECTS = 6
+        /**
+         * Rust owns reconnect backoff and attempt accounting. The OpenVPN core
+         * would otherwise retry forever in a nested loop invisible to the app
+         * state machine, so the first transport loss ends this attempt and
+         * lets the controller schedule the next one.
+         */
+        private const val MAX_RECONNECTS = 1
 
         @Volatile
         private var reconnects = 0
@@ -339,10 +344,9 @@ class OpenVpnService : VpnService() {
         if (disconnect) {
             updateUnlessFailed(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
             stopSelf()
-        } else {
-            // The core is restarting after a transport loss. Keep the service
-            // (and the core) alive so its 5 s reconnect can run; stopping here
-            // killed every restart and turned a transient drop into "failed".
+        } else if (status.state != TunnelState.ERROR) {
+            // The core is still tearing down mid-connect; keep the connecting
+            // state until the controller owns the next attempt.
             update(
                 TunnelStatus(
                     restartState(),
@@ -357,10 +361,9 @@ class OpenVpnService : VpnService() {
         val event = runCatching { JSONObject(payload) }.getOrNull() ?: return
         val name = event.optString("name")
         val info = event.optString("info")
-        // Only `fatal` means the session is over. `error` is also set on
-        // nonfatal transport/tun errors, which the core recovers from with its
-        // own restart cycle; treating those as fatal dropped the tunnel while
-        // OpenVPN was still reconnecting.
+        // `fatal` marks a terminal event from the core. Transport/tun errors
+        // are also terminal for this attempt because Rust owns the reconnect
+        // policy and backoff.
         val fatal = event.optBoolean("fatal")
         MainActivity.nativeLog("BamdadOpenVpn: event $name${if (info.isNotBlank()) " $info" else ""}")
 
@@ -374,12 +377,30 @@ class OpenVpnService : VpnService() {
                 hadConnection = true
                 update(TunnelStatus(TunnelState.UP, endpoint = status.endpoint, localAddress = status.localAddress))
             }
-            "TRANSPORT_ERROR", "TUN_ERROR", "TUN_IFACE_DISABLED", "CLIENT_RESTART" -> {
-                // Nonfatal: the client schedules a restart. Keep the UI in
-                // Reconnecting (or Connecting before the first handshake)
-                // instead of Disconnected while it does.
-                restarting = true
+            "TRANSPORT_ERROR", "TUN_ERROR", "TUN_IFACE_DISABLED" -> {
+                // The controller owns the retry loop. Report the first
+                // transport failure as terminal so there is never an inner
+                // OpenVPN retry running alongside the Rust backoff timer.
+                restarting = false
                 if (!terminal) {
+                    update(
+                        TunnelStatus(
+                            TunnelState.ERROR,
+                            endpoint = status.endpoint,
+                            error = if (hadConnection) {
+                                "OpenVPN connection lost"
+                            } else {
+                                "OpenVPN could not connect"
+                            },
+                        ),
+                    )
+                }
+            }
+            "CLIENT_RESTART" -> {
+                // Informational; the transport error event that follows owns
+                // the terminal transition.
+                restarting = true
+                if (!terminal && status.state != TunnelState.UP) {
                     update(
                         TunnelStatus(
                             restartState(),
@@ -389,16 +410,7 @@ class OpenVpnService : VpnService() {
                 }
             }
             "DISCONNECTED" -> {
-                if (!terminal && restarting && reconnects < MAX_RECONNECTS) {
-                    update(
-                        TunnelStatus(
-                            restartState(),
-                            endpoint = status.endpoint,
-                        ),
-                    )
-                } else {
-                    updateUnlessFailed(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
-                }
+                updateUnlessFailed(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
             }
             "RECONNECTING" -> {
                 reconnects++

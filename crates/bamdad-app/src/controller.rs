@@ -18,6 +18,7 @@ use bamdad_core::httpprobe;
 use bamdad_core::system_proxy::{self, ProxySettings};
 use bamdad_core::{binary, link, paths, probe, CoreKind};
 
+use crate::connection::{ConnectionMachine, ConnectionPhase, HealthChange, HealthHysteresis};
 use crate::{
     AppWindow, GroupRow, HighlightLine, HighlightRun, LanguageOption, LintLine, NameLine, NamePart,
     ProfileRow,
@@ -46,8 +47,6 @@ static ANDROID_ENDPOINT_BYPASS_READY: Mutex<u64> = Mutex::new(0);
 static ANDROID_ENDPOINT_BYPASS_READY_CV: std::sync::Condvar = std::sync::Condvar::new();
 static NATIVE_RUNTIME: Mutex<Option<tokio::runtime::Handle>> = Mutex::new(None);
 static NATIVE_GENERATION: AtomicU64 = AtomicU64::new(0);
-static SWITCHING: AtomicBool = AtomicBool::new(false);
-static STARTING: AtomicBool = AtomicBool::new(false);
 static NATIVE_TUNNEL_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Whether the host currently reports a usable default internet network.
 static NETWORK_ONLINE: AtomicBool = AtomicBool::new(true);
@@ -261,6 +260,64 @@ impl ReconnectState {
 }
 
 static RECONNECT: ReconnectState = ReconnectState::new();
+
+fn connection_machine() -> &'static Mutex<ConnectionMachine> {
+    static MACHINE: std::sync::OnceLock<Mutex<ConnectionMachine>> = std::sync::OnceLock::new();
+    MACHINE.get_or_init(|| Mutex::new(ConnectionMachine::new()))
+}
+
+fn connection_phase() -> ConnectionPhase {
+    connection_machine()
+        .lock()
+        .map(|machine| machine.phase())
+        .unwrap_or(ConnectionPhase::Disconnected)
+}
+
+fn connection_is_starting() -> bool {
+    connection_phase().is_starting()
+}
+
+fn connection_is_switching() -> bool {
+    connection_phase().is_switching()
+}
+
+/// Records one serialized lifecycle transition and emits a structured log
+/// line. Repeating the current phase is a no-op so UI redraws do not flood
+/// either the log or the diagnostics history.
+fn record_connection_transition(
+    ui: &AppWindow,
+    logs: &LogBuffer,
+    phase: ConnectionPhase,
+    reason: impl Into<String>,
+    detail: impl Into<String>,
+) -> bool {
+    let entry = connection_machine()
+        .lock()
+        .ok()
+        .and_then(|mut machine| machine.transition(phase, reason, detail));
+    if let Some(entry) = entry {
+        let line = entry.log_line();
+        push_log(ui, logs, line.clone());
+        #[cfg(target_os = "android")]
+        crate::logcat(&line);
+        true
+    } else {
+        false
+    }
+}
+
+fn update_connection_phase(phase: ConnectionPhase, reason: &str, detail: &str) {
+    if let Ok(mut machine) = connection_machine().lock() {
+        machine.transition(phase, reason, detail);
+    }
+}
+
+fn reset_connection_machine(phase: ConnectionPhase, reason: &str, detail: &str) {
+    if let Ok(mut machine) = connection_machine().lock() {
+        *machine = ConnectionMachine::new();
+        machine.transition(phase, reason, detail);
+    }
+}
 /// Ping results arrive one by one; rebuilding the whole row model for each of
 /// them is O(n²) on ping-all. Coalesce into at most one rebuild per 120 ms,
 /// with a trailing refresh so the last result is never lost.
@@ -467,8 +524,9 @@ pub(crate) fn vpn_revoked(reason: &str) {
     if let Some(engine) = ENGINE_HANDLE.lock().unwrap().clone() {
         engine.stop();
     }
-    STARTING.store(false, Ordering::SeqCst);
-    SWITCHING.store(false, Ordering::SeqCst);
+    if let Ok(mut machine) = connection_machine().lock() {
+        machine.transition(ConnectionPhase::Failed, "external_takeover", reason.to_string());
+    }
     let native = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
     ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
     NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
@@ -2275,6 +2333,7 @@ pub fn init(
     events: Receiver<EngineEvent>,
 ) {
     NETWORK_ONLINE.store(crate::network_available(), Ordering::SeqCst);
+    reset_connection_machine(ConnectionPhase::Disconnected, "startup", "");
     SESSION_START.get_or_init(Instant::now);
     let store = Arc::new(Mutex::new(load_store()));
     apply_font_scale(ui, &store.lock().unwrap().settings.text_scale);
@@ -2742,8 +2801,7 @@ pub(crate) fn init_attached(
         let mut idle = false;
         match &snapshot.state {
             EngineState::Running => {
-                STARTING.store(false, Ordering::SeqCst);
-                SWITCHING.store(false, Ordering::SeqCst);
+                record_connection_transition(ui, &logs, ConnectionPhase::Connected, "attached_running", "");
                 RECONNECT.begin_user_attempt();
                 ui.set_connected(true);
                 ui.set_busy(false);
@@ -2756,6 +2814,17 @@ pub(crate) fn init_attached(
             }
             EngineState::Starting => {
                 RECONNECT.mark_wanted();
+                record_connection_transition(
+                    ui,
+                    &logs,
+                    if RECONNECT.is_active() {
+                        ConnectionPhase::Reconnecting
+                    } else {
+                        ConnectionPhase::Connecting
+                    },
+                    "attached_starting",
+                    "",
+                );
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
@@ -2770,6 +2839,7 @@ pub(crate) fn init_attached(
             }
             EngineState::Reconnecting => {
                 RECONNECT.mark_wanted();
+                record_connection_transition(ui, &logs, ConnectionPhase::Reconnecting, "attached_reconnecting", "");
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
@@ -2786,6 +2856,7 @@ pub(crate) fn init_attached(
             }
             EngineState::Error(_) => {
                 cancel_reconnect();
+                record_connection_transition(ui, &logs, ConnectionPhase::Failed, "attached_error", "");
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(false);
@@ -2796,7 +2867,7 @@ pub(crate) fn init_attached(
                 idle = true;
             }
             EngineState::Stopped => {
-                if SWITCHING.load(Ordering::SeqCst) || STARTING.load(Ordering::SeqCst) {
+                if connection_is_starting() {
                     // A new attempt is already coming up (the snapshot still
                     // says Stopped because the proxy core is between runs).
                     // Paint the transition, but never return early: the
@@ -2807,7 +2878,7 @@ pub(crate) fn init_attached(
                     RECONNECT.mark_wanted();
                     set_status(
                         &ui,
-                        if SWITCHING.load(Ordering::SeqCst) {
+                        if connection_is_switching() {
                             "Switching…"
                         } else if RECONNECT.is_active() {
                             "Reconnecting…"
@@ -2817,6 +2888,7 @@ pub(crate) fn init_attached(
                     );
                 } else {
                     cancel_reconnect();
+                    record_connection_transition(ui, &logs, ConnectionPhase::Disconnected, "attached_stopped", "");
                     NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
                     clear_last_network();
                     ui.set_connected(false);
@@ -10538,6 +10610,13 @@ fn error_is_permanent(message: &str) -> bool {
 }
 
 fn show_waiting_for_network(ui: &AppWindow, logs: &LogBuffer, reason: &str) {
+    record_connection_transition(
+        ui,
+        logs,
+        ConnectionPhase::WaitingForNetwork,
+        "network_offline",
+        reason,
+    );
     ui.set_connected(false);
     ui.set_busy(true);
     set_status(ui, "Waiting for network…");
@@ -10608,6 +10687,13 @@ fn schedule_reconnect(
     else {
         return false;
     };
+    record_connection_transition(
+        ui,
+        logs,
+        ConnectionPhase::Reconnecting,
+        "reconnect_scheduled",
+        format!("attempt={attempt} reason={reason}"),
+    );
     let delay = reconnect_delay(attempt, max_delay_secs, reconnect_jitter_seed());
     let attempt_label = if max_attempts == 0 {
         format!("{attempt} (unlimited)")
@@ -10673,11 +10759,10 @@ fn spawn_start_watchdog(
             if native && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) == started {
                 return;
             }
-            STARTING.store(false, Ordering::SeqCst);
-            SWITCHING.store(false, Ordering::SeqCst);
             *BUSY_SINCE.lock().unwrap() = None;
             let reconnecting = RECONNECT.is_active();
             let reason = "connection timed out".to_string();
+            record_connection_transition(&ui, &logs, ConnectionPhase::Failed, "start_timeout", &reason);
             push_log(&ui, &logs, reason.clone());
             if native {
                 // Keep no gate open for a backend that is being abandoned:
@@ -10708,8 +10793,17 @@ fn spawn_start_watchdog(
 /// Restores the previous visual state because an aborted switch leaves the
 /// running tunnel untouched.
 fn cancel_starting(ui: &AppWindow, was_connected: bool) {
-    SWITCHING.store(false, Ordering::SeqCst);
-    STARTING.store(false, Ordering::SeqCst);
+    if let Ok(mut machine) = connection_machine().lock() {
+        machine.transition(
+            if was_connected {
+                ConnectionPhase::Connected
+            } else {
+                ConnectionPhase::Disconnected
+            },
+            "start_cancelled",
+            "",
+        );
+    }
     *BUSY_SINCE.lock().unwrap() = None;
     ui.set_busy(false);
     ui.set_connected(was_connected);
@@ -10769,6 +10863,7 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
     // take a moment; keep them off the UI thread and post the result back.
     let weak = ui.as_weak();
     let logs = logs.clone();
+    let store = store.clone();
     let started = session();
     std::thread::spawn(move || {
         let mut bypass = bypass;
@@ -10793,7 +10888,10 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
             }
             let Some(ui) = weak.upgrade() else { return };
             match result {
-                Ok(message) => push_log(&ui, &logs, message),
+                Ok(message) => {
+                    push_log(&ui, &logs, message);
+                    spawn_desktop_tunnel_supervisor(&ui, &logs, &store, started);
+                }
                 Err(error) => {
                     push_log(&ui, &logs, format!("tunnel mode: {error}"));
                     if ui.get_connected() {
@@ -10802,6 +10900,64 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
                 }
             }
         });
+    });
+}
+
+/// Watches the privileged desktop helper after a successful start. If the
+/// helper or tun2socks exits while the connection is still wanted, feed a
+/// normal engine error through the state machine so reconnect policy and
+/// kill-switch handling run exactly as for a core crash.
+#[cfg(not(target_os = "android"))]
+fn spawn_desktop_tunnel_supervisor(
+    ui: &AppWindow,
+    logs: &LogBuffer,
+    store: &Arc<Mutex<Store>>,
+    supervised_session: u64,
+) {
+    let weak = ui.as_weak();
+    let logs = logs.clone();
+    let store = store.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(2));
+        if session() != supervised_session
+            || connection_phase() != ConnectionPhase::Connected
+            || !crate::desktop_tun::active()
+        {
+            return;
+        }
+        if crate::desktop_tun::helper_running() {
+            continue;
+        }
+        let weak = weak.clone();
+        let logs = logs.clone();
+        let store = store.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if session() != supervised_session
+                || !ui.get_connected()
+                || !crate::desktop_tun::active()
+            {
+                return;
+            }
+            push_log(
+                &ui,
+                &logs,
+                "desktop tunnel helper exited unexpectedly; reconnecting".to_string(),
+            );
+            let engine = ENGINE_HANDLE.lock().unwrap().clone();
+            if let Some(engine) = engine {
+                apply_event(
+                    &ui,
+                    &engine,
+                    &logs,
+                    &store,
+                    EngineEvent::State(EngineState::Error(
+                        "desktop tunnel helper exited unexpectedly".to_string(),
+                    )),
+                );
+            }
+        });
+        return;
     });
 }
 
@@ -10911,17 +11067,44 @@ fn stop_desktop_tunnel_async() {
 }
 
 fn new_session() -> u64 {
-    SESSION.fetch_add(1, Ordering::SeqCst) + 1
+    let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok(mut machine) = connection_machine().lock() {
+        machine.set_session(session);
+    }
+    session
 }
 
 fn session() -> u64 {
     SESSION.load(Ordering::SeqCst)
 }
 
-fn enter_starting_state(ui: &AppWindow, switching: bool, reconnecting: bool) {
+fn enter_starting_state(
+    ui: &AppWindow,
+    logs: &LogBuffer,
+    switching: bool,
+    reconnecting: bool,
+) {
     let _ = new_session();
     *BUSY_SINCE.lock().unwrap() = Some(Instant::now());
-    STARTING.store(true, Ordering::SeqCst);
+    record_connection_transition(
+        ui,
+        logs,
+        if switching {
+            ConnectionPhase::Switching
+        } else if reconnecting {
+            ConnectionPhase::Reconnecting
+        } else {
+            ConnectionPhase::Connecting
+        },
+        if switching {
+            "switch_requested"
+        } else if reconnecting {
+            "reconnect_requested"
+        } else {
+            "connect_requested"
+        },
+        "",
+    );
     ui.set_connected(false);
     ui.set_busy(true);
     set_status(
@@ -11061,10 +11244,7 @@ fn start_connection_inner(
     // A new session invalidates any native-tunnel pollers and the previous
     // helper. Starting the native path below re-creates the helper.
     NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
-    if switching {
-        SWITCHING.store(true, Ordering::SeqCst);
-    }
-    enter_starting_state(ui, switching, reconnecting);
+    enter_starting_state(ui, logs, switching, reconnecting);
 
     let (settings, profile, profiles) = {
         let guard = store.lock().unwrap();
@@ -11653,8 +11833,7 @@ fn stop_connection(
     ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
     let _ = new_session();
     *BUSY_SINCE.lock().unwrap() = None;
-    SWITCHING.store(false, Ordering::SeqCst);
-    STARTING.store(false, Ordering::SeqCst);
+    record_connection_transition(ui, logs, ConnectionPhase::Disconnected, "disconnect_requested", "");
     stop_spark_animation();
     if NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst) {
         ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
@@ -11756,6 +11935,89 @@ fn proxy_probe(port: u16) -> ProxyProbe {
     }
 }
 
+/// Periodically verify the live proxy tunnel end to end through the local
+/// SOCKS listener. A single failed probe is ignored; three consecutive
+/// failures tear the core down so the normal reconnect state machine can
+/// rebuild it.
+fn spawn_through_tunnel_health_check(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    port: u16,
+    probe_session: u64,
+) {
+    let weak = ui.as_weak();
+    let store = store.clone();
+    let engine = engine.clone();
+    let logs = logs.clone();
+    std::thread::spawn(move || {
+        let mut health = HealthHysteresis::new(3, 2);
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            if session() != probe_session || connection_phase() != ConnectionPhase::Connected {
+                return;
+            }
+            let ok = bamdad_core::socks::open_through(
+                port,
+                "example.com",
+                443,
+                Duration::from_secs(8),
+            )
+            .is_ok()
+                || bamdad_core::socks::open_through(
+                    port,
+                    "1.1.1.1",
+                    443,
+                    Duration::from_secs(8),
+                )
+                .is_ok();
+            match health.record(ok) {
+                Some(HealthChange::BecameUnhealthy) => {
+                    let weak = weak.clone();
+                    let logs = logs.clone();
+                    let engine = engine.clone();
+                    let store = store.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = weak.upgrade() else {
+                            return;
+                        };
+                        if session() != probe_session
+                            || !ui.get_connected()
+                            || connection_phase() != ConnectionPhase::Connected
+                        {
+                            return;
+                        }
+                        push_log(
+                            &ui,
+                            &logs,
+                            "through-tunnel health check failed 3 times; restarting tunnel"
+                                .to_string(),
+                        );
+                        let _ = &store;
+                        engine.stop();
+                    });
+                    return;
+                }
+                Some(HealthChange::Recovered) => {
+                    let weak = weak.clone();
+                    let logs = logs.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            push_log(
+                                &ui,
+                                &logs,
+                                "through-tunnel health check recovered".to_string(),
+                            );
+                        }
+                    });
+                }
+                None => {}
+            }
+        }
+    });
+}
+
 fn apply_event(
     ui: &AppWindow,
     engine: &EngineHandle,
@@ -11774,7 +12036,7 @@ fn apply_event(
                 // clear the new proxy's local inbound port, or updates and
                 // subscription fetches fall back to a direct connection that
                 // bypasses the live proxy VPN.
-                if SWITCHING.load(Ordering::SeqCst) || STARTING.load(Ordering::SeqCst) {
+                if connection_is_starting() || connection_is_switching() {
                     return;
                 }
                 let had_live_tunnel = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
@@ -11797,6 +12059,17 @@ fn apply_event(
                 ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
                 NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
                 let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
+                record_connection_transition(
+                    ui,
+                    logs,
+                    ConnectionPhase::Disconnected,
+                    if external_takeover {
+                        "external_takeover"
+                    } else {
+                        "engine_stopped"
+                    },
+                    "",
+                );
                 crate::stop_android_vpn();
                 if native_released {
                     // A native backend that reports DOWN without the user
@@ -11806,7 +12079,12 @@ fn apply_event(
                     crate::stop_native_tunnel();
                 }
                 #[cfg(not(target_os = "android"))]
-                stop_desktop_tunnel_async();
+                if !KILL_SWITCH.load(Ordering::SeqCst) {
+                    // With the kill switch on, keep the helper TUN in place
+                    // across the reconnect gap so traffic never drops back to
+                    // the physical interface while the core is being rebuilt.
+                    stop_desktop_tunnel_async();
+                }
                 schedule_idle_user_ip_refresh(ui.as_weak());
                 *BUSY_SINCE.lock().unwrap() = None;
                 if KILL_SWITCH.load(Ordering::SeqCst) && !external_takeover {
@@ -11841,13 +12119,21 @@ fn apply_event(
                 set_status(&ui, "Disconnected");
             }
             EngineState::Starting => {
-                STARTING.store(false, Ordering::SeqCst);
+                if !connection_is_switching() {
+                    record_connection_transition(
+                        ui,
+                        logs,
+                        ConnectionPhase::Starting,
+                        "engine_starting",
+                        "",
+                    );
+                }
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
                 set_status(
                     &ui,
-                    if SWITCHING.load(Ordering::SeqCst) {
+                    if connection_is_switching() {
                         "Switching…"
                     } else if RECONNECT.is_active() {
                         "Reconnecting…"
@@ -11862,8 +12148,13 @@ fn apply_event(
                 set_outbound_location(ui, None);
             }
             EngineState::Reconnecting => {
-                STARTING.store(false, Ordering::SeqCst);
-                SWITCHING.store(false, Ordering::SeqCst);
+                record_connection_transition(
+                    ui,
+                    logs,
+                    ConnectionPhase::Reconnecting,
+                    "engine_reconnecting",
+                    "",
+                );
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
@@ -11873,12 +12164,17 @@ fn apply_event(
                 set_outbound_location(ui, None);
             }
             EngineState::Running => {
-                SWITCHING.store(false, Ordering::SeqCst);
-                STARTING.store(false, Ordering::SeqCst);
-                if RECONNECT.on_connected() {
+                let newly_connected = record_connection_transition(
+                    ui,
+                    logs,
+                    ConnectionPhase::Connected,
+                    "engine_running",
+                    "",
+                );
+                if newly_connected && RECONNECT.on_connected() {
                     push_log(ui, logs, "reconnected".to_string());
                 }
-                if RECONNECT.attempts() > 0 {
+                if newly_connected && RECONNECT.attempts() > 0 {
                     let stable_epoch = RECONNECT.epoch();
                     let stable_session = session();
                     let weak_stable = ui.as_weak();
@@ -11899,8 +12195,10 @@ fn apply_event(
                 }
                 ui.set_connected(true);
                 set_status(&ui, "Connected");
-                set_traffic_totals(ui, 0, 0);
-                start_spark_animation(ui.as_weak());
+                if newly_connected {
+                    set_traffic_totals(ui, 0, 0);
+                    start_spark_animation(ui.as_weak());
+                }
                 *BUSY_SINCE.lock().unwrap() = None;
                 // Keep the yellow "connecting" state visible for a moment even
                 // when the core starts very quickly. The session check keeps a
@@ -11922,6 +12220,14 @@ fn apply_event(
                     refresh_native_exit_ips(ui);
                 }
                 if !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
+                    spawn_through_tunnel_health_check(
+                        ui,
+                        store,
+                        engine,
+                        logs,
+                        VPN_SOCKS_PORT.load(Ordering::Relaxed),
+                        session(),
+                    );
                     let weak = ui.as_weak();
                     let logs = logs.clone();
                     #[cfg(not(target_os = "android"))]
@@ -12055,14 +12361,22 @@ fn apply_event(
                 }
             }
             EngineState::Stopping => {
-                if !SWITCHING.load(Ordering::SeqCst) {
+                let switching = connection_is_switching();
+                if !switching {
                     ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 }
-                if SWITCHING.load(Ordering::SeqCst) {
+                if switching {
                     ui.set_busy(true);
                     set_status(&ui, "Switching…");
                     return;
                 }
+                record_connection_transition(
+                    ui,
+                    logs,
+                    ConnectionPhase::Stopping,
+                    "engine_stopping",
+                    "",
+                );
                 ui.set_busy(true);
                 set_status(&ui, "Stopping…");
                 crate::stop_android_vpn();
@@ -12075,8 +12389,13 @@ fn apply_event(
                 let was_connected = ui.get_connected() || RECONNECT.is_active() || had_live_tunnel;
                 ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 let proxy_failure = PROXY_FAILURE.swap(false, Ordering::SeqCst);
-                STARTING.store(false, Ordering::SeqCst);
-                SWITCHING.store(false, Ordering::SeqCst);
+                record_connection_transition(
+                    ui,
+                    logs,
+                    ConnectionPhase::Failed,
+                    "engine_error",
+                    message.clone(),
+                );
                 let native_failure = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
                 ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
                 NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
@@ -12446,6 +12765,21 @@ fn diagnostics_text(ui: &AppWindow, store: &Arc<Mutex<Store>>, logs: &LogBuffer)
         ("openvpn", ui.get_openvpn_version()),
     ] {
         out.push_str(&format!("{name}: {}\n", version.as_str()));
+    }
+    if let Ok(machine) = connection_machine().lock() {
+        out.push_str(&format!(
+            "connection phase: {}\nconnection session: {}\n",
+            machine.phase().as_str(),
+            machine.session()
+        ));
+        let history = machine.history_text();
+        if !history.is_empty() {
+            out.push_str("\nconnection transitions\n");
+            for line in history.lines() {
+                out.push_str(&redact_log_line(line));
+                out.push('\n');
+            }
+        }
     }
     out.push_str("\nlogs (redacted)\n");
     out.push_str(&redacted_log_text(logs));
