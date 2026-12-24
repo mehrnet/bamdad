@@ -57,6 +57,7 @@ async fn starts_singbox_and_reads_clash_api() {
         tunnel_routes: String::new(),
         allow_lan: false,
         reconnect_attempts: config::DEFAULT_RECONNECT_ATTEMPTS,
+        reconnect_max_delay_secs: config::DEFAULT_RECONNECT_MAX_DELAY_SECS,
         compact_layout: false,
         custom_csd: true,
         raw_logs_warning: false,
