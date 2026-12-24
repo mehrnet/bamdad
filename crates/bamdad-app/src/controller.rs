@@ -114,15 +114,105 @@ static PENDING_CONNECT: Mutex<Option<String>> = Mutex::new(None);
 static SESSION: AtomicU64 = AtomicU64::new(0);
 /// When the current busy phase started, for double-click protection.
 static BUSY_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
-/// Whether the user currently wants a live connection. Used to distinguish an
-/// unexpected drop from a deliberate disconnect before auto-reconnecting.
-static WANT_CONNECTED: AtomicBool = AtomicBool::new(false);
-/// True while an automatic reconnect is waiting or in flight.
-static RECONNECTING: AtomicBool = AtomicBool::new(false);
-static RECONNECT_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
-/// Invalidates pending reconnect timers when the user disconnects or a new
-/// attempt supersedes them.
-static RECONNECT_EPOCH: AtomicU64 = AtomicU64::new(0);
+struct ReconnectState {
+    want_connected: AtomicBool,
+    active: AtomicBool,
+    attempts: AtomicU32,
+    epoch: AtomicU64,
+}
+
+impl ReconnectState {
+    const fn new() -> Self {
+        Self {
+            want_connected: AtomicBool::new(false),
+            active: AtomicBool::new(false),
+            attempts: AtomicU32::new(0),
+            epoch: AtomicU64::new(0),
+        }
+    }
+
+    fn wants_connection(&self) -> bool {
+        self.want_connected.load(Ordering::SeqCst)
+    }
+
+    fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
+    }
+
+    fn attempts(&self) -> u32 {
+        self.attempts.load(Ordering::SeqCst)
+    }
+
+    fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::SeqCst)
+    }
+
+    fn mark_wanted(&self) {
+        self.want_connected.store(true, Ordering::SeqCst);
+    }
+
+    fn begin_user_attempt(&self) {
+        self.mark_wanted();
+        self.reset();
+    }
+
+    fn begin_reconnect_attempt(&self) {
+        self.want_connected.store(true, Ordering::SeqCst);
+        self.active.store(true, Ordering::SeqCst);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn on_connected(&self) -> bool {
+        self.want_connected.store(true, Ordering::SeqCst);
+        self.attempts.store(0, Ordering::SeqCst);
+        self.active.swap(false, Ordering::SeqCst)
+    }
+
+    fn restore_running(&self) {
+        self.want_connected.store(true, Ordering::SeqCst);
+        self.active.store(false, Ordering::SeqCst);
+        self.attempts.store(0, Ordering::SeqCst);
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn reset(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        self.active.store(false, Ordering::SeqCst);
+        self.attempts.store(0, Ordering::SeqCst);
+    }
+
+    fn cancel(&self) {
+        self.want_connected.store(false, Ordering::SeqCst);
+        self.reset();
+    }
+
+    fn start_next(
+        &self,
+        was_connected: bool,
+        external_takeover: bool,
+        max_attempts: u32,
+    ) -> Option<(u32, u64)> {
+        if !should_schedule_reconnect(
+            was_connected,
+            self.wants_connection(),
+            external_takeover,
+            self.attempts(),
+            max_attempts,
+        ) {
+            return None;
+        }
+        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst) + 1;
+        self.active.store(true, Ordering::SeqCst);
+        let epoch = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        Some((attempt, epoch))
+    }
+
+    fn is_current_attempt(&self, epoch: u64) -> bool {
+        self.epoch() == epoch && self.wants_connection() && self.is_active()
+    }
+}
+
+static RECONNECT: ReconnectState = ReconnectState::new();
 /// Ping results arrive one by one; rebuilding the whole row model for each of
 /// them is O(n²) on ping-all. Coalesce into at most one rebuild per 120 ms,
 /// with a trailing refresh so the last result is never lost.
@@ -2604,9 +2694,7 @@ pub(crate) fn init_attached(
             EngineState::Running => {
                 STARTING.store(false, Ordering::SeqCst);
                 SWITCHING.store(false, Ordering::SeqCst);
-                WANT_CONNECTED.store(true, Ordering::SeqCst);
-                RECONNECTING.store(false, Ordering::SeqCst);
-                RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
+                RECONNECT.restore_running();
                 ui.set_connected(true);
                 ui.set_busy(false);
                 set_status(&ui, "Connected");
@@ -2617,13 +2705,13 @@ pub(crate) fn init_attached(
                 seed_last_network(ui);
             }
             EngineState::Starting => {
-                WANT_CONNECTED.store(true, Ordering::SeqCst);
+                RECONNECT.mark_wanted();
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
                 set_status(
                     &ui,
-                    if RECONNECTING.load(Ordering::SeqCst) {
+                    if RECONNECT.is_active() {
                         "Reconnecting…"
                     } else {
                         "Connecting…"
@@ -2631,7 +2719,7 @@ pub(crate) fn init_attached(
                 );
             }
             EngineState::Reconnecting => {
-                WANT_CONNECTED.store(true, Ordering::SeqCst);
+                RECONNECT.mark_wanted();
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
@@ -2666,12 +2754,12 @@ pub(crate) fn init_attached(
                     // UI.
                     ui.set_connected(false);
                     ui.set_busy(true);
-                    WANT_CONNECTED.store(true, Ordering::SeqCst);
+                    RECONNECT.mark_wanted();
                     set_status(
                         &ui,
                         if SWITCHING.load(Ordering::SeqCst) {
                             "Switching…"
-                        } else if RECONNECTING.load(Ordering::SeqCst) {
+                        } else if RECONNECT.is_active() {
                             "Reconnecting…"
                         } else {
                             "Connecting…"
@@ -10307,7 +10395,7 @@ fn should_ignore_toggle(busy: bool, connected: bool, since: Option<Duration>) ->
 
 fn reconnect_delay(attempt: u32) -> Duration {
     let seconds = match attempt {
-        0 | 1 => 1,
+        1 => 1,
         2 => 2,
         3 => 4,
         4 => 8,
@@ -10329,17 +10417,10 @@ fn should_schedule_reconnect(
         && (max_attempts == 0 || attempts < max_attempts)
 }
 
-fn reset_reconnect_state() {
-    RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst);
-    RECONNECTING.store(false, Ordering::SeqCst);
-    RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
-}
-
 /// Stops any pending or active automatic reconnect before a deliberate
 /// disconnect or process shutdown.
 pub(crate) fn cancel_reconnect() {
-    WANT_CONNECTED.store(false, Ordering::SeqCst);
-    reset_reconnect_state();
+    RECONNECT.cancel();
 }
 
 fn schedule_reconnect(
@@ -10355,21 +10436,13 @@ fn schedule_reconnect(
         .lock()
         .map(|guard| guard.settings.reconnect_attempts)
         .unwrap_or(config::DEFAULT_RECONNECT_ATTEMPTS);
-    if !should_schedule_reconnect(
-        was_connected,
-        WANT_CONNECTED.load(Ordering::SeqCst),
-        external_takeover,
-        RECONNECT_ATTEMPTS.load(Ordering::SeqCst),
-        max_attempts,
-    ) {
+    let Some((attempt, epoch)) =
+        RECONNECT.start_next(was_connected, external_takeover, max_attempts)
+    else {
         return false;
-    }
-    let attempt = RECONNECT_ATTEMPTS.load(Ordering::SeqCst) + 1;
-    RECONNECT_ATTEMPTS.store(attempt, Ordering::SeqCst);
-    RECONNECTING.store(true, Ordering::SeqCst);
-    let epoch = RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
+    };
     let delay = reconnect_delay(attempt);
-    let progress = if max_attempts == 0 {
+    let attempt_label = if max_attempts == 0 {
         format!("{attempt} (unlimited)")
     } else {
         format!("{attempt}/{max_attempts}")
@@ -10381,7 +10454,7 @@ fn schedule_reconnect(
         ui,
         logs,
         format!(
-            "connection dropped ({reason}); reconnecting attempt {progress} in {}s",
+            "connection dropped ({reason}); reconnecting attempt {attempt_label} in {}s",
             delay.as_secs()
         ),
     );
@@ -10393,11 +10466,7 @@ fn schedule_reconnect(
         std::thread::sleep(delay);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
-            if RECONNECT_EPOCH.load(Ordering::SeqCst) != epoch
-                || !WANT_CONNECTED.load(Ordering::SeqCst)
-                || !RECONNECTING.load(Ordering::SeqCst)
-                || ui.get_connected()
-            {
+            if !RECONNECT.is_current_attempt(epoch) || ui.get_connected() {
                 return;
             }
             start_connection_inner(&ui, &store, &engine, &logs, false, true);
@@ -10434,7 +10503,7 @@ fn spawn_start_watchdog(
             STARTING.store(false, Ordering::SeqCst);
             SWITCHING.store(false, Ordering::SeqCst);
             *BUSY_SINCE.lock().unwrap() = None;
-            let reconnecting = RECONNECTING.load(Ordering::SeqCst);
+            let reconnecting = RECONNECT.is_active();
             let reason = "connection timed out".to_string();
             push_log(&ui, &logs, reason.clone());
             if native {
@@ -10455,8 +10524,7 @@ fn spawn_start_watchdog(
             if schedule_reconnect(&ui, &store, &engine, &logs, &reason, reconnecting, false) {
                 return;
             }
-            WANT_CONNECTED.store(false, Ordering::SeqCst);
-            reset_reconnect_state();
+            RECONNECT.cancel();
             ui.set_busy(false);
             set_status(&ui, "Connection timed out");
         });
@@ -10473,8 +10541,7 @@ fn cancel_starting(ui: &AppWindow, was_connected: bool) {
     ui.set_busy(false);
     ui.set_connected(was_connected);
     if !was_connected {
-        WANT_CONNECTED.store(false, Ordering::SeqCst);
-        reset_reconnect_state();
+        RECONNECT.cancel();
     }
     set_status(
         &ui,
@@ -10811,14 +10878,10 @@ fn start_connection_inner(
     switching: bool,
     reconnecting: bool,
 ) {
-    WANT_CONNECTED.store(true, Ordering::SeqCst);
     if reconnecting {
-        RECONNECTING.store(true, Ordering::SeqCst);
-        RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst);
+        RECONNECT.begin_reconnect_attempt();
     } else {
-        RECONNECTING.store(false, Ordering::SeqCst);
-        RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
-        RECONNECT_EPOCH.fetch_add(1, Ordering::SeqCst);
+        RECONNECT.begin_user_attempt();
     }
     // Flip the bar into the yellow connecting state before locking the store
     // or doing any engine work: the click must be acknowledged on the next
@@ -11546,7 +11609,7 @@ fn apply_event(
                 let had_live_tunnel = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
                     && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) != 0;
                 let was_connected = ui.get_connected() || had_live_tunnel;
-                if RECONNECTING.load(Ordering::SeqCst) && !was_connected {
+                if RECONNECT.is_active() && !was_connected {
                     // A reconnect attempt's old backend is finishing teardown.
                     return;
                 }
@@ -11603,8 +11666,7 @@ fn apply_event(
                 ) {
                     return;
                 }
-                WANT_CONNECTED.store(false, Ordering::SeqCst);
-                reset_reconnect_state();
+                RECONNECT.cancel();
                 set_status(&ui, "Disconnected");
             }
             EngineState::Starting => {
@@ -11616,7 +11678,7 @@ fn apply_event(
                     &ui,
                     if SWITCHING.load(Ordering::SeqCst) {
                         "Switching…"
-                    } else if RECONNECTING.load(Ordering::SeqCst) {
+                    } else if RECONNECT.is_active() {
                         "Reconnecting…"
                     } else {
                         "Connecting…"
@@ -11642,9 +11704,7 @@ fn apply_event(
             EngineState::Running => {
                 SWITCHING.store(false, Ordering::SeqCst);
                 STARTING.store(false, Ordering::SeqCst);
-                WANT_CONNECTED.store(true, Ordering::SeqCst);
-                RECONNECT_ATTEMPTS.store(0, Ordering::SeqCst);
-                if RECONNECTING.swap(false, Ordering::SeqCst) {
+                if RECONNECT.on_connected() {
                     push_log(ui, logs, "reconnected".to_string());
                 }
                 ui.set_connected(true);
@@ -11822,8 +11882,7 @@ fn apply_event(
             EngineState::Error(message) => {
                 let had_live_tunnel = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
                     && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) != 0;
-                let was_connected =
-                    ui.get_connected() || RECONNECTING.load(Ordering::SeqCst) || had_live_tunnel;
+                let was_connected = ui.get_connected() || RECONNECT.is_active() || had_live_tunnel;
                 ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 let proxy_failure = PROXY_FAILURE.swap(false, Ordering::SeqCst);
                 STARTING.store(false, Ordering::SeqCst);
@@ -11896,7 +11955,7 @@ fn apply_event(
                 ) {
                     return;
                 }
-                if was_connected && WANT_CONNECTED.load(Ordering::SeqCst) {
+                if was_connected && RECONNECT.wants_connection() {
                     let max_attempts = store
                         .lock()
                         .map(|guard| guard.settings.reconnect_attempts)
@@ -11907,8 +11966,7 @@ fn apply_event(
                         format!("reconnect failed after {max_attempts} attempts"),
                     );
                 }
-                WANT_CONNECTED.store(false, Ordering::SeqCst);
-                reset_reconnect_state();
+                RECONNECT.cancel();
                 // A short, user-facing reason (VPN permission denied, slot
                 // busy) is more useful than a generic "Core error"; long
                 // engine diagnostics stay in the log.
@@ -14336,6 +14394,35 @@ mod tests {
         assert!(!should_schedule_reconnect(false, true, false, 0, limit));
         assert!(!should_schedule_reconnect(true, false, false, 0, limit));
         assert!(!should_schedule_reconnect(true, true, true, 0, limit));
+    }
+
+    #[test]
+    fn reconnect_state_tracks_attempts_and_invalidates_cancelled_timers() {
+        let state = super::ReconnectState::new();
+        state.begin_user_attempt();
+        assert!(state.wants_connection());
+        assert!(!state.is_active());
+        assert!(state.start_next(false, false, 30).is_none());
+
+        let (attempt, epoch) = state.start_next(true, false, 30).unwrap();
+        assert_eq!(attempt, 1);
+        assert!(state.is_active());
+        assert!(state.is_current_attempt(epoch));
+
+        let (attempt, next_epoch) = state.start_next(true, false, 30).unwrap();
+        assert_eq!(attempt, 2);
+        assert!(!state.is_current_attempt(epoch));
+        assert!(state.is_current_attempt(next_epoch));
+
+        state.on_connected();
+        assert_eq!(state.attempts(), 0);
+        assert!(!state.is_active());
+
+        let (_, stale_epoch) = state.start_next(true, false, 30).unwrap();
+        state.cancel();
+        assert!(!state.wants_connection());
+        assert!(!state.is_current_attempt(stale_epoch));
+        assert!(state.start_next(true, false, 30).is_none());
     }
 
     #[test]
