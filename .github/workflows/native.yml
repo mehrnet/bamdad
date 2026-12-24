@@ -364,6 +364,8 @@ jobs:
           key: tun-helper
       - name: Build the helper
         run: cargo build -p bamdad-tun-helper
+      - name: Unit-test split tunnel CIDR routing
+        run: cargo test -p bamdad-tun-helper --bin bamdad-tun-helper
       - name: Exercise it in a throwaway network namespace
         run: bash scripts/test-tun-helper.sh
 

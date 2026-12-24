@@ -186,9 +186,19 @@ fn up(options: Options) -> Result<(), String> {
     ])?;
 
     let mut added: Vec<String> = Vec::new();
-    for route in &options.routes {
-        if add_route(route, &options.name).is_ok() {
-            added.push(route.clone());
+    let mut split_sources: Vec<String> = Vec::new();
+    if options.default {
+        for route in &options.routes {
+            if add_route(route, &options.name).is_ok() {
+                added.push(route.clone());
+            }
+        }
+    } else {
+        split_sources.extend(options.routes.iter().cloned());
+        for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
+            if add_route(&cidr, &options.name).is_ok() {
+                added.push(cidr);
+            }
         }
     }
     let gateway4 = if options.default {
@@ -236,9 +246,10 @@ fn up(options: Options) -> Result<(), String> {
                     add_bypass_routes(&options.bypass, "ipv6", alias, gateway, &mut added);
                 }
             } else {
-                for cidr in &options.routes6 {
-                    add_route(cidr, &options.name)?;
-                    added.push(cidr.clone());
+                split_sources.extend(options.routes6.iter().cloned());
+                for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
+                    add_route(&cidr, &options.name)?;
+                    added.push(cidr);
                 }
             }
         } else {
@@ -297,6 +308,7 @@ fn up(options: Options) -> Result<(), String> {
             &options,
             gateway4.as_ref(),
             gateway6.as_ref(),
+            &split_sources,
             &mut added,
             &mut applied_control,
         ) {
@@ -340,6 +352,7 @@ fn apply_control(
     options: &Options,
     gateway4: Option<&(String, String)>,
     gateway6: Option<&(String, String)>,
+    split_sources: &[String],
     added: &mut Vec<String>,
     last: &mut String,
 ) -> Result<(), String> {
@@ -352,6 +365,36 @@ fn apply_control(
     };
     if text.trim().is_empty() || text == *last {
         return Ok(());
+    }
+    if !options.default {
+        let mut bypass = options.bypass.clone();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((command, argument)) = line.split_once(char::is_whitespace) {
+                if command == "bypass" {
+                    let cidr = argument.split_whitespace().next().unwrap_or("");
+                    if !cidr.is_empty() && !bypass.iter().any(|entry| entry == cidr) {
+                        bypass.push(cidr.to_string());
+                    }
+                }
+            }
+        }
+        let desired = crate::cidr::subtract_routes(split_sources, &bypass)?;
+        for old in added.clone() {
+            if !desired.contains(&old) {
+                let _ = remove_route(&old, &options.name);
+            }
+        }
+        for cidr in &desired {
+            if !added.contains(cidr) {
+                add_route(cidr, &options.name)?;
+                added.push(cidr.clone());
+            }
+        }
+        added.retain(|route| desired.contains(route));
     }
     for line in text.lines() {
         let line = line.trim();

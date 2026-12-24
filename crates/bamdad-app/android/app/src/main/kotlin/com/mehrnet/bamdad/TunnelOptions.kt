@@ -46,23 +46,36 @@ object TunnelOptions {
         return CidrRoutes.subtractKeeping(parsed, bypass)
     }
 
+    /** Selected packages with blanks and Bamdad's own package removed. */
+    fun splitAppsFor(selfPackage: String): List<String> {
+        if (splitApps.isEmpty()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        for (raw in splitApps) {
+            val packageName = raw.trim()
+            if (packageName.isEmpty()) continue
+            if (selfPackage.isNotEmpty() && packageName == selfPackage) continue
+            seen.add(packageName)
+        }
+        return seen.toList()
+    }
+
     fun apply(builder: VpnService.Builder, selfPackage: String = "") {
         dns.forEach { address ->
             runCatching { builder.addDnsServer(address) }
                 .onFailure { Log.w(TAG, "bad DNS $address: ${it.message}") }
         }
+        // Bamdad is never allowed into its own allow list: the core shares
+        // our UID and its sockets must use the physical network. Keeping the
+        // self package out of both lists also avoids duplicate builder calls
+        // and prevents selecting only Bamdad from silently widening an
+        // allow-list VPN to every app.
+        val apps = splitAppsFor(selfPackage)
         when (splitMode) {
-            "allow" -> splitApps.forEach { pkg ->
-                // The core shares our UID: putting it on the allow list would
-                // route its own sockets into its own tunnel.
-                if (pkg == selfPackage) {
-                    Log.w(TAG, "not adding $pkg to its own allow list")
-                    return@forEach
-                }
+            "allow" -> apps.forEach { pkg ->
                 runCatching { builder.addAllowedApplication(pkg) }
                     .onFailure { Log.w(TAG, "allow $pkg failed: ${it.message}") }
             }
-            "exclude" -> splitApps.forEach { pkg ->
+            "exclude" -> apps.forEach { pkg ->
                 runCatching { builder.addDisallowedApplication(pkg) }
                     .onFailure { Log.w(TAG, "exclude $pkg failed: ${it.message}") }
             }
