@@ -33,6 +33,7 @@ class TunnelService : Service() {
     private var lastStatus: TunnelStatus? = null
     private var pollingJob: Job? = null
     private var lastLoggedState: TunnelState? = null
+    private var shuttingDown = false
 
     /**
      * Bumped for every start command. A stop that was queued before a newer
@@ -58,6 +59,7 @@ class TunnelService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                shuttingDown = true
                 val mine = generation
                 scope.launch {
                     if (generation == mine) {
@@ -74,11 +76,14 @@ class TunnelService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
+                val previousState = lastStatus?.state
+                shuttingDown = false
                 generation++
                 // The previous attempt's poller must not keep its handshake
                 // watchdog armed against the tunnel we are about to start.
                 pollingJob?.cancel()
                 pollingJob = null
+                lastStatus = null
                 val raw = intent.getStringExtra(EXTRA_PROFILE) ?: return START_NOT_STICKY
                 val parsed = runCatching { TunnelProfile.fromJson(raw) }.getOrNull()
                     ?: run {
@@ -96,6 +101,9 @@ class TunnelService : Service() {
                         return START_NOT_STICKY
                     }
                 profile = parsed
+                if (previousState == TunnelState.ERROR) {
+                    log("reconnecting after error: ${parsed.name}")
+                }
                 log("service start ${parsed.name} (${parsed.transport})")
                 try {
                     startForegroundCompat(parsed, NativeLocale.string(this, R.string.notification_connecting))
@@ -163,7 +171,18 @@ class TunnelService : Service() {
             var upPolls = 0
             while (isActive) {
                 delay(1_000)
-                val status = TunnelController.status() ?: break
+                val status = TunnelController.status()
+                if (status == null) {
+                    log("native backend disappeared while tunnel was active")
+                    publish(
+                        profile,
+                        TunnelStatus(
+                            state = TunnelState.ERROR,
+                            error = "Tunnel backend stopped unexpectedly",
+                        ),
+                    )
+                    break
+                }
                 if (profile.transport == TunnelTransport.OPENVPN ||
                     profile.transport == TunnelTransport.IPSEC
                 ) {
@@ -191,6 +210,8 @@ class TunnelService : Service() {
                     continue
                 }
                 upPolls++
+                // 30 consecutive one-second polls without any handshake is
+                // the hysteresis window before declaring a dead peer.
                 if (upPolls >= 30) {
                     log("handshake timeout")
                     publish(
@@ -253,6 +274,26 @@ class TunnelService : Service() {
 
     override fun onDestroy() {
         pollingJob?.cancel()
+        val active = lastStatus?.state == TunnelState.UP ||
+            lastStatus?.state == TunnelState.CONNECTING ||
+            lastStatus?.state == TunnelState.RECONNECTING
+        if (!shuttingDown && active) {
+            // Best-effort supervision when the system destroys the foreground
+            // service without an app stop: tear the backend down and let Rust
+            // apply the normal reconnect policy instead of leaving a zombie
+            // backend in the process.
+            log("service destroyed unexpectedly; releasing backend")
+            runCatching {
+                MainActivity.nativeTunnelEvent(
+                    """{"state":"error","error":"Tunnel service was stopped by the system"}""",
+                )
+            }
+            Thread {
+                runCatching {
+                    kotlinx.coroutines.runBlocking { TunnelController.disconnect() }
+                }
+            }.start()
+        }
         scope.cancel()
         super.onDestroy()
     }

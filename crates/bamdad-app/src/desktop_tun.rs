@@ -121,6 +121,53 @@ pub fn active() -> bool {
     LIVE.lock().map(|slot| slot.is_some()).unwrap_or(false)
 }
 
+/// Process supervision probe for the privileged helper (and the sidecar it
+/// execs). On Unix the helper stays alive for the whole session, so an exited
+/// child is an unexpected drop. On Windows the PowerShell launcher exits after
+/// elevation, so the live marker plus helper state file are the signal.
+pub fn helper_running() -> bool {
+    if !active() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        let mut guard = match ACTIVE.lock() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        let Some(child) = guard.as_mut() else {
+            return false;
+        };
+        match child.try_wait() {
+            Ok(None) => {}
+            Ok(Some(_)) | Err(_) => return false,
+        }
+    }
+    state_path().is_file()
+}
+
+/// Whether the live desktop helper process (and its TUN state) still exists.
+/// Returns false when the helper or tun2socks child exited unexpectedly, so
+/// the controller can reconnect instead of leaving traffic pointed at a dead
+/// interface.
+pub fn process_healthy() -> bool {
+    if !state_path().is_file() {
+        return false;
+    }
+    if cfg!(target_os = "windows") {
+        // The PowerShell elevation launcher exits normally after handing off
+        // to the elevated helper; the state file tracks the live tunnel.
+        return true;
+    }
+    let Ok(mut guard) = ACTIVE.lock() else {
+        return false;
+    };
+    match guard.as_mut() {
+        Some(child) => matches!(child.try_wait(), Ok(None)),
+        None => false,
+    }
+}
+
 /// Adds host bypass routes to a live tun2socks helper, waiting for it to
 /// acknowledge. Used before probing profiles added or edited while connected.
 pub fn add_bypasses(cidrs: &[String]) -> Result<(), String> {

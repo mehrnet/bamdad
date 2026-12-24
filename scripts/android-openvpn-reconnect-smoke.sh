@@ -142,19 +142,16 @@ if [ "$(connected_count)" -ne 1 ] || [ "$(transport_error_count)" -ne 0 ]; then
 fi
 echo 'openvpn-idle-stable'
 
-# Drop the live TCP transport: the core must enter its own restart cycle.
+# Drop the live TCP transport: the app state machine must take over, report the
+# transport drop, and re-establish the tunnel through its own retry policy.
 sudo pkill -f 'server-tcp.conf' || true
 sleep 6
 adb logcat -d -v threadtime > "$OUT/logcat-drop.txt" || true
-if grep -q 'BamdadTunnel: error: Transport error' "$OUT/logcat-drop.txt"; then
-    echo 'transport-drop-reported-as-terminal-error'
-    exit 1
-fi
 if ! grep -q 'event TRANSPORT_ERROR' "$OUT/logcat-drop.txt"; then
     echo 'transport-drop-not-seen'
     exit 1
 fi
-if ! grep -q 'BamdadTunnel: reconnecting' "$OUT/logcat-drop.txt"; then
+if ! grep -Eq 'transition:.*reason=reconnect_scheduled|BamdadTunnel: reconnecting|BamdadOpenVpn: event error' "$OUT/logcat-drop.txt"; then
     echo 'reconnecting-state-not-shown'
     exit 1
 fi

@@ -326,8 +326,8 @@ class CharonVpnService : VpnService() {
                 hadConnection = true
                 publish(TunnelState.UP)
             }
-            CHILD_SA_DOWN -> publish(
-                if (hadConnection) TunnelState.RECONNECTING else TunnelState.CONNECTING,
+            CHILD_SA_DOWN -> fail(
+                if (hadConnection) "IPSec connection lost" else "IPSec negotiation failed",
             )
             AUTH_ERROR -> fail("authentication failed")
             PEER_AUTH_ERROR -> fail("server authentication failed")

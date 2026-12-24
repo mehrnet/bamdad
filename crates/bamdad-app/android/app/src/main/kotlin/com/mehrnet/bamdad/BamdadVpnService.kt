@@ -179,6 +179,7 @@ class BamdadVpnService : VpnService() {
     override fun onRevoke() {
         Log.i(TAG, "VPN revoked by system (stopping=$stopping)")
         val external = !stopping
+        stopping = true
         stopTunnel()
         if (external) {
             MainActivity.nativeVpnRevoked("proxy")
@@ -189,8 +190,16 @@ class BamdadVpnService : VpnService() {
 
     override fun onDestroy() {
         Log.i(TAG, "service destroyed")
+        val unexpected = running && !stopping
         instance = null
         stopTunnel()
+        if (unexpected) {
+            // The system tore down the forwarding service without a user
+            // stop or an onRevoke callback. Hand the slot state to Rust so the
+            // connection machine can report/recover instead of showing stale
+            // "connected" state.
+            MainActivity.nativeVpnRevoked("proxy-service-destroyed")
+        }
         super.onDestroy()
     }
 

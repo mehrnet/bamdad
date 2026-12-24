@@ -9,6 +9,7 @@ use slint::ComponentHandle;
 #[cfg(target_os = "android")]
 mod android_session;
 mod backup;
+mod connection;
 pub mod controller;
 pub(crate) mod country;
 pub(crate) mod country_coords;
