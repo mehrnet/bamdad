@@ -22,6 +22,37 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.9
+
+- **Network-aware reconnect policy.** Android `NetworkCallback` and desktop
+  network watchers report connectivity to the engine, pausing automatic
+  reconnects while offline with a `Waiting for network…` status and resuming
+  without consuming retry attempts. Backoff uses configurable exponential
+  delays with positive jitter (default maximum 30 seconds, Settings → Network →
+  Reconnect max delay, validated `1..=3600`), and the retry budget resets only
+  after 30 seconds of stable connection. Permanent authentication, credential,
+  certificate, unsupported-protocol, invalid-config, and permission failures
+  stop automatic retrying.
+- **Serialized connection state machine.** Replaced legacy `STARTING` /
+  `SWITCHING` atomics with a single serialized `ConnectionMachine`, monotonic
+  session identifiers, phase guards, and a bounded 64-entry transition history
+  exposed in diagnostics. State transitions emit structured `transition:`
+  logs, including Android logcat output.
+- **Health checks and hysteresis.** Added periodic through-tunnel SOCKS health
+  checks with 3 consecutive failures / 2 consecutive recoveries hysteresis and
+  an `example.com:443` probe with `1.1.1.1:443` fallback.
+- **Retry ownership and process supervision.** OpenVPN and strongSwan now have
+  a single retry owner in Rust: native backends report terminal states
+  (`CHILD_SA_DOWN` and OpenVPN transport loss) and coordinate automatic retry.
+  Android `TunnelService` supervises backend disappearance and unexpected
+  service destruction; desktop TUN supervision checks helper and sidecar
+  process health. Desktop TUN is preserved across reconnect gaps when the kill
+  switch is enabled.
+- **Regression coverage.** Added unit tests for the connection machine, health
+  hysteresis, backoff/jitter, stable-budget reset, permanent-error
+  classification, and settings validation; extended the OpenVPN reconnect
+  smoke and native CI matrices to cover the hardened flows.
+
 ## v2.2.8
 
 - **Reconnecting state and recovery.** Added a `Reconnecting` state across
