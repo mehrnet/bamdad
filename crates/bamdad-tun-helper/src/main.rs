@@ -3,6 +3,8 @@
 //! Linux and macOS own the device themselves; on Windows the sidecar creates a
 //! Wintun adapter and this helper configures routing and DNS around it.
 
+mod cidr;
+
 #[cfg(target_os = "linux")]
 mod linux;
 

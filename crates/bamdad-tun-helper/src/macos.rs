@@ -175,9 +175,20 @@ fn up(options: Options) -> Result<(), String> {
     )?;
     exec_command("ifconfig", &[&device, "mtu", &options.mtu.to_string()])?;
 
-    for route in &options.routes {
-        if add_route(route, &device).is_ok() {
-            added.push(route.clone());
+    let mut added: Vec<String> = Vec::new();
+    let mut split_sources: Vec<String> = Vec::new();
+    if options.default {
+        for route in &options.routes {
+            if add_route(route, &device).is_ok() {
+                added.push(route.clone());
+            }
+        }
+    } else {
+        split_sources.extend(options.routes.iter().cloned());
+        for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
+            if add_route(&cidr, &device).is_ok() {
+                added.push(cidr);
+            }
         }
     }
 
@@ -239,9 +250,10 @@ fn up(options: Options) -> Result<(), String> {
                     }
                 }
             } else {
-                for cidr in &options.routes6 {
-                    add_route(cidr, &device)?;
-                    added.push(cidr.clone());
+                split_sources.extend(options.routes6.iter().cloned());
+                for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
+                    add_route(&cidr, &device)?;
+                    added.push(cidr);
                 }
             }
         } else {
@@ -300,6 +312,7 @@ fn up(options: Options) -> Result<(), String> {
             &device,
             gateway4.as_deref(),
             gateway6.as_deref(),
+            &split_sources,
             &mut added,
             &mut applied_control,
         ) {
@@ -487,6 +500,7 @@ fn apply_control(
     device: &str,
     gateway4: Option<&str>,
     gateway6: Option<&str>,
+    split_sources: &[String],
     added: &mut Vec<String>,
     last: &mut String,
 ) -> Result<(), String> {
@@ -499,6 +513,36 @@ fn apply_control(
     };
     if text.trim().is_empty() || text == *last {
         return Ok(());
+    }
+    if !options.default {
+        let mut bypass = options.bypass.clone();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((command, argument)) = line.split_once(char::is_whitespace) {
+                if command == "bypass" {
+                    let cidr = argument.split_whitespace().next().unwrap_or("");
+                    if !cidr.is_empty() && !bypass.iter().any(|entry| entry == cidr) {
+                        bypass.push(cidr.to_string());
+                    }
+                }
+            }
+        }
+        let desired = crate::cidr::subtract_routes(split_sources, &bypass)?;
+        for old in added.clone() {
+            if !desired.contains(&old) {
+                let _ = remove_route(&old);
+            }
+        }
+        for cidr in &desired {
+            if !added.contains(cidr) {
+                add_route(cidr, device)?;
+                added.push(cidr.clone());
+            }
+        }
+        added.retain(|route| desired.contains(route));
     }
     for line in text.lines() {
         let line = line.trim();

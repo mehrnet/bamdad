@@ -162,3 +162,89 @@ grep -q '^search example.test$' "$RESOLV" || {
 }
 echo 'helper-down-ok'
 echo 'tun-helper-ok'
+
+echo '--- split tunnel subtracts bypass routes ---'
+sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$STATE" "$RESOLV" "${RESOLV}.bamdad-backup"
+printf 'nameserver 192.0.2.53\n' | sudo tee "$RESOLV" >/dev/null
+sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
+    --mtu 1400 --route 198.51.100.0/24 --bypass 198.51.100.9/32 \
+    --uid $(id -u) --gid $(id -g) \
+    --state '$STATE' --stop-file '$STOPFILE' \
+    --control-file '$CONTROL' --control-ack '$ACK' --exec /bin/sleep 60 \
+    >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
+PID=$(cat "$PIDFILE")
+for _ in $(seq 1 50); do
+    grep -q '^ready' "$LOG" 2>/dev/null && break
+    sleep 0.1
+done
+if ! grep -q '^ready' "$LOG"; then
+    echo 'split-helper-did-not-start'
+    cat "$LOG" || true
+    exit 1
+fi
+SPLIT_ROUTES=$(sudo ip -n "$NS" route)
+echo "$SPLIT_ROUTES"
+if grep -q '^198.51.100.0/24 dev bamdad0' <<<"$SPLIT_ROUTES"; then
+    echo 'split-route-not-subtracted-by-bypass'
+    exit 1
+fi
+sudo ip -n "$NS" route get 198.51.100.9 | grep -q 'dev dummy0' || {
+    echo 'split-bypass-captured-by-tunnel'
+    sudo ip -n "$NS" route get 198.51.100.9 || true
+    exit 1
+}
+sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
+    echo 'split-non-bypass-not-routed-to-tunnel'
+    sudo ip -n "$NS" route get 198.51.100.20 || true
+    exit 1
+}
+echo 'helper-split-bypass-ok'
+
+echo '--- live bypass update subtracts from a split route ---'
+printf 'bypass 198.51.100.10/32\n' | sudo tee "$CONTROL" >/dev/null
+for _ in $(seq 1 80); do
+    [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
+    sleep 0.1
+done
+if [ "$(sudo cat "$ACK" 2>/dev/null || true)" != "ok" ]; then
+    echo 'split-control-ack-missing'
+    cat "$LOG" || true
+    exit 1
+fi
+if sudo ip -n "$NS" route get 198.51.100.10 | grep -q 'dev bamdad0'; then
+    echo 'live-split-bypass-captured-by-tunnel'
+    sudo ip -n "$NS" route get 198.51.100.10 || true
+    exit 1
+fi
+sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
+    echo 'live-split-route-lost-other-prefix'
+    sudo ip -n "$NS" route get 198.51.100.20 || true
+    exit 1
+}
+echo 'helper-split-live-bypass-ok'
+
+echo '--- stopping split helper restores routing ---'
+echo stop | sudo tee "$STOPFILE" >/dev/null
+for _ in $(seq 1 50); do
+    sudo kill -0 "$PID" 2>/dev/null || break
+    sleep 0.1
+done
+if sudo kill -0 "$PID" 2>/dev/null; then
+    echo 'split-helper-did-not-exit'
+    exit 1
+fi
+SPLIT_ROUTES=$(sudo ip -n "$NS" route)
+echo "$SPLIT_ROUTES"
+grep -q 'default via 192.0.2.1 dev dummy0' <<<"$SPLIT_ROUTES" || {
+    echo 'split-default-route-not-restored'
+    exit 1
+}
+if grep -q 'dev bamdad0' <<<"$SPLIT_ROUTES"; then
+    echo 'split-route-not-removed'
+    exit 1
+fi
+[ -f "$STATE" ] && {
+    echo 'split-state-file-not-removed'
+    exit 1
+}
+echo 'helper-split-down-ok'

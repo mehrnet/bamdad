@@ -14,7 +14,7 @@ import java.io.StringReader
  * WireGuard and AmneziaWG through the userspace Go backend. The backend owns
  * its own Android VpnService; no SOCKS or tun2socks is involved.
  */
-class AmneziaWgBackend(context: Context) : TunnelBackend {
+class AmneziaWgBackend(private val context: Context) : TunnelBackend {
     companion object {
         private const val TAG = "BamdadAmnezia"
         private const val TUNNEL_NAME = "bamdad0"
@@ -54,7 +54,7 @@ class AmneziaWgBackend(context: Context) : TunnelBackend {
             state = Tunnel.State.DOWN
             publish()
             val clean = profile.config.trimStart { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
-            val options = WireGuardConfig.applyTunnelOptions(clean)
+            val options = WireGuardConfig.applyTunnelOptions(clean, context.packageName)
             val resolved = WireGuardConfig.prepare(options)
             val parsed = Config.parse(BufferedReader(StringReader(resolved)))
             config = parsed

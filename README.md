@@ -324,7 +324,18 @@ no routes to subtract, so switch to tunnel/VPN mode to use it.
 - **Split tunneling** offers off / only selected / exclude selected and feeds
   the themed native Android picker. The selected packages are shown as a
   responsive launcher-icon strip with a "+N" overflow tile, so the list and the
-  saved setting cannot drift apart.
+  saved setting cannot drift apart. Bamdad's own package is never offered or
+  added to either list: its core shares the app UID and must use the physical
+  network, and selecting only Bamdad can no longer widen an allow-list VPN to
+  every app. Choosing a split mode also replaces any `IncludedApplications` /
+  `ExcludedApplications` from a native WireGuard/AmneziaWG config.
+- **Bypass precedence over split tunnels.** Profile endpoints, LAN ranges, and
+  country bypass lists are cut out of split routes on every platform: Android
+  VpnService builders subtract them with `excludeRoute` or complement routes,
+  WireGuard/AmneziaWG subtract them from `AllowedIPs`, and the desktop TUN
+  helpers subtract them from `--route` prefixes. Bypassed traffic therefore
+  stays on the physical interface even when it falls inside a selected split
+  prefix, including updates from profiles added while connected.
 
 ### How each core is launched
 
@@ -872,7 +883,11 @@ and a UAC prompt through PowerShell on Windows.
   `Connected · tunnel failed` instead of pretending to protect the session.
 - The kill switch means the same thing as on Android: when the core dies the
   tunnel stays up and traffic is blocked (`Core error · traffic blocked`)
-  instead of silently falling back to the physical route.
+  instead of silently falling back to the physical route. A reconnect keeps the
+  same helper TUN in place while the core restarts on the same listener, so the
+  blocked gap has no routing handover, and a helper or tunnel-start failure is
+  fed back into the connection state machine instead of leaving a green status
+  over unprotected traffic.
 - The app starts both once the core's SOCKS port answers, and stops the helper
   on disconnect or error, which restores routing.
 
@@ -882,8 +897,10 @@ package also includes `wintun.dll`.
 
 **Tunnel routes** (Settings → Local listeners, desktop) turns the tunnel into a
 split tunnel: when the field holds one or more CIDRs, only those prefixes are
-routed into the device — the default route, DNS, and IPv6 stay untouched. Leave
-it empty to route everything.
+routed into the device — the default route, DNS, and IPv6 stay untouched.
+Bypass prefixes (profile endpoints, Allow LAN, country ranges) are subtracted
+from those routes before installation and on live bypass updates. Leave it
+empty to route everything.
 
 ### macOS
 

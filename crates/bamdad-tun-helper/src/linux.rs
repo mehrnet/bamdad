@@ -244,10 +244,12 @@ fn up(options: Options) -> Result<(), String> {
         }
     } else {
         // Split tunnelling: only the listed prefixes go through the tunnel, so
-        // the default route and the DNS setup stay untouched.
-        for cidr in &options.routes {
-            run_ip(&["route", "replace", cidr, "dev", &options.name])?;
-            routed.push(cidr.clone());
+        // the default route and the DNS setup stay untouched. Endpoint and
+        // bypass prefixes inside a selected route are cut out so they remain
+        // on the physical interface.
+        for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
+            run_ip(&["route", "replace", &cidr, "dev", &options.name])?;
+            routed.push(cidr);
         }
     }
 
@@ -304,6 +306,7 @@ fn up(options: Options) -> Result<(), String> {
             gateway.as_ref(),
             gateway6.as_ref(),
             &mut added,
+            &mut routed,
             &mut applied_control,
         ) {
             eprintln!("bamdad-tun-helper: control: {error}");
@@ -651,6 +654,7 @@ fn apply_control(
     gateway: Option<&(String, String)>,
     gateway6: Option<&(String, String)>,
     added: &mut Vec<String>,
+    routed: &mut Vec<String>,
     last: &mut String,
 ) -> Result<(), String> {
     let Some(path) = &options.control_file else {
@@ -662,6 +666,36 @@ fn apply_control(
     };
     if text.trim().is_empty() || text == *last {
         return Ok(());
+    }
+    let split = !options.routes.is_empty();
+    if split {
+        let mut bypass = options.bypass.clone();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((command, argument)) = line.split_once(char::is_whitespace) {
+                if command == "bypass" {
+                    let cidr = argument.split_whitespace().next().unwrap_or("");
+                    if !cidr.is_empty() && !bypass.iter().any(|entry| entry == cidr) {
+                        bypass.push(cidr.to_string());
+                    }
+                }
+            }
+        }
+        let desired = crate::cidr::subtract_routes(&options.routes, &bypass)?;
+        for old in routed.clone() {
+            if !desired.contains(&old) {
+                let _ = run_ip(&["route", "del", &old]);
+            }
+        }
+        for cidr in &desired {
+            if !routed.contains(cidr) {
+                run_ip(&["route", "replace", cidr, "dev", &options.name])?;
+            }
+        }
+        *routed = desired;
     }
     for line in text.lines() {
         let line = line.trim();
@@ -694,7 +728,9 @@ fn apply_control(
             "bypass" => {
                 // A profile added while connected may need its server endpoint
                 // kept on the physical route so an isolated probe can reach it.
-                if !options.routes.is_empty() {
+                // Split tunnels were reconciled above by subtracting the new
+                // bypass from their routed prefixes.
+                if split {
                     continue;
                 }
                 let cidr = argument.split_whitespace().next().unwrap_or(argument);

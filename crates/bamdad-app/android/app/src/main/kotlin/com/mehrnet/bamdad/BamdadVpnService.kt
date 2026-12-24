@@ -113,7 +113,8 @@ class BamdadVpnService : VpnService() {
         // need to: Bamdad is simply not on the allow list, so it stays
         // outside. Calling addDisallowedApplication first made every
         // addAllowedApplication throw and silently disabled split tunneling.
-        val allowOnly = TunnelOptions.splitMode == "allow" && TunnelOptions.splitApps.isNotEmpty()
+        val allowOnly = TunnelOptions.splitMode == "allow" &&
+            TunnelOptions.splitAppsFor(packageName).isNotEmpty()
         if (!allowOnly) {
             try {
                 builder.addDisallowedApplication(packageName)

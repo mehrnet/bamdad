@@ -440,12 +440,15 @@ class MainActivity : NativeActivity() {
                 val active = manager.activeNetwork ?: return false
                 val caps = manager.getNetworkCapabilities(active) ?: return false
                 if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
-                val apps = TunnelOptions.splitApps
+                // Native backends use the same filtered split list as
+                // TunnelOptions.apply, so Bamdad's own traffic is only left
+                // out when an allow list actually excludes it.
+                val apps = TunnelOptions.splitAppsFor(activity.packageName)
                 when (TunnelOptions.splitMode) {
-                    // Bamdad is never allowed into its own allow list; an empty
-                    // allow list means the VPN applies to every app.
+                    // An empty allow list means every app (including the
+                    // native backend's own probes) is captured.
                     "allow" -> apps.isEmpty()
-                    "exclude" -> activity.packageName !in apps
+                    "exclude" -> true
                     else -> true
                 }
             } catch (error: Throwable) {
@@ -527,7 +530,7 @@ class MainActivity : NativeActivity() {
             return try {
                 val raw = JSONObject(request).getString("config")
                 val clean = raw.trimStart { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
-                val options = WireGuardConfig.applyTunnelOptions(clean)
+                val options = WireGuardConfig.applyTunnelOptions(clean, instance?.packageName ?: "")
                 val resolved = WireGuardConfig.prepare(options)
                 val parsed = Config.parse(BufferedReader(StringReader(resolved)))
                 val addresses = parsed.`interface`.addresses
