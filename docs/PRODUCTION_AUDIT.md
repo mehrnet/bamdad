@@ -22,6 +22,39 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.2.10
+
+- **Split-tunnel no-leak hardening.** Desktop TUN helpers subtract profile
+  endpoint, LAN and country bypass prefixes from split routes on Linux, macOS
+  and Windows, including live bypass updates. Android never offers or lists
+  Bamdad's own package for split tunneling, and selecting a split mode replaces
+  native WireGuard/AmneziaWG Included/ExcludedApplications.
+- **Runtime file privacy.** App data and runtime directories are tightened to
+  owner-only (`0700`) on Unix; `profiles.json`, temporary core configs, OpenVPN
+  probe configs/credentials and native probe configs are `0600`. Probe temp
+  files are removed through RAII guards on every exit path, and existing stores
+  are tightened on load.
+- **Faster startup and handover.** The 450 ms Connecting floor is measured from
+  the click, the 80 ms Android bypass debounce is gone, endpoint DNS answers
+  are cached persistently (default 600 s TTL, configurable, clearable in
+  Settings → Network) and resolved in the background on selection/import.
+  Kill-switch handoff waits on the real VPN release predicate instead of a
+  350 ms sleep; WireGuard/AmneziaWG release state is detected from GoBackend;
+  OpenVPN and strongSwan push state changes through observers instead of
+  polling.
+- **Desktop helper and probe responsiveness.** Desktop helpers publish ready
+  state only after spawning their sidecar; helper/app polling was tightened and
+  fixed settle sleeps were removed. Desktop tunnel startup resolves only the
+  selected profile synchronously and live-adds background bypass updates. The
+  desktop network watcher polls every second; user/exit-IP refreshes wait on
+  teardown with short bounded polling; proxy probes use shorter bounded
+  timeouts; profile persistence debounces for 25 ms instead of 120 ms.
+- **Release gating and CI runners.** GitHub release publication requires every
+  desktop matrix job and Android to succeed. Native CI and release macOS arm64
+  jobs use the macOS 15 arm64 image to avoid macOS 26 runner queue starvation;
+  native CI unit-tests split CIDR subtraction and exercises split bypass routes
+  in the helper namespace smoke.
+
 ## v2.2.9
 
 - **Network-aware reconnect policy.** Android `NetworkCallback` and desktop
