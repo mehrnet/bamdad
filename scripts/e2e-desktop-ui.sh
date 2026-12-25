@@ -318,4 +318,103 @@ if [[ "${BAMDAD_E2E_CHECK_UNREACHABLE:-}" == "1" ]]; then
     echo "e2e-ui-unreachable-ok"
 fi
 
+if ! $DARWIN && [[ "${BAMDAD_E2E_CHECK_SYSTEM_PROXY_FAILURE:-}" == "1" ]]; then
+    # Default desktop mode configures the OS proxy. If that fails, the core
+    # SOCKS listener still works, but normal applications would bypass the VPN;
+    # the UI must not stay green.
+    id=xray-vless
+    data="$WORK/data-system-proxy-fail"
+    mkdir -p "$data/bamdad" "$WORK/failbin"
+    store="$data/bamdad/profiles.json"
+    printf '#!/bin/sh\nexit 1\n' > "$WORK/failbin/gsettings"
+    chmod +x "$WORK/failbin/gsettings"
+    BAMDAD_E2E_SELECTED="$id" \
+    BAMDAD_E2E_SYSTEM_PROXY=1 \
+        "$STORE_BIN" "$store"
+
+    status="$WORK/status-system-proxy-fail.txt"
+    rm -f "$status"
+    PATH="$WORK/failbin:$PATH" \
+    XDG_DATA_HOME="$data" \
+    BAMDAD_E2E_STATUS="$status" \
+    BAMDAD_PREVIEW_CONNECT=1 \
+        setsid "$APP_BIN" >"$WORK/app-system-proxy-fail.log" 2>&1 &
+    app=$!
+
+    failed=false
+    saw_connected=false
+    for _ in $(seq 1 150); do
+        if grep -q '^connected=true' "$status" 2>/dev/null; then
+            saw_connected=true
+            break
+        fi
+        if grep -q '^status=System proxy failed' "$status" 2>/dev/null; then
+            failed=true
+            break
+        fi
+        if ! kill -0 "$app" 2>/dev/null; then
+            break
+        fi
+        sleep 0.2
+    done
+    kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+    wait "$app" 2>/dev/null || true
+    if ! $failed || $saw_connected || ! grep -q '^connected=false' "$status" 2>/dev/null; then
+        echo "e2e-ui-system-proxy-failure-not-detected (failed=$failed connected=$saw_connected)" >&2
+        cat "$status" 2>/dev/null || true
+        cat "$WORK/app-system-proxy-fail.log" >&2 || true
+        exit 1
+    fi
+    echo "e2e-ui-system-proxy-failure-ok"
+fi
+
+if ! $DARWIN && [[ "${BAMDAD_E2E_CHECK_TUNNEL_FAILURE:-}" == "1" ]]; then
+    # Tunnel mode must stay Connecting until the helper TUN is live; a helper
+    # that exits immediately is a failure, not Connected.
+    id=xray-vless
+    data="$WORK/data-tunnel-fail"
+    mkdir -p "$data/bamdad"
+    store="$data/bamdad/profiles.json"
+    BAMDAD_E2E_SELECTED="$id" \
+    BAMDAD_E2E_TUNNEL=1 \
+        "$STORE_BIN" "$store"
+
+    status="$WORK/status-tunnel-fail.txt"
+    rm -f "$status"
+    XDG_DATA_HOME="$data" \
+    BAMDAD_E2E_STATUS="$status" \
+    BAMDAD_PREVIEW_CONNECT=1 \
+    BAMDAD_TUN_HELPER=/bin/false \
+    BAMDAD_TUN2SOCKS="${TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks}" \
+    BAMDAD_TUN_NO_POLKIT=1 \
+        setsid "$APP_BIN" >"$WORK/app-tunnel-fail.log" 2>&1 &
+    app=$!
+
+    failed=false
+    saw_connected=false
+    for _ in $(seq 1 150); do
+        if grep -q '^connected=true' "$status" 2>/dev/null; then
+            saw_connected=true
+            break
+        fi
+        if grep -q '^status=Desktop tunnel failed' "$status" 2>/dev/null; then
+            failed=true
+            break
+        fi
+        if ! kill -0 "$app" 2>/dev/null; then
+            break
+        fi
+        sleep 0.2
+    done
+    kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+    wait "$app" 2>/dev/null || true
+    if ! $failed || $saw_connected || ! grep -q '^connected=false' "$status" 2>/dev/null; then
+        echo "e2e-ui-tunnel-failure-not-detected (failed=$failed connected=$saw_connected)" >&2
+        cat "$status" 2>/dev/null || true
+        cat "$WORK/app-tunnel-fail.log" >&2 || true
+        exit 1
+    fi
+    echo "e2e-ui-tunnel-failure-ok"
+fi
+
 echo "e2e-ui-matrix-ok"

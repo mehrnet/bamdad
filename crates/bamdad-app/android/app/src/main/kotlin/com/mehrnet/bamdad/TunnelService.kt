@@ -204,22 +204,33 @@ class TunnelService : Service() {
                     if (status.state == TunnelState.DOWN) break
                     continue
                 }
-                if (status.state != TunnelState.UP) {
+                if (status.state != TunnelState.UP && status.lastHandshake <= 0) {
+                    // WireGuard/AmneziaWG stay CONNECTING until the Go backend
+                    // reports a real peer handshake. Keep polling rather than
+                    // ending the monitor on that intermediate state.
+                    if (status.state != TunnelState.CONNECTING &&
+                        status.state != TunnelState.RECONNECTING
+                    ) {
+                        publish(profile, status)
+                        break
+                    }
+                    publish(profile, status)
+                    upPolls++
+                } else if (status.state == TunnelState.UP && status.lastHandshake > 0) {
+                    if (upPolls == 0) log("handshake established")
+                    upPolls++
+                    publish(profile, status)
+                    continue
+                } else if (status.state == TunnelState.UP) {
+                    // Defensive: never forward UP before a handshake.
+                    publish(profile, status.copy(state = TunnelState.CONNECTING))
+                    upPolls++
+                } else {
                     publish(profile, status)
                     break
                 }
-                publish(profile, status)
-                // The handshake watchdog is WireGuard-specific; OpenVPN
-                // sessions have no handshake timestamp and reconnect on their
-                // own.
-                if (status.lastHandshake > 0) {
-                    if (upPolls == 0) log("handshake established")
-                    upPolls++
-                    continue
-                }
-                upPolls++
-                // 30 consecutive one-second polls without any handshake is
-                // the hysteresis window before declaring a dead peer.
+                // 30 consecutive one-second polls without any handshake is the
+                // hysteresis window before declaring a dead peer.
                 if (upPolls >= 30) {
                     log("handshake timeout")
                     publish(

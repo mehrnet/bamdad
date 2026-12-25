@@ -59,10 +59,23 @@ object TunnelOptions {
         return seen.toList()
     }
 
-    fun apply(builder: VpnService.Builder, selfPackage: String = "") {
+    /**
+     * Applies custom DNS and split-tunneling rules. Returns the first failure
+     * so VpnService builders can abort instead of establishing a partially
+     * configured tunnel whose routes or allow-list silently do not match.
+     */
+    fun apply(builder: VpnService.Builder, selfPackage: String = ""): String? {
+        var failure: String? = null
+        fun record(what: String, action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Throwable) {
+                Log.w(TAG, "$what failed: ${error.message}")
+                if (failure == null) failure = "$what: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }
         dns.forEach { address ->
-            runCatching { builder.addDnsServer(address) }
-                .onFailure { Log.w(TAG, "bad DNS $address: ${it.message}") }
+            record("bad DNS $address") { builder.addDnsServer(address) }
         }
         // Bamdad is never allowed into its own allow list: the core shares
         // our UID and its sockets must use the physical network. Keeping the
@@ -72,15 +85,14 @@ object TunnelOptions {
         val apps = splitAppsFor(selfPackage)
         when (splitMode) {
             "allow" -> apps.forEach { pkg ->
-                runCatching { builder.addAllowedApplication(pkg) }
-                    .onFailure { Log.w(TAG, "allow $pkg failed: ${it.message}") }
+                record("allow $pkg") { builder.addAllowedApplication(pkg) }
             }
             "exclude" -> apps.forEach { pkg ->
-                runCatching { builder.addDisallowedApplication(pkg) }
-                    .onFailure { Log.w(TAG, "exclude $pkg failed: ${it.message}") }
+                record("exclude $pkg") { builder.addDisallowedApplication(pkg) }
             }
             else -> Unit
         }
+        return failure
     }
 
     private fun JSONArray?.toStringList(): List<String> {

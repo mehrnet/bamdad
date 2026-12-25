@@ -834,11 +834,24 @@ mod android {
             )));
         }
 
+        /// The proxy VpnService established its TUN and spawned the userspace
+        /// forwarder. Rust only marks the connection Connected after this,
+        /// not when the core's local SOCKS listener first answered.
+        extern "system" fn proxy_ready(_env: jni::JNIEnv, _class: JClass, socks_port: jint) {
+            let socks_port = u16::try_from(socks_port).unwrap_or(0);
+            tunnel::emit_event(EngineEvent::ProxyReady { socks_port });
+        }
+
         let methods = [
             NativeMethod {
                 name: "nativeProxyError".into(),
                 sig: "(Ljava/lang/String;)V".into(),
                 fn_ptr: proxy_error as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeProxyReady".into(),
+                sig: "(I)V".into(),
+                fn_ptr: proxy_ready as *mut c_void,
             },
             NativeMethod {
                 name: "nativeSplitAppsSelected".into(),

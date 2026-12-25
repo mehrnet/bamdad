@@ -48,6 +48,14 @@ pub enum EngineEvent {
     },
     /// Whether the host currently has a usable default internet network.
     NetworkAvailable(bool),
+    /// Android proxy mode: the VpnService TUN and its userspace forwarder are
+    /// both live and user traffic can enter the core.
+    ProxyReady {
+        socks_port: u16,
+    },
+    /// Android proxy mode: the userspace forwarder exited unexpectedly while
+    /// the VpnService TUN may still be present.
+    ProxyForwarderFailed,
 }
 
 #[derive(Debug, Clone)]

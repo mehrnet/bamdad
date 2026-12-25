@@ -121,6 +121,14 @@ pub fn active() -> bool {
     LIVE.lock().map(|slot| slot.is_some()).unwrap_or(false)
 }
 
+/// Clears the live marker after the supervisor observes the helper gone, so
+/// callers do not keep reporting a dead helper as an active traffic block.
+pub fn invalidate_live() {
+    if let Ok(mut slot) = LIVE.lock() {
+        *slot = None;
+    }
+}
+
 fn live_key(port: u16, dns: &[String], routes: &[String]) -> String {
     let mut dns = dns.to_vec();
     dns.sort();
@@ -183,7 +191,53 @@ pub fn helper_running() -> bool {
             Ok(Some(_)) | Err(_) => return false,
         }
     }
-    state_path().is_file()
+    state_helper_alive()
+}
+
+#[cfg(target_os = "windows")]
+fn state_pid() -> Option<u32> {
+    let text = fs::read_to_string(state_path()).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("pid="))
+        .and_then(|value| value.trim().parse::<u32>().ok())
+}
+
+/// On Windows the PowerShell launcher exits after elevation, so the state
+/// file must carry a live helper PID; an untouched file after a hard helper
+/// crash otherwise looked healthy forever.
+fn state_helper_alive() -> bool {
+    if !state_path().is_file() {
+        return false;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        state_pid().is_some_and(windows_process_alive)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        true
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn windows_process_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return false;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        ok && code == STILL_ACTIVE as u32
+    }
 }
 
 /// Whether the live desktop helper process (and its TUN state) still exists.
@@ -191,12 +245,12 @@ pub fn helper_running() -> bool {
 /// the controller can reconnect instead of leaving traffic pointed at a dead
 /// interface.
 pub fn process_healthy() -> bool {
-    if !state_path().is_file() {
+    if !state_helper_alive() {
         return false;
     }
     if cfg!(target_os = "windows") {
         // The PowerShell elevation launcher exits normally after handing off
-        // to the elevated helper; the state file tracks the live tunnel.
+        // to the elevated helper; the PID check above is the signal.
         return true;
     }
     let Ok(mut guard) = ACTIVE.lock() else {
@@ -600,6 +654,10 @@ pub fn start_native_openvpn(
         }
         if state_ready && ready.is_file() {
             *ACTIVE.lock().unwrap() = Some(child);
+            *LIVE.lock().unwrap() = Some(LiveControl {
+                sent: HashSet::new(),
+                key: format!("native-openvpn:stats={stats_port}"),
+            });
             return Ok(format!(
                 "native OpenVPN tunnel up via helper TUN (stats 127.0.0.1:{stats_port})"
             ));

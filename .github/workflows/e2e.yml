@@ -127,6 +127,8 @@ jobs:
         env:
           DISPLAY: ":99"
           BAMDAD_E2E_CHECK_UNREACHABLE: "1"
+          BAMDAD_E2E_CHECK_SYSTEM_PROXY_FAILURE: "1"
+          BAMDAD_E2E_CHECK_TUNNEL_FAILURE: "1"
         run: |
           Xvfb :99 -screen 0 1280x1000x24 >/tmp/xvfb.log 2>&1 &
           sleep 1

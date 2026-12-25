@@ -135,12 +135,17 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
         }
         val endpoint = active?.peers?.firstOrNull()?.endpoint?.orElse(null)?.toString().orEmpty()
         val address = active?.`interface`?.addresses?.joinToString(", ") { it.toString() }.orEmpty()
+        // GoBackend reports Tunnel.State.UP as soon as the local interface is
+        // configured, before any peer handshake has succeeded. Keep reporting
+        // CONNECTING until traffic has actually traversed the tunnel; the
+        // service's 30 s watchdog owns the no-handshake timeout.
+        val wireState = when {
+            state == Tunnel.State.UP && handshake > 0 -> TunnelState.UP
+            state == Tunnel.State.UP || connecting -> TunnelState.CONNECTING
+            else -> TunnelState.DOWN
+        }
         return TunnelStatus(
-            state = when {
-                state == Tunnel.State.UP -> TunnelState.UP
-                connecting -> TunnelState.CONNECTING
-                else -> TunnelState.DOWN
-            },
+            state = wireState,
             rxBytes = rx,
             txBytes = tx,
             endpoint = endpoint,

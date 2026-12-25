@@ -18,6 +18,7 @@ import java.net.InetAddress
 class BamdadVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var socksPort: Int = 10808
+    private var runningSocksPort: Int = 0
     private var running = false
     /** This instance is being deliberately stopped/replaced by Bamdad. */
     private var stopping = false
@@ -54,9 +55,16 @@ class BamdadVpnService : VpnService() {
             return START_NOT_STICKY
         }
         socksPort = if (requestedPort > 0) requestedPort else socksPort
+        if (fromApp && running && socksPort != runningSocksPort) {
+            stopTunnel()
+        }
         startForegroundNotification()
         if (!running) {
             startTunnel()
+        } else if (fromApp) {
+            // A reconnect reuses the live VpnService/tun2socks path; report
+            // ready for the new core session instead of waiting forever.
+            MainActivity.nativeProxyReady(socksPort)
         }
         // Do not resurrect a VPN after the user explicitly disconnects.
         return START_NOT_STICKY
@@ -65,43 +73,67 @@ class BamdadVpnService : VpnService() {
     private fun startTunnel() {
         if (tunFd != null) return
 
+        fun failSetup(message: String) {
+            Log.e(TAG, message)
+            MainActivity.nativeProxyError(message)
+            stopTunnel()
+            stopSelf()
+        }
+
         // IPv4-only by default: many mobile networks advertise IPv6 but the
         // proxy egress cannot reach it, which makes apps hang on AAAA records.
         val builder = Builder()
-            .setSession("Bamdad")
-            .setMtu(MTU)
-            .setBlocking(false)
-            .addAddress("172.19.0.1", 30)
-            // Capture IPv6 as well. Even if the proxy has no IPv6 egress,
-            // capturing it prevents apps from leaking over the physical link.
-            .addAddress("fdfe:dcba:9876::1", 126)
+        try {
+            builder
+                .setSession("Bamdad")
+                .setMtu(MTU)
+                .setBlocking(false)
+                .addAddress("172.19.0.1", 30)
+                // Capture IPv6 as well. Even if the proxy has no IPv6 egress,
+                // capturing it prevents apps from leaking over the physical link.
+                .addAddress("fdfe:dcba:9876::1", 126)
+        } catch (error: Throwable) {
+            failSetup("Android VPN setup failed: ${error.message}")
+            return
+        }
+        var setupError: String? = null
+        fun track(label: String, action: () -> Unit) {
+            try {
+                action()
+            } catch (error: Throwable) {
+                Log.w(TAG, "$label failed: ${error.message}")
+                if (setupError == null) setupError = "$label: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }
         // API 33 can subtract the bypass set directly. Older releases have no
         // excludeRoute, so the complement prefixes are added instead. A country
         // list has thousands of entries; the exclude path keeps the route table
         // small there.
         val bypass = TunnelOptions.bypass
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && bypass.isNotEmpty()) {
-            builder.addRoute(InetAddress.getByName("0.0.0.0"), 0)
-            builder.addRoute(InetAddress.getByName("::"), 0)
+            track("route IPv4") { builder.addRoute(InetAddress.getByName("0.0.0.0"), 0) }
+            track("route IPv6") { builder.addRoute(InetAddress.getByName("::"), 0) }
             for (cidr in bypass) {
-                try {
+                track("excludeRoute $cidr") {
                     builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
-                } catch (error: Throwable) {
-                    Log.w(TAG, "excludeRoute $cidr failed: ${error.message}")
                 }
             }
         } else {
             for (route in TunnelOptions.bypassRoutes("0.0.0.0/0")) {
-                builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+                track("route ${route.address}/${route.prefix}") {
+                    builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+                }
             }
             for (route in TunnelOptions.bypassRoutes("::/0")) {
-                builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+                track("route ${route.address}/${route.prefix}") {
+                    builder.addRoute(InetAddress.getByName(route.address), route.prefix)
+                }
             }
         }
         if (TunnelOptions.dns.isEmpty()) {
-            builder.addDnsServer("1.1.1.1")
-            builder.addDnsServer("8.8.8.8")
-            builder.addDnsServer("2606:4700:4700::1111")
+            track("DNS 1.1.1.1") { builder.addDnsServer("1.1.1.1") }
+            track("DNS 8.8.8.8") { builder.addDnsServer("8.8.8.8") }
+            track("DNS 2606:4700:4700::1111") { builder.addDnsServer("2606:4700:4700::1111") }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -116,13 +148,13 @@ class BamdadVpnService : VpnService() {
         val allowOnly = TunnelOptions.splitMode == "allow" &&
             TunnelOptions.splitAppsFor(packageName).isNotEmpty()
         if (!allowOnly) {
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (error: Exception) {
-                Log.w(TAG, "could not exclude $packageName: ${error.message}")
-            }
+            track("exclude Bamdad package") { builder.addDisallowedApplication(packageName) }
         }
-        TunnelOptions.apply(builder, packageName)
+        TunnelOptions.apply(builder, packageName)?.let { setupError = setupError ?: it }
+        if (setupError != null) {
+            failSetup("Android VPN setup failed: $setupError")
+            return
+        }
 
         val fd = try {
             builder.establish()
@@ -132,24 +164,22 @@ class BamdadVpnService : VpnService() {
         }
         if (fd == null) {
             Log.e(TAG, "VpnService.Builder.establish() returned null")
-            MainActivity.nativeProxyError("Android rejected the VPN interface")
-            stopTunnel()
-            stopSelf()
+            failSetup("Android rejected the VPN interface")
             return
         }
 
         if (!MainActivity.startTunnel(fd.fd, socksPort)) {
             Log.e(TAG, "tun2socks failed to start")
             fd.close()
-            stopTunnel()
-            stopSelf()
-            MainActivity.nativeProxyError("Could not start the traffic forwarder")
+            failSetup("Could not start the traffic forwarder")
             return
         }
 
         tunFd = fd
         running = true
+        runningSocksPort = socksPort
         Log.i(TAG, "VPN tunnel started (socks 127.0.0.1:$socksPort)")
+        MainActivity.nativeProxyReady(socksPort)
     }
 
     @Synchronized
@@ -169,6 +199,7 @@ class BamdadVpnService : VpnService() {
             Log.w(TAG, "tun fd close failed: ${error.message}")
         }
         tunFd = null
+        runningSocksPort = 0
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (error: Throwable) {
@@ -263,6 +294,9 @@ class BamdadVpnService : VpnService() {
 
         /** True once the service is gone and the VPN slot is free. */
         fun released(): Boolean = instance == null
+
+        /** True while this service owns a live TUN and userspace forwarder. */
+        fun isRunning(): Boolean = instance?.running == true
 
         /** Exclude a probe socket from this live VPN when it owns the slot. */
         fun protectSocket(fd: Int): Boolean = instance?.protect(fd) == true

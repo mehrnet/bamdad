@@ -457,11 +457,18 @@ class CharonVpnService : VpnService() {
 
         @Synchronized
         fun establish(): Int {
-            TunnelOptions.apply(builder, selfPackage)
+            val optionsError = TunnelOptions.apply(builder, selfPackage)
+            if (optionsError != null) {
+                Log.w(TAG, "VPN options failed: $optionsError")
+                return -1
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 for (cidr in TunnelOptions.bypass) {
-                    runCatching {
+                    try {
                         builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
+                    } catch (error: Throwable) {
+                        Log.w(TAG, "excludeRoute $cidr failed: ${error.message}")
+                        return -1
                     }
                 }
             }

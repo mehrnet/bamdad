@@ -233,3 +233,47 @@ if adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
     exit 1
 fi
 echo 'native-disconnect-ok'
+
+# A peer that never completes a handshake must stay out of Connected. The old
+# GoBackend UP state painted the bar green before any handshake and only timed
+# out after 30 s; this negative case catches that regression.
+echo '--- dead peer stays Connecting ---'
+python3 - "$OUT/profiles.json" "$OUT/profiles-dead.json" <<'PY'
+import json, sys
+store = json.load(open(sys.argv[1]))
+for profile in store.get("profiles", []):
+    if profile.get("id") != "wg-test":
+        continue
+    raw = profile.get("raw_config") or ""
+    lines = []
+    for line in raw.splitlines():
+        if line.strip().lower().startswith("endpoint") and "=" in line:
+            host = line.split("=", 1)[1].strip().rsplit(":", 1)[0]
+            line = "Endpoint = " + host + ":51821"
+        lines.append(line)
+    profile["raw_config"] = "\n".join(lines)
+json.dump(store, open(sys.argv[2], "w"))
+PY
+adb shell am force-stop com.mehrnet.bamdad
+adb shell "run-as com.mehrnet.bamdad sh -c 'cat > $DATA_DIR/profiles.json'" \
+    < "$OUT/profiles-dead.json"
+adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
+adb logcat -c
+launch_app >/dev/null
+sleep 2
+adb shell am broadcast -a com.mehrnet.bamdad.E2E_CONNECT \
+    --es action connect --es id wg-test >/dev/null
+sleep 24
+adb logcat -d -v threadtime > "$OUT/dead-peer-logcat.txt" || true
+if grep -q 'to=connected' "$OUT/dead-peer-logcat.txt"; then
+    echo 'dead-peer-showed-connected'
+    grep -Ei 'transition:|BamdadTunnel|BamdadAmnezia|handshake' "$OUT/dead-peer-logcat.txt" | tail -80 || true
+    exit 1
+fi
+if ! grep -q 'to=failed' "$OUT/dead-peer-logcat.txt"; then
+    echo 'dead-peer-did-not-fail'
+    grep -Ei 'transition:|BamdadTunnel|BamdadAmnezia|handshake' "$OUT/dead-peer-logcat.txt" | tail -80 || true
+    exit 1
+fi
+echo 'dead-peer-rejected-ok'
+adb shell am force-stop com.mehrnet.bamdad || true

@@ -61,9 +61,16 @@ static IGNORE_ENGINE_STOP_SESSION: AtomicU64 = AtomicU64::new(0);
 /// Proxy session whose core reached Running and is still being verified by a
 /// through-SOCKS probe. The start watchdog defers to the probe's own timeout.
 static PROXY_VERIFY_SESSION: AtomicU64 = AtomicU64::new(0);
-/// Proxy session whose through-SOCKS verification succeeded. A reattached
-/// Android UI only paints Connected when the current session carries this.
+/// Proxy session whose through-SOCKS HTTPS verification succeeded. The core
+/// works, but the platform forwarding layer may still be starting.
 static PROXY_VERIFIED_SESSION: AtomicU64 = AtomicU64::new(0);
+/// Proxy session whose platform path is also live (desktop tunnel/system
+/// proxy configured, or Android VpnService TUN and forwarder started). Only
+/// this session may paint Connected.
+static PROXY_READY_SESSION: AtomicU64 = AtomicU64::new(0);
+/// Set when Android's tun2socks process exits unexpectedly so the error
+/// handler tears down the stale VpnService before reconnecting.
+static PROXY_FORWARDER_FAILURE: AtomicBool = AtomicBool::new(false);
 /// The session that first reached Running for the current native tunnel.
 /// Watchdogs only fail starts that have never connected; a connected tunnel
 /// whose transport is reconnecting must not be torn down at the 20 s mark.
@@ -2780,6 +2787,9 @@ pub(crate) struct SessionSnapshot {
     pub state: EngineState,
     pub total_up: u64,
     pub total_down: u64,
+    /// Android proxy mode: VpnService + forwarder reported ready. Kept in the
+    /// snapshot so an activity recreated after readiness still attaches green.
+    pub data_path_ready: bool,
 }
 
 impl Default for SessionSnapshot {
@@ -2788,6 +2798,7 @@ impl Default for SessionSnapshot {
             state: EngineState::Stopped,
             total_up: 0,
             total_down: 0,
+            data_path_ready: false,
         }
     }
 }
@@ -2830,17 +2841,18 @@ pub(crate) fn init_attached(
             .collect();
         ui.set_logs(ModelRc::new(VecModel::from(items)));
     }
-    let (idle, verify_proxy) = {
+    let (idle, verify_proxy, attach_proxy_ready, attach_native_health) = {
         let snapshot = snapshot.lock().unwrap();
         ui.set_total_up_text(format_bytes(snapshot.total_up).into());
         ui.set_total_down_text(format_bytes(snapshot.total_down).into());
         let mut idle = false;
         let mut verify_proxy = false;
+        let mut attach_proxy_ready = false;
+        let mut attach_native_health = false;
+        let current_session = session();
         match &snapshot.state {
             EngineState::Running => {
-                if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
-                    || PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) == session()
-                {
+                if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
                     record_connection_transition(
                         ui,
                         &logs,
@@ -2857,6 +2869,38 @@ pub(crate) fn init_attached(
                     // IP and flag after a disconnect happened while the activity
                     // was gone.
                     seed_last_network(ui);
+                    attach_native_health = true;
+                } else if PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) == current_session {
+                    if snapshot.data_path_ready
+                        || PROXY_READY_SESSION.load(Ordering::SeqCst) == current_session
+                    {
+                        attach_proxy_ready = true;
+                    } else {
+                        // The core is verified, but the VpnService/forwarder
+                        // has not reported ready yet. Wait for ProxyReady.
+                        RECONNECT.mark_wanted();
+                        record_connection_transition(
+                            ui,
+                            &logs,
+                            if RECONNECT.is_active() {
+                                ConnectionPhase::Reconnecting
+                            } else {
+                                ConnectionPhase::Connecting
+                            },
+                            "attached_waiting_vpn",
+                            "",
+                        );
+                        ui.set_connected(false);
+                        ui.set_busy(true);
+                        set_status(
+                            &ui,
+                            if RECONNECT.is_active() {
+                                "Reconnecting…"
+                            } else {
+                                "Starting VPN…"
+                            },
+                        );
+                    }
                 } else {
                     // The core reached Running, but the through-SOCKS probe has
                     // not verified the proxy for this session yet (or the
@@ -2976,11 +3020,25 @@ pub(crate) fn init_attached(
                 }
             }
         }
-        (idle, verify_proxy)
+        (
+            idle,
+            verify_proxy,
+            attach_proxy_ready,
+            attach_native_health,
+        )
     };
     if verify_proxy {
         spawn_proxy_verification(ui, &store, &engine, &logs);
     }
+    if attach_proxy_ready {
+        mark_proxy_connected(ui, &store, &engine, &logs, session());
+    }
+    #[cfg(target_os = "android")]
+    if attach_native_health {
+        spawn_native_health_check(ui, &store, &engine, &logs, session());
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = attach_native_health;
     if idle {
         refresh_user_ip_async(ui.as_weak());
     }
@@ -11159,10 +11217,87 @@ fn spawn_stable_budget_reset(ui: &AppWindow) {
     });
 }
 
+/// Reports a failure that ended a live/failed attempt and stops the core
+/// engine. Synthetic failures (proxy verification, platform setup, helper
+/// supervision) previously left the core process running when no reconnect
+/// was scheduled.
+fn report_session_failure(
+    ui: &AppWindow,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    store: &Arc<Mutex<Store>>,
+    failure_session: u64,
+    detail: impl Into<String>,
+    summary: &str,
+) {
+    if session() != failure_session
+        || matches!(
+            connection_phase(),
+            ConnectionPhase::Disconnected | ConnectionPhase::Failed
+        )
+    {
+        return;
+    }
+    let detail = detail.into();
+    if !detail.is_empty() && detail != summary {
+        push_log(ui, logs, detail);
+    }
+    IGNORE_ENGINE_STOP_SESSION.store(failure_session, Ordering::SeqCst);
+    apply_event(
+        ui,
+        engine,
+        logs,
+        store,
+        EngineEvent::State(EngineState::Error(summary.to_string())),
+    );
+    engine.stop();
+}
+
+/// Marks a proxy session Connected only after both the core HTTPS check and
+/// the platform path carrying user traffic are ready.
+fn mark_proxy_connected(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    connected_session: u64,
+) {
+    if session() != connected_session
+        || matches!(
+            connection_phase(),
+            ConnectionPhase::Disconnected | ConnectionPhase::Failed
+        )
+    {
+        return;
+    }
+    PROXY_READY_SESSION.store(connected_session, Ordering::SeqCst);
+    let newly_connected = record_connection_transition(
+        ui,
+        logs,
+        ConnectionPhase::Connected,
+        "proxy_ready",
+        "",
+    );
+    if newly_connected && RECONNECT.on_connected() {
+        push_log(ui, logs, "reconnected".to_string());
+    }
+    if newly_connected {
+        spawn_stable_budget_reset(ui);
+    }
+    ui.set_connected(true);
+    set_status(ui, "Connected");
+    if newly_connected {
+        set_traffic_totals(ui, 0, 0);
+        start_spark_animation(ui.as_weak());
+    }
+    clear_busy_after_click_floor(ui);
+    let port = VPN_SOCKS_PORT.load(Ordering::Relaxed);
+    spawn_through_tunnel_health_check(ui, store, engine, logs, port, connected_session);
+    spawn_exit_ip_lookup(ui.as_weak(), port, connected_session);
+}
+
 /// Verifies a freshly started proxy core end to end through its local SOCKS
-/// listener before the UI is allowed to show Connected. The probe also owns
-/// failure cleanup so a dead remote server is reported instead of a green bar
-/// with no download traffic.
+/// listener, then starts the platform path before the UI may show Connected.
 fn spawn_proxy_verification(
     ui: &AppWindow,
     store: &Arc<Mutex<Store>>,
@@ -11171,42 +11306,64 @@ fn spawn_proxy_verification(
 ) {
     let probe_session = session();
     let port = VPN_SOCKS_PORT.load(Ordering::Relaxed);
+    let http_port = store
+        .lock()
+        .map(|guard| guard.settings.http_port)
+        .unwrap_or(0);
     PROXY_VERIFY_SESSION.store(probe_session, Ordering::SeqCst);
     let weak = ui.as_weak();
     let logs = logs.clone();
     let store = store.clone();
     let engine = engine.clone();
     std::thread::spawn(move || {
-        use std::net::{SocketAddr, TcpStream};
-        let addr = SocketAddr::from(([127, 0, 0, 1], port));
-        let mut ready = false;
-        for _ in 0..50 {
-            if TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok() {
-                ready = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
         enum Outcome {
             Verified {
                 message: String,
-                warning: Option<&'static str>,
             },
-            Failed(String),
+            Failed {
+                message: String,
+                summary: &'static str,
+            },
         }
-        let outcome = if !ready {
-            Outcome::Failed(format!("proxy check: SOCKS 127.0.0.1:{port} never opened"))
+        let outcome = if !wait_local_tcp(port, Duration::from_secs(5)) {
+            Outcome::Failed {
+                message: format!("proxy check: SOCKS 127.0.0.1:{port} never opened"),
+                summary: "Proxy unreachable",
+            }
         } else {
             match proxy_probe(port) {
-                ProxyProbe::Ok(message) => Outcome::Verified {
+                ProxyProbe::Ok(message) => {
+                    if http_port > 0 && http_port != port {
+                        if !wait_local_tcp(http_port, Duration::from_secs(3)) {
+                            Outcome::Failed {
+                                message: format!(
+                                    "proxy check: HTTP proxy 127.0.0.1:{http_port} never opened"
+                                ),
+                                summary: "HTTP proxy unreachable",
+                            }
+                        } else {
+                            match http_proxy_probe(http_port) {
+                                Ok(()) => Outcome::Verified { message },
+                                Err(error) => Outcome::Failed {
+                                    message: format!(
+                                        "proxy check FAILED via HTTP proxy 127.0.0.1:{http_port}: {error}"
+                                    ),
+                                    summary: "HTTP proxy unreachable",
+                                },
+                            }
+                        }
+                    } else {
+                        Outcome::Verified { message }
+                    }
+                }
+                ProxyProbe::Dns(message) => Outcome::Failed {
                     message,
-                    warning: None,
+                    summary: "Proxy DNS issue",
                 },
-                ProxyProbe::Dns(message) => Outcome::Verified {
+                ProxyProbe::Failed(message) => Outcome::Failed {
                     message,
-                    warning: Some("Proxy DNS issue"),
+                    summary: "Proxy unreachable",
                 },
-                ProxyProbe::Failed(message) => Outcome::Failed(message),
             }
         };
         let _ = slint::invoke_from_event_loop(move || {
@@ -11224,105 +11381,301 @@ fn spawn_proxy_verification(
                 return;
             }
             match outcome {
-                Outcome::Verified { message, warning } => {
+                Outcome::Verified { message } => {
                     PROXY_VERIFIED_SESSION.store(probe_session, Ordering::SeqCst);
-                    let newly_connected = record_connection_transition(
-                        &ui,
-                        &logs,
-                        ConnectionPhase::Connected,
-                        "proxy_verified",
-                        "",
-                    );
-                    if newly_connected && RECONNECT.on_connected() {
-                        push_log(&ui, &logs, "reconnected".to_string());
-                    }
-                    if newly_connected {
-                        spawn_stable_budget_reset(&ui);
-                    }
-                    ui.set_connected(true);
-                    set_status(&ui, warning.unwrap_or("Connected"));
-                    if newly_connected {
-                        set_traffic_totals(&ui, 0, 0);
-                        start_spark_animation(ui.as_weak());
-                    }
-                    clear_busy_after_click_floor(&ui);
                     push_log(&ui, &logs, message);
-                    spawn_through_tunnel_health_check(
-                        &ui,
-                        &store,
-                        &engine,
-                        &logs,
-                        port,
-                        probe_session,
-                    );
                     spawn_proxy_post_connect(
-                        ui.as_weak(),
-                        logs.clone(),
-                        store.clone(),
+                        &ui,
+                        &store,
+                        &engine,
+                        &logs,
                         port,
                         probe_session,
                     );
                 }
-                Outcome::Failed(message) => {
-                    push_log(&ui, &logs, message);
-                    let short = "Proxy unreachable".to_string();
-                    IGNORE_ENGINE_STOP_SESSION.store(probe_session, Ordering::SeqCst);
-                    apply_event(
-                        &ui,
-                        &engine,
-                        &logs,
-                        &store,
-                        EngineEvent::State(EngineState::Error(short)),
-                    );
-                    engine.stop();
-                }
+                Outcome::Failed { message, summary } => report_session_failure(
+                    &ui,
+                    &engine,
+                    &logs,
+                    &store,
+                    probe_session,
+                    message,
+                    summary,
+                ),
             }
         });
     });
 }
 
-/// Runs the post-verification work for a proxy connection: Android VPN
-/// handoff or desktop system proxy/tunnel setup, then exit-IP resolution.
+/// Runs the platform handoff after the proxy core is verified: Android
+/// VpnService/tun2socks or desktop TUN/system proxy. Connected is only painted
+/// once this path is live (Android reports ProxyReady; desktop finalizes here).
 fn spawn_proxy_post_connect(
-    weak: Weak<AppWindow>,
-    logs: LogBuffer,
-    store: Arc<Mutex<Store>>,
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
     port: u16,
     probe_session: u64,
 ) {
-    std::thread::spawn(move || {
-        #[cfg(target_os = "android")]
-        {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (ui, store, engine, logs);
+        std::thread::spawn(move || {
             wait_android_tunnel_bypasses_current(Duration::from_millis(2200));
             if session() != probe_session {
                 return;
             }
-            crate::stop_kill_switch();
+            // MainActivity releases the no-leak sinkhole only after the VPN
+            // consent step, immediately before starting the replacement VPN.
             crate::start_android_vpn(port);
-        }
+        });
+    }
 
-        #[cfg(not(target_os = "android"))]
-        {
-            let weak_ui = weak.clone();
-            let logs_ui = logs.clone();
-            let store_ui = store.clone();
+    #[cfg(not(target_os = "android"))]
+    {
+        struct SetupFailure {
+            detail: String,
+            summary: &'static str,
+        }
+        let weak = ui.as_weak();
+        let logs = logs.clone();
+        let store = store.clone();
+        let engine = engine.clone();
+        std::thread::spawn(move || {
+            if session() != probe_session {
+                return;
+            }
+            let settings = store.lock().unwrap().settings.clone();
+            let proxy_settings = ProxySettings {
+                socks_port: settings.socks_port,
+                http_port: settings.http_port,
+            };
+            let mut tunnel_setup: Option<DesktopTunnelSetup> = None;
+            let result: Result<(), SetupFailure> = (|| {
+                if settings.tunnel_mode {
+                    if session() != probe_session {
+                        return Ok(());
+                    }
+                    tunnel_setup = Some(setup_desktop_tunnel(&store, &logs, port, probe_session).map_err(
+                        |error| SetupFailure {
+                            detail: format!("tunnel mode: {error}"),
+                            summary: "Desktop tunnel failed",
+                        },
+                    )?);
+                }
+                if session() != probe_session {
+                    return Ok(());
+                }
+                if settings.system_proxy {
+                    system_proxy::enable(proxy_settings).map_err(|error| SetupFailure {
+                        detail: format!("system proxy: {error}"),
+                        summary: "System proxy failed",
+                    })?;
+                    if session() != probe_session {
+                        let _ = system_proxy::disable();
+                        return Ok(());
+                    }
+                }
+                if settings.tunnel_mode
+                    && settings.tunnel_routes.trim().is_empty()
+                    && crate::desktop_tun::active()
+                {
+                    verify_desktop_tun_path(Duration::from_secs(6)).map_err(|error| {
+                        SetupFailure {
+                            detail: format!("desktop tunnel traffic check: {error}"),
+                            summary: "Desktop tunnel failed",
+                        }
+                    })?;
+                }
+                Ok(())
+            })();
             let _ = slint::invoke_from_event_loop(move || {
                 if session() != probe_session {
                     return;
                 }
-                if let Some(ui) = weak_ui.upgrade() {
-                    let settings = store_ui.lock().unwrap().settings.clone();
-                    maybe_enable_system_proxy(&ui, &settings, &logs_ui);
-                    start_desktop_tunnel(&ui, &logs_ui, &store_ui, port);
-                    let profile = store_ui.lock().unwrap().selected_profile().cloned();
-                    if let Some(profile) = profile {
-                        resolve_endpoint_async(&ui, &profile);
+                let Some(ui) = weak.upgrade() else { return };
+                match result {
+                    Ok(()) => {
+                        if let Some(setup) = tunnel_setup {
+                            push_log(&ui, &logs, setup.message);
+                            if !setup.profiles_for_bg.is_empty() {
+                                let bg_session = probe_session;
+                                let profiles = setup.profiles_for_bg;
+                                std::thread::spawn(move || {
+                                    let cidrs = profile_endpoint_bypasses(
+                                        &profiles,
+                                        Duration::from_secs(2),
+                                    );
+                                    if !cidrs.is_empty()
+                                        && session() == bg_session
+                                        && crate::desktop_tun::active()
+                                    {
+                                        let _ = crate::desktop_tun::add_bypasses(&cidrs);
+                                    }
+                                });
+                            }
+                        }
+                        let profile = store.lock().unwrap().selected_profile().cloned();
+                        if let Some(profile) = profile {
+                            resolve_endpoint_async(&ui, &profile);
+                        }
+                        mark_proxy_connected(
+                            &ui,
+                            &store,
+                            &engine,
+                            &logs,
+                            probe_session,
+                        );
+                        if settings.tunnel_mode {
+                            spawn_desktop_tunnel_supervisor(
+                                &ui,
+                                &logs,
+                                &store,
+                                probe_session,
+                            );
+                        }
                     }
+                    Err(failure) => report_session_failure(
+                        &ui,
+                        &engine,
+                        &logs,
+                        &store,
+                        probe_session,
+                        failure.detail,
+                        failure.summary,
+                    ),
                 }
             });
-        }
+        });
+    }
+}
 
-        // Resolve the exit address after the connection check succeeds.
+#[cfg(not(target_os = "android"))]
+struct DesktopTunnelSetup {
+    message: String,
+    profiles_for_bg: Vec<config::Profile>,
+}
+
+#[cfg(not(target_os = "android"))]
+fn setup_desktop_tunnel(
+    store: &Arc<Mutex<Store>>,
+    logs: &LogBuffer,
+    port: u16,
+    _started: u64,
+) -> Result<DesktopTunnelSetup, String> {
+    let (enabled, bypass, profiles, selected_id, dns, routes) = {
+        let guard = store.lock().unwrap();
+        let enabled = guard.settings.tunnel_mode;
+        let bypass = effective_bypass(&guard.settings);
+        let mut dns: Vec<String> = guard
+            .settings
+            .custom_dns
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        if dns.is_empty() {
+            dns = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
+        }
+        let routes: Vec<String> = guard
+            .settings
+            .tunnel_routes
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        (
+            enabled,
+            bypass,
+            guard.profiles.clone(),
+            guard.selected_id.clone(),
+            dns,
+            routes,
+        )
+    };
+    if !enabled {
+        return Err("tunnel mode is disabled".to_string());
+    }
+    let mut bypass = bypass;
+    for cidr in profile_endpoint_bypasses_selected(
+        &profiles,
+        selected_id.as_deref(),
+        Duration::from_secs(2),
+    ) {
+        if !bypass.contains(&cidr) {
+            bypass.push(cidr);
+        }
+    }
+    let profiles_for_bg = profiles.clone();
+    if bypass.len() > 1000 {
+        push_log_via_current(
+            logs,
+            format!(
+                "installing {} bypass prefixes; the first connect may take a little longer",
+                bypass.len()
+            ),
+        );
+    }
+    let result = if crate::desktop_tun::active_matches(port, &dns, &routes, &bypass) {
+        // Keep the live TUN across a reconnect so the routing gap stays
+        // blocked; the helper can absorb newly added endpoint bypasses
+        // through its control file.
+        let message = match crate::desktop_tun::add_bypasses(&bypass) {
+            Ok(()) => "desktop tunnel kept across reconnect".to_string(),
+            Err(error) => format!(
+                "desktop tunnel kept across reconnect (bypass refresh failed: {error})"
+            ),
+        };
+        Ok(message)
+    } else {
+        crate::desktop_tun::start(port, &bypass, &dns, &routes)
+    };
+    result.map(|message| DesktopTunnelSetup {
+        message,
+        profiles_for_bg,
+    })
+}
+
+/// Verifies that system traffic actually enters the desktop TUN: resolve a
+/// public hostname through the system resolver, open a TCP connection, and
+/// require the chosen local source address to be the helper TUN address.
+#[cfg(not(target_os = "android"))]
+fn verify_desktop_tun_path(timeout: Duration) -> Result<(), String> {
+    use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs, TcpStream};
+    let addrs: Vec<_> = ("example.com", 443)
+        .to_socket_addrs()
+        .map_err(|error| format!("system DNS failed: {error}"))?
+        .filter(|address| address.is_ipv4())
+        .collect();
+    if addrs.is_empty() {
+        return Err("example.com resolved no IPv4 address".to_string());
+    }
+    let tun_ip = IpAddr::V4(Ipv4Addr::new(10, 255, 0, 1));
+    let mut last = "no address attempted".to_string();
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(stream) => match stream.local_addr() {
+                Ok(local) if local.ip() == tun_ip => return Ok(()),
+                Ok(local) => {
+                    last = format!(
+                        "traffic to {addr} left via {} instead of the tunnel",
+                        local.ip()
+                    );
+                }
+                Err(error) => last = format!("local address failed: {error}"),
+            },
+            Err(error) => last = format!("TCP connect to {addr} failed: {error}"),
+        }
+    }
+    Err(last)
+}
+
+/// Resolves the public exit address after a proxy connection is fully ready.
+fn spawn_exit_ip_lookup(weak: Weak<AppWindow>, port: u16, probe_session: u64) {
+    std::thread::spawn(move || {
         let (fast_v4, fast_v6) = fetch_exit_ips_fast(Some(port));
         let (ipv4, ipv6) = if fast_v4.is_none() && fast_v6.is_none() {
             match fetch_exit_ips(port) {
@@ -11332,37 +11685,38 @@ fn spawn_proxy_post_connect(
         } else {
             (fast_v4, fast_v6)
         };
-        if ipv4.is_some() || ipv6.is_some() {
-            let country = ipv4
-                .or(ipv6)
-                .and_then(|ip| crate::country::lookup(ip).map(str::to_string));
-            let v4 = ipv4.map(|ip| ip.to_string());
-            let v6 = ipv6.map(|ip| ip.to_string());
-            #[cfg(target_os = "android")]
-            crate::logcat(&format!(
-                "public exit: {} {} (via socks)",
-                v4.as_deref().unwrap_or("-"),
-                v6.as_deref().unwrap_or("-")
-            ));
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = weak.upgrade() else {
-                    return;
-                };
-                if session() != probe_session
-                    || !ui.get_connected()
-                    || NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
-                {
-                    return;
-                }
-                set_last_network(v4.as_deref(), v6.as_deref(), country.as_deref());
-                set_network_text(
-                    &ui,
-                    v4.as_deref().unwrap_or_default(),
-                    v6.as_deref().unwrap_or_default(),
-                );
-                set_outbound_location(&ui, country.as_deref());
-            });
+        if ipv4.is_none() && ipv6.is_none() {
+            return;
         }
+        let country = ipv4
+            .or(ipv6)
+            .and_then(|ip| crate::country::lookup(ip).map(str::to_string));
+        let v4 = ipv4.map(|ip| ip.to_string());
+        let v6 = ipv6.map(|ip| ip.to_string());
+        #[cfg(target_os = "android")]
+        crate::logcat(&format!(
+            "public exit: {} {} (via socks)",
+            v4.as_deref().unwrap_or("-"),
+            v6.as_deref().unwrap_or("-")
+        ));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if session() != probe_session
+                || !ui.get_connected()
+                || NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            set_last_network(v4.as_deref(), v6.as_deref(), country.as_deref());
+            set_network_text(
+                &ui,
+                v4.as_deref().unwrap_or_default(),
+                v6.as_deref().unwrap_or_default(),
+            );
+            set_outbound_location(&ui, country.as_deref());
+        });
     });
 }
 
@@ -11495,9 +11849,11 @@ fn spawn_start_watchdog(
             if session() != started || ui.get_connected() || !ui.get_busy() {
                 return;
             }
-            if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) == started {
-                // The core reached Running and the through-SOCKS verification
-                // probe has its own bounded timeout/failure path.
+            if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) == started
+                || PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) == started
+            {
+                // The core reached Running and verification/platform setup owns
+                // its own bounded timeout and failure path.
                 return;
             }
             if native && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) == started {
@@ -11569,139 +11925,6 @@ fn cancel_starting(ui: &AppWindow, was_connected: bool) {
     }
 }
 
-/// Enter the yellow "busy" state immediately when a connection starts or the
-/// user switches profiles, and clear the previous session's counters and
-/// addresses so no stale values stay on screen while the new core comes up.
-/// Starts the privileged desktop tunnel once the proxy accepts on [port].
-#[cfg(not(target_os = "android"))]
-fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, port: u16) {
-    let (enabled, bypass, profiles, selected_id, dns, routes) = {
-        let guard = store.lock().unwrap();
-        let enabled = guard.settings.tunnel_mode;
-        let bypass = effective_bypass(&guard.settings);
-        let mut dns: Vec<String> = guard
-            .settings
-            .custom_dns
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-            .collect();
-        if dns.is_empty() {
-            dns = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
-        }
-        let routes: Vec<String> = guard
-            .settings
-            .tunnel_routes
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned)
-            .collect();
-        (
-            enabled,
-            bypass,
-            guard.profiles.clone(),
-            guard.selected_id.clone(),
-            dns,
-            routes,
-        )
-    };
-    if !enabled {
-        return;
-    }
-    // Resolving every saved profile endpoint and starting the helper can both
-    // take a moment; keep them off the UI thread and post the result back.
-    let weak = ui.as_weak();
-    let logs = logs.clone();
-    let store = store.clone();
-    let started = session();
-    std::thread::spawn(move || {
-        let mut bypass = bypass;
-        for cidr in profile_endpoint_bypasses_selected(
-            &profiles,
-            selected_id.as_deref(),
-            Duration::from_secs(2),
-        ) {
-            if !bypass.contains(&cidr) {
-                bypass.push(cidr);
-            }
-        }
-        let profiles_for_bg = profiles.clone();
-        if bypass.len() > 1000 {
-            push_log_via_current(
-                &logs,
-                format!(
-                    "installing {} bypass prefixes; the first connect may take a little longer",
-                    bypass.len()
-                ),
-            );
-        }
-        let result = if crate::desktop_tun::active_matches(port, &dns, &routes, &bypass) {
-            // Keep the live TUN across a reconnect so the routing gap stays
-            // blocked; the helper can absorb newly added endpoint bypasses
-            // through its control file.
-            let message = match crate::desktop_tun::add_bypasses(&bypass) {
-                Ok(()) => "desktop tunnel kept across reconnect".to_string(),
-                Err(error) => format!(
-                    "desktop tunnel kept across reconnect (bypass refresh failed: {error})"
-                ),
-            };
-            Ok(message)
-        } else {
-            crate::desktop_tun::start(port, &bypass, &dns, &routes)
-        };
-        let _ = slint::invoke_from_event_loop(move || {
-            if session() != started {
-                return;
-            }
-            let Some(ui) = weak.upgrade() else { return };
-            match result {
-                Ok(message) => {
-                    push_log(&ui, &logs, message);
-                    spawn_desktop_tunnel_supervisor(&ui, &logs, &store, started);
-                    if !profiles_for_bg.is_empty() {
-                        let bg_session = started;
-                        std::thread::spawn(move || {
-                            let cidrs =
-                                profile_endpoint_bypasses(&profiles_for_bg, Duration::from_secs(2));
-                            if !cidrs.is_empty()
-                                && session() == bg_session
-                                && crate::desktop_tun::active()
-                            {
-                                let _ = crate::desktop_tun::add_bypasses(&cidrs);
-                            }
-                        });
-                    }
-                }
-                Err(error) => {
-                    // Tunnel mode failed to install the TUN: do not leave the
-                    // bar green while traffic is actually on the physical
-                    // interface. Feed the error through the normal connection
-                    // state machine so reconnect and kill-switch handling run.
-                    push_log(&ui, &logs, format!("tunnel mode: {error}"));
-                    let engine = ENGINE_HANDLE.lock().unwrap().clone();
-                    if let Some(engine) = engine {
-                        apply_event(
-                            &ui,
-                            &engine,
-                            &logs,
-                            &store,
-                            EngineEvent::State(EngineState::Error(format!(
-                                "desktop tunnel failed: {error}"
-                            ))),
-                        );
-                    } else {
-                        ui.set_connected(false);
-                        ui.set_busy(false);
-                        set_status(&ui, "Tunnel failed");
-                    }
-                }
-            }
-        });
-    });
-}
-
 /// Watches the privileged desktop helper after a successful start. If the
 /// helper or tun2socks exits while the connection is still wanted, feed a
 /// normal engine error through the state machine so reconnect policy and
@@ -11738,25 +11961,98 @@ fn spawn_desktop_tunnel_supervisor(
             {
                 return;
             }
-            push_log(
-                &ui,
-                &logs,
-                "desktop tunnel helper exited unexpectedly; reconnecting".to_string(),
-            );
+            crate::desktop_tun::invalidate_live();
             let engine = ENGINE_HANDLE.lock().unwrap().clone();
             if let Some(engine) = engine {
-                apply_event(
+                report_session_failure(
                     &ui,
                     &engine,
                     &logs,
                     &store,
-                    EngineEvent::State(EngineState::Error(
-                        "desktop tunnel helper exited unexpectedly".to_string(),
-                    )),
+                    supervised_session,
+                    "desktop tunnel helper exited unexpectedly; reconnecting".to_string(),
+                    "Desktop tunnel stopped",
                 );
             }
         });
         return;
+    });
+}
+
+/// Periodic OS-route probe for the experimental desktop native OpenVPN TUN.
+#[cfg(not(target_os = "android"))]
+fn spawn_desktop_native_health_check(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    supervised_session: u64,
+) {
+    let full_tunnel = store
+        .lock()
+        .map(|guard| guard.settings.tunnel_routes.trim().is_empty())
+        .unwrap_or(false);
+    if !full_tunnel {
+        return;
+    }
+    let weak = ui.as_weak();
+    let store = store.clone();
+    let engine = engine.clone();
+    let logs = logs.clone();
+    std::thread::spawn(move || {
+        let mut health = HealthHysteresis::new(3, 2);
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            if session() != supervised_session
+                || connection_phase() != ConnectionPhase::Connected
+                || !crate::desktop_tun::active()
+            {
+                return;
+            }
+            let ok = verify_desktop_tun_path(Duration::from_secs(6)).is_ok();
+            match health.record(ok) {
+                Some(HealthChange::BecameUnhealthy) => {
+                    let weak = weak.clone();
+                    let store = store.clone();
+                    let engine = engine.clone();
+                    let logs = logs.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = weak.upgrade() else { return };
+                        if session() != supervised_session
+                            || !ui.get_connected()
+                            || connection_phase() != ConnectionPhase::Connected
+                            || !crate::desktop_tun::active()
+                        {
+                            return;
+                        }
+                        report_session_failure(
+                            &ui,
+                            &engine,
+                            &logs,
+                            &store,
+                            supervised_session,
+                            "native OpenVPN traffic check failed 3 times; reconnecting".to_string(),
+                            "Native tunnel unhealthy",
+                        );
+                    });
+                    return;
+                }
+                Some(HealthChange::Recovered) => {
+                    let weak = weak.clone();
+                    let logs = logs.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            push_log(
+                                &ui,
+                                &logs,
+                                "native OpenVPN traffic check recovered".to_string(),
+                            );
+                        }
+                    });
+                }
+                None => {}
+            }
+        }
     });
 }
 
@@ -11876,6 +12172,9 @@ fn stop_desktop_tunnel_async() {
 
 fn new_session() -> u64 {
     let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+    PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
+    PROXY_VERIFIED_SESSION.store(0, Ordering::SeqCst);
+    PROXY_READY_SESSION.store(0, Ordering::SeqCst);
     if let Ok(mut machine) = connection_machine().lock() {
         machine.set_session(session);
     }
@@ -12145,8 +12444,8 @@ fn start_connection_inner(
             crate::reset_native_event_state();
             engine.stop();
             crate::stop_android_vpn();
-            // Hand the single VPN slot over as late as possible.
-            crate::stop_kill_switch();
+            // MainActivity releases the sinkhole only after VPN consent and
+            // immediately before starting the native backend.
             push_log(
                 ui,
                 logs,
@@ -12278,8 +12577,12 @@ fn start_connection_inner(
                     let generation = NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
                     let weak = ui.as_weak();
                     let logs = logs.clone();
+                    let store = store.clone();
+                    let engine = engine.clone();
                     let started = session();
                     let sidecar = sidecar.clone();
+                    let full_tunnel = routes.is_empty();
+                    engine.stop();
                     std::thread::spawn(move || {
                         let result = crate::desktop_tun::start_native_openvpn(
                             &sidecar,
@@ -12289,7 +12592,17 @@ fn start_connection_inner(
                             &bypass,
                             &dns,
                             &routes,
-                        );
+                        )
+                        .and_then(|message| {
+                            if full_tunnel {
+                                verify_desktop_tun_path(Duration::from_secs(6)).map_err(
+                                    |error| {
+                                        format!("desktop tunnel traffic check failed: {error}")
+                                    },
+                                )?;
+                            }
+                            Ok(message)
+                        });
                         let _ = slint::invoke_from_event_loop(move || {
                             if session() != started {
                                 return;
@@ -12297,6 +12610,19 @@ fn start_connection_inner(
                             let Some(ui) = weak.upgrade() else { return };
                             match result {
                                 Ok(message) => {
+                                    let newly_connected = record_connection_transition(
+                                        &ui,
+                                        &logs,
+                                        ConnectionPhase::Connected,
+                                        "native_openvpn_ready",
+                                        "",
+                                    );
+                                    if newly_connected && RECONNECT.on_connected() {
+                                        push_log(&ui, &logs, "reconnected".to_string());
+                                    }
+                                    if newly_connected {
+                                        spawn_stable_budget_reset(&ui);
+                                    }
                                     ui.set_connected(true);
                                     ui.set_busy(false);
                                     set_status(&ui, "Connected");
@@ -12321,14 +12647,28 @@ fn start_connection_inner(
                                         }
                                     }
                                     push_log(&ui, &logs, message);
+                                    spawn_desktop_tunnel_supervisor(
+                                        &ui, &logs, &store, started,
+                                    );
+                                    spawn_desktop_native_health_check(
+                                        &ui,
+                                        &store,
+                                        &engine,
+                                        &logs,
+                                        started,
+                                    );
                                     start_native_telemetry(ui.as_weak(), stats_port, generation);
                                     start_native_log_tail(ui.as_weak(), logs.clone(), generation);
                                 }
-                                Err(error) => {
-                                    push_log(&ui, &logs, format!("native OpenVPN tunnel: {error}"));
-                                    ui.set_busy(false);
-                                    set_status(&ui, "Native tunnel failed");
-                                }
+                                Err(error) => report_session_failure(
+                                    &ui,
+                                    &engine,
+                                    &logs,
+                                    &store,
+                                    started,
+                                    format!("native OpenVPN tunnel: {error}"),
+                                    "Native tunnel failed",
+                                ),
                             }
                         });
                     });
@@ -12615,33 +12955,6 @@ fn start_connection_inner(
     spawn_start_watchdog(ui, store, engine, logs, false, Duration::from_secs(20));
 }
 
-#[cfg(not(target_os = "android"))]
-fn maybe_enable_system_proxy(ui: &AppWindow, settings: &config::AppSettings, logs: &LogBuffer) {
-    if !settings.system_proxy {
-        return;
-    }
-    let proxy = ProxySettings {
-        socks_port: settings.socks_port,
-        http_port: settings.http_port,
-    };
-    // `gsettings`/`netsh`/`networksetup` can take hundreds of ms; never run
-    // them on the Slint thread.
-    let weak = ui.as_weak();
-    let logs = logs.clone();
-    std::thread::spawn(move || {
-        if let Err(error) = system_proxy::enable(proxy) {
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
-                    push_log(&ui, &logs, format!("system proxy: {error}"));
-                }
-            });
-        }
-    });
-}
-
-#[cfg(target_os = "android")]
-fn maybe_enable_system_proxy(_ui: &AppWindow, _settings: &config::AppSettings, _logs: &LogBuffer) {}
-
 fn stop_connection(
     ui: &AppWindow,
     store: &Arc<Mutex<Store>>,
@@ -12722,20 +13035,37 @@ enum ProxyProbe {
     Failed(String),
 }
 
-/// Require a complete HTTPS response through the local SOCKS listener.
+fn wait_local_tcp(port: u16, timeout: Duration) -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let deadline = Instant::now() + timeout;
+    loop {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Require a complete HTTPS response through an explicit local proxy or the
+/// direct OS route (None).
 ///
 /// Some cores acknowledge a SOCKS `CONNECT` before the remote transport is
-/// actually usable (or while the outbound VLESS/VMess handshake is still
-/// failing). Waiting only for the SOCKS reply therefore showed a green
+/// actually usable. Waiting only for the SOCKS reply therefore showed a green
 /// Connected bar with upload-only traffic. A TLS handshake plus HTTP response
-/// body proves bytes travel end to end.
-fn https_probe(port: u16, url: &str, timeout: Duration) -> Result<(), String> {
+/// proves bytes travel end to end.
+fn https_probe_via(proxy_uri: Option<&str>, url: &str, timeout: Duration) -> Result<(), String> {
     let mut builder = bamdad_core::http::agent_builder()
         .timeout_connect(Some(timeout))
         .timeout_global(Some(timeout));
-    let proxy = ureq::Proxy::new(&format!("socks5h://127.0.0.1:{port}"))
-        .map_err(|error| format!("bad proxy: {error}"))?;
-    builder = builder.proxy(Some(proxy));
+    if let Some(uri) = proxy_uri {
+        let proxy =
+            ureq::Proxy::new(uri).map_err(|error| format!("bad proxy {uri}: {error}"))?;
+        builder = builder.proxy(Some(proxy));
+    }
     let agent = builder.build().new_agent();
     let mut response = agent
         .get(url)
@@ -12745,6 +13075,9 @@ fn https_probe(port: u16, url: &str, timeout: Duration) -> Result<(), String> {
     let status = response.status().as_u16();
     if !(200..400).contains(&status) {
         return Err(format!("{url} returned HTTP {status}"));
+    }
+    if status == 204 {
+        return Ok(());
     }
     let body = response
         .body_mut()
@@ -12756,16 +13089,61 @@ fn https_probe(port: u16, url: &str, timeout: Duration) -> Result<(), String> {
     Ok(())
 }
 
-/// Verify the running core end to end. An HTTPS request to example.com proves
-/// remote DNS, TCP, TLS and an actual HTTP response; the fixed-IP HTTPS
-/// fallback separates a remote DNS problem from a dead proxy.
-fn proxy_probe(port: u16) -> ProxyProbe {
+fn socks_proxy_uri(port: u16) -> String {
+    format!("socks5h://127.0.0.1:{port}")
+}
+
+fn http_proxy_uri(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+/// Domain-based HTTPS probe through a proxy. Both targets carry real HTTP
+/// responses; the fixed-IP fallback is diagnostic only and never health.
+fn domain_probe_via(proxy_uri: &str, timeout: Duration) -> Result<(), String> {
+    match https_probe_via(Some(proxy_uri), "https://example.com/", timeout) {
+        Ok(()) => Ok(()),
+        Err(first) => match https_probe_via(
+            Some(proxy_uri),
+            "https://www.gstatic.com/generate_204",
+            timeout,
+        ) {
+            Ok(()) => Ok(()),
+            Err(second) => Err(format!("{first}; gstatic: {second}")),
+        },
+    }
+}
+
+fn http_proxy_probe(port: u16) -> Result<(), String> {
+    let uri = http_proxy_uri(port);
     let mut last_error = String::new();
     for (attempt, timeout) in [Duration::from_secs(4), Duration::from_secs(2)]
         .into_iter()
         .enumerate()
     {
-        match https_probe(port, "https://example.com/", timeout) {
+        match https_probe_via(Some(&uri), "https://example.com/", timeout) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = error;
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+    Err(last_error)
+}
+
+/// Verify the running core end to end. An HTTPS request to example.com proves
+/// remote DNS, TCP, TLS and an actual HTTP response; the fixed-IP HTTPS
+/// fallback only classifies a remote DNS problem and is still a failure.
+fn proxy_probe(port: u16) -> ProxyProbe {
+    let uri = socks_proxy_uri(port);
+    let mut last_error = String::new();
+    for (attempt, timeout) in [Duration::from_secs(4), Duration::from_secs(2)]
+        .into_iter()
+        .enumerate()
+    {
+        match https_probe_via(Some(&uri), "https://example.com/", timeout) {
             Ok(()) => {
                 return ProxyProbe::Ok(format!(
                     "proxy check: SOCKS CONNECT example.com:443 ok via 127.0.0.1:{port} (HTTPS verified)"
@@ -12780,8 +13158,8 @@ fn proxy_probe(port: u16) -> ProxyProbe {
         }
     }
 
-    match https_probe(
-        port,
+    match https_probe_via(
+        Some(&uri),
         "https://1.1.1.1/cdn-cgi/trace",
         Duration::from_secs(3),
     ) {
@@ -12795,7 +13173,8 @@ fn proxy_probe(port: u16) -> ProxyProbe {
 }
 
 /// Periodically verify the live proxy tunnel end to end through the local
-/// SOCKS listener. A single failed probe is ignored; three consecutive
+/// SOCKS listener, and in desktop full-tunnel mode through the actual TUN and
+/// system DNS path. A single failed probe is ignored; three consecutive
 /// failures tear the core down so the normal reconnect state machine can
 /// rebuild it.
 fn spawn_through_tunnel_health_check(
@@ -12817,19 +13196,36 @@ fn spawn_through_tunnel_health_check(
             if session() != probe_session || connection_phase() != ConnectionPhase::Connected {
                 return;
             }
-            let ok = https_probe(port, "https://example.com/", Duration::from_secs(8)).is_ok()
-                || https_probe(
-                    port,
-                    "https://1.1.1.1/cdn-cgi/trace",
-                    Duration::from_secs(8),
-                )
-                .is_ok();
+            let uri = socks_proxy_uri(port);
+            let mut detail = String::new();
+            let mut ok = match domain_probe_via(&uri, Duration::from_secs(8)) {
+                Ok(()) => true,
+                Err(error) => {
+                    detail = format!(" (core: {error})");
+                    false
+                }
+            };
+            #[cfg(not(target_os = "android"))]
+            if ok {
+                let full_tunnel = store
+                    .lock()
+                    .map(|guard| {
+                        guard.settings.tunnel_mode
+                            && guard.settings.tunnel_routes.trim().is_empty()
+                    })
+                    .unwrap_or(false);
+                if full_tunnel && crate::desktop_tun::active() {
+                    if let Err(error) = verify_desktop_tun_path(Duration::from_secs(6)) {
+                        ok = false;
+                        detail = format!(" (tun: {error})");
+                    }
+                }
+            }
             match health.record(ok) {
                 Some(HealthChange::BecameUnhealthy) => {
                     let weak = weak.clone();
                     let logs = logs.clone();
                     let engine = engine.clone();
-                    let store = store.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(ui) = weak.upgrade() else {
                             return;
@@ -12843,10 +13239,10 @@ fn spawn_through_tunnel_health_check(
                         push_log(
                             &ui,
                             &logs,
-                            "through-tunnel health check failed 3 times; restarting tunnel"
-                                .to_string(),
+                            format!(
+                                "through-tunnel health check failed 3 times{detail}; restarting tunnel"
+                            ),
                         );
-                        let _ = &store;
                         engine.stop();
                     });
                     return;
@@ -12860,6 +13256,100 @@ fn spawn_through_tunnel_health_check(
                                 &ui,
                                 &logs,
                                 "through-tunnel health check recovered".to_string(),
+                            );
+                        }
+                    });
+                }
+                None => {}
+            }
+        }
+    });
+}
+
+/// Periodic data-plane check for native Android tunnels (WireGuard,
+/// AmneziaWG, OpenVPN and IPsec). The app's own sockets are captured by the
+/// native VpnService unless an allow-list excludes this package; in that case
+/// the probe would bypass the tunnel and is skipped rather than claiming
+/// health it cannot see.
+#[cfg(target_os = "android")]
+fn spawn_native_health_check(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+    probe_session: u64,
+) {
+    let weak = ui.as_weak();
+    let store = store.clone();
+    let engine = engine.clone();
+    let logs = logs.clone();
+    std::thread::spawn(move || {
+        let mut health = HealthHysteresis::new(3, 2);
+        loop {
+            std::thread::sleep(Duration::from_secs(15));
+            if session() != probe_session
+                || connection_phase() != ConnectionPhase::Connected
+                || !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            if !crate::android_vpn_captures_app_traffic() {
+                // Split tunneling in allow-only mode excludes Bamdad itself;
+                // a direct probe would leave physically and falsely look
+                // healthy. Keep waiting for a mode/activity that can see it.
+                continue;
+            }
+            let ok = https_probe_via(None, "https://example.com/", Duration::from_secs(8)).is_ok()
+                || https_probe_via(
+                    None,
+                    "https://www.gstatic.com/generate_204",
+                    Duration::from_secs(8),
+                )
+                .is_ok();
+            match health.record(ok) {
+                Some(HealthChange::BecameUnhealthy) => {
+                    let weak = weak.clone();
+                    let store = store.clone();
+                    let engine = engine.clone();
+                    let logs = logs.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(ui) = weak.upgrade() else {
+                            return;
+                        };
+                        if session() != probe_session
+                            || !ui.get_connected()
+                            || connection_phase() != ConnectionPhase::Connected
+                            || !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+                        {
+                            return;
+                        }
+                        push_log(
+                            &ui,
+                            &logs,
+                            "native tunnel health check failed 3 times; restarting tunnel"
+                                .to_string(),
+                        );
+                        apply_event(
+                            &ui,
+                            &engine,
+                            &logs,
+                            &store,
+                            EngineEvent::State(EngineState::Error(
+                                "Native tunnel health check failed".to_string(),
+                            )),
+                        );
+                    });
+                    return;
+                }
+                Some(HealthChange::Recovered) => {
+                    let weak = weak.clone();
+                    let logs = logs.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak.upgrade() {
+                            push_log(
+                                &ui,
+                                &logs,
+                                "native tunnel health check recovered".to_string(),
                             );
                         }
                     });
@@ -13037,6 +13527,8 @@ fn apply_event(
                     clear_busy_after_click_floor(ui);
                     NATIVE_CONNECTED_SESSION.store(session(), Ordering::SeqCst);
                     refresh_native_exit_ips(ui);
+                    #[cfg(target_os = "android")]
+                    spawn_native_health_check(ui, store, engine, logs, session());
                 } else {
                     // Core Running only means the local SOCKS listener is up.
                     // Keep Connecting/Reconnecting until a real through-proxy
@@ -13089,6 +13581,7 @@ fn apply_event(
                 let was_connected = ui.get_connected() || RECONNECT.is_active() || had_live_tunnel;
                 ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
                 let proxy_failure = PROXY_FAILURE.swap(false, Ordering::SeqCst);
+                let forwarder_failure = PROXY_FORWARDER_FAILURE.swap(false, Ordering::SeqCst);
                 record_connection_transition(
                     ui,
                     logs,
@@ -13102,6 +13595,11 @@ fn apply_event(
                 let external_takeover = EXTERNAL_TAKEOVER.swap(false, Ordering::SeqCst);
                 if native_failure {
                     crate::stop_native_tunnel();
+                }
+                if proxy_failure || forwarder_failure {
+                    crate::stop_android_vpn();
+                    IGNORE_ENGINE_STOP_SESSION.store(session(), Ordering::SeqCst);
+                    engine.stop();
                 }
                 *BUSY_SINCE.lock().unwrap() = None;
                 clear_last_network();
@@ -13134,7 +13632,7 @@ fn apply_event(
                 // usual "the TUN stays up as a blackhole" does not apply, so
                 // hand the slot to the sinkhole explicitly.
                 #[cfg(target_os = "android")]
-                if (proxy_failure || native_failure)
+                if (proxy_failure || native_failure || forwarder_failure)
                     && KILL_SWITCH.load(Ordering::SeqCst)
                     && !external_takeover
                 {
@@ -13192,6 +13690,41 @@ fn apply_event(
                 );
             }
         },
+        EngineEvent::ProxyReady { socks_port } => {
+            let current = session();
+            if current != 0
+                && !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+                && PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) == current
+                && socks_port == VPN_SOCKS_PORT.load(Ordering::Relaxed)
+            {
+                mark_proxy_connected(ui, store, engine, logs, current);
+            }
+        }
+        EngineEvent::ProxyForwarderFailed => {
+            let current = session();
+            if current == 0
+                || PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) != current
+                || matches!(
+                    connection_phase(),
+                    ConnectionPhase::Disconnected
+                        | ConnectionPhase::Failed
+                        | ConnectionPhase::Stopping
+                        | ConnectionPhase::Disconnecting
+                )
+            {
+                return;
+            }
+            PROXY_FORWARDER_FAILURE.store(true, Ordering::SeqCst);
+            apply_event(
+                ui,
+                engine,
+                logs,
+                store,
+                EngineEvent::State(EngineState::Error(
+                    "Android traffic forwarder failed".to_string(),
+                )),
+            );
+        }
         EngineEvent::NetworkAvailable(online) => {
             NETWORK_ONLINE.store(online, Ordering::SeqCst);
             if online {

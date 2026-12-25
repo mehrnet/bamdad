@@ -203,7 +203,10 @@ class MainActivity : NativeActivity() {
         }
         if (requestCode == VPN_REQUEST) {
             if (resultCode == RESULT_OK) {
-                awaitVpnSlot(includeNative = true) { startVpnService(this, pendingVpnPort) }
+                releaseKillSwitch(this)
+                awaitVpnSlot(includeNative = true, allowProxyReuse = true) {
+                    startVpnService(this, pendingVpnPort)
+                }
             } else {
                 Log.w(TAG, "VPN consent denied")
                 nativeProxyError("VPN permission denied")
@@ -225,6 +228,7 @@ class MainActivity : NativeActivity() {
             val json = pendingNativeTunnel
             pendingNativeTunnel = null
             if (resultCode == RESULT_OK && json != null) {
+                releaseKillSwitch(this)
                 awaitVpnSlot { startNativeTunnelService(this, json) }
             } else {
                 Log.w(TAG, "native VPN consent denied")
@@ -282,17 +286,28 @@ class MainActivity : NativeActivity() {
         private fun awaitVpnSlot(
             includeNative: Boolean = false,
             includeKillSwitch: Boolean = true,
+            allowProxyReuse: Boolean = false,
             waited: Long = 0,
             then: () -> Unit,
         ) {
-            val free = BamdadVpnService.released() &&
+            val proxySlotFree = (allowProxyReuse && BamdadVpnService.isRunning()) ||
+                BamdadVpnService.released()
+            val free = proxySlotFree &&
                 OpenVpnService.released() &&
                 CharonVpnService.released() &&
                 (!includeKillSwitch || !KillSwitchService.isActive()) &&
                 (!includeNative || (TunnelController.released() ?: true))
             if (!free && waited < SLOT_TIMEOUT_MS) {
                 Handler(Looper.getMainLooper()).postDelayed(
-                    { awaitVpnSlot(includeNative, includeKillSwitch, waited + SLOT_POLL_MS, then) },
+                    {
+                        awaitVpnSlot(
+                            includeNative,
+                            includeKillSwitch,
+                            allowProxyReuse,
+                            waited + SLOT_POLL_MS,
+                            then,
+                        )
+                    },
                     SLOT_POLL_MS,
                 )
                 return
@@ -301,6 +316,18 @@ class MainActivity : NativeActivity() {
                 Log.w(TAG, "VPN slot still busy after ${waited}ms; starting anyway")
             }
             then()
+        }
+
+        /**
+         * Releases the no-leak sinkhole only at the final handover point,
+         * after VPN consent has been granted (and not while its dialog is
+         * still on screen). A Start/Stop pair on the main looper is ordered,
+         * and awaitVpnSlot waits for the sinkhole service to actually go away.
+         */
+        private fun releaseKillSwitch(context: Context) {
+            if (KillSwitchService.isActive()) {
+                KillSwitchService.stop(context)
+            }
         }
 
         /** Registered by Rust; forwards native backend state into the session. */
@@ -314,6 +341,10 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; reports a proxy VpnService that could not start. */
         @JvmStatic
         external fun nativeProxyError(message: String)
+
+        /** Registered by Rust; reports that the proxy VpnService TUN and forwarder are live. */
+        @JvmStatic
+        external fun nativeProxyReady(socksPort: Int)
 
         /** Registered by Rust; imports one or more config bodies. */
         @JvmStatic
@@ -507,7 +538,8 @@ class MainActivity : NativeActivity() {
                 if (consent != null) {
                     activity.startActivityForResult(consent, VPN_REQUEST)
                 } else {
-                    awaitVpnSlot(includeNative = true) {
+                    releaseKillSwitch(activity)
+                    awaitVpnSlot(includeNative = true, allowProxyReuse = true) {
                         startVpnService(activity, socksPort)
                     }
                 }
@@ -605,19 +637,18 @@ class MainActivity : NativeActivity() {
                 return
             }
             Handler(Looper.getMainLooper()).post {
-                awaitVpnSlot {
-                    val activity = instance ?: run {
-                        nativeProxyError("VPN could not start: the app window is gone")
-                        return@awaitVpnSlot
-                    }
-                    requestNotificationPermission(activity)
-                    val consent = VpnService.prepare(activity)
-                    if (consent != null) {
-                        pendingNativeTunnel = json
-                        activity.startActivityForResult(consent, VPN_REQUEST_NATIVE)
-                    } else {
-                        startNativeTunnelService(activity, json)
-                    }
+                val activity = instance ?: run {
+                    nativeProxyError("VPN could not start: the app window is gone")
+                    return@post
+                }
+                requestNotificationPermission(activity)
+                val consent = VpnService.prepare(activity)
+                if (consent != null) {
+                    pendingNativeTunnel = json
+                    activity.startActivityForResult(consent, VPN_REQUEST_NATIVE)
+                } else {
+                    releaseKillSwitch(activity)
+                    awaitVpnSlot { startNativeTunnelService(activity, json) }
                 }
             }
         }
