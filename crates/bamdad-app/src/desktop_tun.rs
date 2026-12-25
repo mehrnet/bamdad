@@ -427,10 +427,9 @@ pub fn start(
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
         if state.is_file() {
-            // Let the helper spawn the sidecar before declaring success. On
-            // Windows the launcher has already exited at this point; that is
-            // expected because UAC started an independent process.
-            std::thread::sleep(Duration::from_millis(300));
+            // The helpers write the state file only after the payload sidecar
+            // has been spawned; on Windows the PowerShell launcher has already
+            // exited after UAC started the independent helper.
             if let Ok(Some(status)) = child.try_wait() {
                 if !status.success() && !cfg!(target_os = "windows") {
                     return Err(format!("tunnel helper exited with {status}{}", log_tail()));
@@ -469,7 +468,7 @@ pub fn start(
             let _ = child.wait();
             return Err(format!("tunnel helper did not become ready{}", log_tail()));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -620,7 +619,7 @@ pub fn start_native_openvpn(
             let _ = child.wait();
             return Err(format!("native OpenVPN did not become ready{}", log_tail()));
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -652,7 +651,7 @@ fn stop_locked() {
                     let _ = child.wait();
                     break;
                 }
-                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
             }
         }
     }
@@ -660,7 +659,7 @@ fn stop_locked() {
     // The state file is removed only after routes and DNS are restored.
     let deadline = Instant::now() + Duration::from_secs(5);
     while state.is_file() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(25));
     }
     let _ = fs::remove_file(&stop);
     let _ = fs::remove_file(&bypass_path());

@@ -329,7 +329,7 @@ fn up(options: Options) -> Result<(), String> {
                 break;
             }
         }
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(100));
     }
 
     if let Some(mut child) = child {

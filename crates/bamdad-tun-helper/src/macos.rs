@@ -268,6 +268,42 @@ fn up(options: Options) -> Result<(), String> {
         Vec::new()
     };
 
+    install_signal_handlers();
+
+    // utun frames carry a 4-byte address-family header that tun2socks does not
+    // expect, so packets go through a socketpair that strips and re-adds it.
+    // Spawn the payload before publishing the ready state file so the app
+    // never needs a fixed settle sleep after seeing the helper as ready.
+    let mut child = if options.exec.is_empty() {
+        None
+    } else {
+        let payload_fd = start_header_adapter(fd).map_err(|error| {
+            for (service, previous) in &dns_services {
+                set_dns(service, previous);
+            }
+            flush_dns();
+            for entry in &added {
+                let _ = remove_route(entry);
+            }
+            unsafe { libc::close(fd) };
+            error
+        })?;
+        match spawn_payload(&options.exec, payload_fd, &device, options.uid, options.gid) {
+            Ok(child) => Some(child),
+            Err(error) => {
+                for (service, previous) in &dns_services {
+                    set_dns(service, previous);
+                }
+                flush_dns();
+                for entry in &added {
+                    let _ = remove_route(entry);
+                }
+                unsafe { libc::close(fd) };
+                return Err(error);
+            }
+        }
+    };
+
     if let Some(path) = &options.state {
         // The pid lets a privileged `kill` stop us after a crash; the app
         // cannot signal a root process on its own.
@@ -284,27 +320,7 @@ fn up(options: Options) -> Result<(), String> {
     println!("ready {device}");
     let _ = std::io::stdout().flush();
 
-    install_signal_handlers();
-
-    // utun frames carry a 4-byte address-family header that tun2socks does not
-    // expect, so packets go through a socketpair that strips and re-adds it.
-    let payload_fd = if options.exec.is_empty() {
-        None
-    } else {
-        Some(start_header_adapter(fd)?)
-    };
-
     let mut applied_control = String::new();
-    let mut child = match payload_fd {
-        Some(payload_fd) => Some(spawn_payload(
-            &options.exec,
-            payload_fd,
-            &device,
-            options.uid,
-            options.gid,
-        )?),
-        None => None,
-    };
 
     while !STOP.load(Ordering::SeqCst) {
         if let Err(error) = apply_control(
@@ -335,7 +351,7 @@ fn up(options: Options) -> Result<(), String> {
                 break;
             }
         }
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(100));
     }
 
     if let Some(mut child) = child {

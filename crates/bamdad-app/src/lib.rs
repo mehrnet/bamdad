@@ -205,7 +205,7 @@ fn start_desktop_network_watch(tx: std::sync::mpsc::Sender<bamdad_core::EngineEv
     let mut last = desktop_network_available();
     let _ = tx.send(bamdad_core::EngineEvent::NetworkAvailable(last));
     std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_secs(1));
         let online = desktop_network_available();
         if online == last {
             continue;
