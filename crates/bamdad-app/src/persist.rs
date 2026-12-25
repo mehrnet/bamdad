@@ -38,9 +38,9 @@ fn run(rx: Receiver<Message>) {
             }
         };
 
-        // Let a burst (selection, ping reorders, several setting toggles)
-        // settle into a single write.
-        std::thread::sleep(Duration::from_millis(120));
+        // Let a short burst (selection or several setting toggles) settle
+        // into one write without making every save visibly wait.
+        std::thread::sleep(Duration::from_millis(25));
         let mut waiters = Vec::new();
         while let Ok(next) = rx.try_recv() {
             match next {

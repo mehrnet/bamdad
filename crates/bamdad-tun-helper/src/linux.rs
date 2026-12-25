@@ -269,6 +269,28 @@ fn up(options: Options) -> Result<(), String> {
         DnsMethod::None => println!("dns: not configured"),
     }
 
+    install_signal_handlers();
+
+    // Spawn the payload before publishing the ready state file so the app
+    // never needs a fixed settle sleep after seeing the helper as ready.
+    let mut child = if options.exec.is_empty() {
+        None
+    } else {
+        match spawn_payload(&options.exec, fd, &options.name, options.uid, options.gid) {
+            Ok(child) => Some(child),
+            Err(error) => {
+                restore_dns(&options.name, &dns, &options.resolv);
+                restore(
+                    snapshot_default.as_deref(),
+                    snapshot_default6.as_deref(),
+                    &added,
+                );
+                unsafe { libc::close(fd) };
+                return Err(error);
+            }
+        }
+    };
+
     if let Some(path) = &options.state {
         write_state(
             path,
@@ -284,20 +306,6 @@ fn up(options: Options) -> Result<(), String> {
 
     println!("ready {}", options.name);
     let _ = std::io::stdout().flush();
-
-    install_signal_handlers();
-
-    let mut child = if options.exec.is_empty() {
-        None
-    } else {
-        Some(spawn_payload(
-            &options.exec,
-            fd,
-            &options.name,
-            options.uid,
-            options.gid,
-        )?)
-    };
     let mut applied_control = String::new();
 
     while !STOP.load(Ordering::SeqCst) {
@@ -330,7 +338,7 @@ fn up(options: Options) -> Result<(), String> {
                 break;
             }
         }
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(100));
     }
 
     if let Some(mut child) = child {

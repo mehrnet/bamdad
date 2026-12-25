@@ -3868,7 +3868,7 @@ fn fetch_user_ip(ipv6: bool) -> Option<std::net::IpAddr> {
             }
         }
         if pass == 0 {
-            std::thread::sleep(Duration::from_millis(350));
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
     #[cfg(target_os = "android")]
@@ -3930,17 +3930,19 @@ fn user_ip_refresh_current(
 /// server's exit address as the user's local address.
 fn schedule_idle_user_ip_refresh(weak: Weak<AppWindow>) {
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1500));
-        for _ in 0..10 {
+        // Wait for the service teardown signal instead of a fixed 1.5 s delay
+        // plus 5 s polling. Check frequently for a short bounded window; the
+        // UI-side refresh still rejects if a new attempt became active.
+        for _ in 0..80 {
             if !local_tunnel_active() {
-                break;
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    refresh_user_ip_async(ui.as_weak());
+                });
+                return;
             }
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(25));
         }
-        let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else { return };
-            refresh_user_ip_async(ui.as_weak());
-        });
     });
 }
 
@@ -4061,15 +4063,15 @@ fn wait_for_native_exit_route(lookup_session: u64, lookup_id: u64, timeout: Dura
     let deadline = Instant::now() + timeout;
     loop {
         if native_exit_route_ready(lookup_session, lookup_id) {
-            // Require the VPN network to remain active across two polls; route
-            // changes can briefly expose the physical default network.
-            std::thread::sleep(Duration::from_millis(180));
+            // Require the VPN network to remain active across two short
+            // polls; route changes can briefly expose the physical network.
+            std::thread::sleep(Duration::from_millis(60));
             return native_exit_route_ready(lookup_session, lookup_id);
         }
         if Instant::now() >= deadline {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(Duration::from_millis(40));
     }
 }
 
@@ -4081,7 +4083,7 @@ fn refresh_native_exit_ips(ui: &AppWindow) {
     let lookup_session = session();
     let lookup_id = EXIT_IP_LOOKUP.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
-        if !wait_for_native_exit_route(lookup_session, lookup_id, Duration::from_secs(6)) {
+        if !wait_for_native_exit_route(lookup_session, lookup_id, Duration::from_secs(3)) {
             #[cfg(target_os = "android")]
             crate::logcat("public exit: VPN route not ready; skipping exit lookup");
             return;
@@ -4452,6 +4454,28 @@ fn profile_endpoint_bypasses(profiles: &[config::Profile], timeout: Duration) ->
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)
             | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    resolved.sort();
+    resolved
+}
+
+/// Fast path for starting a desktop tunnel: every cached endpoint is reused
+/// synchronously, only the selected profile may wait for DNS, and other
+/// uncached saved profiles are left for a background live bypass refresh.
+fn profile_endpoint_bypasses_selected(
+    profiles: &[config::Profile],
+    selected_id: Option<&str>,
+    timeout: Duration,
+) -> Vec<String> {
+    let mut resolved = profile_endpoint_bypasses_cached(profiles);
+    let mut seen: HashSet<String> = resolved.iter().cloned().collect();
+    if let Some(profile) = selected_id.and_then(|id| profiles.iter().find(|profile| profile.id == id))
+    {
+        for cidr in profile_endpoint_bypasses(std::slice::from_ref(profile), timeout) {
+            if seen.insert(cidr.clone()) {
+                resolved.push(cidr);
+            }
         }
     }
     resolved.sort();
@@ -11238,7 +11262,7 @@ fn cancel_starting(ui: &AppWindow, was_connected: bool) {
 /// Starts the privileged desktop tunnel once the proxy accepts on [port].
 #[cfg(not(target_os = "android"))]
 fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Store>>, port: u16) {
-    let (enabled, bypass, profiles, dns, routes) = {
+    let (enabled, bypass, profiles, selected_id, dns, routes) = {
         let guard = store.lock().unwrap();
         let enabled = guard.settings.tunnel_mode;
         let bypass = effective_bypass(&guard.settings);
@@ -11261,7 +11285,14 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
             .collect();
-        (enabled, bypass, guard.profiles.clone(), dns, routes)
+        (
+            enabled,
+            bypass,
+            guard.profiles.clone(),
+            guard.selected_id.clone(),
+            dns,
+            routes,
+        )
     };
     if !enabled {
         return;
@@ -11274,11 +11305,16 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
     let started = session();
     std::thread::spawn(move || {
         let mut bypass = bypass;
-        for cidr in profile_endpoint_bypasses(&profiles, Duration::from_secs(2)) {
+        for cidr in profile_endpoint_bypasses_selected(
+            &profiles,
+            selected_id.as_deref(),
+            Duration::from_secs(2),
+        ) {
             if !bypass.contains(&cidr) {
                 bypass.push(cidr);
             }
         }
+        let profiles_for_bg = profiles.clone();
         if bypass.len() > 1000 {
             push_log_via_current(
                 &logs,
@@ -11311,6 +11347,19 @@ fn start_desktop_tunnel(ui: &AppWindow, logs: &LogBuffer, store: &Arc<Mutex<Stor
                 Ok(message) => {
                     push_log(&ui, &logs, message);
                     spawn_desktop_tunnel_supervisor(&ui, &logs, &store, started);
+                    if !profiles_for_bg.is_empty() {
+                        let bg_session = started;
+                        std::thread::spawn(move || {
+                            let cidrs =
+                                profile_endpoint_bypasses(&profiles_for_bg, Duration::from_secs(2));
+                            if !cidrs.is_empty()
+                                && session() == bg_session
+                                && crate::desktop_tun::active()
+                            {
+                                let _ = crate::desktop_tun::add_bypasses(&cidrs);
+                            }
+                        });
+                    }
                 }
                 Err(error) => {
                     // Tunnel mode failed to install the TUN: do not leave the
@@ -11355,7 +11404,7 @@ fn spawn_desktop_tunnel_supervisor(
     let logs = logs.clone();
     let store = store.clone();
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(500));
         if session() != supervised_session
             || connection_phase() != ConnectionPhase::Connected
             || !crate::desktop_tun::active()
@@ -11876,7 +11925,11 @@ fn start_connection_inner(
                         None
                     };
                     let mut bypass = effective_bypass(&settings);
-                    for cidr in profile_endpoint_bypasses(&profiles, Duration::from_secs(2)) {
+                    for cidr in profile_endpoint_bypasses_selected(
+                        &profiles,
+                        Some(profile.id.as_str()),
+                        Duration::from_secs(2),
+                    ) {
                         if !bypass.contains(&cidr) {
                             bypass.push(cidr);
                         }
@@ -12363,8 +12416,11 @@ fn proxy_probe(port: u16) -> ProxyProbe {
     use bamdad_core::socks::open_through;
 
     let mut last_error = String::new();
-    for attempt in 0..2 {
-        match open_through(port, "example.com", 443, Duration::from_secs(15)) {
+    for (attempt, timeout) in [Duration::from_secs(4), Duration::from_secs(2)]
+        .into_iter()
+        .enumerate()
+    {
+        match open_through(port, "example.com", 443, timeout) {
             Ok(_) => {
                 return ProxyProbe::Ok(format!(
                     "proxy check: SOCKS CONNECT example.com:443 ok via 127.0.0.1:{port}"
@@ -12373,13 +12429,13 @@ fn proxy_probe(port: u16) -> ProxyProbe {
             Err(error) => {
                 last_error = error.to_string();
                 if attempt == 0 {
-                    std::thread::sleep(Duration::from_secs(1));
+                    std::thread::sleep(Duration::from_millis(100));
                 }
             }
         }
     }
 
-    match open_through(port, "1.1.1.1", 443, Duration::from_secs(10)) {
+    match open_through(port, "1.1.1.1", 443, Duration::from_secs(3)) {
         Ok(_) => ProxyProbe::Dns(format!(
             "proxy check FAILED (DNS/domain): example.com:443 failed ({last_error}); 1.1.1.1:443 works — fix the config's DNS or set Custom DNS"
         )),
