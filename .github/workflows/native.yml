@@ -65,7 +65,7 @@ jobs:
             artifact: windows-x86_64
           # macOS 15 is the same arm64 hardware with a separate image pool;
           # macos-latest (macOS 26 arm64) frequently times out in the queue.
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-latest
             artifact: macos-aarch64
     steps:
       - uses: actions/checkout@v7
@@ -399,7 +399,7 @@ jobs:
 
   macos-tun-helper:
     name: Desktop TUN helper (macos-aarch64)
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
