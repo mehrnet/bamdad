@@ -22,6 +22,32 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.3.1
+
+- **Data-path verification before Connected.** Proxy profiles keep the UI in
+  Connecting/Reconnecting until a real HTTPS request succeeds through the core
+  SOCKS and HTTP proxy inbounds; DNS-only failures are reported instead of a
+  green warning. Desktop system-proxy mode waits for OS proxy setup to succeed,
+  and tunnel mode waits for the helper TUN plus an OS-route/DNS traffic check.
+  Periodic health checks cover both the core and the desktop TUN/DNS path.
+- **Android platform handoff gates.** Proxy VpnService only reports ready after
+  the TUN is established and tun2socks is spawned; unexpected forwarder exit
+  tears down and reconnects instead of leaving stale Connected state. The
+  no-leak sinkhole stays active until VPN consent is granted and is released
+  only at the final handover.
+- **Native tunnel health.** WireGuard/AmneziaWG stay Connecting until a real
+  peer handshake; native Android OpenVPN/IPsec/WireGuard get periodic
+  captured-path HTTPS health checks. VpnService route/DNS/options failures are
+  fatal instead of partially configuring the tunnel. Experimental desktop
+  native OpenVPN now has helper supervision and traffic health checks.
+- **Failure cleanup and Windows supervision.** Synthetic failures, helper exits
+  and Android forwarder/VpnService failures stop the core engine instead of
+  leaving orphaned cores. Windows helper liveness checks the helper PID rather
+  than trusting a stale state file.
+- **Regression coverage.** Desktop UI e2e adds failed system-proxy and failed
+  TUN-helper cases alongside the unreachable-proxy case; the Android WireGuard
+  smoke adds a dead-peer test that must never report Connected.
+
 ## v2.3.0
 
 - **Blacksmith macOS runners.** Native CI, release artifacts, desktop UI/E2E,
