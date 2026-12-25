@@ -11383,6 +11383,8 @@ fn spawn_proxy_verification(
             match outcome {
                 Outcome::Verified { message } => {
                     PROXY_VERIFIED_SESSION.store(probe_session, Ordering::SeqCst);
+                    #[cfg(target_os = "android")]
+                    crate::logcat(&message);
                     push_log(&ui, &logs, message);
                     spawn_proxy_post_connect(
                         &ui,
@@ -11393,15 +11395,19 @@ fn spawn_proxy_verification(
                         probe_session,
                     );
                 }
-                Outcome::Failed { message, summary } => report_session_failure(
-                    &ui,
-                    &engine,
-                    &logs,
-                    &store,
-                    probe_session,
-                    message,
-                    summary,
-                ),
+                Outcome::Failed { message, summary } => {
+                    #[cfg(target_os = "android")]
+                    crate::logcat(&message);
+                    report_session_failure(
+                        &ui,
+                        &engine,
+                        &logs,
+                        &store,
+                        probe_session,
+                        message,
+                        summary,
+                    );
+                }
             }
         });
     });
