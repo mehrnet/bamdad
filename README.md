@@ -181,8 +181,9 @@ Settings → **Backup** exports a versioned JSON file containing every profile,
 subscription URL, custom name, group order and preference. Importing it
 replaces the current store after a confirmation dialog. Device-local settings
 stay on the current machine: Android split tunneling and the kill switch,
-desktop tunnel mode/routes, window layout/frame, system-proxy state, and warning
-acknowledgements are not overwritten by a backup from another device. The file
+desktop tunnel mode/routes, window layout/frame, system-proxy state, endpoint
+DNS cache policy, and warning acknowledgements are not overwritten by a backup
+from another device. The file
 contains credentials and subscription tokens in plain text, so it should be
 treated like a password vault. The Android picker uses the system document UI;
 desktop uses the native save/open dialog.
@@ -341,6 +342,13 @@ no routes to subtract, so switch to tunnel/VPN mode to use it.
   helpers subtract them from `--route` prefixes. Bypassed traffic therefore
   stays on the physical interface even when it falls inside a selected split
   prefix, including updates from profiles added while connected.
+- **Endpoint DNS cache.** Settings → Network enables caching of resolved
+  profile server addresses (enabled by default, 10 minute / 600 second TTL,
+  configurable `30..=86400`, and a **Clear DNS cache** button). Selecting or
+  importing a profile resolves its endpoint in the background; cached addresses
+  feed the bypass routes immediately on later connects, while only uncached
+  hostnames wait for DNS (capped at 2.2 s on Android). The cache lives in the
+  owner-only `dns-cache.json` file and is included in device-local settings.
 
 ### How each core is launched
 
@@ -359,6 +367,9 @@ can block, and only the current attempt may change it.
 
 - `start_connection` enters the busy state *before* locking the store or
   touching the engine, so a slow lock can no longer swallow the first click.
+- The yellow `Connecting…` floor is measured from the click: if setup already
+  exceeded 450 ms, the busy state clears immediately when the core reaches
+  `Running` instead of adding a fixed 450 ms tail delay.
 - Every attempt bumps a session counter. Proxied probes, exit-IP lookups, the
   "keep Connecting visible" timer, and the start watchdog capture it and drop
   their result if it no longer matches — a previous session can't paint

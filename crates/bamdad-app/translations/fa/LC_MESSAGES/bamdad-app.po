@@ -915,3 +915,15 @@ msgstr "به‌روزرسانی ناموفق بود؛ نسخه قبلی بازگ
 
 msgid "Updated {}"
 msgstr "{} به‌روزرسانی شد"
+
+msgid "Cache endpoint DNS"
+msgstr "ذخیره‌سازی DNS نقطه اتصال"
+
+msgid "Reuse resolved profile server addresses for bypass routes and resolve uncached endpoints in the background."
+msgstr "از نشانی‌های حل‌شده سرور پروفایل برای مسیرهای دورزدن استفاده کن و نقاط اتصال ذخیره‌نشده را در پس‌زمینه حل کن."
+
+msgid "DNS CACHE TTL (S)"
+msgstr "مدت ذخیره DNS (ثانیه)"
+
+msgid "Clear DNS cache"
+msgstr "پاک کردن ذخیره DNS"
