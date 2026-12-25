@@ -601,7 +601,7 @@ Desktop matrix:
 | `ubuntu-latest` | `linux-x86_64` tarball | Xray + sing-box |
 | `ubuntu-24.04-arm` | `linux-aarch64` tarball | Xray + sing-box |
 | `windows-latest` | `windows-x86_64` installer + portable zip | Xray + sing-box + Wintun |
-| `macos-latest` | `macos-aarch64` DMG + app tarball | Xray + sing-box |
+| `blacksmith-6vcpu-macos-15` | `macos-aarch64` DMG + app tarball | Xray + sing-box |
 
 Release archives contain the app plus `bin/xray` and `bin/sing-box`; the app
 resolves cores next to the executable, so a download is self-contained. The

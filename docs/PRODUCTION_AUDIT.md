@@ -51,7 +51,8 @@ closed when there is a test or a reproducible CI check for it.
   timeouts; profile persistence debounces for 25 ms instead of 120 ms.
 - **Release gating and CI runners.** GitHub release publication requires every
   desktop matrix job and Android to succeed. Native CI and release macOS arm64
-  jobs use the macOS 15 arm64 image to avoid macOS 26 runner queue starvation;
+  jobs use Blacksmith 6-vCPU macOS 15 arm64 runners, keeping the macOS 15
+  baseline while avoiding GitHub macOS runner queue starvation;
   native CI unit-tests split CIDR subtraction and exercises split bypass routes
   in the helper namespace smoke.
 
