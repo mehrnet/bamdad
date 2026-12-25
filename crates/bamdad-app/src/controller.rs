@@ -12722,25 +12722,57 @@ enum ProxyProbe {
     Failed(String),
 }
 
-/// Verify the running core end to end. A SOCKS `CONNECT` to port 443 is used
-/// because many providers block plain HTTP; the IP fallback separates a remote
-/// DNS problem from a dead proxy.
-fn proxy_probe(port: u16) -> ProxyProbe {
-    use bamdad_core::socks::open_through;
+/// Require a complete HTTPS response through the local SOCKS listener.
+///
+/// Some cores acknowledge a SOCKS `CONNECT` before the remote transport is
+/// actually usable (or while the outbound VLESS/VMess handshake is still
+/// failing). Waiting only for the SOCKS reply therefore showed a green
+/// Connected bar with upload-only traffic. A TLS handshake plus HTTP response
+/// body proves bytes travel end to end.
+fn https_probe(port: u16, url: &str, timeout: Duration) -> Result<(), String> {
+    let mut builder = bamdad_core::http::agent_builder()
+        .timeout_connect(Some(timeout))
+        .timeout_global(Some(timeout));
+    let proxy = ureq::Proxy::new(&format!("socks5h://127.0.0.1:{port}"))
+        .map_err(|error| format!("bad proxy: {error}"))?;
+    builder = builder.proxy(Some(proxy));
+    let agent = builder.build().new_agent();
+    let mut response = agent
+        .get(url)
+        .header("User-Agent", "Bamdad-proxy-check")
+        .call()
+        .map_err(|error| error.to_string())?;
+    let status = response.status().as_u16();
+    if !(200..400).contains(&status) {
+        return Err(format!("{url} returned HTTP {status}"));
+    }
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|error| error.to_string())?;
+    if body.trim().is_empty() {
+        return Err(format!("{url} returned an empty response"));
+    }
+    Ok(())
+}
 
+/// Verify the running core end to end. An HTTPS request to example.com proves
+/// remote DNS, TCP, TLS and an actual HTTP response; the fixed-IP HTTPS
+/// fallback separates a remote DNS problem from a dead proxy.
+fn proxy_probe(port: u16) -> ProxyProbe {
     let mut last_error = String::new();
     for (attempt, timeout) in [Duration::from_secs(4), Duration::from_secs(2)]
         .into_iter()
         .enumerate()
     {
-        match open_through(port, "example.com", 443, timeout) {
-            Ok(_) => {
+        match https_probe(port, "https://example.com/", timeout) {
+            Ok(()) => {
                 return ProxyProbe::Ok(format!(
-                    "proxy check: SOCKS CONNECT example.com:443 ok via 127.0.0.1:{port}"
+                    "proxy check: SOCKS CONNECT example.com:443 ok via 127.0.0.1:{port} (HTTPS verified)"
                 ));
             }
             Err(error) => {
-                last_error = error.to_string();
+                last_error = error;
                 if attempt == 0 {
                     std::thread::sleep(Duration::from_millis(100));
                 }
@@ -12748,8 +12780,12 @@ fn proxy_probe(port: u16) -> ProxyProbe {
         }
     }
 
-    match open_through(port, "1.1.1.1", 443, Duration::from_secs(3)) {
-        Ok(_) => ProxyProbe::Dns(format!(
+    match https_probe(
+        port,
+        "https://1.1.1.1/cdn-cgi/trace",
+        Duration::from_secs(3),
+    ) {
+        Ok(()) => ProxyProbe::Dns(format!(
             "proxy check FAILED (DNS/domain): example.com:443 failed ({last_error}); 1.1.1.1:443 works — fix the config's DNS or set Custom DNS"
         )),
         Err(ip_error) => ProxyProbe::Failed(format!(
@@ -12781,17 +12817,10 @@ fn spawn_through_tunnel_health_check(
             if session() != probe_session || connection_phase() != ConnectionPhase::Connected {
                 return;
             }
-            let ok = bamdad_core::socks::open_through(
-                port,
-                "example.com",
-                443,
-                Duration::from_secs(8),
-            )
-            .is_ok()
-                || bamdad_core::socks::open_through(
+            let ok = https_probe(port, "https://example.com/", Duration::from_secs(8)).is_ok()
+                || https_probe(
                     port,
-                    "1.1.1.1",
-                    443,
+                    "https://1.1.1.1/cdn-cgi/trace",
                     Duration::from_secs(8),
                 )
                 .is_ok();
