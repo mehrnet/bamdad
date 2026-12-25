@@ -21,20 +21,27 @@ class IpSecBackend(private val context: Context) : TunnelBackend {
     override suspend fun connect(profile: TunnelProfile) {
         val config = IpSecConfig.parse(profile.config)
         endpoint = "${config.server}:${config.port}"
-        withContext(Dispatchers.IO) {
-            CharonVpnService.start(
-                context,
-                profile.name,
-                profile.accent,
-                profile.config,
-                profile.authUser,
-                profile.authPass,
-            )
+        CharonVpnService.setObserver { _, _ -> publish() }
+        try {
+            withContext(Dispatchers.IO) {
+                CharonVpnService.start(
+                    context,
+                    profile.name,
+                    profile.accent,
+                    profile.config,
+                    profile.authUser,
+                    profile.authPass,
+                )
+            }
+        } catch (error: Throwable) {
+            CharonVpnService.setObserver(null)
+            throw error
         }
         publish()
     }
 
     override suspend fun disconnect() {
+        CharonVpnService.setObserver(null)
         withContext(Dispatchers.IO) {
             CharonVpnService.stop(context)
         }

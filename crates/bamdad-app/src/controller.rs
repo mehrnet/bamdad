@@ -12542,20 +12542,10 @@ fn apply_event(
                 schedule_idle_user_ip_refresh(ui.as_weak());
                 *BUSY_SINCE.lock().unwrap() = None;
                 if KILL_SWITCH.load(Ordering::SeqCst) && !external_takeover {
-                    if native_released {
-                        let weak = ui.as_weak();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_millis(350));
-                            let _ = slint::invoke_from_event_loop(move || {
-                                let Some(ui) = weak.upgrade() else { return };
-                                if KILL_SWITCH.load(Ordering::SeqCst) && !ui.get_connected() {
-                                    crate::start_kill_switch();
-                                }
-                            });
-                        });
-                    } else {
-                        crate::start_kill_switch();
-                    }
+                    // Kotlin waits on the real VPN-service release signal and
+                    // arms the sinkhole as soon as the slot is free, instead
+                    // of pausing on a fixed 350 ms handoff delay.
+                    crate::start_kill_switch();
                 }
                 let _ = system_proxy::disable();
                 if schedule_reconnect(
@@ -12903,20 +12893,7 @@ fn apply_event(
                     && KILL_SWITCH.load(Ordering::SeqCst)
                     && !external_takeover
                 {
-                    if native_failure {
-                        let weak = ui.as_weak();
-                        std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_millis(350));
-                            let _ = slint::invoke_from_event_loop(move || {
-                                let Some(ui) = weak.upgrade() else { return };
-                                if KILL_SWITCH.load(Ordering::SeqCst) && !ui.get_connected() {
-                                    crate::start_kill_switch();
-                                }
-                            });
-                        });
-                    } else {
-                        crate::start_kill_switch();
-                    }
+                    crate::start_kill_switch();
                 }
                 // Android: for core failures the existing TUN stays up as a
                 // blackhole so apps cannot fall back to the physical network.

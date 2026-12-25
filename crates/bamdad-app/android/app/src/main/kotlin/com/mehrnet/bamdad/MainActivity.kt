@@ -281,15 +281,18 @@ class MainActivity : NativeActivity() {
          */
         private fun awaitVpnSlot(
             includeNative: Boolean = false,
+            includeKillSwitch: Boolean = true,
             waited: Long = 0,
             then: () -> Unit,
         ) {
             val free = BamdadVpnService.released() &&
-                !KillSwitchService.isActive() &&
+                OpenVpnService.released() &&
+                CharonVpnService.released() &&
+                (!includeKillSwitch || !KillSwitchService.isActive()) &&
                 (!includeNative || (TunnelController.released() ?: true))
             if (!free && waited < SLOT_TIMEOUT_MS) {
                 Handler(Looper.getMainLooper()).postDelayed(
-                    { awaitVpnSlot(includeNative, waited + SLOT_POLL_MS, then) },
+                    { awaitVpnSlot(includeNative, includeKillSwitch, waited + SLOT_POLL_MS, then) },
                     SLOT_POLL_MS,
                 )
                 return
@@ -740,12 +743,15 @@ class MainActivity : NativeActivity() {
                 return
             }
             Handler(Looper.getMainLooper()).post {
-                val consent = VpnService.prepare(activity)
-                Log.i(TAG, "startKillSwitch: consent=${consent != null}")
-                if (consent != null) {
-                    activity.startActivityForResult(consent, VPN_REQUEST_KILL)
-                } else {
-                    KillSwitchService.start(activity)
+                awaitVpnSlot(includeNative = true, includeKillSwitch = false) {
+                    if (instance == null) return@awaitVpnSlot
+                    val consent = VpnService.prepare(activity)
+                    Log.i(TAG, "startKillSwitch: consent=${consent != null}")
+                    if (consent != null) {
+                        activity.startActivityForResult(consent, VPN_REQUEST_KILL)
+                    } else {
+                        KillSwitchService.start(activity)
+                    }
                 }
             }
         }

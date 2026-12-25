@@ -1,9 +1,10 @@
 package com.mehrnet.bamdad
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * OpenVPN transport. The OpenVPN 3 core runs in the `bamdad_openvpn3` native
@@ -21,25 +22,43 @@ class OpenVpnBackend(private val context: Context) : TunnelBackend {
     override suspend fun connect(profile: TunnelProfile) {
         withContext(Dispatchers.IO) {
             MainActivity.nativeLog("BamdadOpenVpn: starting ${profile.name}")
-            publish(TunnelStatus(TunnelState.CONNECTING, endpoint = OpenVpnService.snapshot().endpoint))
-            OpenVpnService.start(context, profile, profile.authUser, profile.authPass)
-            val deadline = System.currentTimeMillis() + CONNECT_TIMEOUT_MS
-            while (true) {
-                val state = OpenVpnService.snapshot().state
-                if (state == TunnelState.UP || state == TunnelState.ERROR) break
-                if (System.currentTimeMillis() >= deadline) {
+            val ready = CompletableDeferred<TunnelStatus>()
+            OpenVpnService.setObserver { status ->
+                if (status.state == TunnelState.UP || status.state == TunnelState.ERROR) {
+                    if (!ready.isCompleted) ready.complete(status)
+                }
+            }
+            try {
+                OpenVpnService.start(context, profile, profile.authUser, profile.authPass)
+                publish(
+                    TunnelStatus(
+                        TunnelState.CONNECTING,
+                        endpoint = OpenVpnService.snapshot().endpoint,
+                    ),
+                )
+                val settled = withTimeoutOrNull(CONNECT_TIMEOUT_MS) { ready.await() }
+                if (settled == null) {
                     // The core never settled; stop it instead of leaving an
                     // endless reconnect loop in the background.
+                    OpenVpnService.setObserver(null)
                     OpenVpnService.stop(context)
                     throw IllegalStateException("OpenVPN could not connect")
                 }
-                delay(200)
-            }
-            val status = status()
-            publish(status)
-            if (status.state == TunnelState.ERROR) {
+                val status = status()
+                if (status.state == TunnelState.ERROR || settled.state == TunnelState.ERROR) {
+                    val message = status.error ?: settled.error ?: "OpenVPN connection failed"
+                    OpenVpnService.setObserver(null)
+                    OpenVpnService.stop(context)
+                    throw IllegalStateException(message)
+                }
+                publish(status)
+                // Push later reconnect/error/up transitions straight to the
+                // service instead of polling the native snapshot every 200 ms.
+                OpenVpnService.setObserver { publish(status()) }
+            } catch (error: Throwable) {
+                OpenVpnService.setObserver(null)
                 OpenVpnService.stop(context)
-                throw IllegalStateException(status.error ?: "OpenVPN connection failed")
+                throw error
             }
         }
     }
@@ -48,6 +67,7 @@ class OpenVpnBackend(private val context: Context) : TunnelBackend {
         withContext(Dispatchers.IO) {
             // No status event here: Rust owns the bar during a stop/switch,
             // and a late DOWN would close the next attempt's event gate.
+            OpenVpnService.setObserver(null)
             OpenVpnService.stop(context)
         }
     }

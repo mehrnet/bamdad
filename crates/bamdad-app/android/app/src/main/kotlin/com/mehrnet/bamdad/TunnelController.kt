@@ -28,11 +28,11 @@ object TunnelController {
     private const val RELEASE_TIMEOUT_MS = 3_000L
     private const val RELEASE_POLL_MS = 50L
 
-    /** Small grace after the service is gone, so the slot is really free. */
-    private const val RELEASE_SETTLE_MS = 120L
+    /** Short settle after a backend confirms the old service was destroyed. */
+    private const val RELEASE_SETTLE_MS = 25L
 
-    /** Settle time for backends that cannot report their service state. */
-    private const val UNKNOWN_RELEASE_SETTLE_MS = 800L
+    /** Fallback only for a backend that cannot report its release state. */
+    private const val UNKNOWN_RELEASE_SETTLE_MS = 250L
 
     private val handover = Mutex()
     @Volatile
