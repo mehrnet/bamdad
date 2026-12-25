@@ -51,6 +51,12 @@ class OpenVpnService : VpnService() {
         @Volatile
         private var instance: OpenVpnService? = null
 
+        @Volatile
+        private var observer: ((TunnelStatus) -> Unit)? = null
+
+        fun setObserver(listener: ((TunnelStatus) -> Unit)?) {
+            observer = listener
+        }
 
         fun snapshot(): TunnelStatus = status
 
@@ -62,6 +68,7 @@ class OpenVpnService : VpnService() {
 
         private fun update(newStatus: TunnelStatus) {
             status = newStatus
+            observer?.invoke(newStatus)
         }
 
         fun start(context: Context, profile: TunnelProfile, username: String = "", password: String = "") {

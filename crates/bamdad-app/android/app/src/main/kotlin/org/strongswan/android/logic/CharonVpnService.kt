@@ -81,6 +81,13 @@ class CharonVpnService : VpnService() {
         @Volatile
         private var hadConnection = false
 
+        @Volatile
+        private var observer: ((TunnelState, String?) -> Unit)? = null
+
+        fun setObserver(listener: ((TunnelState, String?) -> Unit)?) {
+            observer = listener
+        }
+
         @JvmStatic
         fun getAndroidVersion(): String = Build.VERSION.RELEASE ?: "unknown"
 
@@ -357,6 +364,7 @@ class CharonVpnService : VpnService() {
         state = newState
         error = message
         Log.i(TAG, "state -> ${newState.name}" + (message?.let { " ($it)" } ?: ""))
+        observer?.invoke(newState, message)
     }
 
     private fun fail(message: String) {

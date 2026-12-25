@@ -18,6 +18,20 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
     companion object {
         private const val TAG = "BamdadAmnezia"
         private const val TUNNEL_NAME = "bamdad0"
+
+        /**
+         * GoBackend keeps its VpnService instance in a static future and
+         * resets it in `VpnService.onDestroy`, so observing `isDone()` gives
+         * the real slot-release signal instead of the fixed 800 ms fallback.
+         * Release builds do not minify, so the field name is stable.
+         */
+        private val vpnServiceField: java.lang.reflect.Field? by lazy {
+            runCatching {
+                GoBackend::class.java.getDeclaredField("vpnService").apply {
+                    isAccessible = true
+                }
+            }.getOrNull()
+        }
     }
 
     override val transport: TunnelTransport = TunnelTransport.AMNEZIAWG
@@ -86,6 +100,17 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             // No status event: Rust owns the bar during a stop/switch, and a
             // late DOWN would close the next attempt's event gate.
         }
+    }
+
+    override fun released(): Boolean? {
+        val field = vpnServiceField ?: return null
+        return runCatching {
+            val future = field.get(null) ?: return@runCatching null
+            val method = future.javaClass
+                .getDeclaredMethod("isDone")
+                .apply { isAccessible = true }
+            !(method.invoke(future) as Boolean)
+        }.getOrNull()
     }
 
     override fun status(): TunnelStatus {

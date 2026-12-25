@@ -29,7 +29,9 @@ class TunnelService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var profile: TunnelProfile? = null
+    @Volatile
     private var lastStatus: TunnelStatus? = null
     private var pollingJob: Job? = null
     private var lastLoggedState: TunnelState? = null
@@ -143,6 +145,7 @@ class TunnelService : Service() {
         return START_NOT_STICKY
     }
 
+    @Synchronized
     private fun publish(profile: TunnelProfile, status: TunnelStatus) {
         lastStatus = status
         if (status.state != lastLoggedState) {
@@ -165,6 +168,11 @@ class TunnelService : Service() {
         MainActivity.nativeTunnelEvent(status.toJson(profile.id))
     }
 
+    /**
+     * Periodic fallback for byte counters/handshake timestamps and for
+     * services that disappear. State transitions are pushed immediately by
+     * OpenVpnService, CharonVpnService and the WireGuard backend observers.
+     */
     private fun startStatusPolling(profile: TunnelProfile) {
         pollingJob?.cancel()
         pollingJob = scope.launch {
