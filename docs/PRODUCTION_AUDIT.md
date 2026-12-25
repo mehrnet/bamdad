@@ -22,6 +22,14 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.3.0
+
+- **Blacksmith macOS runners.** Native CI, release artifacts, desktop UI/E2E,
+  OpenVPN desktop sidecar and self-update macOS jobs now use Blacksmith
+  6-vCPU macOS 15 arm64 runners. The macOS 15 baseline is preserved while
+  avoiding GitHub-hosted macOS queue starvation; Linux and Windows jobs remain
+  on GitHub-hosted runners.
+
 ## v2.2.10
 
 - **Split-tunnel no-leak hardening.** Desktop TUN helpers subtract profile
