@@ -51,7 +51,7 @@ jobs:
 
   build-macos:
     name: Build macOS sidecar
-    runs-on: macos-latest
+    runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7

@@ -37,7 +37,7 @@ jobs:
             artifact: linux-aarch64
           - os: windows-latest
             artifact: windows-x86_64
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-15
             artifact: macos-aarch64
     steps:
       - uses: actions/checkout@v7
