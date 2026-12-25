@@ -18,6 +18,10 @@ use crate::transport::{Transport, TunnelProfile};
 pub const DEFAULT_RECONNECT_ATTEMPTS: u32 = 30;
 /// Default maximum delay between automatic reconnect attempts.
 pub const DEFAULT_RECONNECT_MAX_DELAY_SECS: u32 = 30;
+/// Default lifetime for cached profile endpoint DNS answers.
+pub const DEFAULT_DNS_CACHE_TTL_SECS: u32 = 600;
+pub const MIN_DNS_CACHE_TTL_SECS: u32 = 30;
+pub const MAX_DNS_CACHE_TTL_SECS: u32 = 86_400;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -73,6 +77,12 @@ pub struct AppSettings {
     /// Upper bound in seconds for the reconnect backoff delay.
     #[serde(default = "default_reconnect_max_delay_secs")]
     pub reconnect_max_delay_secs: u32,
+    /// Cache profile endpoint DNS answers for split-tunnel bypass routes.
+    #[serde(default = "default_dns_cache_enabled")]
+    pub dns_cache_enabled: bool,
+    /// Lifetime in seconds for cached endpoint DNS answers.
+    #[serde(default = "default_dns_cache_ttl_secs")]
+    pub dns_cache_ttl_secs: u32,
     /// Put short paired fields side by side instead of stacking every field.
     #[serde(default)]
     pub compact_layout: bool,
@@ -116,6 +126,8 @@ impl Default for AppSettings {
             allow_lan: false,
             reconnect_attempts: default_reconnect_attempts(),
             reconnect_max_delay_secs: default_reconnect_max_delay_secs(),
+            dns_cache_enabled: default_dns_cache_enabled(),
+            dns_cache_ttl_secs: default_dns_cache_ttl_secs(),
             compact_layout: false,
             custom_csd: default_custom_csd(),
             raw_logs_warning: false,
@@ -234,6 +246,14 @@ fn default_reconnect_attempts() -> u32 {
 
 fn default_reconnect_max_delay_secs() -> u32 {
     DEFAULT_RECONNECT_MAX_DELAY_SECS
+}
+
+fn default_dns_cache_enabled() -> bool {
+    true
+}
+
+fn default_dns_cache_ttl_secs() -> u32 {
+    DEFAULT_DNS_CACHE_TTL_SECS
 }
 
 fn default_group_name() -> String {
@@ -1625,6 +1645,12 @@ mod tests {
             settings.reconnect_max_delay_secs,
             DEFAULT_RECONNECT_MAX_DELAY_SECS
         );
+        assert!(settings.dns_cache_enabled);
+        assert_eq!(settings.dns_cache_ttl_secs, DEFAULT_DNS_CACHE_TTL_SECS);
+        assert_eq!(MIN_DNS_CACHE_TTL_SECS, 30);
+        assert_eq!(MAX_DNS_CACHE_TTL_SECS, 86_400);
+        assert!(MIN_DNS_CACHE_TTL_SECS < DEFAULT_DNS_CACHE_TTL_SECS);
+        assert!(DEFAULT_DNS_CACHE_TTL_SECS < MAX_DNS_CACHE_TTL_SECS);
         // Missing fields use the desktop default, while an explicit opt-out
         // in an existing store is preserved.
         assert_eq!(settings.system_proxy, !cfg!(target_os = "android"));

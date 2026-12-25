@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use serde::{Deserialize, Serialize};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use bamdad_core::config::{self, load_store, Store};
@@ -69,7 +70,32 @@ static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
 static SPARK_ANIM_RUNNING: AtomicBool = AtomicBool::new(false);
-static ENDPOINT_DNS_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+const DNS_CACHE_VERSION: u32 = 1;
+const MAX_ENDPOINT_DNS_ENTRIES: usize = 256;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct EndpointDnsEntry {
+    host: String,
+    port: u16,
+    addresses: Vec<String>,
+    resolved_at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EndpointDnsFile {
+    version: u32,
+    entries: BTreeMap<String, EndpointDnsEntry>,
+}
+
+#[derive(Default)]
+struct EndpointDnsState {
+    entries: BTreeMap<String, EndpointDnsEntry>,
+}
+
+static ENDPOINT_DNS_STATE: Mutex<Option<EndpointDnsState>> = Mutex::new(None);
+static ENDPOINT_DNS_CACHE_EPOCH: AtomicU64 = AtomicU64::new(0);
+static DNS_CACHE_ENABLED: AtomicBool = AtomicBool::new(true);
+static DNS_CACHE_TTL_SECS: AtomicU32 = AtomicU32::new(config::DEFAULT_DNS_CACHE_TTL_SECS);
 static LAST_ROUTE_KEY: Mutex<Option<(bool, Vec<(i32, i32)>)>> = Mutex::new(None);
 static EDITOR_CONTEXT: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
 /// Last UI attached. Android debug broadcasts use it to drive the real
@@ -3160,6 +3186,267 @@ fn doh_lookup(
     parse_doh_answer(&value, record_type)
 }
 
+fn endpoint_dns_cache_key(host: &str) -> String {
+    host.trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+fn endpoint_dns_cache_path() -> std::path::PathBuf {
+    paths::data_dir().join("dns-cache.json")
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn endpoint_dns_entry_fresh(entry: &EndpointDnsEntry, now: u64, ttl_secs: u32) -> bool {
+    ttl_secs > 0
+        && now
+            .checked_sub(entry.resolved_at)
+            .is_some_and(|age| age <= u64::from(ttl_secs))
+}
+
+fn parse_cached_addresses(entry: &EndpointDnsEntry) -> Vec<IpAddr> {
+    let mut addresses = Vec::new();
+    let mut seen = HashSet::new();
+    for address in &entry.addresses {
+        if let Ok(ip) = address.parse::<IpAddr>() {
+            if seen.insert(ip) {
+                addresses.push(ip);
+            }
+        }
+    }
+    addresses
+}
+
+fn load_endpoint_dns_state() -> EndpointDnsState {
+    let Ok(text) = std::fs::read_to_string(endpoint_dns_cache_path()) else {
+        return EndpointDnsState::default();
+    };
+    let Ok(file) = serde_json::from_str::<EndpointDnsFile>(&text) else {
+        return EndpointDnsState::default();
+    };
+    if file.version != DNS_CACHE_VERSION {
+        return EndpointDnsState::default();
+    }
+    let mut entries = BTreeMap::new();
+    for (key, entry) in file.entries {
+        let canonical = endpoint_dns_cache_key(&entry.host);
+        if key == canonical && !entry.addresses.is_empty() {
+            entries.insert(canonical, entry);
+        }
+    }
+    EndpointDnsState { entries }
+}
+
+fn with_endpoint_dns_state<T>(f: impl FnOnce(&mut EndpointDnsState) -> T) -> T {
+    let mut guard = ENDPOINT_DNS_STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_none() {
+        *guard = Some(load_endpoint_dns_state());
+    }
+    f(guard.as_mut().unwrap())
+}
+
+fn persist_endpoint_dns_state(entries: &BTreeMap<String, EndpointDnsEntry>) {
+    let file = EndpointDnsFile {
+        version: DNS_CACHE_VERSION,
+        entries: entries.clone(),
+    };
+    let Ok(text) = serde_json::to_string(&file) else {
+        return;
+    };
+    let path = endpoint_dns_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let temp = path.with_file_name(format!(".dns-cache-{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let written = (|| -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut file = options.open(&temp)?;
+        let _ = paths::restrict_private_file(&temp);
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    })();
+    if written.is_ok() {
+        if std::fs::rename(&temp, &path).is_ok() {
+            let _ = paths::restrict_private_file(&path);
+        } else {
+            let _ = std::fs::remove_file(&temp);
+        }
+    } else {
+        let _ = std::fs::remove_file(&temp);
+    }
+}
+
+fn sync_dns_cache_settings(settings: &config::AppSettings) {
+    DNS_CACHE_ENABLED.store(settings.dns_cache_enabled, Ordering::SeqCst);
+    DNS_CACHE_TTL_SECS.store(settings.dns_cache_ttl_secs, Ordering::SeqCst);
+}
+
+fn endpoint_dns_cache_epoch() -> u64 {
+    ENDPOINT_DNS_CACHE_EPOCH.load(Ordering::SeqCst)
+}
+
+fn cached_endpoint_addresses(host: &str) -> Option<Vec<IpAddr>> {
+    if !DNS_CACHE_ENABLED.load(Ordering::SeqCst) {
+        return None;
+    }
+    let ttl = DNS_CACHE_TTL_SECS.load(Ordering::SeqCst);
+    if ttl == 0 {
+        return None;
+    }
+    let key = endpoint_dns_cache_key(host);
+    let now = now_unix_secs();
+    with_endpoint_dns_state(|state| {
+        let entry = state.entries.get(&key)?;
+        if !endpoint_dns_entry_fresh(entry, now, ttl) {
+            return None;
+        }
+        let addresses = parse_cached_addresses(entry);
+        if addresses.is_empty() {
+            None
+        } else {
+            Some(addresses)
+        }
+    })
+}
+
+fn store_endpoint_addresses(
+    host: &str,
+    port: u16,
+    addresses: &[IpAddr],
+    expected_epoch: u64,
+) {
+    if addresses.is_empty()
+        || expected_epoch != endpoint_dns_cache_epoch()
+        || !DNS_CACHE_ENABLED.load(Ordering::SeqCst)
+    {
+        return;
+    }
+    let ttl = DNS_CACHE_TTL_SECS.load(Ordering::SeqCst);
+    if ttl == 0 {
+        return;
+    }
+    let key = endpoint_dns_cache_key(host);
+    let mut encoded: Vec<String> = addresses.iter().map(ToString::to_string).collect();
+    encoded.sort();
+    encoded.dedup();
+    let now = now_unix_secs();
+    let snapshot = with_endpoint_dns_state(|state| {
+        if let Some(existing) = state.entries.get(&key) {
+            if existing.port == port
+                && existing.addresses == encoded
+                && endpoint_dns_entry_fresh(existing, now, ttl)
+            {
+                return None;
+            }
+        }
+        state.entries.insert(
+            key.clone(),
+            EndpointDnsEntry {
+                host: key,
+                port,
+                addresses: encoded,
+                resolved_at: now,
+            },
+        );
+        state
+            .entries
+            .retain(|_, entry| endpoint_dns_entry_fresh(entry, now, ttl));
+        while state.entries.len() > MAX_ENDPOINT_DNS_ENTRIES {
+            let oldest = state
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.resolved_at)
+                .map(|(key, _)| key.clone());
+            let Some(oldest) = oldest else {
+                break;
+            };
+            state.entries.remove(&oldest);
+        }
+        Some(state.entries.clone())
+    });
+    if let Some(entries) = snapshot {
+        persist_endpoint_dns_state(&entries);
+    }
+}
+
+/// Drops the in-memory and persisted endpoint DNS cache. In-flight resolvers
+/// captured the previous epoch and will not repopulate it.
+fn clear_endpoint_dns_cache() -> usize {
+    ENDPOINT_DNS_CACHE_EPOCH.fetch_add(1, Ordering::SeqCst);
+    let removed = with_endpoint_dns_state(|state| {
+        let count = state.entries.len();
+        state.entries.clear();
+        count
+    });
+    let _ = std::fs::remove_file(endpoint_dns_cache_path());
+    removed
+}
+
+fn preferred_endpoint_ip(addresses: &[IpAddr]) -> Option<IpAddr> {
+    addresses
+        .iter()
+        .copied()
+        .find(IpAddr::is_ipv4)
+        .or_else(|| addresses.first().copied())
+}
+
+fn resolve_endpoint_addresses(
+    host: &str,
+    port: u16,
+    socks_port: Option<u16>,
+    fallback_doh: bool,
+) -> Vec<IpAddr> {
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return vec![ip];
+    }
+    let mut addresses = Vec::new();
+    let mut seen = HashSet::new();
+    if let Ok(resolved) = (host, port.max(1)).to_socket_addrs() {
+        for address in resolved {
+            if seen.insert(address.ip()) {
+                addresses.push(address.ip());
+            }
+        }
+    }
+    if addresses.is_empty() && fallback_doh {
+        let mut attempts = Vec::new();
+        if let Some(port) = socks_port {
+            attempts.push(Some(port));
+        }
+        attempts.push(None);
+        'attempts: for socks in attempts {
+            for endpoint in DOH_ENDPOINTS {
+                for record_type in [1, 28] {
+                    if let Some(ip) = doh_lookup(host, endpoint, record_type, socks) {
+                        if seen.insert(ip) {
+                            addresses.push(ip);
+                        }
+                    }
+                }
+                if !addresses.is_empty() {
+                    break 'attempts;
+                }
+            }
+        }
+    }
+    addresses
+}
+
 /// Resolve an endpoint host, preferring IPv4 and falling back to DNS-over-HTTPS
 /// when the system resolver is filtered or unreachable.
 fn resolve_endpoint_host(
@@ -3167,39 +3454,7 @@ fn resolve_endpoint_host(
     port: u16,
     socks_port: Option<u16>,
 ) -> Option<std::net::IpAddr> {
-    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-        return Some(ip);
-    }
-    if let Ok(addresses) = (host, port.max(1)).to_socket_addrs() {
-        let mut v6 = None;
-        for address in addresses {
-            if address.is_ipv4() {
-                return Some(address.ip());
-            }
-            if v6.is_none() {
-                v6 = Some(address.ip());
-            }
-        }
-        if v6.is_some() {
-            return v6;
-        }
-    }
-    let mut attempts = Vec::new();
-    if let Some(port) = socks_port {
-        attempts.push(Some(port));
-    }
-    attempts.push(None);
-    for socks in attempts {
-        for endpoint in DOH_ENDPOINTS {
-            if let Some(ip) = doh_lookup(host, endpoint, 1, socks) {
-                return Some(ip);
-            }
-            if let Some(ip) = doh_lookup(host, endpoint, 28, socks) {
-                return Some(ip);
-            }
-        }
-    }
-    None
+    preferred_endpoint_ip(&resolve_endpoint_addresses(host, port, socks_port, true))
 }
 
 fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
@@ -3225,12 +3480,8 @@ fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
         set_endpoint_location(ui, Some(ip), fallback, port);
         return;
     }
-    let cached = ENDPOINT_DNS_CACHE
-        .lock()
-        .ok()
-        .and_then(|cache| cache.as_ref()?.get(&address).cloned());
-    if let Some(Some(cached)) = cached {
-        if let Ok(ip) = cached.parse::<std::net::IpAddr>() {
+    if let Some(cached) = cached_endpoint_addresses(&address) {
+        if let Some(ip) = preferred_endpoint_ip(&cached) {
             ui.set_endpoint_resolving(false);
             set_endpoint_location(ui, Some(ip), fallback, port);
             return;
@@ -3243,21 +3494,18 @@ fn resolve_endpoint_async(ui: &AppWindow, profile: &config::Profile) {
         .get_connected()
         .then(|| VPN_SOCKS_PORT.load(Ordering::Relaxed));
     std::thread::spawn(move || {
-        let ip = resolve_endpoint_host(&address, port, socks_port);
-        let cached_value = ip.map(|ip| ip.to_string());
-        if let Some(value) = cached_value.clone() {
-            if let Ok(mut cache) = ENDPOINT_DNS_CACHE.lock() {
-                cache
-                    .get_or_insert_with(HashMap::new)
-                    .insert(address, Some(value));
-            }
+        let epoch = endpoint_dns_cache_epoch();
+        let addresses = resolve_endpoint_addresses(&address, port, socks_port, true);
+        let ip = preferred_endpoint_ip(&addresses);
+        if !addresses.is_empty() {
+            store_endpoint_addresses(&address, port, &addresses, epoch);
         }
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if ui.get_selected_id().as_str() != profile_id {
                 return;
             }
-            let ip = cached_value.and_then(|value| value.parse().ok());
+            ui.set_endpoint_resolving(false);
             set_endpoint_location(&ui, ip, fallback, port);
         });
     });
@@ -4117,31 +4365,41 @@ fn endpoint_bypass_cidr(ip: IpAddr) -> Option<String> {
 /// Host CIDRs for every saved profile endpoint. Keeping these on the physical
 /// route lets the isolated probe cores/sidecars reach each profile server while
 /// another tunnel is active, without routing normal traffic around the VPN.
+fn profile_endpoint_dns_host(profile: &config::Profile) -> Option<(String, u16)> {
+    if profile.subscription_placeholder() {
+        return None;
+    }
+    let (host, port) = profile.probe_endpoint()?;
+    let host = host.trim();
+    if host.is_empty() || host.eq_ignore_ascii_case("local") {
+        return None;
+    }
+    Some((host.to_string(), port))
+}
+
+/// Host CIDRs for every saved profile endpoint. Keeping these on the physical
+/// route lets the isolated probe cores/sidecars reach each profile server while
+/// another tunnel is active, without routing normal traffic around the VPN.
+/// Cached answers are used first; only uncached hostnames wait for DNS up to
+/// `timeout`.
 fn profile_endpoint_bypasses(profiles: &[config::Profile], timeout: Duration) -> Vec<String> {
-    let mut resolved: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut resolved = profile_endpoint_bypasses_cached(profiles);
+    let mut seen: HashSet<String> = resolved.iter().cloned().collect();
     let mut names: Vec<(String, u16)> = Vec::new();
-    let mut seen_names: HashSet<(String, u16)> = HashSet::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
 
     for profile in profiles {
-        if profile.subscription_placeholder() {
-            continue;
-        }
-        let Some((host, port)) = profile.probe_endpoint() else {
+        let Some((host, port)) = profile_endpoint_dns_host(profile) else {
             continue;
         };
-        let host = host.trim();
-        if host.is_empty() || host.eq_ignore_ascii_case("local") {
+        if host.parse::<IpAddr>().is_ok() {
             continue;
         }
-        if let Ok(ip) = host.parse::<IpAddr>() {
-            if let Some(cidr) = endpoint_bypass_cidr(ip) {
-                if seen.insert(cidr.clone()) {
-                    resolved.push(cidr);
-                }
-            }
-        } else if seen_names.insert((host.to_ascii_lowercase(), port)) {
-            names.push((host.to_string(), port));
+        if cached_endpoint_addresses(&host).is_some() {
+            continue;
+        }
+        if seen_names.insert(endpoint_dns_cache_key(&host)) {
+            names.push((host, port));
         }
     }
     if names.is_empty() {
@@ -4151,6 +4409,7 @@ fn profile_endpoint_bypasses(profiles: &[config::Profile], timeout: Duration) ->
 
     let names = Arc::new(names);
     let next = Arc::new(AtomicUsize::new(0));
+    let epoch = endpoint_dns_cache_epoch();
     let (sender, receiver) = std::sync::mpsc::channel::<String>();
     let workers = names.len().min(8);
     for _ in 0..workers {
@@ -4163,11 +4422,13 @@ fn profile_endpoint_bypasses(profiles: &[config::Profile], timeout: Duration) ->
                 break;
             }
             let (host, port) = &names[index];
-            let Ok(addresses) = (host.as_str(), *port).to_socket_addrs() else {
+            let addresses = resolve_endpoint_addresses(host, *port, None, false);
+            if addresses.is_empty() {
                 continue;
-            };
+            }
+            store_endpoint_addresses(host, *port, &addresses, epoch);
             for address in addresses {
-                if let Some(cidr) = endpoint_bypass_cidr(address.ip()) {
+                if let Some(cidr) = endpoint_bypass_cidr(address) {
                     if sender.send(cidr).is_err() {
                         return;
                     }
@@ -4262,15 +4523,16 @@ fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Prof
     }
     #[cfg(target_os = "android")]
     {
-        let numeric = profile_endpoint_bypasses_numeric(profiles);
+        let cached = profile_endpoint_bypasses_cached(profiles);
         if !profiles_need_dns_endpoint_bypass(profiles) {
-            // Every saved endpoint is already a numeric IP: the bypass set is
-            // complete now, before any VpnService builder reads it. Do not
-            // leave a stale async generation that could race this connect.
+            // Every saved endpoint is a numeric IP or has a fresh cached DNS
+            // answer: the bypass set is complete now, before any VpnService
+            // builder reads it. Do not leave a stale async generation that
+            // could race this connect.
             if let Ok(mut cache) = ANDROID_ENDPOINT_BYPASSES.lock() {
-                *cache = numeric.clone();
+                *cache = cached.clone();
             }
-            apply_tunnel_options_with_bypass(settings, &numeric);
+            apply_tunnel_options_with_bypass(settings, &cached);
             let generation = ANDROID_ENDPOINT_BYPASS_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
             ANDROID_ENDPOINT_BYPASS_REQUESTED.store(generation, Ordering::SeqCst);
             *ANDROID_ENDPOINT_BYPASS_READY.lock().unwrap() = generation;
@@ -4282,7 +4544,7 @@ fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Prof
                 .map(|cache| cache.clone())
                 .unwrap_or_default();
             let mut seen: HashSet<String> = bypass.iter().cloned().collect();
-            for cidr in numeric {
+            for cidr in cached {
                 if seen.insert(cidr.clone()) {
                     bypass.push(cidr);
                 }
@@ -4292,6 +4554,35 @@ fn apply_tunnel_options(settings: &config::AppSettings, profiles: &[config::Prof
         }
     }
 }
+
+/// Numeric and cached hostname endpoints are available synchronously, without
+/// waiting for DNS. Keeping them out of the tunnel from the first VpnService
+/// build avoids probe sockets looping through the live tunnel.
+fn profile_endpoint_bypasses_cached(profiles: &[config::Profile]) -> Vec<String> {
+    let mut out = profile_endpoint_bypasses_numeric(profiles);
+    let mut seen: HashSet<String> = out.iter().cloned().collect();
+    for profile in profiles {
+        let Some((host, _port)) = profile_endpoint_dns_host(profile) else {
+            continue;
+        };
+        if host.parse::<IpAddr>().is_ok() {
+            continue;
+        }
+        let Some(addresses) = cached_endpoint_addresses(&host) else {
+            continue;
+        };
+        for address in addresses {
+            if let Some(cidr) = endpoint_bypass_cidr(address) {
+                if seen.insert(cidr.clone()) {
+                    out.push(cidr);
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Numeric endpoints are available synchronously, without DNS. Keeping them
 /// out of the tunnel from the first VpnService build avoids probe sockets
 /// looping through the live tunnel before the async resolver finishes.
@@ -4299,13 +4590,9 @@ fn profile_endpoint_bypasses_numeric(profiles: &[config::Profile]) -> Vec<String
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for profile in profiles {
-        if profile.subscription_placeholder() {
-            continue;
-        }
-        let Some((host, _port)) = profile.probe_endpoint() else {
+        let Some((host, _port)) = profile_endpoint_dns_host(profile) else {
             continue;
         };
-        let host = host.trim();
         let Ok(ip) = host.parse::<IpAddr>() else {
             continue;
         };
@@ -4319,16 +4606,14 @@ fn profile_endpoint_bypasses_numeric(profiles: &[config::Profile]) -> Vec<String
     out
 }
 
+/// True while at least one hostname endpoint has no fresh cached answer and
+/// still needs DNS resolution before its bypass route can be configured.
 fn profiles_need_dns_endpoint_bypass(profiles: &[config::Profile]) -> bool {
     profiles.iter().any(|profile| {
-        if profile.subscription_placeholder() {
-            return false;
-        }
-        let Some((host, _port)) = profile.probe_endpoint() else {
+        let Some((host, _port)) = profile_endpoint_dns_host(profile) else {
             return false;
         };
-        let host = host.trim();
-        !host.is_empty() && !host.eq_ignore_ascii_case("local") && host.parse::<IpAddr>().is_err()
+        host.parse::<IpAddr>().is_err() && cached_endpoint_addresses(&host).is_none()
     })
 }
 
@@ -4355,11 +4640,12 @@ fn apply_tunnel_options_with_bypass(settings: &config::AppSettings, endpoint_byp
     crate::configure_tunnel(&json);
 }
 
-/// Resolve profile endpoints off the UI thread and reconfigure the current
-/// TunnelOptions when done. A short debounce coalesces rapid settings toggles;
-/// stale generations exit before starting any DNS lookups. Returns a
-/// generation that `wait_android_tunnel_bypasses` can wait for before a
-/// VpnService builder snapshots TunnelOptions.
+/// Resolve uncached profile endpoints off the UI thread and reconfigure the
+/// current TunnelOptions when done. Stale generations exit before starting any
+/// DNS lookups (the generation check runs first, with no debounce sleep because
+/// a connection start waits on this result). Returns a generation that
+/// `wait_android_tunnel_bypasses` can wait for before a VpnService builder
+/// snapshots TunnelOptions.
 #[cfg(target_os = "android")]
 fn schedule_android_tunnel_bypass_refresh(
     settings: &config::AppSettings,
@@ -4370,7 +4656,6 @@ fn schedule_android_tunnel_bypass_refresh(
     let settings = settings.clone();
     let profiles = profiles.to_vec();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(80));
         if ANDROID_ENDPOINT_BYPASS_GENERATION.load(Ordering::SeqCst) != generation {
             return;
         }
@@ -5701,6 +5986,7 @@ pub(crate) fn system_locale_changed() {
 
 fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     let store = store.lock().unwrap();
+    sync_dns_cache_settings(&store.settings);
 
     // Open the group that owns the saved selection so the first paint shows
     // the selected config instead of a collapsed subscription row.
@@ -5724,6 +6010,8 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_http_port(store.settings.http_port.to_string().into());
     ui.set_reconnect_attempts(store.settings.reconnect_attempts.to_string().into());
     ui.set_reconnect_max_delay(store.settings.reconnect_max_delay_secs.to_string().into());
+    ui.set_dns_cache_enabled(store.settings.dns_cache_enabled);
+    ui.set_dns_cache_ttl(store.settings.dns_cache_ttl_secs.to_string().into());
     ui.set_system_proxy(store.settings.system_proxy);
     ui.set_kill_switch(store.settings.kill_switch);
     ui.set_custom_dns(store.settings.custom_dns.clone().into());
@@ -7388,7 +7676,8 @@ fn setup_callbacks(
                   tunnel_routes,
                   subscription_ua,
                   reconnect_attempts,
-                  reconnect_max_delay|
+                  reconnect_max_delay,
+                  dns_cache_ttl|
                   -> bool {
                 let Some(ui) = weak.upgrade() else {
                     return false;
@@ -7429,6 +7718,26 @@ fn setup_callbacks(
                         return false;
                     }
                 };
+                let dns_cache_ttl: u32 = match dns_cache_ttl.trim().parse() {
+                    Ok(seconds)
+                        if (config::MIN_DNS_CACHE_TTL_SECS..=config::MAX_DNS_CACHE_TTL_SECS)
+                            .contains(&seconds) =>
+                    {
+                        seconds
+                    }
+                    _ => {
+                        push_log(
+                            &ui,
+                            &logs,
+                            format!(
+                                "invalid DNS cache TTL (use {}-{} seconds)",
+                                config::MIN_DNS_CACHE_TTL_SECS,
+                                config::MAX_DNS_CACHE_TTL_SECS
+                            ),
+                        );
+                        return false;
+                    }
+                };
 
                 {
                     let mut guard = store.lock().unwrap();
@@ -7451,6 +7760,8 @@ fn setup_callbacks(
                     guard.settings.subscription_ua = subscription_ua.trim().to_string();
                     guard.settings.reconnect_attempts = reconnect_attempts;
                     guard.settings.reconnect_max_delay_secs = reconnect_max_delay;
+                    guard.settings.dns_cache_ttl_secs = dns_cache_ttl;
+                    sync_dns_cache_settings(&guard.settings);
                     apply_tunnel_options(&guard.settings, &guard.profiles);
                     crate::persist::save(&guard);
                 }
@@ -7462,6 +7773,7 @@ fn setup_callbacks(
                 ui.set_subscription_ua(subscription_ua.trim().into());
                 ui.set_reconnect_attempts(reconnect_attempts.to_string().into());
                 ui.set_reconnect_max_delay(reconnect_max_delay.to_string().into());
+                ui.set_dns_cache_ttl(dns_cache_ttl.to_string().into());
                 push_log(
                     &ui,
                     &logs,
@@ -7470,6 +7782,56 @@ fn setup_callbacks(
                 true
             },
         );
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
+        ui.on_set_dns_cache_enabled(move |enabled| {
+            {
+                let mut guard = store.lock().unwrap();
+                guard.settings.dns_cache_enabled = enabled;
+                sync_dns_cache_settings(&guard.settings);
+                crate::persist::save(&guard);
+            }
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_dns_cache_enabled(enabled);
+            push_log(
+                &ui,
+                &logs,
+                if enabled {
+                    "endpoint DNS cache enabled".to_string()
+                } else {
+                    "endpoint DNS cache disabled".to_string()
+                },
+            );
+            if enabled {
+                let profile = store.lock().unwrap().selected_profile().cloned();
+                if let Some(profile) = profile {
+                    resolve_endpoint_async(&ui, &profile);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        let store = store.clone();
+        let logs = logs.clone();
+        ui.on_clear_dns_cache(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let removed = clear_endpoint_dns_cache();
+            push_log(
+                &ui,
+                &logs,
+                format!("endpoint DNS cache cleared ({removed} entries)"),
+            );
+            let profile = store.lock().unwrap().selected_profile().cloned();
+            if let Some(profile) = profile {
+                resolve_endpoint_async(&ui, &profile);
+            }
+        });
     }
 
     {
@@ -10666,6 +11028,12 @@ fn show_waiting_for_network(ui: &AppWindow, logs: &LogBuffer, reason: &str) {
     );
 }
 
+/// Remaining time the busy indicator must stay visible after the user tapped
+/// connect. Work that already exceeded the minimum clears busy immediately.
+fn busy_hold_remaining(elapsed: Duration) -> Duration {
+    Duration::from_millis(450).saturating_sub(elapsed)
+}
+
 fn should_schedule_reconnect(
     was_connected: bool,
     want_connected: bool,
@@ -12285,22 +12653,33 @@ fn apply_event(
                     set_traffic_totals(ui, 0, 0);
                     start_spark_animation(ui.as_weak());
                 }
-                *BUSY_SINCE.lock().unwrap() = None;
-                // Keep the yellow "connecting" state visible for a moment even
-                // when the core starts very quickly. The session check keeps a
-                // timer from an earlier connection from clearing a newer one.
+                // Keep a minimum yellow "connecting" state only from the click
+                // itself. If core startup already took longer than that, clear
+                // busy immediately instead of adding a fixed tail delay. The
+                // session check keeps a timer from an earlier connection from
+                // clearing a newer one.
+                let busy_hold = BUSY_SINCE
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .map(|started| busy_hold_remaining(started.elapsed()))
+                    .unwrap_or_default();
                 let connected_session = session();
-                let weak_busy = ui.as_weak();
-                std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_millis(450));
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = weak_busy.upgrade() {
-                            if session() == connected_session && ui.get_connected() {
-                                ui.set_busy(false);
+                if busy_hold.is_zero() {
+                    ui.set_busy(false);
+                } else {
+                    let weak_busy = ui.as_weak();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(busy_hold);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(ui) = weak_busy.upgrade() {
+                                if session() == connected_session && ui.get_connected() {
+                                    ui.set_busy(false);
+                                }
                             }
-                        }
+                        });
                     });
-                });
+                }
                 if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
                     NATIVE_CONNECTED_SESSION.store(session(), Ordering::SeqCst);
                     refresh_native_exit_ips(ui);
@@ -15003,6 +15382,79 @@ mod tests {
         assert_eq!(super::latency_ms("—"), None);
         assert_eq!(super::latency_ms("…"), None);
         assert_eq!(super::latency_ms("timeout"), None);
+    }
+
+    #[test]
+    fn busy_hold_only_enforces_a_visible_click_floor() {
+        let hold = super::busy_hold_remaining(Duration::from_millis(100));
+        assert_eq!(hold, Duration::from_millis(350));
+        assert!(super::busy_hold_remaining(Duration::from_millis(450)).is_zero());
+        assert!(super::busy_hold_remaining(Duration::from_millis(900)).is_zero());
+    }
+
+    #[test]
+    fn endpoint_dns_cache_entries_respect_ttl_and_family_order() {
+        let entry = super::EndpointDnsEntry {
+            host: "Vpn.Example.COM".into(),
+            port: 443,
+            addresses: vec![
+                "2001:db8::1".to_string(),
+                "203.0.113.7".to_string(),
+                "not-an-ip".to_string(),
+            ],
+            resolved_at: 1_000,
+        };
+        assert_eq!(
+            super::endpoint_dns_cache_key("  VPN.Example.com. "),
+            "vpn.example.com"
+        );
+        assert!(super::endpoint_dns_entry_fresh(&entry, 1_599, 600));
+        assert!(!super::endpoint_dns_entry_fresh(&entry, 1_601, 600));
+        assert!(!super::endpoint_dns_entry_fresh(&entry, 999, 600));
+        assert!(!super::endpoint_dns_entry_fresh(&entry, 1_001, 0));
+        let addresses = super::parse_cached_addresses(&entry);
+        assert_eq!(addresses.len(), 2);
+        assert_eq!(
+            super::preferred_endpoint_ip(&addresses),
+            Some("203.0.113.7".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn cached_endpoint_bypasses_skip_dns_wait_and_expire() {
+        let host = "cache-test.invalid";
+        let key = super::endpoint_dns_cache_key(host);
+        let mut profile = config::default_profile();
+        profile.address = host.to_string();
+        profile.port = 443;
+        let insert = |resolved_at: u64| {
+            let mut guard = super::ENDPOINT_DNS_STATE.lock().unwrap();
+            let state = guard.get_or_insert_with(Default::default);
+            state.entries.insert(
+                key.clone(),
+                super::EndpointDnsEntry {
+                    host: key.clone(),
+                    port: 443,
+                    addresses: vec!["203.0.113.7".to_string()],
+                    resolved_at,
+                },
+            );
+        };
+        insert(super::now_unix_secs());
+        let bypass = super::profile_endpoint_bypasses(
+            &[profile.clone()],
+            Duration::from_millis(50),
+        );
+        assert_eq!(bypass, vec!["203.0.113.7/32".to_string()]);
+
+        insert(0);
+        let bypass = super::profile_endpoint_bypasses(&[profile], Duration::from_millis(50));
+        assert!(bypass.is_empty());
+        if let Ok(mut guard) = super::ENDPOINT_DNS_STATE.lock() {
+            if let Some(state) = guard.as_mut() {
+                state.entries.remove(&key);
+            }
+        }
     }
 
     #[test]

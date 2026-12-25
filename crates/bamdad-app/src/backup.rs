@@ -49,6 +49,8 @@ pub fn keep_device_local(imported: &mut Store, current: &Store) {
     target.raw_logs_warning = local.raw_logs_warning;
     target.http_warning = local.http_warning;
     target.system_proxy = local.system_proxy;
+    target.dns_cache_enabled = local.dns_cache_enabled;
+    target.dns_cache_ttl_secs = local.dns_cache_ttl_secs;
 }
 
 pub fn parse(text: &str) -> Result<Store, String> {
@@ -91,6 +93,8 @@ mod tests {
         current.settings.compact_layout = true;
         current.settings.text_scale = "large".into();
         current.settings.custom_csd = false;
+        current.settings.dns_cache_enabled = true;
+        current.settings.dns_cache_ttl_secs = 120;
 
         let mut backup = Store::default();
         backup.settings.split_mode = "exclude".into();
@@ -100,6 +104,8 @@ mod tests {
         backup.settings.compact_layout = false;
         backup.settings.text_scale = "xlarge".into();
         backup.settings.custom_csd = true;
+        backup.settings.dns_cache_enabled = false;
+        backup.settings.dns_cache_ttl_secs = 900;
 
         let mut imported = parse(&serialize(&backup).unwrap()).unwrap();
         keep_device_local(&mut imported, &current);
@@ -110,6 +116,8 @@ mod tests {
         assert!(imported.settings.compact_layout);
         assert_eq!(imported.settings.text_scale, "large");
         assert!(!imported.settings.custom_csd);
+        assert!(imported.settings.dns_cache_enabled);
+        assert_eq!(imported.settings.dns_cache_ttl_secs, 120);
     }
 
     #[test]

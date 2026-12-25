@@ -3376,6 +3376,8 @@ export component AppWindow inherits Window {
     in-out property <string> http-port: "10809";
     in-out property <string> reconnect-attempts: "30";
     in-out property <string> reconnect-max-delay: "30";
+    in-out property <bool> dns-cache-enabled: true;
+    in-out property <string> dns-cache-ttl: "600";
     in-out property <bool> system-proxy: false;
     in-out property <string> theme-mode: "system";
     in-out property <bool> palette-dark: true;
@@ -3525,7 +3527,9 @@ export component AppWindow inherits Window {
     callback add-url(string);
     callback file-import();
     callback scan-qr();
-    callback save-settings(string, string, bool, string, string, string, string, string, string, string, string) -> bool;
+    callback save-settings(string, string, bool, string, string, string, string, string, string, string, string, string) -> bool;
+    callback set-dns-cache-enabled(bool);
+    callback clear-dns-cache();
     callback set-system-proxy(bool);
     callback set-bypass-country(string, bool);
     callback set-split-mode(string);
@@ -3854,6 +3858,8 @@ export component AppWindow inherits Window {
                                 http-port <=> root.http-port;
                                 reconnect-attempts <=> root.reconnect-attempts;
                                 reconnect-max-delay <=> root.reconnect-max-delay;
+                                dns-cache-enabled <=> root.dns-cache-enabled;
+                                dns-cache-ttl <=> root.dns-cache-ttl;
                                 system-proxy <=> root.system-proxy;
                                 theme <=> root.theme-mode;
                                 accent <=> root.accent-mode;
@@ -3868,9 +3874,11 @@ export component AppWindow inherits Window {
                                 diagnostics => { root.diagnostics(); }
                                 export-backup => { root.export-backup(); }
                                 import-backup => { root.import-backup(); }
-                                save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect, delay) => {
-                                    return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect, delay);
+                                save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect, delay, cache_ttl) => {
+                                    return root.save-settings(socks, http, proxy, dns, mode, apps, bypass, routes, ua, reconnect, delay, cache_ttl);
                                 }
+                                set-dns-cache-enabled(enabled) => { root.set-dns-cache-enabled(enabled); }
+                                clear-dns-cache => { root.clear-dns-cache(); }
                                 set-system-proxy(enabled) => { root.set-system-proxy(enabled); }
                                 set-bypass-country(code, enabled) => { root.set-bypass-country(code, enabled); }
                                 set-split-mode(mode) => { root.set-split-mode(mode); }

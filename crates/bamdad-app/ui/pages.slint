@@ -207,6 +207,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <string> http-port;
     in-out property <string> reconnect-attempts: "30";
     in-out property <string> reconnect-max-delay: "30";
+    in-out property <bool> dns-cache-enabled: true;
+    in-out property <string> dns-cache-ttl: "600";
     in-out property <bool> system-proxy;
     in-out property <bool> compact-layout: false;
     in-out property <bool> custom-csd: true;
@@ -242,7 +244,9 @@ export component SettingsPage inherits Rectangle {
     callback set-custom-csd(bool);
     callback pick-split-apps(string);
     callback open-licenses();
-    callback save-settings(string, string, bool, string, string, string, string, string, string, string, string) -> bool;
+    callback save-settings(string, string, bool, string, string, string, string, string, string, string, string, string) -> bool;
+    callback set-dns-cache-enabled(bool);
+    callback clear-dns-cache();
     callback set-system-proxy(bool);
     callback set-bypass-country(string, bool);
     callback set-split-mode(string);
@@ -279,6 +283,7 @@ export component SettingsPage inherits Rectangle {
             root.subscription-ua,
             root.reconnect-attempts,
             root.reconnect-max-delay,
+            root.dns-cache-ttl,
         );
     }
 
@@ -574,6 +579,50 @@ export component SettingsPage inherits Rectangle {
                                 if (root.persist()) { return true; }
                                 root.custom-dns = old;
                                 return false;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            cross-axis-alignment: center;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 2px;
+                                Text {
+                                    text: @tr("Cache endpoint DNS");
+                                    color: Theme.text;
+                                    font-size: 15px * Theme.font-scale;
+                                }
+                                Text {
+                                    text: @tr("Reuse resolved profile server addresses for bypass routes and resolve uncached endpoints in the background.");
+                                    color: Theme.muted;
+                                    font-size: 12px * Theme.font-scale;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Switch {
+                                checked: root.dns-cache-enabled;
+                                label: @tr("Cache endpoint DNS");
+                                toggled => { root.set-dns-cache-enabled(!root.dns-cache-enabled); }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            cross-axis-alignment: center;
+                            EditField {
+                                horizontal-stretch: 1;
+                                label: @tr("DNS CACHE TTL (S)");
+                                value: root.dns-cache-ttl;
+                                placeholder: "600";
+                                commit(old, new) => {
+                                    root.dns-cache-ttl = new;
+                                    if (root.persist()) { return true; }
+                                    root.dns-cache-ttl = old;
+                                    return false;
+                                }
+                            }
+                            SecondaryButton {
+                                text: @tr("Clear DNS cache");
+                                clicked => { root.clear-dns-cache(); }
                             }
                         }
                         EditField {
