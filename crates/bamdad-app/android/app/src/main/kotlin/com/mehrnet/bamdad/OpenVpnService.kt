@@ -237,6 +237,12 @@ class OpenVpnService : VpnService() {
                 builder.setUnderlyingNetworks(null)
             }
 
+            var setupError: String? = null
+            fun setupFailed(message: String, error: Throwable? = null) {
+                Log.w(TAG, message + (error?.let { ": ${it.message}" } ?: ""))
+                if (setupError == null) setupError = message
+            }
+
             var localAddress = ""
             val addresses = json.optJSONArray("addresses") ?: JSONArray()
             for (index in 0 until addresses.length()) {
@@ -248,7 +254,7 @@ class OpenVpnService : VpnService() {
                     builder.addAddress(InetAddress.getByName(address), prefix)
                     if (localAddress.isEmpty()) localAddress = "$address/$prefix"
                 } catch (error: Throwable) {
-                    Log.w(TAG, "addAddress $address/$prefix failed: ${error.message}")
+                    setupFailed("addAddress $address/$prefix failed", error)
                 }
             }
 
@@ -268,14 +274,14 @@ class OpenVpnService : VpnService() {
                     try {
                         builder.addRoute(InetAddress.getByName(address), prefix)
                     } catch (error: Throwable) {
-                        Log.w(TAG, "addRoute $address/$prefix failed: ${error.message}")
+                        setupFailed("addRoute $address/$prefix failed", error)
                     }
                 } else {
                     for (route in routed) {
                         try {
                             builder.addRoute(InetAddress.getByName(route.address), route.prefix)
                         } catch (error: Throwable) {
-                            Log.w(TAG, "addRoute ${route.address}/${route.prefix} failed: ${error.message}")
+                            setupFailed("addRoute ${route.address}/${route.prefix} failed", error)
                         }
                     }
                 }
@@ -286,7 +292,7 @@ class OpenVpnService : VpnService() {
                     try {
                         builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
                     } catch (error: Throwable) {
-                        Log.w(TAG, "excludeRoute $cidr failed: ${error.message}")
+                        setupFailed("excludeRoute $cidr failed", error)
                     }
                 }
             }
@@ -301,7 +307,7 @@ class OpenVpnService : VpnService() {
                     try {
                         builder.excludeRoute(IpPrefix(InetAddress.getByName(address), prefix))
                     } catch (error: Throwable) {
-                        Log.w(TAG, "excludeRoute $address/$prefix failed: ${error.message}")
+                        setupFailed("excludeRoute $address/$prefix failed", error)
                     }
                 }
             }
@@ -314,11 +320,21 @@ class OpenVpnService : VpnService() {
                     try {
                         builder.addDnsServer(InetAddress.getByName(address))
                     } catch (error: Throwable) {
-                        Log.w(TAG, "addDnsServer $address failed: ${error.message}")
+                        setupFailed("addDnsServer $address failed", error)
                     }
                 }
             }
-            TunnelOptions.apply(builder, packageName)
+            TunnelOptions.apply(builder, packageName)?.let { setupFailed("VPN options $it") }
+            if (setupError != null) {
+                update(
+                    TunnelStatus(
+                        TunnelState.ERROR,
+                        endpoint = status.endpoint,
+                        error = "Android VPN setup failed: $setupError",
+                    ),
+                )
+                return -1
+            }
 
             val fd = try {
                 builder.establish()

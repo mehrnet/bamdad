@@ -137,10 +137,11 @@ fn spawn_monitor() {
         match child.try_wait() {
             Ok(Some(status)) => {
                 log(format!(
-                    "tun2socks exited unexpectedly ({status}); VPN stays up and blocks traffic"
+                    "tun2socks exited unexpectedly ({status}); reporting failure"
                 ));
                 *slot = None;
                 drop(slot);
+                emit_event(EngineEvent::ProxyForwarderFailed);
                 return;
             }
             Ok(None) => {}

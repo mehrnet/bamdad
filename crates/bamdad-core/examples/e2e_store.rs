@@ -180,7 +180,7 @@ fn main() {
     let mut settings = AppSettings::default();
     settings.socks_port = 10808;
     settings.http_port = 10809;
-    settings.system_proxy = false;
+    settings.system_proxy = std::env::var("BAMDAD_E2E_SYSTEM_PROXY").is_ok();
     if std::env::var("BAMDAD_E2E_TUNNEL").is_ok() {
         settings.tunnel_mode = true;
     }

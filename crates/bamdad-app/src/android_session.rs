@@ -115,7 +115,19 @@ fn spawn_relay(
             {
                 let mut snap = snapshot.lock().unwrap();
                 match &event {
-                    EngineEvent::State(next) => snap.state = next.clone(),
+                    EngineEvent::State(next) => {
+                        snap.state = next.clone();
+                        snap.data_path_ready = false;
+                    }
+                    EngineEvent::ProxyReady { .. } => {
+                        snap.data_path_ready = true;
+                    }
+                    EngineEvent::ProxyForwarderFailed => {
+                        snap.state = engine::EngineState::Error(
+                            "Android traffic forwarder exited unexpectedly".to_string(),
+                        );
+                        snap.data_path_ready = false;
+                    }
                     EngineEvent::Traffic {
                         total_up,
                         total_down,

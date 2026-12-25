@@ -894,9 +894,11 @@ and a UAC prompt through PowerShell on Windows.
 - The app passes its process id (`--parent-pid`); if it dies, the helper tears
   the tunnel down and restores routing, resolver settings, and the state file
   instead of leaving the machine pointing at a dead device.
-- Failures are visible: if the helper or sidecar is missing, enabling tunnel
-  mode says so, and a tunnel that fails to start turns the status into
-  `Connected · tunnel failed` instead of pretending to protect the session.
+- Failures are visible before the bar turns green: tunnel mode stays
+  Connecting until the helper TUN is live and its traffic path is checked, and
+  system-proxy mode stays Connecting until the OS proxy command succeeds. A
+  failure reports `Desktop tunnel failed` or `System proxy failed` instead of
+  pretending to protect the session.
 - The kill switch means the same thing as on Android: when the core dies the
   tunnel stays up and traffic is blocked (`Core error · traffic blocked`)
   instead of silently falling back to the physical route. A reconnect keeps the
@@ -904,8 +906,9 @@ and a UAC prompt through PowerShell on Windows.
   blocked gap has no routing handover, and a helper or tunnel-start failure is
   fed back into the connection state machine instead of leaving a green status
   over unprotected traffic.
-- The app starts both once the core's SOCKS port answers, and stops the helper
-  on disconnect or error, which restores routing.
+- The app starts both only after a real HTTPS request through the core
+  succeeds, keeps the UI in Connecting until the OS proxy/TUN path is live, and
+  stops the helper on disconnect or error, which restores routing.
 
 The DNS servers come from Settings → Custom DNS (falling back to 1.1.1.1 and
 8.8.8.8). The helper and sidecar ship inside every desktop package; the Windows
