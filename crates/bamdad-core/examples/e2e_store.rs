@@ -153,6 +153,10 @@ fn main() {
             &shadowsocks(base + 3000),
         ));
     }
+    // A core can open its local SOCKS listener while the remote endpoint is
+    // unreachable. The UI regression check connects this profile and asserts
+    // that verification failure stays not-connected.
+    profiles.push(proxy_profile(CoreKind::Xray, "xray-dead", &vless(65534)));
     if let Ok(conf) = std::env::var("BAMDAD_E2E_WG_CONF") {
         if let Ok(raw) = std::fs::read_to_string(conf) {
             profiles.push(native_profile(

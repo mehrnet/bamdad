@@ -236,4 +236,86 @@ PYPORT
     done
 done
 
+if [[ "${BAMDAD_E2E_CHECK_UNREACHABLE:-}" == "1" ]]; then
+    # A dead remote endpoint still lets the core open its local SOCKS port.
+    # Regression: the UI must stay not-connected and report the verification
+    # failure instead of showing a green Connected bar with upload-only traffic.
+    id=xray-dead
+    data="$WORK/data-$id"
+    if $DARWIN; then
+        store="$data/home/Library/Application Support/bamdad/profiles.json"
+        mkdir -p "$(dirname "$store")"
+    else
+        store="$data/bamdad/profiles.json"
+        mkdir -p "$(dirname "$store")"
+    fi
+    BAMDAD_E2E_SELECTED="$id" \
+    BAMDAD_E2E_WG_CONF="$WG_CONF" \
+    BAMDAD_E2E_OVPN_CONF="$OVPN_CONF" \
+        "$STORE_BIN" "$store"
+
+    status="$WORK/status-$id.txt"
+    rm -f "$status"
+    if $DARWIN; then
+        HOME="$data/home" \
+        BAMDAD_E2E_STATUS="$status" \
+        BAMDAD_PREVIEW_CONNECT=1 \
+            "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
+        app=$!
+    else
+        XDG_DATA_HOME="$data" \
+        BAMDAD_E2E_STATUS="$status" \
+        BAMDAD_PREVIEW_CONNECT=1 \
+            setsid "$APP_BIN" >"$WORK/app-$id.log" 2>&1 &
+        app=$!
+    fi
+
+    failed=false
+    saw_connected=false
+    for _ in $(seq 1 150); do
+        if grep -q '^connected=true' "$status" 2>/dev/null; then
+            saw_connected=true
+            break
+        fi
+        if grep -q '^status=Proxy unreachable' "$status" 2>/dev/null; then
+            failed=true
+            break
+        fi
+        if ! kill -0 "$app" 2>/dev/null; then
+            break
+        fi
+        sleep 0.2
+    done
+    if $failed && ! $saw_connected; then
+        # Keep sampling briefly to catch a late green transition.
+        for _ in $(seq 1 20); do
+            if grep -q '^connected=true' "$status" 2>/dev/null; then
+                saw_connected=true
+                break
+            fi
+            sleep 0.2
+        done
+    fi
+
+    if $DARWIN; then
+        stop_macos_app "$app" "$status"
+    else
+        kill -- -"$app" 2>/dev/null || kill "$app" 2>/dev/null || true
+        wait "$app" 2>/dev/null || true
+    fi
+
+    if ! $failed || $saw_connected; then
+        echo "e2e-ui-unreachable-failed (failed=$failed connected=$saw_connected)" >&2
+        cat "$status" 2>/dev/null || true
+        cat "$WORK/app-$id.log" >&2 || true
+        exit 1
+    fi
+    if ! grep -q '^connected=false' "$status"; then
+        echo "e2e-ui-unreachable-left-connected" >&2
+        cat "$status" 2>/dev/null || true
+        exit 1
+    fi
+    echo "e2e-ui-unreachable-ok"
+fi
+
 echo "e2e-ui-matrix-ok"

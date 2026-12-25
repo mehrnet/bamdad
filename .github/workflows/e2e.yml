@@ -126,6 +126,7 @@ jobs:
       - name: Run the real app connect matrix
         env:
           DISPLAY: ":99"
+          BAMDAD_E2E_CHECK_UNREACHABLE: "1"
         run: |
           Xvfb :99 -screen 0 1280x1000x24 >/tmp/xvfb.log 2>&1 &
           sleep 1

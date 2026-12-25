@@ -54,6 +54,16 @@ static NETWORK_ONLINE: AtomicBool = AtomicBool::new(true);
 /// Identifies the newest native exit-IP lookup so older in-flight responses
 /// cannot overwrite a reconnect or route transition.
 static EXIT_IP_LOOKUP: AtomicU64 = AtomicU64::new(0);
+/// Non-zero after proxy verification failed and asked the engine to stop. The
+/// next engine Stopping/Stopped pair is the teardown of that failed core and
+/// must not overwrite the failure state or a reconnect already in flight.
+static IGNORE_ENGINE_STOP_SESSION: AtomicU64 = AtomicU64::new(0);
+/// Proxy session whose core reached Running and is still being verified by a
+/// through-SOCKS probe. The start watchdog defers to the probe's own timeout.
+static PROXY_VERIFY_SESSION: AtomicU64 = AtomicU64::new(0);
+/// Proxy session whose through-SOCKS verification succeeded. A reattached
+/// Android UI only paints Connected when the current session carries this.
+static PROXY_VERIFIED_SESSION: AtomicU64 = AtomicU64::new(0);
 /// The session that first reached Running for the current native tunnel.
 /// Watchdogs only fail starts that have never connected; a connected tunnel
 /// whose transport is reconnecting must not be torn down at the 20 s mark.
@@ -2820,23 +2830,63 @@ pub(crate) fn init_attached(
             .collect();
         ui.set_logs(ModelRc::new(VecModel::from(items)));
     }
-    let idle = {
+    let (idle, verify_proxy) = {
         let snapshot = snapshot.lock().unwrap();
         ui.set_total_up_text(format_bytes(snapshot.total_up).into());
         ui.set_total_down_text(format_bytes(snapshot.total_down).into());
         let mut idle = false;
+        let mut verify_proxy = false;
         match &snapshot.state {
             EngineState::Running => {
-                record_connection_transition(ui, &logs, ConnectionPhase::Connected, "attached_running", "");
-                RECONNECT.begin_user_attempt();
-                ui.set_connected(true);
-                ui.set_busy(false);
-                set_status(&ui, "Connected");
-                // Only a running session has a public exit to show. Seeding
-                // this unconditionally would show the previous session's exit
-                // IP and flag after a disconnect happened while the activity
-                // was gone.
-                seed_last_network(ui);
+                if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+                    || PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) == session()
+                {
+                    record_connection_transition(
+                        ui,
+                        &logs,
+                        ConnectionPhase::Connected,
+                        "attached_running",
+                        "",
+                    );
+                    RECONNECT.begin_user_attempt();
+                    ui.set_connected(true);
+                    ui.set_busy(false);
+                    set_status(&ui, "Connected");
+                    // Only a running session has a public exit to show. Seeding
+                    // this unconditionally would show the previous session's exit
+                    // IP and flag after a disconnect happened while the activity
+                    // was gone.
+                    seed_last_network(ui);
+                } else {
+                    // The core reached Running, but the through-SOCKS probe has
+                    // not verified the proxy for this session yet (or the
+                    // activity was recreated mid-probe). Stay connecting and
+                    // run verification again rather than painting Connected.
+                    RECONNECT.mark_wanted();
+                    record_connection_transition(
+                        ui,
+                        &logs,
+                        if RECONNECT.is_active() {
+                            ConnectionPhase::Reconnecting
+                        } else {
+                            ConnectionPhase::Connecting
+                        },
+                        "attached_verifying_proxy",
+                        "",
+                    );
+                    clear_last_network();
+                    ui.set_connected(false);
+                    ui.set_busy(true);
+                    set_status(
+                        &ui,
+                        if RECONNECT.is_active() {
+                            "Reconnecting…"
+                        } else {
+                            "Connecting…"
+                        },
+                    );
+                    verify_proxy = true;
+                }
             }
             EngineState::Starting => {
                 RECONNECT.mark_wanted();
@@ -2926,8 +2976,11 @@ pub(crate) fn init_attached(
                 }
             }
         }
-        idle
+        (idle, verify_proxy)
     };
+    if verify_proxy {
+        spawn_proxy_verification(ui, &store, &engine, &logs);
+    }
     if idle {
         refresh_user_ip_async(ui.as_weak());
     }
@@ -11058,6 +11111,261 @@ fn busy_hold_remaining(elapsed: Duration) -> Duration {
     Duration::from_millis(450).saturating_sub(elapsed)
 }
 
+fn clear_busy_after_click_floor(ui: &AppWindow) {
+    let busy_hold = BUSY_SINCE
+        .lock()
+        .unwrap()
+        .take()
+        .map(|started| busy_hold_remaining(started.elapsed()))
+        .unwrap_or_default();
+    let connected_session = session();
+    if busy_hold.is_zero() {
+        ui.set_busy(false);
+    } else {
+        let weak_busy = ui.as_weak();
+        std::thread::spawn(move || {
+            std::thread::sleep(busy_hold);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak_busy.upgrade() {
+                    if session() == connected_session && ui.get_connected() {
+                        ui.set_busy(false);
+                    }
+                }
+            });
+        });
+    }
+}
+
+fn spawn_stable_budget_reset(ui: &AppWindow) {
+    if RECONNECT.attempts() == 0 {
+        return;
+    }
+    let stable_epoch = RECONNECT.epoch();
+    let stable_session = session();
+    let weak_stable = ui.as_weak();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(30));
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak_stable.upgrade() else {
+                return;
+            };
+            if session() == stable_session
+                && ui.get_connected()
+                && RECONNECT.is_stable_epoch(stable_epoch)
+            {
+                RECONNECT.mark_stable();
+            }
+        });
+    });
+}
+
+/// Verifies a freshly started proxy core end to end through its local SOCKS
+/// listener before the UI is allowed to show Connected. The probe also owns
+/// failure cleanup so a dead remote server is reported instead of a green bar
+/// with no download traffic.
+fn spawn_proxy_verification(
+    ui: &AppWindow,
+    store: &Arc<Mutex<Store>>,
+    engine: &EngineHandle,
+    logs: &LogBuffer,
+) {
+    let probe_session = session();
+    let port = VPN_SOCKS_PORT.load(Ordering::Relaxed);
+    PROXY_VERIFY_SESSION.store(probe_session, Ordering::SeqCst);
+    let weak = ui.as_weak();
+    let logs = logs.clone();
+    let store = store.clone();
+    let engine = engine.clone();
+    std::thread::spawn(move || {
+        use std::net::{SocketAddr, TcpStream};
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let mut ready = false;
+        for _ in 0..50 {
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok() {
+                ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        enum Outcome {
+            Verified {
+                message: String,
+                warning: Option<&'static str>,
+            },
+            Failed(String),
+        }
+        let outcome = if !ready {
+            Outcome::Failed(format!("proxy check: SOCKS 127.0.0.1:{port} never opened"))
+        } else {
+            match proxy_probe(port) {
+                ProxyProbe::Ok(message) => Outcome::Verified {
+                    message,
+                    warning: None,
+                },
+                ProxyProbe::Dns(message) => Outcome::Verified {
+                    message,
+                    warning: Some("Proxy DNS issue"),
+                },
+                ProxyProbe::Failed(message) => Outcome::Failed(message),
+            }
+        };
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) == probe_session {
+                PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
+            }
+            if session() != probe_session {
+                return;
+            }
+            if matches!(
+                connection_phase(),
+                ConnectionPhase::Disconnected | ConnectionPhase::Failed
+            ) {
+                return;
+            }
+            match outcome {
+                Outcome::Verified { message, warning } => {
+                    PROXY_VERIFIED_SESSION.store(probe_session, Ordering::SeqCst);
+                    let newly_connected = record_connection_transition(
+                        &ui,
+                        &logs,
+                        ConnectionPhase::Connected,
+                        "proxy_verified",
+                        "",
+                    );
+                    if newly_connected && RECONNECT.on_connected() {
+                        push_log(&ui, &logs, "reconnected".to_string());
+                    }
+                    if newly_connected {
+                        spawn_stable_budget_reset(&ui);
+                    }
+                    ui.set_connected(true);
+                    set_status(&ui, warning.unwrap_or("Connected"));
+                    if newly_connected {
+                        set_traffic_totals(&ui, 0, 0);
+                        start_spark_animation(ui.as_weak());
+                    }
+                    clear_busy_after_click_floor(&ui);
+                    push_log(&ui, &logs, message);
+                    spawn_through_tunnel_health_check(
+                        &ui,
+                        &store,
+                        &engine,
+                        &logs,
+                        port,
+                        probe_session,
+                    );
+                    spawn_proxy_post_connect(
+                        ui.as_weak(),
+                        logs.clone(),
+                        store.clone(),
+                        port,
+                        probe_session,
+                    );
+                }
+                Outcome::Failed(message) => {
+                    push_log(&ui, &logs, message);
+                    let short = "Proxy unreachable".to_string();
+                    IGNORE_ENGINE_STOP_SESSION.store(probe_session, Ordering::SeqCst);
+                    apply_event(
+                        &ui,
+                        &engine,
+                        &logs,
+                        &store,
+                        EngineEvent::State(EngineState::Error(short)),
+                    );
+                    engine.stop();
+                }
+            }
+        });
+    });
+}
+
+/// Runs the post-verification work for a proxy connection: Android VPN
+/// handoff or desktop system proxy/tunnel setup, then exit-IP resolution.
+fn spawn_proxy_post_connect(
+    weak: Weak<AppWindow>,
+    logs: LogBuffer,
+    store: Arc<Mutex<Store>>,
+    port: u16,
+    probe_session: u64,
+) {
+    std::thread::spawn(move || {
+        #[cfg(target_os = "android")]
+        {
+            wait_android_tunnel_bypasses_current(Duration::from_millis(2200));
+            if session() != probe_session {
+                return;
+            }
+            crate::stop_kill_switch();
+            crate::start_android_vpn(port);
+        }
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let weak_ui = weak.clone();
+            let logs_ui = logs.clone();
+            let store_ui = store.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if session() != probe_session {
+                    return;
+                }
+                if let Some(ui) = weak_ui.upgrade() {
+                    let settings = store_ui.lock().unwrap().settings.clone();
+                    maybe_enable_system_proxy(&ui, &settings, &logs_ui);
+                    start_desktop_tunnel(&ui, &logs_ui, &store_ui, port);
+                    let profile = store_ui.lock().unwrap().selected_profile().cloned();
+                    if let Some(profile) = profile {
+                        resolve_endpoint_async(&ui, &profile);
+                    }
+                }
+            });
+        }
+
+        // Resolve the exit address after the connection check succeeds.
+        let (fast_v4, fast_v6) = fetch_exit_ips_fast(Some(port));
+        let (ipv4, ipv6) = if fast_v4.is_none() && fast_v6.is_none() {
+            match fetch_exit_ips(port) {
+                Some((v4, v6)) => (v4, v6),
+                None => (None, None),
+            }
+        } else {
+            (fast_v4, fast_v6)
+        };
+        if ipv4.is_some() || ipv6.is_some() {
+            let country = ipv4
+                .or(ipv6)
+                .and_then(|ip| crate::country::lookup(ip).map(str::to_string));
+            let v4 = ipv4.map(|ip| ip.to_string());
+            let v6 = ipv6.map(|ip| ip.to_string());
+            #[cfg(target_os = "android")]
+            crate::logcat(&format!(
+                "public exit: {} {} (via socks)",
+                v4.as_deref().unwrap_or("-"),
+                v6.as_deref().unwrap_or("-")
+            ));
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else {
+                    return;
+                };
+                if session() != probe_session
+                    || !ui.get_connected()
+                    || NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+                {
+                    return;
+                }
+                set_last_network(v4.as_deref(), v6.as_deref(), country.as_deref());
+                set_network_text(
+                    &ui,
+                    v4.as_deref().unwrap_or_default(),
+                    v6.as_deref().unwrap_or_default(),
+                );
+                set_outbound_location(&ui, country.as_deref());
+            });
+        }
+    });
+}
+
 fn should_schedule_reconnect(
     was_connected: bool,
     want_connected: bool,
@@ -11185,6 +11493,11 @@ fn spawn_start_watchdog(
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             if session() != started || ui.get_connected() || !ui.get_busy() {
+                return;
+            }
+            if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) == started {
+                // The core reached Running and the through-SOCKS verification
+                // probe has its own bounded timeout/failure path.
                 return;
             }
             if native && NATIVE_CONNECTED_SESSION.load(Ordering::SeqCst) == started {
@@ -12409,25 +12722,57 @@ enum ProxyProbe {
     Failed(String),
 }
 
-/// Verify the running core end to end. A SOCKS `CONNECT` to port 443 is used
-/// because many providers block plain HTTP; the IP fallback separates a remote
-/// DNS problem from a dead proxy.
-fn proxy_probe(port: u16) -> ProxyProbe {
-    use bamdad_core::socks::open_through;
+/// Require a complete HTTPS response through the local SOCKS listener.
+///
+/// Some cores acknowledge a SOCKS `CONNECT` before the remote transport is
+/// actually usable (or while the outbound VLESS/VMess handshake is still
+/// failing). Waiting only for the SOCKS reply therefore showed a green
+/// Connected bar with upload-only traffic. A TLS handshake plus HTTP response
+/// body proves bytes travel end to end.
+fn https_probe(port: u16, url: &str, timeout: Duration) -> Result<(), String> {
+    let mut builder = bamdad_core::http::agent_builder()
+        .timeout_connect(Some(timeout))
+        .timeout_global(Some(timeout));
+    let proxy = ureq::Proxy::new(&format!("socks5h://127.0.0.1:{port}"))
+        .map_err(|error| format!("bad proxy: {error}"))?;
+    builder = builder.proxy(Some(proxy));
+    let agent = builder.build().new_agent();
+    let mut response = agent
+        .get(url)
+        .header("User-Agent", "Bamdad-proxy-check")
+        .call()
+        .map_err(|error| error.to_string())?;
+    let status = response.status().as_u16();
+    if !(200..400).contains(&status) {
+        return Err(format!("{url} returned HTTP {status}"));
+    }
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|error| error.to_string())?;
+    if body.trim().is_empty() {
+        return Err(format!("{url} returned an empty response"));
+    }
+    Ok(())
+}
 
+/// Verify the running core end to end. An HTTPS request to example.com proves
+/// remote DNS, TCP, TLS and an actual HTTP response; the fixed-IP HTTPS
+/// fallback separates a remote DNS problem from a dead proxy.
+fn proxy_probe(port: u16) -> ProxyProbe {
     let mut last_error = String::new();
     for (attempt, timeout) in [Duration::from_secs(4), Duration::from_secs(2)]
         .into_iter()
         .enumerate()
     {
-        match open_through(port, "example.com", 443, timeout) {
-            Ok(_) => {
+        match https_probe(port, "https://example.com/", timeout) {
+            Ok(()) => {
                 return ProxyProbe::Ok(format!(
-                    "proxy check: SOCKS CONNECT example.com:443 ok via 127.0.0.1:{port}"
+                    "proxy check: SOCKS CONNECT example.com:443 ok via 127.0.0.1:{port} (HTTPS verified)"
                 ));
             }
             Err(error) => {
-                last_error = error.to_string();
+                last_error = error;
                 if attempt == 0 {
                     std::thread::sleep(Duration::from_millis(100));
                 }
@@ -12435,8 +12780,12 @@ fn proxy_probe(port: u16) -> ProxyProbe {
         }
     }
 
-    match open_through(port, "1.1.1.1", 443, Duration::from_secs(3)) {
-        Ok(_) => ProxyProbe::Dns(format!(
+    match https_probe(
+        port,
+        "https://1.1.1.1/cdn-cgi/trace",
+        Duration::from_secs(3),
+    ) {
+        Ok(()) => ProxyProbe::Dns(format!(
             "proxy check FAILED (DNS/domain): example.com:443 failed ({last_error}); 1.1.1.1:443 works — fix the config's DNS or set Custom DNS"
         )),
         Err(ip_error) => ProxyProbe::Failed(format!(
@@ -12468,17 +12817,10 @@ fn spawn_through_tunnel_health_check(
             if session() != probe_session || connection_phase() != ConnectionPhase::Connected {
                 return;
             }
-            let ok = bamdad_core::socks::open_through(
-                port,
-                "example.com",
-                443,
-                Duration::from_secs(8),
-            )
-            .is_ok()
-                || bamdad_core::socks::open_through(
+            let ok = https_probe(port, "https://example.com/", Duration::from_secs(8)).is_ok()
+                || https_probe(
                     port,
-                    "1.1.1.1",
-                    443,
+                    "https://1.1.1.1/cdn-cgi/trace",
                     Duration::from_secs(8),
                 )
                 .is_ok();
@@ -12546,6 +12888,14 @@ fn apply_event(
                 // clear the new proxy's local inbound port, or updates and
                 // subscription fetches fall back to a direct connection that
                 // bypasses the live proxy VPN.
+                let ignored = IGNORE_ENGINE_STOP_SESSION.swap(0, Ordering::SeqCst);
+                if ignored != 0 {
+                    // Proxy verification failure already reported the error and
+                    // performed cleanup before stopping this core. The next
+                    // stop pair is that core's teardown even if a new session
+                    // has already begun.
+                    return;
+                }
                 if connection_is_starting() || connection_is_switching() {
                     return;
                 }
@@ -12664,214 +13014,53 @@ fn apply_event(
                 set_outbound_location(ui, None);
             }
             EngineState::Running => {
-                let newly_connected = record_connection_transition(
-                    ui,
-                    logs,
-                    ConnectionPhase::Connected,
-                    "engine_running",
-                    "",
-                );
-                if newly_connected && RECONNECT.on_connected() {
-                    push_log(ui, logs, "reconnected".to_string());
-                }
-                if newly_connected && RECONNECT.attempts() > 0 {
-                    let stable_epoch = RECONNECT.epoch();
-                    let stable_session = session();
-                    let weak_stable = ui.as_weak();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_secs(30));
-                        let _ = slint::invoke_from_event_loop(move || {
-                            let Some(ui) = weak_stable.upgrade() else {
-                                return;
-                            };
-                            if session() == stable_session
-                                && ui.get_connected()
-                                && RECONNECT.is_stable_epoch(stable_epoch)
-                            {
-                                RECONNECT.mark_stable();
-                            }
-                        });
-                    });
-                }
-                ui.set_connected(true);
-                set_status(&ui, "Connected");
-                if newly_connected {
-                    set_traffic_totals(ui, 0, 0);
-                    start_spark_animation(ui.as_weak());
-                }
-                // Keep a minimum yellow "connecting" state only from the click
-                // itself. If core startup already took longer than that, clear
-                // busy immediately instead of adding a fixed tail delay. The
-                // session check keeps a timer from an earlier connection from
-                // clearing a newer one.
-                let busy_hold = BUSY_SINCE
-                    .lock()
-                    .unwrap()
-                    .take()
-                    .map(|started| busy_hold_remaining(started.elapsed()))
-                    .unwrap_or_default();
-                let connected_session = session();
-                if busy_hold.is_zero() {
-                    ui.set_busy(false);
-                } else {
-                    let weak_busy = ui.as_weak();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(busy_hold);
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if let Some(ui) = weak_busy.upgrade() {
-                                if session() == connected_session && ui.get_connected() {
-                                    ui.set_busy(false);
-                                }
-                            }
-                        });
-                    });
-                }
                 if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
+                    let newly_connected = record_connection_transition(
+                        ui,
+                        logs,
+                        ConnectionPhase::Connected,
+                        "engine_running",
+                        "",
+                    );
+                    if newly_connected && RECONNECT.on_connected() {
+                        push_log(ui, logs, "reconnected".to_string());
+                    }
+                    if newly_connected {
+                        spawn_stable_budget_reset(ui);
+                    }
+                    ui.set_connected(true);
+                    set_status(ui, "Connected");
+                    if newly_connected {
+                        set_traffic_totals(ui, 0, 0);
+                        start_spark_animation(ui.as_weak());
+                    }
+                    clear_busy_after_click_floor(ui);
                     NATIVE_CONNECTED_SESSION.store(session(), Ordering::SeqCst);
                     refresh_native_exit_ips(ui);
-                }
-                if !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
-                    spawn_through_tunnel_health_check(
+                } else {
+                    // Core Running only means the local SOCKS listener is up.
+                    // Keep Connecting/Reconnecting until a real through-proxy
+                    // probe succeeds so an unreachable server never shows a
+                    // green Connected state.
+                    ui.set_connected(false);
+                    ui.set_busy(true);
+                    set_status(
                         ui,
-                        store,
-                        engine,
-                        logs,
-                        VPN_SOCKS_PORT.load(Ordering::Relaxed),
-                        session(),
-                    );
-                    let weak = ui.as_weak();
-                    let logs = logs.clone();
-                    #[cfg(not(target_os = "android"))]
-                    let store = store.clone();
-                    let probe_session = session();
-                    std::thread::spawn(move || {
-                        use std::net::{SocketAddr, TcpStream};
-                        let port = VPN_SOCKS_PORT.load(Ordering::Relaxed);
-                        let addr = SocketAddr::from(([127, 0, 0, 1], port));
-                        let mut ready = false;
-                        for _ in 0..50 {
-                            if TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
-                            {
-                                ready = true;
-                                break;
-                            }
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
-
-                        #[cfg(target_os = "android")]
-                        if ready && session() == probe_session {
-                            wait_android_tunnel_bypasses_current(Duration::from_millis(2200));
-                            if session() != probe_session {
-                                return;
-                            }
-                            crate::stop_kill_switch();
-                            crate::start_android_vpn(port);
-                        }
-
-                        #[cfg(not(target_os = "android"))]
-                        if ready {
-                            let store = store.clone();
-                            let weak = weak.clone();
-                            let logs = logs.clone();
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if session() != probe_session {
-                                    return;
-                                }
-                                if let Some(ui) = weak.upgrade() {
-                                    let settings = store.lock().unwrap().settings.clone();
-                                    maybe_enable_system_proxy(&ui, &settings, &logs);
-                                    start_desktop_tunnel(&ui, &logs, &store, port);
-                                    let profile = store.lock().unwrap().selected_profile().cloned();
-                                    if let Some(profile) = profile {
-                                        resolve_endpoint_async(&ui, &profile);
-                                    }
-                                }
-                            });
-                        }
-
-                        // Resolve the exit address before the slower
-                        // connectivity probe so the UI can show it as soon
-                        // as the proxy answers.
-                        if ready {
-                            let (fast_v4, fast_v6) = fetch_exit_ips_fast(Some(port));
-                            let (ipv4, ipv6) = if fast_v4.is_none() && fast_v6.is_none() {
-                                match fetch_exit_ips(port) {
-                                    Some((v4, v6)) => (v4, v6),
-                                    None => (None, None),
-                                }
-                            } else {
-                                (fast_v4, fast_v6)
-                            };
-                            if ipv4.is_some() || ipv6.is_some() {
-                                let country = ipv4
-                                    .or(ipv6)
-                                    .and_then(|ip| crate::country::lookup(ip).map(str::to_string));
-                                let v4 = ipv4.map(|ip| ip.to_string());
-                                let v6 = ipv6.map(|ip| ip.to_string());
-                                #[cfg(target_os = "android")]
-                                crate::logcat(&format!(
-                                    "public exit: {} {} (via socks)",
-                                    v4.as_deref().unwrap_or("-"),
-                                    v6.as_deref().unwrap_or("-")
-                                ));
-                                let weak_net = weak.clone();
-                                let _ = slint::invoke_from_event_loop(move || {
-                                    let Some(ui) = weak_net.upgrade() else {
-                                        return;
-                                    };
-                                    if session() != probe_session
-                                        || !ui.get_connected()
-                                        || NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
-                                    {
-                                        return;
-                                    }
-                                    set_last_network(
-                                        v4.as_deref(),
-                                        v6.as_deref(),
-                                        country.as_deref(),
-                                    );
-                                    set_network_text(
-                                        &ui,
-                                        v4.as_deref().unwrap_or_default(),
-                                        v6.as_deref().unwrap_or_default(),
-                                    );
-                                    set_outbound_location(&ui, country.as_deref());
-                                });
-                            }
-                        }
-
-                        let (message, status) = if !ready {
-                            (
-                                format!("proxy check: SOCKS 127.0.0.1:{port} never opened"),
-                                Some("Proxy unreachable"),
-                            )
+                        if RECONNECT.is_active() {
+                            "Reconnecting…"
                         } else {
-                            match proxy_probe(port) {
-                                ProxyProbe::Ok(message) => (message, None),
-                                ProxyProbe::Dns(message) => (message, Some("Proxy DNS issue")),
-                                ProxyProbe::Failed(message) => (message, Some("Proxy unreachable")),
-                            }
-                        };
-
-                        #[cfg(target_os = "android")]
-                        crate::logcat(&message);
-                        let _ = slint::invoke_from_event_loop(move || {
-                            if session() != probe_session {
-                                return;
-                            }
-                            if let Some(ui) = weak.upgrade() {
-                                push_log(&ui, &logs, message);
-                                if let Some(status) = status {
-                                    if ui.get_connected() {
-                                        set_status(&ui, status);
-                                    }
-                                }
-                            }
-                        });
-                    });
+                            "Connecting…"
+                        },
+                    );
+                    spawn_proxy_verification(ui, store, engine, logs);
                 }
             }
             EngineState::Stopping => {
+                if IGNORE_ENGINE_STOP_SESSION.load(Ordering::SeqCst) != 0 {
+                    // Stopping is the first half of an engine stop requested
+                    // after proxy verification already reported the failure.
+                    return;
+                }
                 let switching = connection_is_switching();
                 if !switching {
                     ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
