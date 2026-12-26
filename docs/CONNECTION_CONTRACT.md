@@ -28,8 +28,9 @@ The UI may show `Connected` only while all applicable conditions hold:
    - Desktop TUN: the helper TUN is ready, the OS route sends traffic into the
      TUN (verified against the actual helper/interface address, including
      server-pushed OpenVPN addresses), and system DNS resolves through the
-     selected resolver. Split tunnels verify their configured routes through
-     the TUN source address.
+     selected resolver. Split tunnels verify the helper's installed effective
+     routes (after bypass subtraction and including pushed routes) through the
+     TUN source address.
 4. **Split routing and bypasses are installed.** Route installation failures
    are fatal rather than silently partially configured.
 5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels
@@ -53,6 +54,11 @@ The UI may show `Connected` only while all applicable conditions hold:
    Android native DNS/Android VPN option errors are fatal or explicitly
    corrected before `Connected` is shown; split/allow policies must not widen
    to unintended capture.
+11. **Kill-switch arming is acknowledged.** Android kill-switch requests carry
+   a monotonic generation; start, establish, and revoke failures are reported
+   to Rust and retried with bounded backoff while the sinkhole is still
+   requested, and an external takeover is never mistaken for internal
+   handover.
 
 Desktop kill-switch scope: the desktop app can keep an existing helper TUN in
 place across core restarts. If the privileged helper itself exits, the OS
