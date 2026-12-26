@@ -81,6 +81,8 @@ struct Options {
     gid: Option<u32>,
     control_file: Option<PathBuf>,
     control_ack: Option<PathBuf>,
+    dns_relay_port: Option<u16>,
+    relay_dns: Vec<String>,
     raw_tun: bool,
     exec: Vec<String>,
 }
@@ -129,6 +131,11 @@ impl Options {
                 "--gid" => options.gid = Some(value()?.parse().map_err(|_| "bad --gid")?),
                 "--control-file" => options.control_file = Some(PathBuf::from(value()?)),
                 "--control-ack" => options.control_ack = Some(PathBuf::from(value()?)),
+                "--dns-relay-port" => {
+                    options.dns_relay_port =
+                        Some(value()?.parse().map_err(|_| "bad --dns-relay-port")?)
+                }
+                "--relay-dns" => options.relay_dns.push(value()?),
                 "--raw-tun" => options.raw_tun = true,
                 "--exec" => {
                     options.exec = rest.collect();
@@ -172,6 +179,7 @@ fn up(options: Options) -> Result<(), String> {
     let mut child: Option<std::process::Child> = None;
     let mut payload_fd: Option<i32> = None;
     let mut fatal_error: Option<String> = None;
+    let mut relay: Option<crate::dns_relay::DnsRelay> = None;
 
     let gateway4 = if options.default {
         default_gateway()
@@ -295,6 +303,20 @@ fn up(options: Options) -> Result<(), String> {
             dns_services = apply_dns(&options.dns, &options.dns_method)?;
         }
 
+        if let Some(port) = options.dns_relay_port {
+            let binding = crate::dns_relay::RelayBinding {
+                index4: default_interface_index(false),
+                index6: default_interface_index(true),
+                ..Default::default()
+            };
+            let upstreams = if options.relay_dns.is_empty() {
+                options.dns.as_slice()
+            } else {
+                options.relay_dns.as_slice()
+            };
+            relay = Some(crate::dns_relay::start(port, upstreams, binding)?);
+        }
+
         install_signal_handlers();
 
         // utun frames carry a 4-byte address-family header that OpenVPN3 and
@@ -334,6 +356,7 @@ fn up(options: Options) -> Result<(), String> {
     })();
 
     if let Err(error) = setup {
+        drop(relay.take());
         if let Some(mut child) = child.take() {
             stop_payload(&mut child);
         }
@@ -442,6 +465,7 @@ fn up(options: Options) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(100));
     }
 
+    drop(relay.take());
     if let Some(mut child) = child {
         stop_payload(&mut child);
     }
@@ -605,6 +629,23 @@ fn default_gateway() -> Option<String> {
 
 fn default_gateway6() -> Option<String> {
     gateway_for(&["-n", "get", "-inet6", "default"])
+}
+
+fn default_interface_index(ipv6: bool) -> Option<u32> {
+    let args: &[&str] = if ipv6 {
+        &["-n", "get", "-inet6", "default"]
+    } else {
+        &["-n", "get", "default"]
+    };
+    let output = Command::new("route").args(args).output().ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let name = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("interface:"))?
+        .trim();
+    let name = std::ffi::CString::new(name).ok()?;
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    (index != 0).then_some(index)
 }
 
 fn gateway_for(args: &[&str]) -> Option<String> {

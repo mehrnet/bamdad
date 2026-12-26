@@ -299,6 +299,9 @@ pub fn measure_profile_with_settings(
     settings.socks_port = socks_port;
     settings.http_port = http_port;
     settings.system_proxy = false;
+    // An isolated probe core does not own the desktop tunnel helper or its
+    // loopback DNS relay, so it must keep its real DNS upstreams.
+    settings.tunnel_mode = false;
 
     // prepare_config injects the same DNS/geodata/API handling the real
     // engine uses. Replace the inbounds afterwards so a custom config's fixed

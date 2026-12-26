@@ -596,6 +596,7 @@ name = "bamdad-tun-helper"
 version = "2.3.2"
 dependencies = [
  "libc",
+ "socket2",
  "windows-sys 0.59.0",
 ]
 

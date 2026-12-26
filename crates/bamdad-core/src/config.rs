@@ -22,6 +22,9 @@ pub const DEFAULT_RECONNECT_MAX_DELAY_SECS: u32 = 30;
 pub const DEFAULT_DNS_CACHE_TTL_SECS: u32 = 600;
 pub const MIN_DNS_CACHE_TTL_SECS: u32 = 30;
 pub const MAX_DNS_CACHE_TTL_SECS: u32 = 86_400;
+/// Loopback DNS-over-TCP relay owned by the desktop tunnel helper.
+pub const DESKTOP_DNS_RELAY_HOST: &str = "127.0.0.1";
+pub const DESKTOP_DNS_RELAY_PORT: u16 = 15353;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -1203,15 +1206,99 @@ fn rewrite_dns_tag_references(
     }
 }
 
+/// DNS upstream IPs for the desktop tunnel helper's loopback relay. This
+/// mirrors what prepare_config would inject before it is rewritten to the
+/// loopback relay: Custom DNS wins, then the profile's existing DNS servers,
+/// then the built-in plain-TCP defaults.
+pub fn desktop_dns_upstreams(
+    core: CoreKind,
+    config: &Value,
+    settings: &AppSettings,
+) -> Vec<String> {
+    let custom = custom_dns_servers(settings);
+    if !custom.is_empty() {
+        return custom;
+    }
+    let mut out: Vec<String> = Vec::new();
+    if let Some(servers) = config
+        .get("dns")
+        .and_then(|dns| dns.get("servers"))
+        .and_then(Value::as_array)
+    {
+        for server in servers {
+            let raw = match core {
+                CoreKind::Xray => match server {
+                    Value::String(value) => Some(value.as_str()),
+                    Value::Object(object) => object
+                        .get("address")
+                        .and_then(Value::as_str)
+                        .or_else(|| object.get("server").and_then(Value::as_str)),
+                    _ => None,
+                },
+                CoreKind::SingBox => server
+                    .get("server")
+                    .and_then(Value::as_str)
+                    .or_else(|| server.get("address").and_then(Value::as_str)),
+            };
+            if let Some(ip) = raw.and_then(dns_server_ip) {
+                if !out.contains(&ip) {
+                    out.push(ip);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
+    }
+    out
+}
+
+fn dns_server_ip(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+        return Some(ip.to_string());
+    }
+    let after_scheme = trimmed
+        .split_once("://")
+        .map(|(_, value)| value)
+        .unwrap_or(trimmed);
+    let host = after_scheme
+        .split('/')
+        .next()
+        .unwrap_or(after_scheme)
+        .trim();
+    if let Ok(address) = host.parse::<std::net::SocketAddr>() {
+        return Some(address.ip().to_string());
+    }
+    host.trim_matches(['[', ']'])
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .map(|ip| ip.to_string())
+}
+
 pub(crate) fn ensure_dns_route(
     core: CoreKind,
     object: &mut serde_json::Map<String, Value>,
     settings: &AppSettings,
 ) {
+    let relay = !cfg!(target_os = "android") && settings.tunnel_mode;
     match core {
         CoreKind::Xray => {
             let custom = custom_dns_servers(settings);
-            if !custom.is_empty() {
+            if relay {
+                let dns = object.entry("dns".to_string()).or_insert_with(|| json!({}));
+                if !dns.is_object() {
+                    *dns = json!({});
+                }
+                if let Some(dns) = dns.as_object_mut() {
+                    dns.insert(
+                        "servers".into(),
+                        json!([format!(
+                            "tcp://{DESKTOP_DNS_RELAY_HOST}:{DESKTOP_DNS_RELAY_PORT}"
+                        )]),
+                    );
+                }
+            } else if !custom.is_empty() {
                 let servers: Vec<String> = custom
                     .iter()
                     .map(|address| {
@@ -1279,7 +1366,53 @@ pub(crate) fn ensure_dns_route(
         }
         CoreKind::SingBox => {
             let custom = custom_dns_servers(settings);
-            if !custom.is_empty() {
+            if relay {
+                let old_tags: std::collections::HashSet<String> = object
+                    .get("dns")
+                    .and_then(|dns| dns.get("servers"))
+                    .and_then(Value::as_array)
+                    .map(|servers| {
+                        servers
+                            .iter()
+                            .filter_map(|server| {
+                                server
+                                    .get("tag")
+                                    .and_then(Value::as_str)
+                                    .map(ToOwned::to_owned)
+                            })
+                            .filter(|tag| !tag.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let new_tag = object
+                    .get("dns")
+                    .and_then(|dns| dns.get("servers"))
+                    .and_then(Value::as_array)
+                    .and_then(|servers| servers.first())
+                    .and_then(|server| server.get("tag"))
+                    .and_then(Value::as_str)
+                    .filter(|tag| !tag.is_empty())
+                    .unwrap_or("dns-1")
+                    .to_string();
+                let dns = object.entry("dns".to_string()).or_insert_with(|| json!({}));
+                if !dns.is_object() {
+                    *dns = json!({});
+                }
+                if let Some(dns) = dns.as_object_mut() {
+                    dns.insert(
+                        "servers".into(),
+                        json!([{
+                            "type": "tcp",
+                            "tag": new_tag,
+                            "server": DESKTOP_DNS_RELAY_HOST,
+                            "server_port": DESKTOP_DNS_RELAY_PORT
+                        }]),
+                    );
+                }
+                if !old_tags.is_empty() {
+                    rewrite_dns_tag_references(object, &old_tags, &new_tag);
+                }
+            } else if !custom.is_empty() {
                 // Remember tags from the replaced DNS server list and migrate
                 // rules/final/default resolver references to the new first
                 // server. Leaving them pointed at removed tags fails startup or
@@ -1912,6 +2045,98 @@ mod tests {
         assert_eq!(prepared["route"]["rules"][0]["action"], "hijack-dns");
         assert_eq!(prepared["route"]["rules"][1]["server"], "dns-1");
         assert_eq!(prepared["route"]["rules"][2]["server"], "dns-1");
+    }
+
+    #[test]
+    fn tunnel_mode_routes_proxy_dns_through_desktop_relay() {
+        let settings = AppSettings {
+            tunnel_mode: true,
+            ..AppSettings::default()
+        };
+        let xray =
+            prepare_config(CoreKind::Xray, &default_profile().config, &settings, 12345).unwrap();
+        assert_eq!(xray["dns"]["servers"], json!(["tcp://127.0.0.1:15353"]));
+        assert!(xray["routing"]["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule["outboundTag"] == "dns-out" && rule["port"] == 53));
+
+        let profile = default_profiles().remove(1);
+        let singbox = prepare_config(CoreKind::SingBox, &profile.config, &settings, 23456).unwrap();
+        assert_eq!(singbox["dns"]["servers"][0]["type"], "tcp");
+        assert_eq!(singbox["dns"]["servers"][0]["server"], "127.0.0.1");
+        assert_eq!(singbox["dns"]["servers"][0]["server_port"], 15353);
+        assert_eq!(singbox["route"]["rules"][0]["action"], "hijack-dns");
+
+        let custom_before = AppSettings {
+            tunnel_mode: true,
+            custom_dns: "9.9.9.9".to_string(),
+            ..AppSettings::default()
+        };
+        let custom = prepare_config(
+            CoreKind::SingBox,
+            &json!({
+                "dns": {
+                    "servers": [
+                        { "type": "udp", "tag": "google", "server": "8.8.8.8" },
+                        { "type": "udp", "tag": "cloudflare", "server": "1.1.1.1" }
+                    ],
+                    "final": "google",
+                    "rules": [{ "domain": ["example.com"], "server": "cloudflare" }]
+                },
+                "route": {
+                    "default_domain_resolver": "google",
+                    "rules": [{ "action": "resolve", "server": "cloudflare" }]
+                },
+                "outbounds": [{ "type": "direct", "tag": "direct" }]
+            }),
+            &custom_before,
+            23456,
+        )
+        .unwrap();
+        assert_eq!(custom["dns"]["servers"].as_array().unwrap().len(), 1);
+        assert_eq!(custom["dns"]["final"], "google");
+        assert_eq!(custom["dns"]["rules"][0]["server"], "google");
+        assert_eq!(custom["route"]["default_domain_resolver"], "google");
+        // ensure_dns_route prepends the port-53 hijack rule at index 0.
+        assert_eq!(custom["route"]["rules"][0]["action"], "hijack-dns");
+        assert_eq!(custom["route"]["rules"][1]["server"], "google");
+    }
+
+    #[test]
+    fn desktop_dns_upstreams_mirror_profile_dns() {
+        let mut settings = AppSettings::default();
+        let singbox = default_profiles().remove(1);
+        assert_eq!(
+            desktop_dns_upstreams(CoreKind::SingBox, &singbox.config, &settings),
+            vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
+        );
+        settings.custom_dns = "9.9.9.9, 149.112.112.112".to_string();
+        assert_eq!(
+            desktop_dns_upstreams(CoreKind::SingBox, &singbox.config, &settings),
+            vec!["9.9.9.9".to_string(), "149.112.112.112".to_string()]
+        );
+        settings.custom_dns.clear();
+        let custom = json!({
+            "dns": {
+                "servers": [
+                    { "type": "tcp", "tag": "a", "server": "1.1.1.1" },
+                    { "type": "https", "tag": "b", "server": "dns.google" }
+                ]
+            }
+        });
+        assert_eq!(
+            desktop_dns_upstreams(CoreKind::SingBox, &custom, &settings),
+            vec!["1.1.1.1".to_string()]
+        );
+        let xray = json!({
+            "dns": { "servers": ["tcp://9.9.9.9", "https://1.1.1.1/dns-query"] }
+        });
+        assert_eq!(
+            desktop_dns_upstreams(CoreKind::Xray, &xray, &settings),
+            vec!["9.9.9.9".to_string(), "1.1.1.1".to_string()]
+        );
     }
 
     #[test]

@@ -61,7 +61,9 @@ fn usage() -> String {
         [--dns-method auto|resolved|file] \
         [--resolv-conf FILE] \
         [--state FILE] [--stop-file FILE] [--restart-file FILE] [--parent-pid PID] \
-        [--uid UID] [--gid GID] [--no-default] [--exec PROGRAM [ARGS...]]
+        [--uid UID] [--gid GID] [--no-default] \
+        [--dns-relay-port PORT] [--relay-dns ADDR]... \
+        [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE
 
 'up' configures a TUN device, routes the default through it, keeps the
@@ -91,6 +93,8 @@ struct Options {
     no_default: bool,
     control_file: Option<PathBuf>,
     control_ack: Option<PathBuf>,
+    dns_relay_port: Option<u16>,
+    relay_dns: Vec<String>,
     exec: Vec<String>,
 }
 
@@ -144,6 +148,14 @@ impl Options {
                 "--no-default" => options.no_default = true,
                 "--control-file" => options.control_file = Some(PathBuf::from(value(&mut rest)?)),
                 "--control-ack" => options.control_ack = Some(PathBuf::from(value(&mut rest)?)),
+                "--dns-relay-port" => {
+                    options.dns_relay_port = Some(
+                        value(&mut rest)?
+                            .parse()
+                            .map_err(|_| "bad --dns-relay-port")?,
+                    )
+                }
+                "--relay-dns" => options.relay_dns.push(value(&mut rest)?),
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -237,6 +249,8 @@ fn up(options: Options) -> Result<(), String> {
     let mut dns = DnsMethod::None;
     let mut child: Option<std::process::Child> = None;
     let mut fatal_error: Option<String> = None;
+    let mut relay: Option<crate::dns_relay::DnsRelay> = None;
+    let mut relay_routes: Vec<(bool, DefaultRoute)> = Vec::new();
 
     let setup = (|| -> Result<(), String> {
         run_ip(&["addr", "add", &options.address, "dev", &options.name])?;
@@ -323,6 +337,43 @@ fn up(options: Options) -> Result<(), String> {
             )?;
         }
 
+        // The loopback DNS relay must leave through the physical link. In a
+        // full tunnel the original default route was replaced, so install a
+        // high-metric physical default that only sockets bound to that device
+        // (SO_BINDTODEVICE) select. Ordinary traffic still takes the metric-0
+        // TUN default, and the route is removed on stop/recovery.
+        if let Some(port) = options.dns_relay_port {
+            if !split {
+                if let Some(route) = snapshot_default.as_deref().and_then(parse_default) {
+                    add_relay_default(false, &route)?;
+                    relay_routes.push((false, route));
+                }
+                if let Some(route) = snapshot_default6.as_deref().and_then(parse_default) {
+                    add_relay_default(true, &route)?;
+                    relay_routes.push((true, route));
+                }
+            }
+            let dev4 = snapshot_default
+                .as_deref()
+                .and_then(parse_default)
+                .map(|route| route.dev);
+            let dev6 = snapshot_default6
+                .as_deref()
+                .and_then(parse_default)
+                .map(|route| route.dev);
+            let binding = crate::dns_relay::RelayBinding {
+                dev4,
+                dev6,
+                ..Default::default()
+            };
+            let upstreams = if options.relay_dns.is_empty() {
+                options.dns.as_slice()
+            } else {
+                options.relay_dns.as_slice()
+            };
+            relay = Some(crate::dns_relay::start(port, upstreams, binding)?);
+        }
+
         install_signal_handlers();
 
         // Spawn the payload before publishing the ready state file so the app
@@ -347,6 +398,7 @@ fn up(options: Options) -> Result<(), String> {
                 &dns,
                 &options.resolv,
                 &options.name,
+                &relay_routes,
             )?;
         }
         Ok(())
@@ -364,7 +416,9 @@ fn up(options: Options) -> Result<(), String> {
         );
     };
     if let Err(error) = setup {
+        drop(relay.take());
         cleanup(&mut child, &dns, &added);
+        delete_relay_routes(&relay_routes);
         if let Some(path) = &options.state {
             let _ = fs::remove_file(path);
         }
@@ -451,6 +505,7 @@ fn up(options: Options) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(100));
     }
 
+    drop(relay.take());
     if let Some(mut child) = child {
         stop_payload(&mut child);
     }
@@ -461,6 +516,7 @@ fn up(options: Options) -> Result<(), String> {
         snapshot_default6.as_deref(),
         &added,
     );
+    delete_relay_routes(&relay_routes);
     if let Some(path) = &options.stop_file {
         let _ = fs::remove_file(path);
     }
@@ -490,11 +546,32 @@ fn down(options: Options) -> Result<(), String> {
     let mut dns_value = String::new();
     let mut resolv = PathBuf::from("/etc/resolv.conf");
     let mut iface = String::new();
+    let mut relay_routes: Vec<(bool, DefaultRoute)> = Vec::new();
     for line in text.lines() {
         if let Some(value) = line.strip_prefix("default=") {
             default = Some(value.to_string()).filter(|value| !value.is_empty());
         } else if let Some(value) = line.strip_prefix("default6=") {
             default6 = Some(value.to_string()).filter(|value| !value.is_empty());
+        } else if let Some(value) = line.strip_prefix("relay4=") {
+            if let Some((via, dev)) = value.split_once('|') {
+                relay_routes.push((
+                    false,
+                    DefaultRoute {
+                        via: (!via.is_empty()).then(|| via.to_string()),
+                        dev: dev.to_string(),
+                    },
+                ));
+            }
+        } else if let Some(value) = line.strip_prefix("relay6=") {
+            if let Some((via, dev)) = value.split_once('|') {
+                relay_routes.push((
+                    true,
+                    DefaultRoute {
+                        via: (!via.is_empty()).then(|| via.to_string()),
+                        dev: dev.to_string(),
+                    },
+                ));
+            }
         } else if let Some(value) = line.strip_prefix("bypass=") {
             added.push(value.to_string());
         } else if let Some(value) = line.strip_prefix("route=") {
@@ -532,6 +609,7 @@ fn down(options: Options) -> Result<(), String> {
         }
     }
     restore(default.as_deref(), default6.as_deref(), &added);
+    delete_relay_routes(&relay_routes);
     let _ = fs::remove_file(&path);
     println!("stopped");
     Ok(())
@@ -786,6 +864,40 @@ fn parse_default(line: &str) -> Option<DefaultRoute> {
     Some(DefaultRoute { via, dev: dev? })
 }
 
+const RELAY_ROUTE_METRIC: u32 = 60_000;
+
+fn relay_route_args(ipv6: bool, operation: &str, route: &DefaultRoute) -> Vec<String> {
+    let mut args = Vec::new();
+    if ipv6 {
+        args.push("-6".to_string());
+    }
+    args.push("route".to_string());
+    args.push(operation.to_string());
+    args.push("default".to_string());
+    if let Some(via) = &route.via {
+        args.push("via".to_string());
+        args.push(via.clone());
+    }
+    args.extend([
+        "dev".to_string(),
+        route.dev.clone(),
+        "metric".to_string(),
+        RELAY_ROUTE_METRIC.to_string(),
+    ]);
+    args
+}
+
+fn add_relay_default(ipv6: bool, route: &DefaultRoute) -> Result<(), String> {
+    run_ip_owned(&relay_route_args(ipv6, "add", route))
+        .map_err(|error| format!("physical DNS relay route: {error}"))
+}
+
+fn delete_relay_routes(routes: &[(bool, DefaultRoute)]) {
+    for (ipv6, route) in routes.iter().rev() {
+        let _ = run_ip_owned(&relay_route_args(*ipv6, "del", route));
+    }
+}
+
 fn write_state(
     path: &PathBuf,
     default: Option<&str>,
@@ -795,10 +907,19 @@ fn write_state(
     dns: &DnsMethod,
     resolv: &std::path::Path,
     iface: &str,
+    relay_routes: &[(bool, DefaultRoute)],
 ) -> Result<(), String> {
     let mut text = String::new();
     text.push_str(&format!("default={}\n", default.unwrap_or("")));
     text.push_str(&format!("default6={}\n", default6.unwrap_or("")));
+    for (ipv6, route) in relay_routes {
+        let key = if *ipv6 { "relay6" } else { "relay4" };
+        text.push_str(&format!(
+            "{key}={}|{}\n",
+            route.via.as_deref().unwrap_or(""),
+            route.dev
+        ));
+    }
     for cidr in added {
         text.push_str(&format!("bypass={cidr}\n"));
     }
@@ -1358,6 +1479,30 @@ mod tests {
         assert!(!absent.exists());
         assert!(!PathBuf::from(format!("{}.bamdad-backup", absent.display())).exists());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn relay_default_route_uses_high_metric_and_physical_gateway() {
+        let route = parse_default("default via 192.0.2.1 dev eth0 proto dhcp").unwrap();
+        assert_eq!(
+            relay_route_args(false, "add", &route),
+            vec![
+                "route",
+                "add",
+                "default",
+                "via",
+                "192.0.2.1",
+                "dev",
+                "eth0",
+                "metric",
+                "60000"
+            ]
+        );
+        let onlink = parse_default("default dev ppp0").unwrap();
+        assert_eq!(
+            relay_route_args(true, "del", &onlink),
+            vec!["-6", "route", "del", "default", "dev", "ppp0", "metric", "60000"]
+        );
     }
 
     #[test]

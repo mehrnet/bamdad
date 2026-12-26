@@ -4,6 +4,7 @@
 //! Wintun adapter and this helper configures routing and DNS around it.
 
 mod cidr;
+mod dns_relay;
 
 #[cfg(target_os = "linux")]
 mod linux;

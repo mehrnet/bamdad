@@ -482,6 +482,9 @@ pub fn tunnel_latency(
     probe_settings.socks_port = socks_port;
     probe_settings.http_port = http_port;
     probe_settings.system_proxy = false;
+    // The disposable probe core is not behind the desktop tunnel helper's
+    // loopback DNS relay.
+    probe_settings.tunnel_mode = false;
 
     let prepared = config::prepare_config(core, config, &probe_settings, api_port)?;
     let _process = launch_core(

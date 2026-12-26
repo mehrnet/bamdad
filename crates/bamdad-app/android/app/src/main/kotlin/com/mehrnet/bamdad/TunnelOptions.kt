@@ -117,6 +117,11 @@ object TunnelOptions {
         // and prevents selecting only Bamdad from silently widening an
         // allow-list VPN to every app.
         val apps = splitAppsFor(selfPackage)
+        if (splitMode == "allow" && apps.isEmpty()) {
+            // An allow-list that selects nothing would otherwise leave the
+            // VpnService with no allowed apps and widen capture to every app.
+            return "allow-only split tunneling requires at least one selected app"
+        }
         when (splitMode) {
             "allow" -> apps.forEach { pkg ->
                 record("allow $pkg") { builder.addAllowedApplication(pkg) }

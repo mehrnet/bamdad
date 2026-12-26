@@ -80,6 +80,8 @@ struct Options {
     parent_pid: Option<u32>,
     control_file: Option<PathBuf>,
     control_ack: Option<PathBuf>,
+    dns_relay_port: Option<u16>,
+    relay_dns: Vec<String>,
     exec: Vec<String>,
 }
 
@@ -122,6 +124,11 @@ impl Options {
                 }
                 "--control-file" => options.control_file = Some(PathBuf::from(value()?)),
                 "--control-ack" => options.control_ack = Some(PathBuf::from(value()?)),
+                "--dns-relay-port" => {
+                    options.dns_relay_port =
+                        Some(value()?.parse().map_err(|_| "bad --dns-relay-port")?)
+                }
+                "--relay-dns" => options.relay_dns.push(value()?),
                 "--error-file" => {
                     let _ = value()?;
                 }
@@ -224,6 +231,7 @@ fn up(options: Options) -> Result<(), String> {
     };
     let mut added: Vec<String> = Vec::new();
     let mut split_sources: Vec<String> = Vec::new();
+    let mut relay: Option<crate::dns_relay::DnsRelay> = None;
 
     let setup = (|| -> Result<(), String> {
         // The sidecar creates the adapter; wait for it before configuring. A fresh
@@ -394,6 +402,20 @@ fn up(options: Options) -> Result<(), String> {
             }
         }
 
+        if let Some(port) = options.dns_relay_port {
+            let binding = crate::dns_relay::RelayBinding {
+                index4: default_interface_index(false),
+                index6: default_interface_index(true),
+                ..Default::default()
+            };
+            let upstreams = if options.relay_dns.is_empty() {
+                options.dns.as_slice()
+            } else {
+                options.relay_dns.as_slice()
+            };
+            relay = Some(crate::dns_relay::start(port, upstreams, binding)?);
+        }
+
         if let Some(path) = &options.state {
             let mut text = format!("device={}\npid={}\n", options.name, std::process::id());
             if let Some(stop) = &options.stop_file {
@@ -411,6 +433,7 @@ fn up(options: Options) -> Result<(), String> {
     })();
 
     if let Err(error) = setup {
+        drop(relay.take());
         remove_routes(&added, &options.name);
         if let Some(mut child) = child.take() {
             let _ = child.kill();
@@ -467,6 +490,7 @@ fn up(options: Options) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(100));
     }
 
+    drop(relay.take());
     if let Some(mut child) = child {
         let _ = child.kill();
         let _ = child.wait();
@@ -765,6 +789,18 @@ fn default_gateway6() -> Option<(String, String)> {
     let line = text.trim();
     let (alias, gateway) = line.split_once('|')?;
     Some((alias.trim().to_string(), gateway.trim().to_string()))
+}
+
+fn default_interface_index(ipv6: bool) -> Option<u32> {
+    let prefix = if ipv6 { "::/0" } else { "0.0.0.0/0" };
+    let script = format!(
+        "(Get-NetRoute -DestinationPrefix '{prefix}' -ErrorAction SilentlyContinue | Sort-Object {{ $_.RouteMetric + $_.InterfaceMetric }} | Select-Object -First 1).InterfaceIndex"
+    );
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 fn netmask(prefix: u8) -> String {

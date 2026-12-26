@@ -499,6 +499,7 @@ pub fn start(
     bypass: &[String],
     dns: &[String],
     routes: &[String],
+    relay_dns: &[String],
 ) -> Result<String, String> {
     let token = begin_request();
     let _lifecycle = LIFECYCLE.lock().unwrap();
@@ -587,6 +588,19 @@ pub fn start(
     args.push(control.display().to_string());
     args.push("--control-ack".into());
     args.push(ack.display().to_string());
+    // The core's DNS server points at this loopback relay in tunnel mode so
+    // the core cannot loop its own upstream queries back through the TUN.
+    args.push("--dns-relay-port".into());
+    args.push(bamdad_core::config::DESKTOP_DNS_RELAY_PORT.to_string());
+    let relay_upstreams: Vec<&String> = if relay_dns.is_empty() {
+        dns.iter().collect()
+    } else {
+        relay_dns.iter().collect()
+    };
+    for server in relay_upstreams {
+        args.push("--relay-dns".into());
+        args.push(server.clone());
+    }
     args.push("--exec".into());
     args.push(tun2socks.display().to_string());
     args.extend(sidecar_args(socks_port));

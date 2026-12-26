@@ -2496,6 +2496,10 @@ pub(crate) fn background_proxy_failure(generation: u64) {
         engine.stop();
     }
     crate::stop_android_vpn();
+    #[cfg(not(target_os = "android"))]
+    if !(KILL_SWITCH.load(Ordering::SeqCst) && crate::desktop_tun::active()) {
+        stop_desktop_tunnel_async();
+    }
     if let Ok(mut machine) = connection_machine().lock() {
         machine.set_session(current);
         machine.transition(ConnectionPhase::Failed, "background_proxy_failure", "");
@@ -2531,6 +2535,10 @@ pub(crate) fn background_session_failure() {
     IGNORE_ENGINE_STOP_SESSION.store(current, Ordering::SeqCst);
     crate::stop_native_tunnel();
     crate::stop_android_vpn();
+    #[cfg(not(target_os = "android"))]
+    if !(KILL_SWITCH.load(Ordering::SeqCst) && crate::desktop_tun::active()) {
+        stop_desktop_tunnel_async();
+    }
     if let Some(engine) = ENGINE_HANDLE.lock().unwrap().clone() {
         engine.stop();
     }
@@ -3251,7 +3259,7 @@ pub(crate) fn init_attached(
     }
     if attach_proxy_post_connect {
         let port = VPN_SOCKS_PORT.load(Ordering::Relaxed);
-        spawn_proxy_post_connect(ui, &store, &engine, &logs, port, session());
+        spawn_proxy_post_connect(ui, &store, &engine, &logs, port, session(), None);
     }
     if attach_error_cleanup {
         NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
@@ -11656,52 +11664,78 @@ fn spawn_proxy_verification(
         enum Outcome {
             Verified {
                 message: String,
+                tunnel_setup: Option<DesktopTunnelSetup>,
             },
             Failed {
                 message: String,
                 summary: &'static str,
             },
         }
-        let outcome = if !wait_local_tcp(port, Duration::from_secs(5)) {
-            Outcome::Failed {
-                message: format!("proxy check: SOCKS 127.0.0.1:{port} never opened"),
-                summary: "Proxy unreachable",
+        let mut tunnel_setup: Option<DesktopTunnelSetup> = None;
+        let probe_result: Result<String, (String, &'static str)> = (|| {
+            if !wait_local_tcp(port, Duration::from_secs(5)) {
+                return Err((
+                    format!("proxy check: SOCKS 127.0.0.1:{port} never opened"),
+                    "Proxy unreachable",
+                ));
             }
-        } else {
+            // A desktop tunnel captures the proxy core's own DNS sockets too.
+            // Bring up the helper (and its loopback DNS relay) before probing
+            // the core so the generated config's relay DNS upstream is live.
+            #[cfg(not(target_os = "android"))]
+            {
+                let tunnel_mode = store
+                    .lock()
+                    .map(|guard| guard.settings.tunnel_mode)
+                    .unwrap_or(false);
+                if tunnel_mode {
+                    if session() != probe_session {
+                        return Err((
+                            "connection attempt was superseded".to_string(),
+                            "Proxy unreachable",
+                        ));
+                    }
+                    let setup = setup_desktop_tunnel(&store, &logs, port, probe_session).map_err(
+                        |error| (format!("tunnel mode: {error}"), "Desktop tunnel failed"),
+                    )?;
+                    tunnel_setup = Some(setup);
+                }
+            }
             match proxy_probe(port) {
                 ProxyProbe::Ok(message) => {
                     if http_port > 0 && http_port != port {
                         if !wait_local_tcp(http_port, Duration::from_secs(3)) {
-                            Outcome::Failed {
-                                message: format!(
+                            Err((
+                                format!(
                                     "proxy check: HTTP proxy 127.0.0.1:{http_port} never opened"
                                 ),
-                                summary: "HTTP proxy unreachable",
-                            }
+                                "HTTP proxy unreachable",
+                            ))
                         } else {
                             match http_proxy_probe(http_port) {
-                                Ok(()) => Outcome::Verified { message },
-                                Err(error) => Outcome::Failed {
-                                    message: format!(
+                                Ok(()) => Ok(message),
+                                Err(error) => Err((
+                                    format!(
                                         "proxy check FAILED via HTTP proxy 127.0.0.1:{http_port}: {error}"
                                     ),
-                                    summary: "HTTP proxy unreachable",
-                                },
+                                    "HTTP proxy unreachable",
+                                )),
                             }
                         }
                     } else {
-                        Outcome::Verified { message }
+                        Ok(message)
                     }
                 }
-                ProxyProbe::Dns(message) => Outcome::Failed {
-                    message,
-                    summary: "Proxy DNS issue",
-                },
-                ProxyProbe::Failed(message) => Outcome::Failed {
-                    message,
-                    summary: "Proxy unreachable",
-                },
+                ProxyProbe::Dns(message) => Err((message, "Proxy DNS issue")),
+                ProxyProbe::Failed(message) => Err((message, "Proxy unreachable")),
             }
+        })();
+        let outcome = match probe_result {
+            Ok(message) => Outcome::Verified {
+                message,
+                tunnel_setup,
+            },
+            Err((message, summary)) => Outcome::Failed { message, summary },
         };
         let _ = slint::invoke_from_event_loop(move || {
             if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) == probe_session {
@@ -11717,13 +11751,24 @@ fn spawn_proxy_verification(
                 return;
             }
             match outcome {
-                Outcome::Verified { message } => {
+                Outcome::Verified {
+                    message,
+                    tunnel_setup,
+                } => {
                     PROXY_VERIFIED_SESSION.store(probe_session, Ordering::SeqCst);
                     #[cfg(target_os = "android")]
                     crate::logcat(&message);
                     if let Some(ui) = weak.upgrade() {
                         push_log(&ui, &logs, message);
-                        spawn_proxy_post_connect(&ui, &store, &engine, &logs, port, probe_session);
+                        spawn_proxy_post_connect(
+                            &ui,
+                            &store,
+                            &engine,
+                            &logs,
+                            port,
+                            probe_session,
+                            tunnel_setup,
+                        );
                     }
                     // With no Activity attached, reattach sees the verified
                     // marker and resumes spawn_proxy_post_connect.
@@ -11764,10 +11809,11 @@ fn spawn_proxy_post_connect(
     logs: &LogBuffer,
     port: u16,
     probe_session: u64,
+    prepared_tunnel: Option<DesktopTunnelSetup>,
 ) {
     #[cfg(target_os = "android")]
     {
-        let _ = (ui, store, engine, logs);
+        let _ = (ui, store, engine, logs, prepared_tunnel);
         std::thread::spawn(move || {
             wait_android_tunnel_bypasses_current(Duration::from_millis(2200));
             if session() != probe_session {
@@ -11799,9 +11845,9 @@ fn spawn_proxy_post_connect(
                 http_port: settings.http_port,
             };
             let full_tunnel = settings.tunnel_mode && settings.tunnel_routes.trim().is_empty();
-            let mut tunnel_setup: Option<DesktopTunnelSetup> = None;
+            let mut tunnel_setup: Option<DesktopTunnelSetup> = prepared_tunnel;
             let result: Result<(), SetupFailure> = (|| {
-                if settings.tunnel_mode {
+                if settings.tunnel_mode && tunnel_setup.is_none() {
                     if session() != probe_session {
                         return Ok(());
                     }
@@ -11913,6 +11959,9 @@ struct DesktopTunnelSetup {
     profiles_for_bg: Vec<config::Profile>,
 }
 
+#[cfg(target_os = "android")]
+struct DesktopTunnelSetup;
+
 #[cfg(not(target_os = "android"))]
 fn setup_desktop_tunnel(
     store: &Arc<Mutex<Store>>,
@@ -11920,14 +11969,14 @@ fn setup_desktop_tunnel(
     port: u16,
     _started: u64,
 ) -> Result<DesktopTunnelSetup, String> {
-    let (enabled, bypass, profiles, selected_id, dns, routes) = {
+    let (enabled, bypass, profiles, selected_id, dns, relay_dns, routes) = {
         let guard = store.lock().unwrap();
         let enabled = guard.settings.tunnel_mode;
         let bypass = effective_bypass(&guard.settings);
         let mut dns: Vec<String> = guard
             .settings
             .custom_dns
-            .split(',')
+            .split(|character: char| character == ',' || character.is_whitespace())
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToOwned::to_owned)
@@ -11935,6 +11984,13 @@ fn setup_desktop_tunnel(
         if dns.is_empty() {
             dns = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
         }
+        let relay_dns = guard
+            .selected_profile()
+            .filter(|profile| profile.is_proxy())
+            .map(|profile| {
+                config::desktop_dns_upstreams(profile.core, &profile.config, &guard.settings)
+            })
+            .unwrap_or_else(|| dns.clone());
         let routes: Vec<String> = guard
             .settings
             .tunnel_routes
@@ -11949,6 +12005,7 @@ fn setup_desktop_tunnel(
             guard.profiles.clone(),
             guard.selected_id.clone(),
             dns,
+            relay_dns,
             routes,
         )
     };
@@ -11987,7 +12044,7 @@ fn setup_desktop_tunnel(
         };
         Ok(message)
     } else {
-        crate::desktop_tun::start(port, &bypass, &dns, &routes)
+        crate::desktop_tun::start(port, &bypass, &dns, &routes, &relay_dns)
     };
     result.map(|message| DesktopTunnelSetup {
         message,
