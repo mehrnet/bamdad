@@ -199,15 +199,26 @@ if [ -n "$(iface_with_address 10.255.255.2)" ]; then
     dump_failure
     exit 1
 fi
+adb shell cmd package compile -m verify -f com.mehrnet.bamdad >/dev/null 2>&1 || true
 adb shell settings put secure always_on_vpn_app com.mehrnet.bamdad
 adb shell settings put secure always_on_vpn_lockdown 0
+sleep 1
+if [ "$(adb shell settings get secure always_on_vpn_app 2>/dev/null | tr -d '\r')" != "com.mehrnet.bamdad" ]; then
+    echo 'always-on-setting-not-stored'
+    exit 1
+fi
 adb reboot
 adb wait-for-device
 for _ in $(seq 1 120); do
     [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
     sleep 2
 done
-if ! wait_for_address 10.255.255.2 90; then
+# After a reboot the emulator can still be on the keyguard or in background
+# dexopt; unlock and give Always-on VPN time to start the sinkhole service.
+adb shell input keyevent 82 >/dev/null 2>&1 || true
+adb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+sleep 3
+if ! wait_for_address 10.255.255.2 150; then
     echo 'always-on-sinkhole-missing'
     dump_failure
     exit 1
