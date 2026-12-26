@@ -126,11 +126,18 @@ fn tcp_connect_blocking(addrs: &[SocketAddr], timeout: Duration) -> Result<u64> 
     let mut ordered: Vec<&SocketAddr> = addrs.iter().collect();
     ordered.sort_by_key(|addr| if addr.is_ipv4() { 0 } else { 1 });
     let mut last_error: Option<std::io::Error> = None;
-    for addr in ordered {
+    let total = ordered.len();
+    for (index, addr) in ordered.into_iter().enumerate() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
         }
+        // Share the remaining deadline across untried addresses so a filtered
+        // first address cannot starve a working second address.
+        let untried = (total - index) as u32;
+        let budget = (remaining / untried)
+            .max(Duration::from_millis(50))
+            .min(remaining);
         let domain = if addr.is_ipv4() {
             Domain::IPV4
         } else {
@@ -140,7 +147,7 @@ fn tcp_connect_blocking(addrs: &[SocketAddr], timeout: Duration) -> Result<u64> 
             Socket::new(domain, Type::STREAM, Some(SocketProtocol::TCP)).map_err(CoreError::Io)?;
         protect_socket(&socket);
         let start = Instant::now();
-        match socket.connect_timeout(&(*addr).into(), remaining) {
+        match socket.connect_timeout(&(*addr).into(), budget) {
             Ok(()) => return Ok(start.elapsed().as_millis() as u64),
             Err(error) => last_error = Some(error),
         }

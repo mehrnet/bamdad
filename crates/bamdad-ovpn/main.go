@@ -129,32 +129,17 @@ func pollTunCounters(ctx context.Context, name string, counters *byteCounters) {
 }
 
 // parseDarwinNetstat extracts interface byte counters from `netstat -bI`.
+// Each data row exposes ... Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll at
+// the right edge; Address is optional, so index from the end instead of
+// trusting fixed column positions.
 func parseDarwinNetstat(name, output string) (uint64, uint64) {
-	inIndex, outIndex := -1, -1
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		if len(fields) < 10 || fields[0] != name {
 			continue
 		}
-		if fields[0] == "Name" {
-			for i, field := range fields {
-				switch field {
-				case "Ibytes":
-					inIndex = i
-				case "Obytes":
-					outIndex = i
-				}
-			}
-			continue
-		}
-		if inIndex < 0 || outIndex < 0 || len(fields) <= inIndex || len(fields) <= outIndex {
-			continue
-		}
-		if fields[0] != name {
-			continue
-		}
-		inBytes, errIn := strconv.ParseUint(fields[inIndex], 10, 64)
-		outBytes, errOut := strconv.ParseUint(fields[outIndex], 10, 64)
+		inBytes, errIn := strconv.ParseUint(fields[len(fields)-5], 10, 64)
+		outBytes, errOut := strconv.ParseUint(fields[len(fields)-2], 10, 64)
 		if errIn == nil && errOut == nil {
 			return inBytes, outBytes
 		}

@@ -1908,8 +1908,10 @@ mod tests {
         assert_eq!(prepared["dns"]["rules"][0]["server"], "dns-1");
         assert_eq!(prepared["dns"]["rules"][1]["server"], "dns-1");
         assert_eq!(prepared["route"]["default_domain_resolver"], "dns-1");
-        assert_eq!(prepared["route"]["rules"][0]["server"], "dns-1");
+        // ensure_dns_route prepends the hijack-dns rule at index 0.
+        assert_eq!(prepared["route"]["rules"][0]["action"], "hijack-dns");
         assert_eq!(prepared["route"]["rules"][1]["server"], "dns-1");
+        assert_eq!(prepared["route"]["rules"][2]["server"], "dns-1");
     }
 
     #[test]
