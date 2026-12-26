@@ -156,6 +156,8 @@ static ACTIVE_PROFILE_ID: Mutex<String> = Mutex::new(String::new());
 static ACTIVE_ACCENT: Mutex<String> = Mutex::new(String::new());
 static CREDENTIALS_TARGET: Mutex<String> = Mutex::new(String::new());
 static KILL_SWITCH: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "android")]
+static KILL_SWITCH_RETRY: AtomicU32 = AtomicU32::new(0);
 static PENDING_CONNECT: Mutex<Option<String>> = Mutex::new(None);
 /// Bumped for every connection attempt. Async work (proxied probes, exit-IP
 /// lookups, busy timers, watchdogs) captures it and drops its result when it
@@ -586,7 +588,11 @@ pub(crate) fn vpn_revoked(reason: &str) {
         engine.stop();
     }
     if let Ok(mut machine) = connection_machine().lock() {
-        machine.transition(ConnectionPhase::Failed, "external_takeover", reason.to_string());
+        machine.transition(
+            ConnectionPhase::Failed,
+            "external_takeover",
+            reason.to_string(),
+        );
     }
     let native = NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst);
     ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
@@ -617,6 +623,55 @@ pub(crate) fn vpn_revoked(reason: &str) {
             format!("VPN released: Android revoked it for another VPN app ({reason})"),
         );
     });
+}
+
+/// Whether the kill-switch sinkhole should own the slot when no tunnel is live.
+#[cfg(target_os = "android")]
+pub(crate) fn kill_switch_requested() -> bool {
+    KILL_SWITCH.load(Ordering::SeqCst)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn reset_kill_switch_retry() {
+    KILL_SWITCH_RETRY.store(0, Ordering::SeqCst);
+}
+
+/// Android kill-switch start success/failure callback. Failures are logged and
+/// retried with bounded backoff while the sinkhole is still wanted.
+#[cfg(target_os = "android")]
+pub(crate) fn kill_switch_event(generation: u64, ok: bool, message: String, retryable: bool) {
+    if generation == 0 || generation != crate::kill_switch_generation() {
+        return;
+    }
+    if ok {
+        KILL_SWITCH_RETRY.store(0, Ordering::SeqCst);
+        crate::logcat("kill switch: armed");
+        return;
+    }
+    let attempts = KILL_SWITCH_RETRY.fetch_add(1, Ordering::SeqCst) + 1;
+    let text = format!(
+        "kill switch could not start (attempt {attempts}): {}",
+        message.trim()
+    );
+    crate::logcat(&text);
+    if let Ok(guard) = IMPORT_CONTEXT.lock() {
+        if let Some(context) = guard.as_ref() {
+            push_log_via_current(&context.logs, text.clone());
+        }
+    }
+    if retryable && attempts <= 4 && KILL_SWITCH.load(Ordering::SeqCst) {
+        let delay = Duration::from_millis(500 * u64::from(attempts.min(4)));
+        let expected = generation;
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            if crate::kill_switch_generation() == expected
+                && KILL_SWITCH.load(Ordering::SeqCst)
+                && !crate::vpn_slot_busy()
+            {
+                crate::start_kill_switch();
+            }
+        });
+    }
 }
 
 /// Import one or more config bodies from the Android file/ZIP picker.
@@ -2443,11 +2498,7 @@ pub(crate) fn background_proxy_failure(generation: u64) {
     crate::stop_android_vpn();
     if let Ok(mut machine) = connection_machine().lock() {
         machine.set_session(current);
-        machine.transition(
-            ConnectionPhase::Failed,
-            "background_proxy_failure",
-            "",
-        );
+        machine.transition(ConnectionPhase::Failed, "background_proxy_failure", "");
     }
     if KILL_SWITCH.load(Ordering::SeqCst) {
         crate::start_kill_switch();
@@ -2485,11 +2536,7 @@ pub(crate) fn background_session_failure() {
     }
     if let Ok(mut machine) = connection_machine().lock() {
         machine.set_session(current);
-        machine.transition(
-            ConnectionPhase::Failed,
-            "background_session_failure",
-            "",
-        );
+        machine.transition(ConnectionPhase::Failed, "background_session_failure", "");
     }
     if KILL_SWITCH.load(Ordering::SeqCst) {
         crate::start_kill_switch();
@@ -2501,12 +2548,8 @@ pub(crate) fn ignore_engine_stop_pending(current: u64) -> bool {
 }
 
 pub(crate) fn clear_ignore_engine_stop(current: u64) {
-    let _ = IGNORE_ENGINE_STOP_SESSION.compare_exchange(
-        current,
-        0,
-        Ordering::SeqCst,
-        Ordering::SeqCst,
-    );
+    let _ =
+        IGNORE_ENGINE_STOP_SESSION.compare_exchange(current, 0, Ordering::SeqCst, Ordering::SeqCst);
 }
 
 pub fn init(
@@ -3111,7 +3154,13 @@ pub(crate) fn init_attached(
             }
             EngineState::Reconnecting => {
                 RECONNECT.mark_wanted();
-                record_connection_transition(ui, &logs, ConnectionPhase::Reconnecting, "attached_reconnecting", "");
+                record_connection_transition(
+                    ui,
+                    &logs,
+                    ConnectionPhase::Reconnecting,
+                    "attached_reconnecting",
+                    "",
+                );
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(true);
@@ -3128,7 +3177,13 @@ pub(crate) fn init_attached(
             }
             EngineState::Error(_) => {
                 cancel_reconnect();
-                record_connection_transition(ui, &logs, ConnectionPhase::Failed, "attached_error", "");
+                record_connection_transition(
+                    ui,
+                    &logs,
+                    ConnectionPhase::Failed,
+                    "attached_error",
+                    "",
+                );
                 clear_last_network();
                 ui.set_connected(false);
                 ui.set_busy(false);
@@ -3161,7 +3216,13 @@ pub(crate) fn init_attached(
                     );
                 } else {
                     cancel_reconnect();
-                    record_connection_transition(ui, &logs, ConnectionPhase::Disconnected, "attached_stopped", "");
+                    record_connection_transition(
+                        ui,
+                        &logs,
+                        ConnectionPhase::Disconnected,
+                        "attached_stopped",
+                        "",
+                    );
                     NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
                     clear_last_network();
                     ui.set_connected(false);
@@ -3219,6 +3280,8 @@ pub(crate) fn init_attached(
     if idle && KILL_SWITCH.load(Ordering::SeqCst) {
         // No tunnel owns the VPN slot; hold it with the blackhole so apps
         // cannot fall back to the physical network.
+        #[cfg(target_os = "android")]
+        reset_kill_switch_retry();
         crate::start_kill_switch();
     }
 
@@ -3472,9 +3535,7 @@ fn doh_lookup(
 }
 
 fn endpoint_dns_cache_key(host: &str) -> String {
-    host.trim()
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
+    host.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
 fn endpoint_dns_cache_path() -> std::path::PathBuf {
@@ -3609,12 +3670,7 @@ fn cached_endpoint_addresses(host: &str) -> Option<Vec<IpAddr>> {
     })
 }
 
-fn store_endpoint_addresses(
-    host: &str,
-    port: u16,
-    addresses: &[IpAddr],
-    expected_epoch: u64,
-) {
+fn store_endpoint_addresses(host: &str, port: u16, addresses: &[IpAddr], expected_epoch: u64) {
     if addresses.is_empty()
         || expected_epoch != endpoint_dns_cache_epoch()
         || !DNS_CACHE_ENABLED.load(Ordering::SeqCst)
@@ -4517,11 +4573,7 @@ pub(crate) fn split_apps_selected(csv: String, details: String) {
                 &logs,
                 format!("split tunneling: {count} app(s) selected"),
             );
-            disconnect_for_path_setting_change(
-                &ui,
-                &logs,
-                "split app selection changed",
-            );
+            disconnect_for_path_setting_change(&ui, &logs, "split app selection changed");
         }
     });
 }
@@ -4760,7 +4812,8 @@ fn profile_endpoint_bypasses_selected(
 ) -> Vec<String> {
     let mut resolved = profile_endpoint_bypasses_cached(profiles);
     let mut seen: HashSet<String> = resolved.iter().cloned().collect();
-    if let Some(profile) = selected_id.and_then(|id| profiles.iter().find(|profile| profile.id == id))
+    if let Some(profile) =
+        selected_id.and_then(|id| profiles.iter().find(|profile| profile.id == id))
     {
         for cidr in profile_endpoint_bypasses(std::slice::from_ref(profile), timeout) {
             if seen.insert(cidr.clone()) {
@@ -8126,11 +8179,7 @@ fn setup_callbacks(
                     changed
                 };
                 if path_changed && (ui.get_connected() || ui.get_busy()) {
-                    disconnect_for_path_setting_change(
-                        &ui,
-                        &logs,
-                        "network settings changed",
-                    );
+                    disconnect_for_path_setting_change(&ui, &logs, "network settings changed");
                 } else {
                     apply_system_proxy(&ui, &logs, system_proxy, socks_port, http_port);
                 }
@@ -8221,11 +8270,7 @@ fn setup_callbacks(
                 // only thing carrying app traffic: disconnect instead of
                 // keeping a green Connected state over physical routing.
                 if !enabled && !tunnel_mode && ui.get_connected() {
-                    disconnect_for_path_setting_change(
-                        &ui,
-                        &logs,
-                        "system proxy disabled",
-                    );
+                    disconnect_for_path_setting_change(&ui, &logs, "system proxy disabled");
                     return;
                 }
                 // Enabling the proxy while disconnected would point the OS at
@@ -8491,6 +8536,8 @@ fn setup_callbacks(
                 crate::persist::save(&guard);
             }
             KILL_SWITCH.store(enabled, Ordering::SeqCst);
+            #[cfg(target_os = "android")]
+            reset_kill_switch_retry();
             if let Some(ui) = weak.upgrade() {
                 ui.set_kill_switch(enabled);
                 if !enabled {
@@ -8520,11 +8567,7 @@ fn setup_callbacks(
                 .unwrap_or(false);
             if changed && connected {
                 if let Some(ui) = weak.upgrade() {
-                    disconnect_for_path_setting_change(
-                        &ui,
-                        &logs,
-                        "tunnel mode changed",
-                    );
+                    disconnect_for_path_setting_change(&ui, &logs, "tunnel mode changed");
                 }
             } else {
                 #[cfg(not(target_os = "android"))]
@@ -10692,8 +10735,8 @@ fn ping_entry(id: String, result: Result<u64, CoreError>) -> (String, String, i3
 /// HTTP TTFB through its loopback SOCKS listener. The strict warm-up and
 /// best-of-three rule is the same one used for proxy profiles.
 #[cfg(target_os = "android")]
-fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
-    let request = serde_json::json!({ "config": raw });
+fn probe_native(raw: &str, dns_override: &str, timeout: Duration) -> Result<u64, CoreError> {
+    let request = serde_json::json!({ "config": raw, "dns": dns_override });
     let request = serde_json::to_string(&request)
         .map_err(|error| CoreError::Spawn(format!("could not encode native probe: {error}")))?;
     let port = crate::probe_native_config(&request)
@@ -10714,7 +10757,7 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
 /// Debug smoke bridge: exercise the production Android userspace-probe path.
 #[cfg(target_os = "android")]
 pub(crate) fn probe_native_for_smoke(raw: &str) -> Result<u64, CoreError> {
-    probe_native(raw, Duration::from_secs(15))
+    probe_native(raw, "", Duration::from_secs(15))
 }
 
 #[cfg(target_os = "android")]
@@ -10730,7 +10773,7 @@ impl Drop for NativeProbeGuard {
 /// Desktop WireGuard/AmneziaWG probe: run the bundled userspace sidecar on a
 /// temporary loopback SOCKS port, measure HTTP TTFB, then tear it down.
 #[cfg(not(target_os = "android"))]
-fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
+fn probe_native(raw: &str, dns_override: &str, timeout: Duration) -> Result<u64, CoreError> {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
@@ -10747,13 +10790,18 @@ fn probe_native(raw: &str, timeout: Duration) -> Result<u64, CoreError> {
     .map_err(CoreError::Spawn)?;
     let mut command = Command::new(&binary);
     bamdad_core::process::hide_console(&mut command);
-    let mut child = command
+    let dns_override = dns_override.trim();
+    command
         .arg("--config")
         .arg(config.path())
         .arg("--socks-port")
         .arg("0")
         .arg("--stats-port")
-        .arg("0")
+        .arg("0");
+    if !dns_override.is_empty() {
+        command.arg("--dns").arg(dns_override);
+    }
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -10843,7 +10891,11 @@ impl Drop for PrivateTempFile {
 }
 
 #[cfg(not(target_os = "android"))]
-fn probe_openvpn_desktop(profile: &config::Profile, timeout: Duration) -> Result<u64, CoreError> {
+fn probe_openvpn_desktop(
+    profile: &config::Profile,
+    dns_override: &str,
+    timeout: Duration,
+) -> Result<u64, CoreError> {
     let raw = profile
         .raw_config
         .clone()
@@ -10875,14 +10927,17 @@ fn probe_openvpn_desktop(profile: &config::Profile, timeout: Duration) -> Result
         .arg("--socks-port")
         .arg(socks_port.to_string())
         .arg("--stats-port")
-        .arg(stats_port.to_string())
+        .arg(stats_port.to_string());
+    if !dns_override.trim().is_empty() {
+        command.arg("--dns").arg(dns_override.trim());
+    }
+    command
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
     let user = profile.auth_user.as_deref().unwrap_or_default();
     let pass = profile.auth_pass.as_deref().unwrap_or_default();
     let _auth = if !user.is_empty() || !pass.is_empty() {
-        let auth_path =
-            write_ovpn_auth_file(&run_dir, user, pass, "").map_err(CoreError::Spawn)?;
+        let auth_path = write_ovpn_auth_file(&run_dir, user, pass, "").map_err(CoreError::Spawn)?;
         command.arg("--auth-file").arg(&auth_path);
         Some(PrivateTempFile { path: auth_path })
     } else {
@@ -11072,13 +11127,19 @@ fn begin_ping_batch(
                         let id = profile.id;
                         let core = profile.core;
                         let config = profile.config;
+                        let probe_settings = settings.clone();
                         let ui_weak = weak.clone();
                         let ui_store = store.clone();
                         let ui_pings = pings.clone();
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let result = tokio::task::spawn_blocking(move || {
-                                httpprobe::measure_profile(core, &config, Duration::from_secs(10))
+                                httpprobe::measure_profile_with_settings(
+                                    core,
+                                    &config,
+                                    &probe_settings,
+                                    Duration::from_secs(10),
+                                )
                             })
                             .await
                             .unwrap_or_else(|error| {
@@ -11124,13 +11185,14 @@ fn begin_ping_batch(
                     if let Some(raw) = profile.raw_config {
                         let permit = native_limit.clone();
                         let id = profile.id;
+                        let dns_override = settings.custom_dns.clone();
                         let ui_weak = weak.clone();
                         let ui_store = store.clone();
                         let ui_pings = pings.clone();
                         handles.push(tokio::spawn(async move {
                             let _permit = permit.acquire().await.ok();
                             let result = tokio::task::spawn_blocking(move || {
-                                probe_native(&raw, Duration::from_secs(15))
+                                probe_native(&raw, &dns_override, Duration::from_secs(15))
                             })
                             .await
                             .unwrap_or_else(|error| {
@@ -11165,6 +11227,7 @@ fn begin_ping_batch(
                     {
                         let permit = openvpn_limit.clone();
                         let profile = profile;
+                        let dns_override = settings.custom_dns.clone();
                         let ui_weak = weak.clone();
                         let ui_store = store.clone();
                         let ui_pings = pings.clone();
@@ -11172,7 +11235,11 @@ fn begin_ping_batch(
                             let _permit = permit.acquire().await.ok();
                             let id = profile.id.clone();
                             let result = tokio::task::spawn_blocking(move || {
-                                probe_openvpn_desktop(&profile, Duration::from_secs(30))
+                                probe_openvpn_desktop(
+                                    &profile,
+                                    &dns_override,
+                                    Duration::from_secs(30),
+                                )
                             })
                             .await
                             .unwrap_or_else(|error| {
@@ -11205,8 +11272,14 @@ fn begin_ping_batch(
                     set_ping(&ui, &store, &pings, &entry.0, entry.1, entry.2);
                 });
             };
+            let batch_settings = settings.clone();
             let _ = tokio::task::spawn_blocking(move || {
-                httpprobe::measure_batch_stream(batch, Duration::from_millis(4_000), on_result);
+                httpprobe::measure_batch_stream_with_settings(
+                    batch,
+                    Duration::from_millis(4_000),
+                    &batch_settings,
+                    on_result,
+                );
             })
             .await;
         }
@@ -11540,13 +11613,8 @@ fn mark_proxy_connected(
         return;
     }
     PROXY_READY_SESSION.store(connected_session, Ordering::SeqCst);
-    let newly_connected = record_connection_transition(
-        ui,
-        logs,
-        ConnectionPhase::Connected,
-        "proxy_ready",
-        "",
-    );
+    let newly_connected =
+        record_connection_transition(ui, logs, ConnectionPhase::Connected, "proxy_ready", "");
     if newly_connected && RECONNECT.on_connected() {
         push_log(ui, logs, "reconnected".to_string());
     }
@@ -11655,14 +11723,7 @@ fn spawn_proxy_verification(
                     crate::logcat(&message);
                     if let Some(ui) = weak.upgrade() {
                         push_log(&ui, &logs, message);
-                        spawn_proxy_post_connect(
-                            &ui,
-                            &store,
-                            &engine,
-                            &logs,
-                            port,
-                            probe_session,
-                        );
+                        spawn_proxy_post_connect(&ui, &store, &engine, &logs, port, probe_session);
                     }
                     // With no Activity attached, reattach sees the verified
                     // marker and resumes spawn_proxy_post_connect.
@@ -11683,9 +11744,9 @@ fn spawn_proxy_verification(
                     } else {
                         background_session_failure();
                         #[cfg(target_os = "android")]
-                        crate::tunnel::emit_event(EngineEvent::State(
-                            EngineState::Error(summary.to_string()),
-                        ));
+                        crate::tunnel::emit_event(EngineEvent::State(EngineState::Error(
+                            summary.to_string(),
+                        )));
                     }
                 }
             }
@@ -11737,20 +11798,21 @@ fn spawn_proxy_post_connect(
                 socks_port: settings.socks_port,
                 http_port: settings.http_port,
             };
-            let full_tunnel =
-                settings.tunnel_mode && settings.tunnel_routes.trim().is_empty();
+            let full_tunnel = settings.tunnel_mode && settings.tunnel_routes.trim().is_empty();
             let mut tunnel_setup: Option<DesktopTunnelSetup> = None;
             let result: Result<(), SetupFailure> = (|| {
                 if settings.tunnel_mode {
                     if session() != probe_session {
                         return Ok(());
                     }
-                    tunnel_setup = Some(setup_desktop_tunnel(&store, &logs, port, probe_session).map_err(
-                        |error| SetupFailure {
-                            detail: format!("tunnel mode: {error}"),
-                            summary: "Desktop tunnel failed",
-                        },
-                    )?);
+                    tunnel_setup = Some(
+                        setup_desktop_tunnel(&store, &logs, port, probe_session).map_err(
+                            |error| SetupFailure {
+                                detail: format!("tunnel mode: {error}"),
+                                summary: "Desktop tunnel failed",
+                            },
+                        )?,
+                    );
                 }
                 if session() != probe_session {
                     return Ok(());
@@ -11765,9 +11827,7 @@ fn spawn_proxy_post_connect(
                         if settings.tunnel_mode {
                             push_log_via_current(
                                 &logs,
-                                format!(
-                                    "system proxy: {error} (split tunnel remains active)"
-                                ),
+                                format!("system proxy: {error} (split tunnel remains active)"),
                             );
                         } else {
                             return Err(SetupFailure {
@@ -11782,10 +11842,8 @@ fn spawn_proxy_post_connect(
                     }
                 }
                 if settings.tunnel_mode && crate::desktop_tun::active() {
-                    let expected_v4 =
-                        std::net::IpAddr::V4(crate::desktop_tun::TUN_ADDRESS_V4);
-                    let expected_v6 =
-                        std::net::IpAddr::V6(crate::desktop_tun::TUN_ADDRESS_V6);
+                    let expected_v4 = std::net::IpAddr::V4(crate::desktop_tun::TUN_ADDRESS_V4);
+                    let expected_v6 = std::net::IpAddr::V6(crate::desktop_tun::TUN_ADDRESS_V6);
                     verify_desktop_tun_path(
                         expected_v4,
                         expected_v6,
@@ -11829,20 +11887,9 @@ fn spawn_proxy_post_connect(
                         if let Some(profile) = profile {
                             resolve_endpoint_async(&ui, &profile);
                         }
-                        mark_proxy_connected(
-                            &ui,
-                            &store,
-                            &engine,
-                            &logs,
-                            probe_session,
-                        );
+                        mark_proxy_connected(&ui, &store, &engine, &logs, probe_session);
                         if settings.tunnel_mode {
-                            spawn_desktop_tunnel_supervisor(
-                                &ui,
-                                &logs,
-                                &store,
-                                probe_session,
-                            );
+                            spawn_desktop_tunnel_supervisor(&ui, &logs, &store, probe_session);
                         }
                     }
                     Err(failure) => report_session_failure(
@@ -11934,9 +11981,9 @@ fn setup_desktop_tunnel(
         // through its control file.
         let message = match crate::desktop_tun::add_bypasses(&bypass) {
             Ok(()) => "desktop tunnel kept across reconnect".to_string(),
-            Err(error) => format!(
-                "desktop tunnel kept across reconnect (bypass refresh failed: {error})"
-            ),
+            Err(error) => {
+                format!("desktop tunnel kept across reconnect (bypass refresh failed: {error})")
+            }
         };
         Ok(message)
     } else {
@@ -12000,11 +12047,7 @@ fn parse_ipv6_route_target(raw: &str) -> Result<std::net::Ipv6Addr, String> {
         u128::MAX << (128 - prefix)
     };
     let network = u128::from(address) & mask;
-    let target = if prefix < 127 {
-        network | 1
-    } else {
-        network
-    };
+    let target = if prefix < 127 { network | 1 } else { network };
     Ok(Ipv6Addr::from(target))
 }
 
@@ -12054,9 +12097,25 @@ fn parse_native_openvpn_addresses(text: &str) -> (IpAddr, IpAddr) {
 
 #[cfg(not(target_os = "android"))]
 fn native_openvpn_tun_addresses() -> (IpAddr, IpAddr) {
-    let text = std::fs::read_to_string(paths::run_dir().join("ovpn-native.control"))
-        .unwrap_or_default();
+    let text =
+        std::fs::read_to_string(paths::run_dir().join("ovpn-native.control")).unwrap_or_default();
     parse_native_openvpn_addresses(&text)
+}
+
+#[cfg(not(target_os = "android"))]
+fn parse_installed_split_routes(state: &str) -> Vec<String> {
+    state
+        .lines()
+        .filter_map(|line| line.strip_prefix("route="))
+        .map(str::trim)
+        .filter(|route| {
+            !route.is_empty()
+                && !route.starts_with("bypass:")
+                && !route.starts_with("host:")
+                && route.contains('/')
+        })
+        .map(ToOwned::to_owned)
+        .collect()
 }
 
 /// Verifies that system traffic actually enters the desktop TUN:
@@ -12078,7 +12137,14 @@ fn verify_desktop_tun_path(
         .filter(|route| !route.is_empty())
         .collect();
     if !routes.is_empty() {
-        for route in routes {
+        // Verify the effective routes the helper actually installed. The
+        // helper subtracts bypass prefixes, so probing the raw configured CIDR
+        // could target a bypass address and fail a valid tunnel; native
+        // OpenVPN server-pushed routes are appended to state as well.
+        let state = std::fs::read_to_string(paths::run_dir().join("tun.state"))
+            .map_err(|error| format!("tunnel state unavailable for split routes: {error}"))?;
+        let installed = parse_installed_split_routes(&state);
+        for route in &installed {
             if route.contains(':') {
                 let target = parse_ipv6_route_target(route)?;
                 let source = udp_route_source(IpAddr::V6(target))?;
@@ -12144,7 +12210,9 @@ fn verify_desktop_tun_path(
             .expect("valid IPv6 literal"),
     ) {
         if source != expected_v6 {
-            return Err(format!("IPv6 traffic leaves via {source} instead of the tunnel"));
+            return Err(format!(
+                "IPv6 traffic leaves via {source} instead of the tunnel"
+            ));
         }
     }
     if ipv4_verified {
@@ -12343,7 +12411,13 @@ fn spawn_start_watchdog(
             *BUSY_SINCE.lock().unwrap() = None;
             let reconnecting = RECONNECT.is_active();
             let reason = "connection timed out".to_string();
-            record_connection_transition(&ui, &logs, ConnectionPhase::Failed, "start_timeout", &reason);
+            record_connection_transition(
+                &ui,
+                &logs,
+                ConnectionPhase::Failed,
+                "start_timeout",
+                &reason,
+            );
             push_log(&ui, &logs, reason.clone());
             if native {
                 // Keep no gate open for a backend that is being abandoned:
@@ -12673,7 +12747,8 @@ fn stop_desktop_tunnel() {
 /// must never run on the Slint thread.
 #[cfg(not(target_os = "android"))]
 fn stop_desktop_tunnel_async() {
-    std::thread::spawn(stop_desktop_tunnel);
+    let token = crate::desktop_tun::request_stop();
+    std::thread::spawn(move || crate::desktop_tun::stop_token(token));
 }
 
 fn new_session() -> u64 {
@@ -12691,12 +12766,7 @@ fn session() -> u64 {
     SESSION.load(Ordering::SeqCst)
 }
 
-fn enter_starting_state(
-    ui: &AppWindow,
-    logs: &LogBuffer,
-    switching: bool,
-    reconnecting: bool,
-) {
+fn enter_starting_state(ui: &AppWindow, logs: &LogBuffer, switching: bool, reconnecting: bool) {
     let _ = new_session();
     *BUSY_SINCE.lock().unwrap() = Some(Instant::now());
     record_connection_transition(
@@ -13078,16 +13148,16 @@ fn start_connection_inner(
                     // Loopback is already local; a host route via the physical
                     // gateway would break the OpenVPN transport itself.
                     bypass.retain(|cidr| !cidr.starts_with("127.") && !cidr.starts_with("::1"));
-                    let mut dns: Vec<String> = settings
+                    let dns: Vec<String> = settings
                         .custom_dns
                         .split(',')
                         .map(str::trim)
                         .filter(|value| !value.is_empty())
                         .map(ToOwned::to_owned)
                         .collect();
-                    if dns.is_empty() {
-                        dns = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
-                    }
+                    // An empty list tells the helper/sidecar to use the DNS
+                    // servers pushed by OpenVPN (fallback 1.1.1.1/8.8.8.8 via
+                    // the native control update when the server pushes none).
                     let routes: Vec<String> = settings
                         .tunnel_routes
                         .split(',')
@@ -13187,15 +13257,9 @@ fn start_connection_inner(
                                         }
                                     }
                                     push_log(&ui, &logs, message);
-                                    spawn_desktop_tunnel_supervisor(
-                                        &ui, &logs, &store, started,
-                                    );
+                                    spawn_desktop_tunnel_supervisor(&ui, &logs, &store, started);
                                     spawn_desktop_native_health_check(
-                                        &ui,
-                                        &store,
-                                        &engine,
-                                        &logs,
-                                        started,
+                                        &ui, &store, &engine, &logs, started,
                                     );
                                     start_native_telemetry(ui.as_weak(), stats_port, generation);
                                     start_native_log_tail(ui.as_weak(), logs.clone(), generation);
@@ -13517,7 +13581,13 @@ fn stop_connection(
     ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
     let _ = new_session();
     *BUSY_SINCE.lock().unwrap() = None;
-    record_connection_transition(ui, logs, ConnectionPhase::Disconnected, "disconnect_requested", "");
+    record_connection_transition(
+        ui,
+        logs,
+        ConnectionPhase::Disconnected,
+        "disconnect_requested",
+        "",
+    );
     stop_spark_animation();
     if NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst) {
         ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
@@ -13613,8 +13683,7 @@ fn https_probe_via(proxy_uri: Option<&str>, url: &str, timeout: Duration) -> Res
         .timeout_connect(Some(timeout))
         .timeout_global(Some(timeout));
     if let Some(uri) = proxy_uri {
-        let proxy =
-            ureq::Proxy::new(uri).map_err(|error| format!("bad proxy {uri}: {error}"))?;
+        let proxy = ureq::Proxy::new(uri).map_err(|error| format!("bad proxy {uri}: {error}"))?;
         builder = builder.proxy(Some(proxy));
     }
     let agent = builder.build().new_agent();
@@ -13791,10 +13860,8 @@ fn spawn_through_tunnel_health_check(
                     .unwrap_or(None);
                 if let Some(routes) = tunnel {
                     if crate::desktop_tun::active() {
-                        let expected_v4 =
-                            std::net::IpAddr::V4(crate::desktop_tun::TUN_ADDRESS_V4);
-                        let expected_v6 =
-                            std::net::IpAddr::V6(crate::desktop_tun::TUN_ADDRESS_V6);
+                        let expected_v4 = std::net::IpAddr::V4(crate::desktop_tun::TUN_ADDRESS_V4);
+                        let expected_v6 = std::net::IpAddr::V6(crate::desktop_tun::TUN_ADDRESS_V6);
                         if let Err(error) = verify_desktop_tun_path(
                             expected_v4,
                             expected_v6,
@@ -16055,7 +16122,7 @@ mod tests {
         let raw = std::fs::read_to_string(config).expect("read probe config");
         let mut last = None;
         for attempt in 1..=3 {
-            match super::probe_native(&raw, std::time::Duration::from_secs(10)) {
+            match super::probe_native(&raw, "", std::time::Duration::from_secs(10)) {
                 Ok(latency) => {
                     eprintln!("desktop WireGuard probe: {latency} ms (attempt {attempt})");
                     assert!(latency > 0);
@@ -16833,10 +16900,8 @@ mod tests {
             );
         };
         insert(super::now_unix_secs());
-        let bypass = super::profile_endpoint_bypasses(
-            &[profile.clone()],
-            Duration::from_millis(50),
-        );
+        let bypass =
+            super::profile_endpoint_bypasses(&[profile.clone()], Duration::from_millis(50));
         assert_eq!(bypass, vec!["203.0.113.7/32".to_string()]);
 
         insert(0);
@@ -16983,6 +17048,20 @@ mod tests {
             "2001:db8::1".parse::<std::net::Ipv6Addr>().unwrap()
         );
         assert!(super::parse_ipv4_route_target("203.0.113.0").is_err());
+        let installed = super::parse_installed_split_routes(
+            "default=default via 192.0.2.1 dev eth0\n\
+             bypass=203.0.113.9/32\n\
+             route=198.51.100.0/25\n\
+             route=198.51.100.128/25\n\
+             route=bypass:203.0.113.0/24|eth0|192.0.2.1\n",
+        );
+        assert_eq!(
+            installed,
+            vec![
+                "198.51.100.0/25".to_string(),
+                "198.51.100.128/25".to_string()
+            ]
+        );
     }
 
     #[test]

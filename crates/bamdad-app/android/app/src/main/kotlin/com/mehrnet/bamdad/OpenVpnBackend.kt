@@ -74,6 +74,8 @@ class OpenVpnBackend(private val context: Context) : TunnelBackend {
 
     override fun released(): Boolean? = OpenVpnService.released()
 
+    override fun capturesAppTraffic(): Boolean? = OpenVpnService.capturesAppTraffic()
+
     override fun status(): TunnelStatus {
         val snapshot = OpenVpnService.snapshot()
         val (rx, tx) = OpenVpnService.statistics()

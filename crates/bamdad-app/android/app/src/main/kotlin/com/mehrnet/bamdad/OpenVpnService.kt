@@ -66,6 +66,10 @@ class OpenVpnService : VpnService() {
         /** Exclude a probe socket from this live VPN when it owns the slot. */
         fun protectSocket(fd: Int): Boolean = instance?.protect(fd) == true
 
+        /** Whether the live OpenVPN TUN captures Bamdad's own probe traffic. */
+        @JvmStatic
+        fun capturesAppTraffic(): Boolean? = instance?.let { it.appTrafficCaptured }
+
         private fun update(newStatus: TunnelStatus) {
             status = newStatus
             observer?.invoke(newStatus)
@@ -118,6 +122,8 @@ class OpenVpnService : VpnService() {
     }
 
     private var established = false
+    @Volatile
+    private var appTrafficCaptured = false
     @Volatile
     private var starting = false
     /** This instance is being deliberately stopped/replaced by Bamdad. */
@@ -245,6 +251,7 @@ class OpenVpnService : VpnService() {
 
             var localAddress = ""
             var sawIpv6 = false
+            var sawDefaultRoute = false
             val addresses = json.optJSONArray("addresses") ?: JSONArray()
             for (index in 0 until addresses.length()) {
                 val entry = addresses.optJSONObject(index) ?: continue
@@ -268,6 +275,7 @@ class OpenVpnService : VpnService() {
                 val ipv6 = entry.optBoolean("ipv6") || address.contains(':')
                 if (ipv6) sawIpv6 = true
                 val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
+                if (prefix == 0) sawDefaultRoute = true
                 // API 33 subtracts bypass ranges directly. Older releases have
                 // no excludeRoute, so every pushed route is cut into its
                 // complement prefixes first. Country lists are large, so the
@@ -365,6 +373,7 @@ class OpenVpnService : VpnService() {
             }
 
             established = true
+            appTrafficCaptured = sawDefaultRoute && TunnelOptions.appIsCaptured(packageName)
             update(status.copy(localAddress = localAddress))
             Log.i(TAG, "tun established local=$localAddress mtu=$mtu")
             return fd.detachFd()
@@ -527,6 +536,7 @@ class OpenVpnService : VpnService() {
         runCatching { OpenVpnNative.nativeShutdown() }
         runCatching { OpenVpnNative.nativeDetach() }
         starting = false
+        appTrafficCaptured = false
         releaseTun()
         updateUnlessFailed(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
         if (instance === this) {

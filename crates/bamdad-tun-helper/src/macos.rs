@@ -361,6 +361,7 @@ fn up(options: Options) -> Result<(), String> {
             gateway6.as_deref(),
             &split_sources,
             &mut added,
+            &mut dns_services,
             &mut applied_control,
         ) {
             eprintln!("bamdad-tun-helper: control: {error}");
@@ -551,6 +552,16 @@ fn gateway_for(args: &[&str]) -> Option<String> {
         .map(|value| value.trim().to_string())
 }
 
+fn append_state_line(path: &std::path::Path, line: &str) {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    if text.lines().any(|existing| existing == line) {
+        return;
+    }
+    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 fn apply_control(
     options: &Options,
     device: &str,
@@ -558,6 +569,7 @@ fn apply_control(
     gateway6: Option<&str>,
     split_sources: &[String],
     added: &mut Vec<String>,
+    dns_services: &mut Vec<(String, Vec<String>)>,
     last: &mut String,
 ) -> Result<(), String> {
     let Some(path) = &options.control_file else {
@@ -576,6 +588,7 @@ fn apply_control(
         }
         return Ok(());
     }
+    let mut control_dns: Vec<String> = Vec::new();
     if !options.default {
         let mut bypass = options.bypass.clone();
         for line in text.lines() {
@@ -656,9 +669,7 @@ fn apply_control(
                 add_route(first, device)?;
                 added.push(first.to_string());
                 if let Some(state) = &options.state {
-                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
-                        let _ = writeln!(file, "route={first}");
-                    }
+                    append_state_line(state, &format!("route={first}"));
                 }
             }
             "bypass" => {
@@ -682,14 +693,32 @@ fn apply_control(
                 }
                 added.push(cidr.to_string());
                 if let Some(state) = &options.state {
-                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
-                        let _ = writeln!(file, "route={cidr}");
-                    }
+                    append_state_line(state, &format!("route={cidr}"));
                 }
             }
-            "dns" => {}
+            "dns" => {
+                if !first.is_empty() {
+                    control_dns.push(first.to_string());
+                }
+            }
             other => return Err(format!("unknown control command: {other}")),
         }
+    }
+    if !control_dns.is_empty() {
+        // Native OpenVPN can push DNS after CONNECT. Restore the previous
+        // resolver list before applying the pushed servers, and retain the
+        // original servers in the recovery state file.
+        for (service, previous) in dns_services.iter() {
+            set_dns(service, previous);
+        }
+        flush_dns();
+        let updated = apply_dns(&control_dns, &options.dns_method)?;
+        if let Some(state) = &options.state {
+            for (service, previous) in &updated {
+                append_state_line(state, &format!("dns={service}\t{}", previous.join(",")));
+            }
+        }
+        *dns_services = updated;
     }
     *last = text;
     if let Some(ack) = &options.control_ack {
@@ -750,9 +779,28 @@ fn spawn_payload(
                 Ok(())
             });
     }
-    command
+    let child = command
         .spawn()
-        .map_err(|error| format!("spawn {}: {error}", argv[0]))
+        .map_err(|error| format!("spawn {}: {error}", argv[0]))?;
+    spawn_crash_guardian(std::process::id(), child.id());
+    Ok(child)
+}
+
+/// macOS has no PR_SET_PDEATHSIG. A tiny detached shell watchdog kills the
+/// sidecar if the privileged helper dies abruptly (SIGKILL/OOM), so the
+/// sidecar cannot keep the utun descriptor alive after its parent is gone.
+fn spawn_crash_guardian(parent: u32, child: u32) {
+    let script = format!(
+        "while kill -0 {parent} 2>/dev/null; do sleep 0.25; done; \
+         kill -TERM {child} 2>/dev/null; sleep 1; kill -KILL {child} 2>/dev/null"
+    );
+    let _ = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn install_signal_handlers() {

@@ -18,11 +18,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 static STOP: AtomicBool = AtomicBool::new(false);
+static CHILD_JOB: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
 
 pub fn main() {
-    let code = match run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let error_file = args
+        .windows(2)
+        .find(|pair| pair[0] == "--error-file")
+        .map(|pair| PathBuf::from(&pair[1]));
+    let code = match run(args) {
         Ok(()) => 0,
         Err(error) => {
+            if let Some(path) = error_file {
+                let _ = fs::write(path, &error);
+            }
             eprintln!("bamdad-tun-helper: {error}");
             1
         }
@@ -30,8 +39,8 @@ pub fn main() {
     std::process::exit(code);
 }
 
-fn run() -> Result<(), String> {
-    let mut args = std::env::args().skip(1);
+fn run(args: Vec<String>) -> Result<(), String> {
+    let mut args = args.into_iter();
     let command = args.next().ok_or_else(usage)?;
     let options = Options::parse(args.collect())?;
     match command.as_str() {
@@ -113,6 +122,9 @@ impl Options {
                 }
                 "--control-file" => options.control_file = Some(PathBuf::from(value()?)),
                 "--control-ack" => options.control_ack = Some(PathBuf::from(value()?)),
+                "--error-file" => {
+                    let _ = value()?;
+                }
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -136,6 +148,58 @@ fn read_bypass_file(path: &str, bypass: &mut Vec<String>) -> Result<(), String> 
     Ok(())
 }
 
+fn append_state_line(path: &std::path::Path, line: &str) {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    if text.lines().any(|existing| existing == line) {
+        return;
+    }
+    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn bind_child_to_job(child: &Child) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(format!(
+                "CreateJobObjectW: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const _,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+        {
+            let error = std::io::Error::last_os_error();
+            CloseHandle(job);
+            return Err(format!("SetInformationJobObject: {error}"));
+        }
+        let handle = child.as_raw_handle() as HANDLE;
+        if AssignProcessToJobObject(job, handle) == 0 {
+            let error = std::io::Error::last_os_error();
+            CloseHandle(job);
+            return Err(format!("AssignProcessToJobObject: {error}"));
+        }
+        if let Ok(mut slot) = CHILD_JOB.lock() {
+            *slot = Some(job as usize);
+        }
+        Ok(())
+    }
+}
+
 fn up(options: Options) -> Result<(), String> {
     if options.name.is_empty() || options.address.is_empty() {
         return Err("--name and --address are required".to_string());
@@ -150,7 +214,13 @@ fn up(options: Options) -> Result<(), String> {
     let mut child = if options.exec.is_empty() {
         None
     } else {
-        Some(spawn_payload(&options.exec)?)
+        let child = spawn_payload(&options.exec)?;
+        // If this helper crashes, Windows closes the job handle and kills the
+        // sidecar too instead of leaving an orphaned Wintun adapter alive.
+        if let Err(error) = bind_child_to_job(&child) {
+            eprintln!("bamdad-tun-helper: crash containment unavailable: {error}");
+        }
+        Some(child)
     };
     let mut added: Vec<String> = Vec::new();
     let mut split_sources: Vec<String> = Vec::new();
@@ -506,6 +576,9 @@ fn apply_control(
             "route" => {
                 if !first.is_empty() {
                     add_route(first, &options.name)?;
+                    if let Some(state) = &options.state {
+                        append_state_line(state, &format!("route={first}"));
+                    }
                 }
             }
             "bypass" => {
@@ -538,9 +611,7 @@ fn apply_control(
                 let entry = format!("bypass:{cidr}|{alias}|{gateway}");
                 added.push(entry.clone());
                 if let Some(state) = &options.state {
-                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
-                        let _ = writeln!(file, "route={entry}");
-                    }
+                    append_state_line(state, &format!("route={entry}"));
                 }
             }
             "dns" => {}

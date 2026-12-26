@@ -1142,7 +1142,68 @@ fn custom_dns_servers(settings: &AppSettings) -> Vec<String> {
         .collect()
 }
 
-fn ensure_dns_route(
+fn rewrite_dns_tag_value(
+    value: &mut Value,
+    old_tags: &std::collections::HashSet<String>,
+    new_tag: &str,
+) {
+    match value {
+        Value::Object(map) => {
+            for (key, entry) in map.iter_mut() {
+                if matches!(key.as_str(), "server" | "resolver")
+                    && entry.as_str().is_some_and(|tag| old_tags.contains(tag))
+                {
+                    *entry = json!(new_tag);
+                    continue;
+                }
+                rewrite_dns_tag_value(entry, old_tags, new_tag);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rewrite_dns_tag_value(item, old_tags, new_tag);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn rewrite_dns_tag_references(
+    object: &mut serde_json::Map<String, Value>,
+    old_tags: &std::collections::HashSet<String>,
+    new_tag: &str,
+) {
+    if let Some(dns) = object.get_mut("dns").and_then(Value::as_object_mut) {
+        if let Some(final_tag) = dns.get_mut("final") {
+            if final_tag.as_str().is_some_and(|tag| old_tags.contains(tag)) {
+                *final_tag = json!(new_tag);
+            }
+        }
+        if let Some(rules) = dns.get_mut("rules") {
+            rewrite_dns_tag_value(rules, old_tags, new_tag);
+        }
+    }
+    if let Some(route) = object.get_mut("route").and_then(Value::as_object_mut) {
+        if let Some(resolver) = route.get_mut("default_domain_resolver") {
+            match resolver {
+                Value::String(tag) if old_tags.contains(tag) => *resolver = json!(new_tag),
+                Value::Object(map) => {
+                    if let Some(server) = map.get_mut("server") {
+                        if server.as_str().is_some_and(|tag| old_tags.contains(tag)) {
+                            *server = json!(new_tag);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(rules) = route.get_mut("rules") {
+            rewrite_dns_tag_value(rules, old_tags, new_tag);
+        }
+    }
+}
+
+pub(crate) fn ensure_dns_route(
     core: CoreKind,
     object: &mut serde_json::Map<String, Value>,
     settings: &AppSettings,
@@ -1219,6 +1280,28 @@ fn ensure_dns_route(
         CoreKind::SingBox => {
             let custom = custom_dns_servers(settings);
             if !custom.is_empty() {
+                // Remember tags from the replaced DNS server list and migrate
+                // rules/final/default resolver references to the new first
+                // server. Leaving them pointed at removed tags fails startup or
+                // routes lookups to a missing resolver.
+                let old_tags: std::collections::HashSet<String> = object
+                    .get("dns")
+                    .and_then(|dns| dns.get("servers"))
+                    .and_then(Value::as_array)
+                    .map(|servers| {
+                        servers
+                            .iter()
+                            .filter_map(|server| {
+                                server
+                                    .get("tag")
+                                    .and_then(Value::as_str)
+                                    .map(ToOwned::to_owned)
+                            })
+                            .filter(|tag| !tag.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let new_tag = "dns-1";
                 let servers: Vec<Value> = custom
                     .iter()
                     .enumerate()
@@ -1236,6 +1319,9 @@ fn ensure_dns_route(
                 }
                 if let Some(dns) = dns.as_object_mut() {
                     dns.insert("servers".into(), json!(servers));
+                }
+                if !old_tags.is_empty() {
+                    rewrite_dns_tag_references(object, &old_tags, new_tag);
                 }
             } else if !object.contains_key("dns") {
                 object.insert(
@@ -1527,8 +1613,14 @@ mod tests {
                 cidrs.iter().all(|cidr| cidr.contains('/')),
                 "{code} has a non-CIDR entry"
             );
-            assert!(cidrs.iter().any(|cidr| cidr.contains('.')), "{code} has no IPv4");
-            assert!(cidrs.iter().any(|cidr| cidr.contains(':')), "{code} has no IPv6");
+            assert!(
+                cidrs.iter().any(|cidr| cidr.contains('.')),
+                "{code} has no IPv4"
+            );
+            assert!(
+                cidrs.iter().any(|cidr| cidr.contains(':')),
+                "{code} has no IPv6"
+            );
         }
         assert!(country_cidrs("ir").len() == country_cidrs("IR").len());
         assert!(country_cidrs("ZZ").is_empty());
@@ -1785,6 +1877,42 @@ mod tests {
     }
 
     #[test]
+    fn custom_dns_migrates_singbox_rule_tags() {
+        let mut settings = AppSettings::default();
+        settings.custom_dns = "9.9.9.9, 149.112.112.112".to_string();
+        let config = json!({
+            "dns": {
+                "servers": [
+                    { "type": "udp", "tag": "google", "server": "8.8.8.8" },
+                    { "type": "udp", "tag": "cloudflare", "server": "1.1.1.1" }
+                ],
+                "final": "google",
+                "rules": [
+                    { "domain": ["example.com"], "server": "cloudflare" },
+                    { "action": "route", "server": "google", "outbound": "any" }
+                ]
+            },
+            "route": {
+                "default_domain_resolver": "google",
+                "rules": [
+                    { "action": "resolve", "server": "cloudflare" },
+                    { "domain": ["test.invalid"], "server": "google" }
+                ]
+            },
+            "outbounds": [{ "type": "direct", "tag": "direct" }]
+        });
+        let prepared = prepare_config(CoreKind::SingBox, &config, &settings, 23456).unwrap();
+        assert_eq!(prepared["dns"]["servers"][0]["tag"], "dns-1");
+        assert_eq!(prepared["dns"]["servers"][1]["server"], "149.112.112.112");
+        assert_eq!(prepared["dns"]["final"], "dns-1");
+        assert_eq!(prepared["dns"]["rules"][0]["server"], "dns-1");
+        assert_eq!(prepared["dns"]["rules"][1]["server"], "dns-1");
+        assert_eq!(prepared["route"]["default_domain_resolver"], "dns-1");
+        assert_eq!(prepared["route"]["rules"][0]["server"], "dns-1");
+        assert_eq!(prepared["route"]["rules"][1]["server"], "dns-1");
+    }
+
+    #[test]
     fn default_dns_uses_plain_tcp_not_doh() {
         let settings = AppSettings::default();
         let xray =
@@ -1842,7 +1970,9 @@ mod tests {
         assert!(inbounds
             .iter()
             .any(|inbound| inbound["protocol"] == "socks"));
-        assert!(inbounds.iter().any(|inbound| inbound["protocol"] == "mixed"));
+        assert!(inbounds
+            .iter()
+            .any(|inbound| inbound["protocol"] == "mixed"));
         let socks = inbounds
             .iter()
             .find(|inbound| inbound["protocol"] == "socks")

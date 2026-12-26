@@ -53,13 +53,24 @@ object OpenVpnProbe {
                 if (address.isNotEmpty()) add(address)
             }
         }.joinToString(",")
-        val dns = json.optJSONArray("dns") ?: JSONArray()
-        val dnsList = buildList {
-            for (index in 0 until dns.length()) {
-                val value = dns.optString(index)
-                if (value.isNotEmpty()) add(value)
+        val hasIpv6Address = addressList.contains(':')
+        var dnsValues = TunnelOptions.dns
+        if (dnsValues.isEmpty()) {
+            val dns = json.optJSONArray("dns") ?: JSONArray()
+            dnsValues = buildList {
+                for (index in 0 until dns.length()) {
+                    val value = dns.optString(index).trim()
+                    if (value.isNotEmpty()) add(value)
+                }
             }
-        }.joinToString(",")
+        }
+        if (!hasIpv6Address) {
+            dnsValues = dnsValues.filterNot { it.contains(':') }
+        }
+        if (dnsValues.isEmpty()) {
+            dnsValues = listOf("1.1.1.1", "8.8.8.8")
+        }
+        val dnsList = dnsValues.joinToString(",")
         val mtu = json.optInt("mtu", 0).let { if (it > 0) it else 1280 }
         val previous = port
         if (previous > 0) NativeProbe.awgProbeStop(previous)

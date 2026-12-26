@@ -65,13 +65,22 @@ pub struct BatchResult {
 /// Probe a whole batch. Jobs are grouped by core and chunked so one merged
 /// instance never grows unbounded.
 pub fn measure_batch(jobs: Vec<BatchJob>, timeout: Duration) -> Vec<BatchResult> {
+    measure_batch_with_settings(jobs, timeout, &AppSettings::default())
+}
+
+/// Batch probe using the user's current Custom DNS / network settings.
+pub fn measure_batch_with_settings(
+    jobs: Vec<BatchJob>,
+    timeout: Duration,
+    settings: &AppSettings,
+) -> Vec<BatchResult> {
     let order: HashMap<String, usize> = jobs
         .iter()
         .enumerate()
         .map(|(index, job)| (job.id.clone(), index))
         .collect();
     let collected = Mutex::new(Vec::with_capacity(jobs.len()));
-    measure_batch_stream(jobs, timeout, |result| {
+    measure_batch_stream_with_settings(jobs, timeout, settings, |result| {
         if let Ok(mut results) = collected.lock() {
             results.push(result);
         }
@@ -86,6 +95,17 @@ pub fn measure_batch(jobs: Vec<BatchJob>, timeout: Duration) -> Vec<BatchResult>
 /// slowest config in the group.
 pub fn measure_batch_stream<F>(jobs: Vec<BatchJob>, timeout: Duration, on_result: F)
 where
+    F: Fn(BatchResult) + Send,
+{
+    measure_batch_stream_with_settings(jobs, timeout, &AppSettings::default(), on_result);
+}
+
+pub fn measure_batch_stream_with_settings<F>(
+    jobs: Vec<BatchJob>,
+    timeout: Duration,
+    settings: &AppSettings,
+    on_result: F,
+) where
     F: Fn(BatchResult) + Send,
 {
     let sink = Mutex::new(on_result);
@@ -109,7 +129,7 @@ where
                 })
                 .collect();
             let mut splits = 0;
-            measure_chunk(core, chunk, timeout, &mut splits, &sink);
+            measure_chunk(core, chunk, timeout, settings, &mut splits, &sink);
         }
     }
 }
@@ -118,6 +138,7 @@ fn measure_chunk<F>(
     core: CoreKind,
     jobs: Vec<BatchJob>,
     timeout: Duration,
+    settings: &AppSettings,
     splits: &mut usize,
     sink: &Mutex<F>,
 ) where
@@ -127,15 +148,15 @@ fn measure_chunk<F>(
     // node, an unsupported combination) makes the whole process exit and
     // every job in the chunk look dead. Isolate the bad config by retrying
     // smaller groups instead of reporting the whole subscription as failed.
-    if run_chunk(core, &jobs, timeout, sink) {
+    if run_chunk(core, &jobs, timeout, settings, sink) {
         return;
     }
     if jobs.len() > 1 && *splits < MAX_SPLITS {
         *splits += 1;
         let mut jobs = jobs;
         let right = jobs.split_off(jobs.len() / 2);
-        measure_chunk(core, jobs, timeout, splits, sink);
-        measure_chunk(core, right, timeout, splits, sink);
+        measure_chunk(core, jobs, timeout, settings, splits, sink);
+        measure_chunk(core, right, timeout, settings, splits, sink);
         return;
     }
     for job in jobs {
@@ -152,7 +173,13 @@ fn measure_chunk<F>(
 /// Runs one merged core. `true` means it started and streamed its results;
 /// `false` means it could not start (config rejected, port conflict, binary
 /// missing), so the caller should split the group and retry.
-fn run_chunk<F>(core: CoreKind, jobs: &[BatchJob], timeout: Duration, sink: &Mutex<F>) -> bool
+fn run_chunk<F>(
+    core: CoreKind,
+    jobs: &[BatchJob],
+    timeout: Duration,
+    settings: &AppSettings,
+    sink: &Mutex<F>,
+) -> bool
 where
     F: Fn(BatchResult) + Send,
 {
@@ -162,7 +189,7 @@ where
     let Ok(ports) = reserve_ports(jobs.len()) else {
         return false;
     };
-    let Ok(config) = merged_config(core, jobs, &ports) else {
+    let Ok(config) = merged_config(core, jobs, &ports, settings) else {
         return false;
     };
 
@@ -251,15 +278,27 @@ fn reserve_ports(count: usize) -> Result<Vec<u16>> {
 /// profile's config with a single temporary SOCKS inbound and probes through
 /// it. Used for single-profile pings and for SS/custom profiles in a batch.
 pub fn measure_profile(core: CoreKind, config: &Value, timeout: Duration) -> Result<u64> {
+    measure_profile_with_settings(core, config, &AppSettings::default(), timeout)
+}
+
+/// Probe one profile using a copy of the user's current settings (Custom DNS
+/// and network options) while keeping probe ports and system proxy isolated.
+pub fn measure_profile_with_settings(
+    core: CoreKind,
+    config: &Value,
+    settings: &AppSettings,
+    timeout: Duration,
+) -> Result<u64> {
     let Some(binary_path) = binary::resolve_kind(core) else {
         return Err(CoreError::Spawn("core binary is not available".to_string()));
     };
     let socks_port = config::free_port()?;
     let http_port = config::free_port()?;
     let api_port = config::free_port()?;
-    let mut settings = AppSettings::default();
+    let mut settings = settings.clone();
     settings.socks_port = socks_port;
     settings.http_port = http_port;
+    settings.system_proxy = false;
 
     // prepare_config injects the same DNS/geodata/API handling the real
     // engine uses. Replace the inbounds afterwards so a custom config's fixed
@@ -435,7 +474,12 @@ fn primary_outbound(core: CoreKind, config: &Value) -> Option<Value> {
         .cloned()
 }
 
-fn merged_config(core: CoreKind, jobs: &[BatchJob], ports: &[u16]) -> Result<Value> {
+fn merged_config(
+    core: CoreKind,
+    jobs: &[BatchJob],
+    ports: &[u16],
+    settings: &AppSettings,
+) -> Result<Value> {
     let mut inbounds = Vec::with_capacity(jobs.len());
     let mut outbounds = Vec::with_capacity(jobs.len());
     let mut rules = Vec::with_capacity(jobs.len());
@@ -482,8 +526,8 @@ fn merged_config(core: CoreKind, jobs: &[BatchJob], ports: &[u16]) -> Result<Val
         }
     }
 
-    match core {
-        CoreKind::Xray => Ok(json!({
+    let mut config = match core {
+        CoreKind::Xray => json!({
             "log": { "loglevel": "warning" },
             "inbounds": inbounds,
             "outbounds": outbounds,
@@ -491,8 +535,8 @@ fn merged_config(core: CoreKind, jobs: &[BatchJob], ports: &[u16]) -> Result<Val
                 "domainStrategy": "IPIfNonMatch",
                 "rules": rules
             }
-        })),
-        CoreKind::SingBox => Ok(json!({
+        }),
+        CoreKind::SingBox => json!({
             "log": { "level": "warn", "timestamp": false },
             "inbounds": inbounds,
             "outbounds": outbounds,
@@ -500,8 +544,15 @@ fn merged_config(core: CoreKind, jobs: &[BatchJob], ports: &[u16]) -> Result<Val
                 "rules": rules,
                 "final": "probe-out-0"
             }
-        })),
+        }),
+    };
+    // Apply the same managed DNS settings the live session uses. Merged
+    // batches otherwise ignored Custom DNS and could report a latency that
+    // the real connection would never achieve (or fail to resolve at all).
+    if let Some(object) = config.as_object_mut() {
+        config::ensure_dns_route(core, object, settings);
     }
+    Ok(config)
 }
 
 struct KillOnDrop(Child);
@@ -719,7 +770,9 @@ fn socks_connect(port: u16, timeout: Duration) -> Result<TcpStream> {
     let mut greeting = [0u8; 2];
     stream.read_exact(&mut greeting).map_err(CoreError::Io)?;
     if greeting != [5, 0] {
-        return Err(CoreError::Spawn("SOCKS5 proxy rejected the probe".to_string()));
+        return Err(CoreError::Spawn(
+            "SOCKS5 proxy rejected the probe".to_string(),
+        ));
     }
 
     let mut request = Vec::with_capacity(7 + TARGET_HOST.len());
@@ -769,9 +822,7 @@ fn direct_connect(timeout: Duration) -> Result<TcpStream> {
         .map_err(CoreError::Io)?
         .collect();
     if addresses.is_empty() {
-        return Err(CoreError::Spawn(
-            "probe target did not resolve".to_string(),
-        ));
+        return Err(CoreError::Spawn("probe target did not resolve".to_string()));
     }
     let per_address = (timeout / addresses.len() as u32).max(Duration::from_millis(100));
     let mut last_error = None;
@@ -840,12 +891,44 @@ mod probe_tests {
 
     #[test]
     fn strict_probe_needs_all_three_samples() {
-        assert_eq!(
-            strict_best(&[Some(100), Some(110), Some(220)]),
-            Some(100)
-        );
+        assert_eq!(strict_best(&[Some(100), Some(110), Some(220)]), Some(100));
         assert_eq!(strict_best(&[Some(100), None, Some(220)]), None);
         assert_eq!(strict_best(&[Some(100), Some(110)]), None);
+    }
+
+    #[test]
+    fn merged_config_applies_custom_dns() {
+        let mut settings = AppSettings::default();
+        settings.custom_dns = "9.9.9.9, 149.112.112.112".to_string();
+        let xray_jobs = vec![BatchJob {
+            id: "x".to_string(),
+            core: CoreKind::Xray,
+            config: json!({
+                "outbounds": [{ "tag": "proxy", "protocol": "vless" }]
+            }),
+        }];
+        let config = merged_config(CoreKind::Xray, &xray_jobs, &[41000], &settings).unwrap();
+        assert_eq!(
+            config["dns"]["servers"],
+            json!(["tcp://9.9.9.9", "tcp://149.112.112.112"])
+        );
+        assert!(config["outbounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|outbound| outbound["protocol"] == "dns"));
+
+        let singbox_jobs = vec![BatchJob {
+            id: "s".to_string(),
+            core: CoreKind::SingBox,
+            config: json!({
+                "outbounds": [{ "tag": "proxy", "type": "vless" }]
+            }),
+        }];
+        let config = merged_config(CoreKind::SingBox, &singbox_jobs, &[41001], &settings).unwrap();
+        assert_eq!(config["dns"]["servers"][0]["tag"], "dns-1");
+        assert_eq!(config["dns"]["servers"][0]["server"], "9.9.9.9");
+        assert_eq!(config["route"]["default_domain_resolver"], "dns-1");
     }
 
     #[test]

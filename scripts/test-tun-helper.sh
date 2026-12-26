@@ -112,7 +112,7 @@ echo 'helper-live-bypass-ok'
 
 echo '--- native OpenVPN dual-stack address control ---'
 sudo rm -f "$ACK"
-printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\nbypass 198.51.100.9/32\n' \
+printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\nbypass 198.51.100.9/32\ndns 203.0.113.54\n' \
     | sudo tee "$CONTROL" >/dev/null
 for _ in $(seq 1 80); do
     [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
@@ -133,7 +133,13 @@ sudo ip -n "$NS" -6 addr show dev bamdad0 | grep -q 'fd00::2/64' || {
     sudo ip -n "$NS" addr show dev bamdad0 || true
     exit 1
 }
+grep -q '^nameserver 203.0.113.54$' "$RESOLV" || {
+    echo 'pushed-dns-not-applied'
+    cat "$RESOLV" || true
+    exit 1
+}
 echo 'helper-dual-stack-address-ok'
+echo 'helper-pushed-dns-ok'
 
 echo '--- stopping the helper through the stop file ---'
 echo stop | sudo tee "$STOPFILE" >/dev/null
@@ -275,3 +281,48 @@ fi
     exit 1
 }
 echo 'helper-split-down-ok'
+
+echo '--- crash recovery through down --state ---'
+sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$STATE" "$RESOLV" "${RESOLV}.bamdad-backup"
+printf 'nameserver 192.0.2.53\n' | sudo tee "$RESOLV" >/dev/null
+sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
+    --mtu 1400 --bypass 203.0.113.7/32 \
+    --dns 203.0.113.53 --dns-method file --resolv-conf '$RESOLV' \
+    --state '$STATE' --stop-file '$STOPFILE' \
+    --control-file '$CONTROL' --control-ack '$ACK' --exec /bin/sleep 60 \
+    >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
+PID=$(cat "$PIDFILE")
+for _ in $(seq 1 50); do
+    grep -q '^ready' "$LOG" 2>/dev/null && break
+    sleep 0.1
+done
+if ! grep -q '^ready' "$LOG"; then
+    echo 'crash-recovery-helper-did-not-start'
+    cat "$LOG" || true
+    exit 1
+fi
+test -f "$STATE"
+sudo kill -9 "$PID" 2>/dev/null || true
+sleep 1
+sudo bash -c "ip netns exec '$NS' '$HELPER' down --state '$STATE'"
+[ -f "$STATE" ] && {
+    echo 'crash-recovery-state-not-removed'
+    exit 1
+}
+CRASH_ROUTES=$(sudo ip -n "$NS" route)
+grep -q 'default via 192.0.2.1 dev dummy0' <<<"$CRASH_ROUTES" || {
+    echo 'crash-recovery-default-route-missing'
+    echo "$CRASH_ROUTES"
+    exit 1
+}
+if grep -q '203.0.113.7' <<<"$CRASH_ROUTES"; then
+    echo 'crash-recovery-bypass-route-left-behind'
+    echo "$CRASH_ROUTES"
+    exit 1
+fi
+grep -q '^nameserver 192.0.2.53$' "$RESOLV" || {
+    echo 'crash-recovery-dns-not-restored'
+    cat "$RESOLV" || true
+    exit 1
+}
+echo 'helper-crash-recovery-ok'

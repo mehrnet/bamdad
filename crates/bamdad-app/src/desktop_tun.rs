@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -28,11 +29,29 @@ static LIVE: Mutex<Option<LiveControl>> = Mutex::new(None);
 struct LiveControl {
     sent: HashSet<String>,
     key: String,
+    control: PathBuf,
+    ack: PathBuf,
+    native_openvpn: bool,
 }
 /// Serializes start and stop. Without it a stop that wins the race while
 /// `start` is still waiting for the helper would see no child, return, and
 /// leave the tunnel running after the user disconnected.
 static LIFECYCLE: Mutex<()> = Mutex::new(());
+/// Every start/stop request gets a monotonic token at call time. A queued
+/// operation that is no longer the latest request must not tear down or
+/// launch a tunnel on behalf of an older attempt.
+static REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static LATEST_REQUEST: AtomicU64 = AtomicU64::new(0);
+
+fn begin_request() -> u64 {
+    let token = REQUEST_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
+    LATEST_REQUEST.store(token, Ordering::SeqCst);
+    token
+}
+
+fn request_current(token: u64) -> bool {
+    LATEST_REQUEST.load(Ordering::SeqCst) == token
+}
 
 /// Fixed IPv4/IPv6 addresses the desktop helper assigns to its TUN before
 /// native OpenVPN replaces them with server-pushed addresses.
@@ -121,6 +140,10 @@ fn control_ack_path() -> PathBuf {
     paths::run_dir().join("tun.ack")
 }
 
+fn error_path() -> PathBuf {
+    paths::run_dir().join("tun.error")
+}
+
 /// True while the normal desktop tunnel helper is live with the control file.
 pub fn active() -> bool {
     LIVE.lock().map(|slot| slot.is_some()).unwrap_or(false)
@@ -167,7 +190,8 @@ pub fn active_matches(
         .lock()
         .map(|slot| {
             slot.as_ref().is_some_and(|live| {
-                live.key == live_key(socks_port, dns, routes) && live.sent == desired_bypass
+                live.key == live_key(socks_port, dns, routes)
+                    && live.sent.iter().all(|cidr| desired_bypass.contains(cidr))
             })
         })
         .unwrap_or(false);
@@ -289,11 +313,23 @@ pub fn add_bypasses(cidrs: &[String]) -> Result<(), String> {
     if new.is_empty() {
         return Ok(());
     }
-    let control = control_path();
-    let ack = control_ack_path();
+    let control = live.control.clone();
+    let ack = live.ack.clone();
     let mut lines: Vec<&String> = live.sent.iter().collect();
     lines.sort();
     let mut text = String::new();
+    if live.native_openvpn {
+        // The OpenVPN sidecar owns the native TUN control lines (addresses,
+        // MTU, routes, DNS). Preserve them and only refresh bypass lines;
+        // rewriting the whole file would lose server-pushed settings.
+        let existing = fs::read_to_string(&control).unwrap_or_default();
+        for line in existing.lines() {
+            if !line.trim_start().starts_with("bypass ") {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+    }
     for cidr in lines {
         text.push_str("bypass ");
         text.push_str(cidr);
@@ -404,8 +440,15 @@ pub fn start(
     dns: &[String],
     routes: &[String],
 ) -> Result<String, String> {
+    let token = begin_request();
     let _lifecycle = LIFECYCLE.lock().unwrap();
+    if !request_current(token) {
+        return Err("tunnel start was superseded".to_string());
+    }
     stop_locked()?;
+    if !request_current(token) {
+        return Err("tunnel start was superseded".to_string());
+    }
 
     if !supported() {
         return Err("tunnel mode is not implemented on this platform".to_string());
@@ -426,6 +469,7 @@ pub fn start(
     let _ = fs::remove_file(&bypass_file);
     let _ = fs::remove_file(&control);
     let _ = fs::remove_file(&ack);
+    let _ = fs::remove_file(error_path());
 
     let mut args: Vec<String> = vec!["up".into()];
     // macOS lets the kernel pick the utun unit; Windows needs the adapter
@@ -486,6 +530,13 @@ pub fn start(
     args.push("--exec".into());
     args.push(tun2socks.display().to_string());
     args.extend(sidecar_args(socks_port));
+    // Windows starts the elevated helper through a launcher that exits
+    // immediately, so the helper reports startup failures through this file.
+    #[cfg(target_os = "windows")]
+    {
+        args.push("--error-file".into());
+        args.push(error_path().display().to_string());
+    }
 
     let log = fs::OpenOptions::new()
         .create(true)
@@ -500,6 +551,17 @@ pub fn start(
     let mut child = launch(&helper, &args, log, log_err)?;
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
+        if !request_current(token) {
+            cancel_started(&mut child, &stop);
+            return Err("tunnel start was superseded".to_string());
+        }
+        #[cfg(target_os = "windows")]
+        if error_path().is_file() {
+            let message = fs::read_to_string(error_path()).unwrap_or_default();
+            cancel_started(&mut child, &stop);
+            let _ = fs::remove_file(error_path());
+            return Err(format!("tunnel helper failed: {}", message.trim()));
+        }
         if state.is_file() {
             // The helpers write the state file only after the payload sidecar
             // has been spawned; on Windows the PowerShell launcher has already
@@ -518,6 +580,10 @@ pub fn start(
                 Ok(None) => {}
                 Err(error) => return Err(format!("tunnel helper: {error}")),
             }
+            if !request_current(token) {
+                cancel_started(&mut child, &stop);
+                return Err("tunnel start was superseded".to_string());
+            }
             *ACTIVE.lock().unwrap() = Some(child);
             *LIVE.lock().unwrap() = Some(LiveControl {
                 sent: bypass
@@ -527,6 +593,9 @@ pub fn start(
                     .map(ToOwned::to_owned)
                     .collect(),
                 key: live_key(socks_port, dns, routes),
+                control: control.clone(),
+                ack: ack.clone(),
+                native_openvpn: false,
             });
             return Ok(format!(
                 "desktop tunnel up: 10.255.0.1/24 via tun2socks on socks 127.0.0.1:{socks_port}"
@@ -568,8 +637,15 @@ pub fn start_native_openvpn(
     dns: &[String],
     routes: &[String],
 ) -> Result<String, String> {
+    let token = begin_request();
     let _lifecycle = LIFECYCLE.lock().unwrap();
+    if !request_current(token) {
+        return Err("native tunnel start was superseded".to_string());
+    }
     stop_locked()?;
+    if !request_current(token) {
+        return Err("native tunnel start was superseded".to_string());
+    }
 
     if !supported() {
         return Err("tunnel mode is not implemented on this platform".to_string());
@@ -660,6 +736,12 @@ pub fn start_native_openvpn(
         "--ready-file".into(),
         ready.display().to_string(),
     ]);
+    if !dns.is_empty() {
+        // Tell the sidecar whether the user overrode DNS so it knows not to
+        // replace the helper's Custom DNS with server-pushed values.
+        args.push("--dns".into());
+        args.push(dns.join(","));
+    }
     if let Some(auth) = auth {
         args.push("--auth-file".into());
         args.push(auth.display().to_string());
@@ -679,6 +761,10 @@ pub fn start_native_openvpn(
     let deadline = Instant::now() + READY_TIMEOUT;
     let mut state_ready = false;
     loop {
+        if !request_current(token) {
+            cancel_started(&mut child, &stop);
+            return Err("native tunnel start was superseded".to_string());
+        }
         if !state_ready && state.is_file() {
             state_ready = true;
         }
@@ -698,10 +784,22 @@ pub fn start_native_openvpn(
             Err(error) => return Err(format!("tunnel helper: {error}")),
         }
         if state_ready && ready.is_file() {
+            if !request_current(token) {
+                cancel_started(&mut child, &stop);
+                return Err("native tunnel start was superseded".to_string());
+            }
             *ACTIVE.lock().unwrap() = Some(child);
             *LIVE.lock().unwrap() = Some(LiveControl {
-                sent: HashSet::new(),
+                sent: bypass
+                    .iter()
+                    .map(|cidr| cidr.trim())
+                    .filter(|cidr| !cidr.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect(),
                 key: format!("native-openvpn:stats={stats_port}"),
+                control: control.clone(),
+                ack: ack.clone(),
+                native_openvpn: true,
             });
             return Ok(format!(
                 "native OpenVPN tunnel up via helper TUN (stats 127.0.0.1:{stats_port})"
@@ -719,10 +817,88 @@ pub fn start_native_openvpn(
 
 /// Stops the helper (which restores routing) and the sidecar.
 pub fn stop() {
+    let token = begin_request();
+    stop_token(token);
+}
+
+/// Captures a stop request token at call time. Used by the controller's
+/// background stop thread so a newer start request can invalidate it before
+/// the thread acquires the lifecycle lock.
+pub fn request_stop() -> u64 {
+    begin_request()
+}
+
+pub fn stop_token(token: u64) {
     let _lifecycle = LIFECYCLE.lock().unwrap();
+    if !request_current(token) {
+        return;
+    }
     if let Err(error) = stop_locked() {
         eprintln!("bamdad: {error}");
     }
+}
+
+fn cancel_started(child: &mut Child, stop: &Path) {
+    let _ = fs::write(stop, b"stop");
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn recover_stale_state(state: &Path) -> Result<(), String> {
+    let helper = helper_path()?;
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path())
+        .map_err(|error| format!("open {}: {error}", log_path().display()))?;
+    let log_err = log
+        .try_clone()
+        .map_err(|error| format!("clone tunnel log: {error}"))?;
+    let args = vec![
+        "down".to_string(),
+        "--state".to_string(),
+        state.display().to_string(),
+    ];
+    let mut child = launch(&helper, &args, log, log_err)?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if !state.is_file() {
+            break;
+        }
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) => {}
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "stale tunnel state {} could not be recovered{}",
+                state.display(),
+                log_tail()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if state.is_file() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!(
+            "stale tunnel state {} could not be recovered{}",
+            state.display(),
+            log_tail()
+        ));
+    }
+    // Let the recovery helper finish exiting without ever killing it in the
+    // middle of a route/DNS restore.
+    let exit_deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < exit_deadline {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => break,
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+    Ok(())
 }
 
 fn stop_locked() -> Result<(), String> {
@@ -759,7 +935,19 @@ fn stop_locked() -> Result<(), String> {
     while state.is_file() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(25));
     }
-    if state.is_file() || timed_out {
+    if state.is_file() {
+        // The app process may have crashed earlier, or the helper died before
+        // restoring. Recover through the helper's down path and only remove
+        // the state file once that succeeds.
+        recover_stale_state(&state).map_err(|error| {
+            format!(
+                "desktop tunnel helper did not finish restoring routing/DNS: {error}; recovery state retained"
+            )
+        })?;
+    } else if timed_out {
+        return Err("desktop tunnel helper timed out while restoring routing/DNS".to_string());
+    }
+    if state.is_file() {
         return Err(
             "desktop tunnel helper did not finish restoring routing/DNS; recovery state retained"
                 .to_string(),
@@ -771,6 +959,7 @@ fn stop_locked() -> Result<(), String> {
     let _ = fs::remove_file(bypass_path());
     let _ = fs::remove_file(control_path());
     let _ = fs::remove_file(control_ack_path());
+    let _ = fs::remove_file(error_path());
     let run = paths::run_dir();
     let _ = fs::remove_file(run.join("ovpn-native.control"));
     let _ = fs::remove_file(run.join("ovpn-native.ack"));
@@ -949,19 +1138,11 @@ mod tests {
         let mut args = Vec::new();
         push_route_args(
             &mut args,
-            &[
-                "198.51.100.0/24".to_string(),
-                "2001:db8::/32".to_string(),
-            ],
+            &["198.51.100.0/24".to_string(), "2001:db8::/32".to_string()],
         );
         assert_eq!(
             args,
-            vec![
-                "--route",
-                "198.51.100.0/24",
-                "--route6",
-                "2001:db8::/32"
-            ]
+            vec!["--route", "198.51.100.0/24", "--route6", "2001:db8::/32"]
         );
     }
 

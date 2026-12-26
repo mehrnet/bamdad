@@ -14,8 +14,16 @@ import java.net.InetAddress
  */
 object WireGuardConfig {
     /** Apply the app-wide DNS override, per-app split tunneling, and bypass routes. */
-    fun applyTunnelOptions(text: String, selfPackage: String = ""): String {
-        val dns = TunnelOptions.dns
+    fun applyTunnelOptions(
+        text: String,
+        selfPackage: String = "",
+        dnsOverride: String = "",
+    ): String {
+        val overrideValues = dnsOverride
+            .split(',', ' ', '\n', '\t')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val dns = if (overrideValues.isNotEmpty()) overrideValues else TunnelOptions.dns
         val mode = TunnelOptions.splitMode
         val apps = TunnelOptions.splitAppsFor(selfPackage)
         val bypass = TunnelOptions.bypass
