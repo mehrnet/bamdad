@@ -898,7 +898,11 @@ fn spawn_crash_guardian(parent: u32, child: u32) {
         "while kill -0 {parent} 2>/dev/null; do \
              kill -0 {child} 2>/dev/null || exit 0; sleep 0.25; \
          done; \
-         kill -TERM {child} 2>/dev/null; sleep 1; kill -KILL {child} 2>/dev/null"
+         kill -TERM {child} 2>/dev/null || exit 0; \
+         for _ in 1 2 3 4; do \
+             kill -0 {child} 2>/dev/null || exit 0; sleep 0.25; \
+         done; \
+         kill -KILL {child} 2>/dev/null"
     );
     let _ = Command::new("/bin/sh")
         .arg("-c")
@@ -970,6 +974,16 @@ fn start_header_adapter(utun: i32) -> Result<i32, String> {
     }
     let ours = pair[0];
     let payload = pair[1];
+    for fd in pair {
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            let error = std::io::Error::last_os_error();
+            unsafe {
+                libc::close(ours);
+                libc::close(payload);
+            }
+            return Err(format!("socketpair CLOEXEC: {error}"));
+        }
+    }
     set_nonblocking(utun)?;
     set_nonblocking(ours)?;
 
@@ -1067,6 +1081,15 @@ fn open_utun(hint: Option<&str>) -> Result<(i32, String), String> {
             "socket(PF_SYSTEM): {}",
             std::io::Error::last_os_error()
         ));
+    }
+    // Never leak the utun descriptor into helpers such as the crash guardian
+    // or payload children; spawn_payload explicitly dups it to fd 3 for the
+    // payload only.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        let error = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+        return Err(format!("fcntl(FD_CLOEXEC): {error}"));
     }
 
     let mut info = CtlInfo {

@@ -921,7 +921,7 @@ fn apply_control(
         }
     }
     let split = !options.routes.is_empty() || !options.routes6.is_empty();
-    if split {
+    let desired_split = if split {
         let mut bypass = options.bypass.clone();
         for cidr in extra_bypass.iter() {
             if !bypass.iter().any(|entry| entry == cidr) {
@@ -930,27 +930,15 @@ fn apply_control(
         }
         let desired4 = crate::cidr::subtract_routes(&options.routes, &bypass)?;
         let desired6 = crate::cidr::subtract_routes(&options.routes6, &bypass)?;
-        let desired: Vec<String> = desired4.into_iter().chain(desired6).collect();
-        for old in routed.iter() {
-            if !desired.contains(old) {
-                let _ = if old.contains(':') {
-                    run_ip(&["-6", "route", "del", old])
-                } else {
-                    run_ip(&["route", "del", old])
-                };
-            }
-        }
-        for cidr in &desired {
-            if !routed.contains(cidr) {
-                if cidr.contains(':') {
-                    run_ip(&["-6", "route", "replace", cidr, "dev", &options.name])?;
-                } else {
-                    run_ip(&["route", "replace", cidr, "dev", &options.name])?;
-                }
-            }
-        }
-        *routed = desired;
-    }
+        Some(
+            desired4
+                .into_iter()
+                .chain(desired6)
+                .collect::<Vec<String>>(),
+        )
+    } else {
+        None
+    };
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -980,11 +968,21 @@ fn apply_control(
                         "global",
                     ])?;
                     run_ip(&["-6", "addr", "add", address, "dev", &options.name])?;
+                    run_ip(&["link", "set", "dev", &options.name, "up"])?;
+                    if !split && !options.no_default {
+                        // Flushing the interface address also drops routes
+                        // using it. Restore the tunnel default immediately so
+                        // native reconnects never open a leak gap.
+                        run_ip(&["-6", "route", "replace", "default", "dev", &options.name])?;
+                    }
                 } else {
                     run_ip(&["-4", "addr", "flush", "dev", &options.name])?;
                     run_ip(&["-4", "addr", "add", address, "dev", &options.name])?;
+                    run_ip(&["link", "set", "dev", &options.name, "up"])?;
+                    if !split && !options.no_default {
+                        run_ip(&["route", "replace", "default", "dev", &options.name])?;
+                    }
                 }
-                run_ip(&["link", "set", "dev", &options.name, "up"])?;
             }
             "mtu" => {
                 run_ip(&["link", "set", "dev", &options.name, "mtu", argument])?;
@@ -1004,7 +1002,7 @@ fn apply_control(
             "bypass" => {
                 // A profile added while connected may need its server endpoint
                 // kept on the physical route so an isolated probe can reach it.
-                // Split tunnels were reconciled above by subtracting the new
+                // Split tunnels reconcile after this loop and subtract the new
                 // bypass from their routed prefixes.
                 if split {
                     continue;
@@ -1031,6 +1029,27 @@ fn apply_control(
             }
             other => return Err(format!("unknown control command: {other}")),
         }
+    }
+    if let Some(desired) = desired_split {
+        for old in routed.iter() {
+            if !desired.contains(old) {
+                let _ = if old.contains(':') {
+                    run_ip(&["-6", "route", "del", old])
+                } else {
+                    run_ip(&["route", "del", old])
+                };
+            }
+        }
+        for cidr in &desired {
+            if !routed.contains(cidr) {
+                if cidr.contains(':') {
+                    run_ip(&["-6", "route", "replace", cidr, "dev", &options.name])?;
+                } else {
+                    run_ip(&["route", "replace", cidr, "dev", &options.name])?;
+                }
+            }
+        }
+        *routed = desired;
     }
     if !control_dns.is_empty() {
         // Native OpenVPN can push its own DNS servers after connect. Restore
