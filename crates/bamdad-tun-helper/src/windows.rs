@@ -213,10 +213,8 @@ fn up(options: Options) -> Result<(), String> {
                 add_route(&cidr, &options.name)?;
                 added.push(cidr);
             }
-            for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
-                add_route(&cidr, &options.name)?;
-                added.push(cidr);
-            }
+            // IPv6 split routes are installed after the adapter gets its IPv6
+            // address in the block below; adding them here too duplicated them.
         }
         let gateway4 = if options.default {
             default_gateway()
