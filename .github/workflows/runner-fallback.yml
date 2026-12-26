@@ -1,0 +1,133 @@
+name: Runner fallback
+
+on:
+  workflow_run:
+    workflows:
+      - App
+      - Release
+      - E2E protocol matrix
+      - OpenVPN desktop
+      - Self-update e2e
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Workflow run id to inspect
+        required: true
+      dry_run:
+        description: Report the fallback decision without rerunning
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Retry runner allocation failure
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.run_attempt < 4 &&
+       (github.event.workflow_run.conclusion == 'failure' ||
+        github.event.workflow_run.conclusion == 'cancelled'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+    concurrency:
+      group: runner-fallback-${{ github.event.workflow_run.id || inputs.run_id }}
+      cancel-in-progress: false
+    timeout-minutes: 5
+    steps:
+      - name: Retry only when GitHub failed to allocate a hosted runner
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const actions = github.rest.actions
+            const isDispatch = context.eventName === 'workflow_dispatch'
+            const dryRun = isDispatch && String(context.payload.inputs?.dry_run ?? 'true') !== 'false'
+            const targetRunId = isDispatch
+              ? Number(context.payload.inputs.run_id)
+              : context.payload.workflow_run.id
+            if (!Number.isFinite(targetRunId) || targetRunId <= 0) {
+              throw new Error(`Invalid workflow run id: ${context.payload.inputs?.run_id}`)
+            }
+            const params = { ...context.repo, run_id: targetRunId }
+            const run = isDispatch
+              ? (await actions.getWorkflowRun(params)).data
+              : context.payload.workflow_run
+            const attempt = run.run_attempt ?? 1
+            if (attempt >= 4) {
+              core.info(`${run.html_url || targetRunId} is already on attempt ${attempt}; no fallback left.`)
+              return
+            }
+            if (run.status !== 'completed' || !['failure', 'cancelled'].includes(run.conclusion)) {
+              core.info(`Run ${targetRunId} is ${run.status}/${run.conclusion}; no fallback needed.`)
+              return
+            }
+            const { data } = await actions.listJobsForWorkflowRunAttempt({
+              ...params,
+              attempt_number: attempt,
+            })
+            const failed = data.jobs.filter(job =>
+              ['failure', 'cancelled', 'timed_out'].includes(job.conclusion)
+            )
+            if (failed.length === 0) {
+              core.info(`Run ${targetRunId} has no retryable failed/cancelled jobs.`)
+              return
+            }
+            const notAcquired =
+              'The job was not acquired by Runner of type hosted even after multiple attempts'
+            for (const job of failed) {
+              const neverRan =
+                job.status === 'completed' &&
+                [0, null, undefined].includes(job.runner_id) &&
+                !job.runner_name &&
+                (job.steps?.length ?? 0) === 0
+              if (!neverRan) {
+                core.info(
+                  `Run ${targetRunId}: ${job.name} ran or failed in steps; not a runner-allocation failure.`
+                )
+                return
+              }
+              const checkRunId = Number((job.check_run_url || '').split('/').pop()) || job.id
+              const { data: annotations } = await github.rest.checks.listAnnotations({
+                ...context.repo,
+                check_run_id: checkRunId,
+              })
+              if (
+                !annotations.some(
+                  annotation =>
+                    annotation.annotation_level === 'failure' &&
+                    annotation.message === notAcquired
+                )
+              ) {
+                core.info(
+                  `Run ${targetRunId}: ${job.name} has no hosted-runner acquisition failure annotation.`
+                )
+                return
+              }
+            }
+            const { data: latest } = await actions.getWorkflowRun(params)
+            if (latest.run_attempt !== attempt || latest.head_sha !== run.head_sha) {
+              core.info(`Run ${targetRunId} changed while checking; skipping.`)
+              return
+            }
+            if (
+              latest.status !== 'completed' ||
+              !['failure', 'cancelled'].includes(latest.conclusion)
+            ) {
+              core.info(`Run ${targetRunId} is no longer a failed/cancelled attempt; skipping.`)
+              return
+            }
+            const nextAttempt = attempt + 1
+            const nextRunner = nextAttempt % 2 === 0 ? 'macos-latest' : 'macos-15'
+            if (dryRun) {
+              core.info(
+                `[dry-run] Run ${run.html_url || targetRunId} attempt ${attempt} failed only on runner allocation; would rerun as attempt ${nextAttempt} (macOS fallback runner: ${nextRunner}).`
+              )
+              return
+            }
+            await actions.reRunWorkflow(params)
+            core.info(
+              `Requested rerun attempt ${nextAttempt} of ${run.html_url || targetRunId}; macOS fallback runner: ${nextRunner}.`
+            )

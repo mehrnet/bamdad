@@ -44,6 +44,7 @@ jobs:
           cp target/debug/bamdad-tun-helper dist/
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-ovpn-linux-x86_64
           path: |
             dist/bamdad-ovpn*
@@ -51,7 +52,7 @@ jobs:
 
   build-macos:
     name: Build macOS sidecar
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -64,6 +65,7 @@ jobs:
         run: ./scripts/build-desktop-ovpn.sh dist
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-ovpn-macos-aarch64
           path: dist/bamdad-ovpn*
 
@@ -116,11 +118,13 @@ jobs:
           echo "windows binaries start and report core events"
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-ovpn-windows-x86_64
           path: dist/bamdad-ovpn*
       - uses: actions/upload-artifact@v7
         if: always()
         with:
+          overwrite: true
           name: bamdad-ovpn-core-map
           path: .native-deps/openvpn3-desktop/build/**/*.map
           if-no-files-found: warn
@@ -162,6 +166,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: openvpn-windows-smoke
           path: |
             target/ovpn-win-smoke/*.log
@@ -252,6 +257,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: openvpn-native-tun
           path: |
             /tmp/native-test.log

@@ -601,7 +601,12 @@ Desktop matrix:
 | `ubuntu-latest` | `linux-x86_64` tarball | Xray + sing-box |
 | `ubuntu-24.04-arm` | `linux-aarch64` tarball | Xray + sing-box |
 | `windows-latest` | `windows-x86_64` installer + portable zip | Xray + sing-box + Wintun |
-| `blacksmith-6vcpu-macos-15` | `macos-aarch64` DMG + app tarball | Xray + sing-box |
+| `macos-15` | `macos-aarch64` DMG + app tarball | Xray + sing-box |
+
+macOS jobs run on GitHub-hosted `macos-15` arm64 runners first. If GitHub fails
+to allocate a hosted runner (a cancelled job with no assigned runner), the
+runner-fallback workflow retries the run with `macos-latest` as the fallback
+pool while preserving the `macos-15` matrix/image and artifact names.
 
 Release archives contain the app plus `bin/xray` and `bin/sing-box`; the app
 resolves cores next to the executable, so a download is self-contained. The

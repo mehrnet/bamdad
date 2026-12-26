@@ -22,6 +22,17 @@ closed when there is a test or a reproducible CI check for it.
   proxy was enabled cannot leave it stuck after the next launch.
 - **16 KiB audit** script: `scripts/verify-android-16k.sh <apk>`.
 
+## v2.3.2
+
+- **GitHub-hosted macOS runners with allocation fallback.** Native CI, release
+  artifacts, desktop UI/E2E, OpenVPN desktop sidecar and self-update macOS jobs
+  use GitHub-hosted `macos-15` arm64 runners again. The `runner-fallback`
+  workflow detects hosted-runner allocation failures (cancelled jobs with no
+  assigned runner), retries the run, and alternates to `macos-latest` for
+  fallback attempts while keeping the `macos-15` matrix/image and artifact
+  names unchanged. Uploaded artifacts use overwrite mode so retries cannot
+  collide with artifacts from the failed attempt.
+
 ## v2.3.1
 
 - **Data-path verification before Connected.** Proxy profiles keep the UI in
