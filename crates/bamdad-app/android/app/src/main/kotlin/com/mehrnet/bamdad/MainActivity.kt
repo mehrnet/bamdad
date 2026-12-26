@@ -818,7 +818,8 @@ class MainActivity : NativeActivity() {
                 val intent = Intent(context, TunnelService::class.java).apply {
                     action = TunnelService.ACTION_STOP
                 }
-                context.startService(intent)
+                runCatching { context.startService(intent) }
+                    .onFailure { Log.w(TAG, "stopNativeTunnel failed: ${it.message}") }
             }
         }
 
