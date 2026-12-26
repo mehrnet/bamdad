@@ -229,7 +229,7 @@ if ! ip -n "$NS" -4 addr show dev "$TUN_NAME" | grep -q '10.8.0.2/24'; then
     dump_log
     exit 1
 fi
-if ! ip -n "$NS" route | grep -q "^1.1.1.1/32 dev $TUN_NAME"; then
+if ! ip -n "$NS" route | grep -Eq "^1\\.1\\.1\\.1(/32)? dev $TUN_NAME"; then
     echo "native-tun-hot-restart-route-lost" >&2
     ip -n "$NS" route >&2 || true
     dump_log
