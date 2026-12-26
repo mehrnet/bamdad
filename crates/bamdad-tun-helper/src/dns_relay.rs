@@ -285,6 +285,7 @@ fn bind_physical(socket: &Socket, addr: SocketAddr, binding: &RelayBinding) -> i
 
 #[cfg(windows)]
 fn bind_physical(socket: &Socket, addr: SocketAddr, binding: &RelayBinding) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
     use windows_sys::Win32::Networking::WinSock::{
         setsockopt, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF, IP_UNICAST_IF, SOCKET,
     };
