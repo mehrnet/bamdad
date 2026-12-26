@@ -59,9 +59,16 @@ The UI may show `Connected` only while all applicable conditions hold:
    to Rust and retried with bounded backoff while the sinkhole is still
    requested, and an external takeover is never mistaken for internal
    handover.
+12. **Desktop native reconnect does not drop capture.** When the DNS/route split
+   matches and every existing helper bypass is still desired, a native OpenVPN
+   reconnect replaces only the sidecar payload through the helper restart file;
+   the TUN device, routes, DNS, and bypasses stay installed until the new
+   sidecar is ready. If reuse is unsafe or the handoff fails after it starts,
+   `LIVE` is invalidated and the helper is torn down before reporting the
+   failure.
 
 Desktop kill-switch scope: the desktop app can keep an existing helper TUN in
-place across core restarts. If the privileged helper itself exits, the OS
+place across core restarts and native OpenVPN sidecar reconnects. If the privileged helper itself exits, the OS
 restores physical routing; without a privileged sinkhole helper the app cannot
 block traffic on its own. That residual is tracked explicitly rather than
 reported as blocked.

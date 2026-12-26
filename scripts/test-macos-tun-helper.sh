@@ -12,6 +12,7 @@ LOG="$WORK/helper.log"
 PIDFILE="$WORK/helper.pid"
 CONTROL="$WORK/helper.control"
 ACK="$WORK/helper.ack"
+RESTART="$WORK/helper.restart"
 TEST_NET=203.0.113.0/24
 
 [ -x "$HELPER" ] || {
@@ -32,6 +33,7 @@ echo '--- starting the helper ---'
 sudo bash -c "'$HELPER' up --address 10.255.0.1/24 \
     --address6 fd00::1/64 --route '$TEST_NET' --route6 2001:db8::/32 \
     --state '$STATE' --control-file '$CONTROL' --control-ack '$ACK' \
+    --restart-file '$RESTART' --raw-tun --exec /bin/sleep 300 \
     >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 for _ in $(seq 1 100); do
     grep -q '^ready' "$LOG" 2>/dev/null && break
@@ -109,6 +111,47 @@ ifconfig "$DEVICE" inet6 | grep -q 'fd00::2' || {
     exit 1
 }
 echo 'macos-helper-dual-stack-ok'
+
+echo '--- hot payload restart preserves tunnel state ---'
+printf '/bin/sh\n-c\necho macos-payload-restarted; exec sleep 300\n' \
+    | sudo tee "$RESTART" >/dev/null
+for _ in $(seq 1 100); do
+    grep -q 'macos-payload-restarted' "$LOG" 2>/dev/null && break
+    sleep 0.1
+done
+if ! grep -q 'macos-payload-restarted' "$LOG"; then
+    echo 'macos-hot-restart-payload-missing'
+    sudo cat "$LOG" || true
+    exit 1
+fi
+sudo kill -0 "$(cat "$PIDFILE")" 2>/dev/null || {
+    echo 'macos-hot-restart-helper-exited'
+    sudo cat "$LOG" || true
+    exit 1
+}
+test -f "$STATE" || {
+    echo 'macos-hot-restart-state-missing'
+    exit 1
+}
+ifconfig "$DEVICE" | grep -q '10.8.0.2' || {
+    echo 'macos-hot-restart-ipv4-address-lost'
+    ifconfig "$DEVICE" || true
+    exit 1
+}
+ifconfig "$DEVICE" inet6 | grep -q 'fd00::2' || {
+    echo 'macos-hot-restart-ipv6-address-lost'
+    ifconfig "$DEVICE" || true
+    exit 1
+}
+netstat -rn -f inet | grep -q '203.0.113' || {
+    echo 'macos-hot-restart-route-lost'
+    exit 1
+}
+netstat -rn -f inet6 | grep -q '2001:db8' || {
+    echo 'macos-hot-restart-ipv6-route-lost'
+    exit 1
+}
+echo 'macos-helper-hot-restart-ok'
 
 echo '--- stopping the helper ---'
 sudo kill -TERM "$(cat "$PIDFILE")"

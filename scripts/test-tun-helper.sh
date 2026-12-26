@@ -13,6 +13,7 @@ RESOLV=/tmp/bamdad-tun-resolv.conf
 PIDFILE=/tmp/bamdad-tun-helper.pid
 CONTROL=/tmp/bamdad-tun-helper.control
 ACK=/tmp/bamdad-tun-helper.ack
+RESTART=/tmp/bamdad-tun-helper.restart
 
 [ -x "$HELPER" ] || {
     echo "helper not found: $HELPER (cargo build -p bamdad-tun-helper)" >&2
@@ -21,7 +22,7 @@ ACK=/tmp/bamdad-tun-helper.ack
 
 cleanup() {
     sudo ip netns del "$NS" 2>/dev/null || true
-    sudo rm -f "$STATE" "$STOPFILE" "$PIDFILE" "$RESOLV" "${RESOLV}.bamdad-backup" "$CONTROL" "$ACK"
+    sudo rm -f "$STATE" "$STOPFILE" "$PIDFILE" "$RESOLV" "${RESOLV}.bamdad-backup" "$CONTROL" "$ACK" "$RESTART"
 }
 trap cleanup EXIT
 
@@ -34,14 +35,15 @@ sudo ip -n "$NS" link set dummy0 up
 sudo ip -n "$NS" route add default via 192.0.2.1 dev dummy0
 
 echo '--- starting the helper ---'
-sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK"
+sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$RESTART"
 printf 'nameserver 192.0.2.53\nsearch example.test\n' | sudo tee "$RESOLV" >/dev/null
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
     --mtu 1400 --bypass 203.0.113.7/32 \
     --dns 203.0.113.53 --dns-method file --resolv-conf '$RESOLV' \
     --uid $(id -u) --gid $(id -g) \
     --state '$STATE' --stop-file '$STOPFILE' \
-    --control-file '$CONTROL' --control-ack '$ACK' --exec /bin/sleep 60 \
+    --control-file '$CONTROL' --control-ack '$ACK' --restart-file '$RESTART' \
+    --exec /bin/sleep 300 \
     >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 PID=$(cat "$PIDFILE")
 for _ in $(seq 1 50); do
@@ -141,6 +143,62 @@ grep -q '^nameserver 203.0.113.54$' "$RESOLV" || {
 echo 'helper-dual-stack-address-ok'
 echo 'helper-pushed-dns-ok'
 
+echo '--- hot payload restart preserves tunnel state ---'
+printf '/bin/sh\n-c\necho first-payload-restarted; exec sleep 300\n' \
+    | sudo tee "$RESTART" >/dev/null
+for _ in $(seq 1 100); do
+    grep -q 'first-payload-restarted' "$LOG" 2>/dev/null && break
+    sleep 0.1
+done
+if ! grep -q 'first-payload-restarted' "$LOG"; then
+    echo 'hot-restart-payload-missing'
+    cat "$LOG" || true
+    exit 1
+fi
+sudo kill -0 "$PID" 2>/dev/null || {
+    echo 'hot-restart-helper-exited'
+    cat "$LOG" || true
+    exit 1
+}
+test -f "$STATE" || {
+    echo 'hot-restart-state-missing'
+    exit 1
+}
+ROUTES=$(sudo ip -n "$NS" route)
+grep -q '^default dev bamdad0' <<<"$ROUTES" || {
+    echo 'hot-restart-default-route-lost'
+    echo "$ROUTES"
+    exit 1
+}
+grep -q '203.0.113.7 via 192.0.2.1 dev dummy0' <<<"$ROUTES" || {
+    echo 'hot-restart-bypass-route-lost'
+    echo "$ROUTES"
+    exit 1
+}
+grep -q '198.51.100.9 via 192.0.2.1 dev dummy0' <<<"$ROUTES" || {
+    echo 'hot-restart-live-bypass-lost'
+    echo "$ROUTES"
+    exit 1
+}
+grep -q '^nameserver 203.0.113.54$' "$RESOLV" || {
+    echo 'hot-restart-dns-lost'
+    cat "$RESOLV" || true
+    exit 1
+}
+sudo ip -n "$NS" -4 addr show dev bamdad0 | grep -q '10.8.0.2/24' || {
+    echo 'hot-restart-ipv4-address-lost'
+    exit 1
+}
+sudo ip -n "$NS" -6 addr show dev bamdad0 | grep -q 'fd00::2/64' || {
+    echo 'hot-restart-ipv6-address-lost'
+    exit 1
+}
+sudo ip -n "$NS" link show bamdad0 | grep -q 'mtu 1400' || {
+    echo 'hot-restart-mtu-lost'
+    exit 1
+}
+echo 'helper-hot-restart-ok'
+
 echo '--- stopping the helper through the stop file ---'
 echo stop | sudo tee "$STOPFILE" >/dev/null
 for _ in $(seq 1 50); do
@@ -196,13 +254,14 @@ echo 'helper-down-ok'
 echo 'tun-helper-ok'
 
 echo '--- split tunnel subtracts bypass routes ---'
-sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$STATE" "$RESOLV" "${RESOLV}.bamdad-backup"
+sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$STATE" "$RESOLV" "${RESOLV}.bamdad-backup" "$RESTART"
 printf 'nameserver 192.0.2.53\n' | sudo tee "$RESOLV" >/dev/null
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
     --mtu 1400 --route 198.51.100.0/24 --bypass 198.51.100.9/32 \
     --uid $(id -u) --gid $(id -g) \
     --state '$STATE' --stop-file '$STOPFILE' \
-    --control-file '$CONTROL' --control-ack '$ACK' --exec /bin/sleep 60 \
+    --control-file '$CONTROL' --control-ack '$ACK' --restart-file '$RESTART' \
+    --exec /bin/sleep 300 \
     >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 PID=$(cat "$PIDFILE")
 for _ in $(seq 1 50); do
@@ -256,6 +315,61 @@ sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
 }
 echo 'helper-split-live-bypass-ok'
 
+echo '--- hot restart preserves dynamic split bypasses ---'
+printf '/bin/sh\n-c\necho split-payload-restarted; exec sleep 300\n' \
+    | sudo tee "$RESTART" >/dev/null
+for _ in $(seq 1 100); do
+    grep -q 'split-payload-restarted' "$LOG" 2>/dev/null && break
+    sleep 0.1
+done
+if ! grep -q 'split-payload-restarted' "$LOG"; then
+    echo 'split-hot-restart-payload-missing'
+    cat "$LOG" || true
+    exit 1
+fi
+sudo kill -0 "$PID" 2>/dev/null || {
+    echo 'split-hot-restart-helper-exited'
+    exit 1
+}
+test -f "$STATE" || {
+    echo 'split-hot-restart-state-missing'
+    exit 1
+}
+if sudo ip -n "$NS" route get 198.51.100.10 | grep -q 'dev bamdad0'; then
+    echo 'split-hot-restart-bypass-lost'
+    sudo ip -n "$NS" route get 198.51.100.10 || true
+    exit 1
+fi
+sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
+    echo 'split-hot-restart-route-lost'
+    sudo ip -n "$NS" route get 198.51.100.20 || true
+    exit 1
+}
+# The replacement OpenVPN sidecar rewrites its control file without the
+# bypass line added earlier; the helper must still subtract it from routes.
+printf 'mtu 1400\n' | sudo tee "$CONTROL" >/dev/null
+sudo rm -f "$ACK"
+for _ in $(seq 1 80); do
+    [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
+    sleep 0.1
+done
+if [ "$(sudo cat "$ACK" 2>/dev/null || true)" != "ok" ]; then
+    echo 'split-hot-restart-control-ack-missing'
+    cat "$LOG" || true
+    exit 1
+fi
+if sudo ip -n "$NS" route get 198.51.100.10 | grep -q 'dev bamdad0'; then
+    echo 'split-rewrite-lost-dynamic-bypass'
+    sudo ip -n "$NS" route get 198.51.100.10 || true
+    exit 1
+fi
+sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
+    echo 'split-rewrite-lost-route'
+    sudo ip -n "$NS" route get 198.51.100.20 || true
+    exit 1
+}
+echo 'helper-split-hot-restart-ok'
+
 echo '--- stopping split helper restores routing ---'
 echo stop | sudo tee "$STOPFILE" >/dev/null
 for _ in $(seq 1 50); do
@@ -283,13 +397,14 @@ fi
 echo 'helper-split-down-ok'
 
 echo '--- crash recovery through down --state ---'
-sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$STATE" "$RESOLV" "${RESOLV}.bamdad-backup"
+sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$STATE" "$RESOLV" "${RESOLV}.bamdad-backup" "$RESTART"
 printf 'nameserver 192.0.2.53\n' | sudo tee "$RESOLV" >/dev/null
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
     --mtu 1400 --bypass 203.0.113.7/32 \
     --dns 203.0.113.53 --dns-method file --resolv-conf '$RESOLV' \
     --state '$STATE' --stop-file '$STOPFILE' \
-    --control-file '$CONTROL' --control-ack '$ACK' --exec /bin/sleep 60 \
+    --control-file '$CONTROL' --control-ack '$ACK' --restart-file '$RESTART' \
+    --exec /bin/sleep 300 \
     >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 PID=$(cat "$PIDFILE")
 for _ in $(seq 1 50); do

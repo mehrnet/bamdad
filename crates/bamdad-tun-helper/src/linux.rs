@@ -20,7 +20,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -60,7 +60,7 @@ fn usage() -> String {
         [--dns ADDR]... \
         [--dns-method auto|resolved|file] \
         [--resolv-conf FILE] \
-        [--state FILE] [--stop-file FILE] [--parent-pid PID] \
+        [--state FILE] [--stop-file FILE] [--restart-file FILE] [--parent-pid PID] \
         [--uid UID] [--gid GID] [--no-default] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE
 
@@ -84,6 +84,7 @@ struct Options {
     resolv: PathBuf,
     state: Option<PathBuf>,
     stop_file: Option<PathBuf>,
+    restart_file: Option<PathBuf>,
     parent_pid: Option<i32>,
     uid: Option<u32>,
     gid: Option<u32>,
@@ -133,6 +134,7 @@ impl Options {
                 "--resolv-conf" => options.resolv = PathBuf::from(value(&mut rest)?),
                 "--state" => options.state = Some(PathBuf::from(value(&mut rest)?)),
                 "--stop-file" => options.stop_file = Some(PathBuf::from(value(&mut rest)?)),
+                "--restart-file" => options.restart_file = Some(PathBuf::from(value(&mut rest)?)),
                 "--parent-pid" => {
                     options.parent_pid =
                         Some(value(&mut rest)?.parse().map_err(|_| "bad --parent-pid")?)
@@ -231,8 +233,10 @@ fn up(options: Options) -> Result<(), String> {
     let fd = open_tun(&options.name)?;
     let mut added: Vec<String> = Vec::new();
     let mut routed: Vec<String> = Vec::new();
+    let mut extra_bypass: Vec<String> = Vec::new();
     let mut dns = DnsMethod::None;
     let mut child: Option<std::process::Child> = None;
+    let mut fatal_error: Option<String> = None;
 
     let setup = (|| -> Result<(), String> {
         run_ip(&["addr", "add", &options.address, "dev", &options.name])?;
@@ -350,8 +354,7 @@ fn up(options: Options) -> Result<(), String> {
 
     let cleanup = |child: &mut Option<std::process::Child>, dns: &DnsMethod, added: &[String]| {
         if let Some(mut child) = child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            stop_payload(&mut child);
         }
         restore_dns(&options.name, dns, &options.resolv);
         restore(
@@ -387,6 +390,7 @@ fn up(options: Options) -> Result<(), String> {
             gateway6.as_ref(),
             &mut added,
             &mut routed,
+            &mut extra_bypass,
             &mut dns,
             &mut applied_control,
         ) {
@@ -395,6 +399,39 @@ fn up(options: Options) -> Result<(), String> {
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
             eprintln!("bamdad-tun-helper: stop file appeared, stopping");
             break;
+        }
+        if let Some(path) = &options.restart_file {
+            if path.exists() {
+                match read_restart_argv(path) {
+                    Ok(argv) => {
+                        if let Some(mut old) = child.take() {
+                            stop_payload(&mut old);
+                        }
+                        // Drop old sidecar control markers before the new
+                        // payload starts writing its own server-pushed state.
+                        if let Some(control) = &options.control_file {
+                            let _ = fs::remove_file(control);
+                        }
+                        if let Some(ack) = &options.control_ack {
+                            let _ = fs::remove_file(ack);
+                        }
+                        match spawn_payload(&argv, fd, &options.name, options.uid, options.gid) {
+                            Ok(spawned) => {
+                                eprintln!("bamdad-tun-helper: payload restarted");
+                                child = Some(spawned);
+                            }
+                            Err(error) => {
+                                fatal_error = Some(format!("restart payload: {error}"));
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        fatal_error = Some(format!("restart file: {error}"));
+                        break;
+                    }
+                }
+            }
         }
         if let Some(child) = child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
@@ -415,8 +452,7 @@ fn up(options: Options) -> Result<(), String> {
     }
 
     if let Some(mut child) = child {
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_payload(&mut child);
     }
 
     restore_dns(&options.name, &dns, &options.resolv);
@@ -433,6 +469,9 @@ fn up(options: Options) -> Result<(), String> {
     }
     unsafe { libc::close(fd) };
     println!("stopped");
+    if let Some(error) = fatal_error {
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -841,6 +880,7 @@ fn apply_control(
     gateway6: Option<&DefaultRoute>,
     added: &mut Vec<String>,
     routed: &mut Vec<String>,
+    extra_bypass: &mut Vec<String>,
     dns: &mut DnsMethod,
     last: &mut String,
 ) -> Result<(), String> {
@@ -863,21 +903,29 @@ fn apply_control(
         return Ok(());
     }
     let mut control_dns: Vec<String> = Vec::new();
+    // Remember bypasses added through earlier control updates. The OpenVPN
+    // sidecar rewrites the control file on each connect without those lines,
+    // so losing them would re-capture the new server endpoint in split mode.
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((command, argument)) = line.split_once(char::is_whitespace) {
+            if command == "bypass" {
+                let cidr = argument.split_whitespace().next().unwrap_or("");
+                if !cidr.is_empty() && !extra_bypass.iter().any(|entry| entry == cidr) {
+                    extra_bypass.push(cidr.to_string());
+                }
+            }
+        }
+    }
     let split = !options.routes.is_empty() || !options.routes6.is_empty();
     if split {
         let mut bypass = options.bypass.clone();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((command, argument)) = line.split_once(char::is_whitespace) {
-                if command == "bypass" {
-                    let cidr = argument.split_whitespace().next().unwrap_or("");
-                    if !cidr.is_empty() && !bypass.iter().any(|entry| entry == cidr) {
-                        bypass.push(cidr.to_string());
-                    }
-                }
+        for cidr in extra_bypass.iter() {
+            if !bypass.iter().any(|entry| entry == cidr) {
+                bypass.push(cidr.clone());
             }
         }
         let desired4 = crate::cidr::subtract_routes(&options.routes, &bypass)?;
@@ -1009,6 +1057,40 @@ fn apply_control(
         fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
     }
     Ok(())
+}
+
+fn read_restart_argv(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    fs::remove_file(path).map_err(|error| format!("remove {}: {error}", path.display()))?;
+    let argv: Vec<String> = text.lines().map(ToOwned::to_owned).collect();
+    if argv.is_empty() || argv[0].trim().is_empty() {
+        return Err("restart file has no program".to_string());
+    }
+    if argv.iter().any(|arg| arg.is_empty()) {
+        return Err("restart file contains an empty argument".to_string());
+    }
+    Ok(argv)
+}
+
+/// Ask the payload to exit cleanly first so the OpenVPN sidecar can terminate
+/// its core child. SIGKILL alone would orphan the core and leave it holding a
+/// duplicate TUN descriptor.
+fn stop_payload(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if Instant::now() >= deadline => break,
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn spawn_payload(
