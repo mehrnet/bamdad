@@ -208,7 +208,7 @@ grep -Ei 'BamdadVpn|tun2socks|VpnService|FATAL EXCEPTION|AndroidRuntime' "$OUT/f
 test -n "$(adb shell pidof com.mehrnet.bamdad | tr -d '\r')"
 ! grep -q 'FATAL EXCEPTION' "$OUT/full-logcat.txt"
 grep -q 'VPN tunnel started' "$OUT/full-logcat.txt"
-grep -q 'proxy check: SOCKS CONNECT example.com:443 ok' "$OUT/full-logcat.txt"
+grep -Eq 'proxy check: SOCKS CONNECT (example\.com|www\.gstatic\.com):443 ok' "$OUT/full-logcat.txt"
 if grep -Eq '\[tun2socks\].*"level":"(info|debug)"' "$OUT/full-logcat.txt"; then
     echo 'tun2socks-info-log-flood'
     exit 1

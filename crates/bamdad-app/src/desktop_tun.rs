@@ -34,6 +34,12 @@ struct LiveControl {
 /// leave the tunnel running after the user disconnected.
 static LIFECYCLE: Mutex<()> = Mutex::new(());
 
+/// Fixed IPv4/IPv6 addresses the desktop helper assigns to its TUN before
+/// native OpenVPN replaces them with server-pushed addresses.
+pub const TUN_ADDRESS_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(10, 255, 0, 1);
+pub const TUN_ADDRESS_V6: std::net::Ipv6Addr =
+    std::net::Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
+
 /// How long the user has to approve the elevation prompt and the helper has to
 /// configure the device. Country bypass lists can contain thousands of routes,
 /// which macOS installs one prefix at a time.

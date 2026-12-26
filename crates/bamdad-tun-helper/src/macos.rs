@@ -179,16 +179,14 @@ fn up(options: Options) -> Result<(), String> {
     let mut split_sources: Vec<String> = Vec::new();
     if options.default {
         for route in &options.routes {
-            if add_route(route, &device).is_ok() {
-                added.push(route.clone());
-            }
+            add_route(route, &device)?;
+            added.push(route.clone());
         }
     } else {
         split_sources.extend(options.routes.iter().cloned());
         for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
-            if add_route(&cidr, &device).is_ok() {
-                added.push(cidr);
-            }
+            add_route(&cidr, &device)?;
+            added.push(cidr);
         }
     }
 
@@ -256,8 +254,12 @@ fn up(options: Options) -> Result<(), String> {
                     added.push(cidr);
                 }
             }
+        } else if gateway6.is_some() {
+            return Err(format!(
+                "could not capture IPv6 with address {address6} while the host has an IPv6 default route"
+            ));
         } else {
-            eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}");
+            eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
         }
     }
 

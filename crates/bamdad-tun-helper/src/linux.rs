@@ -202,8 +202,12 @@ fn up(options: Options) -> Result<(), String> {
     {
         if run_ip(&["-6", "addr", "add", address6, "dev", &options.name]).is_ok() {
             run_ip(&["-6", "route", "replace", "default", "dev", &options.name])?;
+        } else if snapshot_default6.is_some() {
+            return Err(format!(
+                "could not capture IPv6 with address {address6} while the host has an IPv6 default route"
+            ));
         } else {
-            eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}");
+            eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
         }
     }
 

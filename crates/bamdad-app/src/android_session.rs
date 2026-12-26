@@ -114,15 +114,27 @@ fn spawn_relay(
         while let Ok(event) = events.recv() {
             {
                 let mut snap = snapshot.lock().unwrap();
+                let current = controller::session_id();
                 match &event {
                     EngineEvent::State(next) => {
                         snap.state = next.clone();
                         snap.data_path_ready = false;
                     }
-                    EngineEvent::ProxyReady { .. } => {
+                    EngineEvent::ProxyReady { generation, .. }
+                        if *generation == current && current != 0 =>
+                    {
                         snap.data_path_ready = true;
                     }
-                    EngineEvent::ProxyForwarderFailed => {
+                    EngineEvent::ProxyError {
+                        message,
+                        generation,
+                    } if *generation == current && current != 0 => {
+                        snap.state = engine::EngineState::Error(message.clone());
+                        snap.data_path_ready = false;
+                    }
+                    EngineEvent::ProxyForwarderFailed { generation }
+                        if *generation == current && current != 0 =>
+                    {
                         snap.state = engine::EngineState::Error(
                             "Android traffic forwarder exited unexpectedly".to_string(),
                         );
@@ -169,9 +181,26 @@ fn spawn_relay(
                 _ => {}
             }
 
-            let tx = ui_tx.lock().unwrap().clone();
-            if let Some(tx) = tx {
-                let _ = tx.send(event);
+            let current = controller::session_id();
+            let cleanup_generation = match &event {
+                EngineEvent::ProxyError { generation, .. }
+                | EngineEvent::ProxyForwarderFailed { generation }
+                    if *generation == current && current != 0 =>
+                {
+                    Some(*generation)
+                }
+                _ => None,
+            };
+            let sent = ui_tx
+                .lock()
+                .unwrap()
+                .clone()
+                .map(|tx| tx.send(event).is_ok())
+                .unwrap_or(false);
+            if !sent {
+                if let Some(generation) = cleanup_generation {
+                    controller::background_proxy_failure(generation);
+                }
             }
         }
     });

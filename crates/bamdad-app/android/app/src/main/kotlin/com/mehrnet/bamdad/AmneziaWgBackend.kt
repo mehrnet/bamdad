@@ -45,6 +45,8 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
     @Volatile
     private var connectedSince: Long = 0L
     @Volatile
+    private var lastHandshake: Long = 0L
+    @Volatile
     private var connecting = false
 
     private val tunnel = object : Tunnel {
@@ -57,6 +59,9 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
                 System.currentTimeMillis()
             } else {
                 0L
+            }
+            if (newState != Tunnel.State.UP) {
+                lastHandshake = 0L
             }
             publish()
         }
@@ -97,6 +102,7 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             connecting = false
             state = Tunnel.State.DOWN
             connectedSince = 0L
+            lastHandshake = 0L
             // No status event: Rust owns the bar during a stop/switch, and a
             // late DOWN would close the next attempt's event gate.
         }
@@ -135,12 +141,19 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
         }
         val endpoint = active?.peers?.firstOrNull()?.endpoint?.orElse(null)?.toString().orEmpty()
         val address = active?.`interface`?.addresses?.joinToString(", ") { it.toString() }.orEmpty()
+        if (state == Tunnel.State.UP && handshake > 0) {
+            lastHandshake = handshake
+        }
+        val observedHandshake =
+            if (state == Tunnel.State.UP) maxOf(handshake, lastHandshake) else handshake
         // GoBackend reports Tunnel.State.UP as soon as the local interface is
         // configured, before any peer handshake has succeeded. Keep reporting
         // CONNECTING until traffic has actually traversed the tunnel; the
-        // service's 30 s watchdog owns the no-handshake timeout.
+        // service's 30 s watchdog owns the no-handshake timeout. Keep the last
+        // observed handshake while the interface remains UP so a transient
+        // statistics failure cannot flap an established tunnel back to yellow.
         val wireState = when {
-            state == Tunnel.State.UP && handshake > 0 -> TunnelState.UP
+            state == Tunnel.State.UP && observedHandshake > 0 -> TunnelState.UP
             state == Tunnel.State.UP || connecting -> TunnelState.CONNECTING
             else -> TunnelState.DOWN
         }
@@ -150,7 +163,7 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             txBytes = tx,
             endpoint = endpoint,
             localAddress = address,
-            lastHandshake = handshake,
+            lastHandshake = observedHandshake,
         )
     }
 

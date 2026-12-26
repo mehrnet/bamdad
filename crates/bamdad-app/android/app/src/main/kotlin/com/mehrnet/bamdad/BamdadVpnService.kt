@@ -18,7 +18,10 @@ import java.net.InetAddress
 class BamdadVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var socksPort: Int = 10808
+    private var socksGeneration: Long = 0L
     private var runningSocksPort: Int = 0
+    private var runningGeneration: Long = 0L
+    private var runningOptionsRevision: Long = -1L
     private var running = false
     /** This instance is being deliberately stopped/replaced by Bamdad. */
     private var stopping = false
@@ -43,7 +46,8 @@ class BamdadVpnService : VpnService() {
 
         stopping = false
         val requestedPort = intent?.getIntExtra(EXTRA_SOCKS_PORT, 0) ?: 0
-        val fromApp = startRequested && requestedPort > 0
+        val requestedGeneration = intent?.getLongExtra(EXTRA_GENERATION, 0L) ?: 0L
+        val fromApp = startRequested && requestedPort > 0 && requestedGeneration > 0
         startRequested = false
         if (!fromApp && !running) {
             // Android's Always-on VPN can start this service with no profile.
@@ -54,8 +58,17 @@ class BamdadVpnService : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (fromApp && !MainActivity.nativeIsCurrentProxyGeneration(requestedGeneration)) {
+            Log.i(TAG, "ignoring stale VpnService start generation=$requestedGeneration")
+            if (!running) stopSelf()
+            return START_NOT_STICKY
+        }
         socksPort = if (requestedPort > 0) requestedPort else socksPort
-        if (fromApp && running && socksPort != runningSocksPort) {
+        if (requestedGeneration > 0) socksGeneration = requestedGeneration
+        val staleConfig = TunnelOptions.revision != runningOptionsRevision
+        if (fromApp && running &&
+            (socksPort != runningSocksPort || staleConfig)
+        ) {
             stopTunnel()
         }
         startForegroundNotification()
@@ -63,8 +76,8 @@ class BamdadVpnService : VpnService() {
             startTunnel()
         } else if (fromApp) {
             // A reconnect reuses the live VpnService/tun2socks path; report
-            // ready for the new core session instead of waiting forever.
-            MainActivity.nativeProxyReady(socksPort)
+            // ready with the session token instead of waiting forever.
+            MainActivity.nativeProxyReady(socksPort, socksGeneration)
         }
         // Do not resurrect a VPN after the user explicitly disconnects.
         return START_NOT_STICKY
@@ -75,7 +88,7 @@ class BamdadVpnService : VpnService() {
 
         fun failSetup(message: String) {
             Log.e(TAG, message)
-            MainActivity.nativeProxyError(message)
+            MainActivity.nativeProxyError(message, socksGeneration)
             stopTunnel()
             stopSelf()
         }
@@ -168,7 +181,7 @@ class BamdadVpnService : VpnService() {
             return
         }
 
-        if (!MainActivity.startTunnel(fd.fd, socksPort)) {
+        if (!MainActivity.startTunnel(fd.fd, socksPort, socksGeneration)) {
             Log.e(TAG, "tun2socks failed to start")
             fd.close()
             failSetup("Could not start the traffic forwarder")
@@ -178,8 +191,10 @@ class BamdadVpnService : VpnService() {
         tunFd = fd
         running = true
         runningSocksPort = socksPort
+        runningGeneration = socksGeneration
+        runningOptionsRevision = TunnelOptions.revision
         Log.i(TAG, "VPN tunnel started (socks 127.0.0.1:$socksPort)")
-        MainActivity.nativeProxyReady(socksPort)
+        MainActivity.nativeProxyReady(socksPort, socksGeneration)
     }
 
     @Synchronized
@@ -200,6 +215,8 @@ class BamdadVpnService : VpnService() {
         }
         tunFd = null
         runningSocksPort = 0
+        runningGeneration = 0L
+        runningOptionsRevision = -1L
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (error: Throwable) {
@@ -265,6 +282,7 @@ class BamdadVpnService : VpnService() {
 
         const val ACTION_STOP = "com.mehrnet.bamdad.VPN_STOP"
         const val EXTRA_SOCKS_PORT = "socks_port"
+        const val EXTRA_GENERATION = "generation"
 
         @Volatile
         private var instance: BamdadVpnService? = null
@@ -301,11 +319,12 @@ class BamdadVpnService : VpnService() {
         /** Exclude a probe socket from this live VPN when it owns the slot. */
         fun protectSocket(fd: Int): Boolean = instance?.protect(fd) == true
 
-        fun start(context: Context, socksPort: Int) {
+        fun start(context: Context, socksPort: Int, generation: Long) {
             startRequested = true
-            Log.i(TAG, "start requested (socks $socksPort)")
+            Log.i(TAG, "start requested (socks $socksPort generation $generation)")
             val intent = Intent(context, BamdadVpnService::class.java)
                 .putExtra(EXTRA_SOCKS_PORT, socksPort)
+                .putExtra(EXTRA_GENERATION, generation)
             try {
                 context.startForegroundService(intent)
             } catch (error: Throwable) {
@@ -314,6 +333,7 @@ class BamdadVpnService : VpnService() {
                 Log.e(TAG, "could not start the VPN service", error)
                 MainActivity.nativeProxyError(
                     "Could not start the VPN service: ${error.message}",
+                    generation,
                 )
             }
         }

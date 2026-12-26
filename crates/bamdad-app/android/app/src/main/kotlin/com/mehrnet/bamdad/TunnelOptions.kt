@@ -31,13 +31,29 @@ object TunnelOptions {
     var bypass: List<Cidr> = emptyList()
         private set
 
+    /** Bumped whenever configure() is called so a live VpnService knows its
+     * routes/DNS/allow-list are stale and must restart its TUN. */
+    @Volatile
+    var revision: Long = 0L
+        private set
+
+    private var lastPayload: String? = null
+
     fun configure(payload: String) {
+        if (payload != lastPayload) {
+            lastPayload = payload
+            revision += 1
+        }
         val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
         dns = json.optJSONArray("dns").toStringList()
         splitMode = json.optString("split_mode", "off")
         splitApps = json.optJSONArray("split_apps").toStringList()
         bypass = CidrRoutes.parseAll(json.optJSONArray("bypass").toStringList())
     }
+
+    /** Whether the native/proxy backend captures Bamdad's own probe traffic. */
+    fun appIsCaptured(selfPackage: String): Boolean =
+        !(splitMode == "allow" && splitAppsFor(selfPackage).isNotEmpty())
 
     /** [base] with every bypassed range cut out of it. */
     fun bypassRoutes(base: String): List<Cidr> {
