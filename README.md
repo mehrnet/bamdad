@@ -332,8 +332,9 @@ no routes to subtract, so switch to tunnel/VPN mode to use it.
   responsive launcher-icon strip with a "+N" overflow tile, so the list and the
   saved setting cannot drift apart. Bamdad's own package is never offered or
   added to either list: its core shares the app UID and must use the physical
-  network, and selecting only Bamdad can no longer widen an allow-list VPN to
-  every app. Choosing a split mode also replaces any `IncludedApplications` /
+  network, and an allow-only selection with no effective app (empty or only
+  Bamdad) is rejected rather than widening the VPN to every app. Choosing a
+  split mode also replaces any `IncludedApplications` /
   `ExcludedApplications` from a native WireGuard/AmneziaWG config.
 - **Bypass precedence over split tunnels.** Profile endpoints, LAN ranges, and
   country bypass lists are cut out of split routes on every platform: Android
@@ -890,7 +891,10 @@ and a UAC prompt through PowerShell on Windows.
   next to it. macOS rewrites the DNS servers of every active network service
   with `networksetup` and restores the previous values on the way down;
   Windows sets the resolver on the Wintun adapter, which disappears with the
-  adapter.
+  adapter. Xray/sing-box tunnel-mode DNS upstreams point at a helper-owned
+  loopback DNS-over-TCP relay whose outbound sockets bind to the physical
+  interface, so the core's own DNS queries cannot be captured by its TUN and
+  looped back through tun2socks.
 - IPv6 cannot bypass a full tunnel on any desktop: every helper adds
   `fd00::1/64` and captures IPv6 with the `::/1` + `8000::/1` split (leaving the
   real v6 default untouched), so v6 flows go through tun2socks too and fail
@@ -910,10 +914,16 @@ and a UAC prompt through PowerShell on Windows.
   same helper TUN in place while the core restarts on the same listener, so the
   blocked gap has no routing handover, and a helper or tunnel-start failure is
   fed back into the connection state machine instead of leaving a green status
-  over unprotected traffic.
-- The app starts both only after a real HTTPS request through the core
-  succeeds, keeps the UI in Connecting until the OS proxy/TUN path is live, and
-  stops the helper on disconnect or error, which restores routing.
+  over unprotected traffic. If tun2socks or a native sidecar payload exits, the
+  helper keeps the TUN/routes/DNS and respawns it while notifying the app to
+  reconnect; the helper process crashing itself remains the documented
+  privileged-sinkhole residual.
+- In tunnel mode the helper (and its DNS relay) starts after the core opens its
+  local listener but before proxy verification, so the core's relay-backed DNS
+  is live for bootstrap and the OS path is checked before Connected. The UI
+  stays in Connecting until both the HTTPS probe through the core and the OS
+  proxy/TUN path succeed, and stops the helper on disconnect or error, which
+  restores routing.
 
 The DNS servers come from Settings → Custom DNS (falling back to 1.1.1.1 and
 8.8.8.8). The helper and sidecar ship inside every desktop package; the Windows

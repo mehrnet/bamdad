@@ -4,6 +4,26 @@ This is the working list of cross-platform production gaps that are not covered
 by the normal release tests. It is intentionally concrete: a finding is only
 closed when there is a test or a reproducible CI check for it.
 
+## Unreleased (audit follow-up)
+
+- **Desktop tunnel DNS relay.** Tunnel-mode Xray/sing-box profiles route the
+  core's DNS upstreams through a helper-owned loopback DNS-over-TCP relay whose
+  outbound sockets bind to the physical interface (Linux high-metric physical
+  default used only by `SO_BINDTODEVICE`, macOS `IP_BOUND_IF`, Windows
+  `IP_UNICAST_IF`). The helper starts before proxy verification so system DNS
+  and proxy-server bootstrap resolve instead of looping through the TUN; the
+  namespace end-to-end test now sends real HTTP through the TUN and exercises
+  DNS hijack plus relay resolution and cleanup.
+- **Android split allow-only fail closed.** Shared `TunnelOptions.validateSplit`
+  rejects empty/self-only allow-only selections in the proxy, OpenVPN, strongSwan
+  and WireGuard/AmneziaWG paths instead of stripping app filters and widening
+  capture; the debug UI smoke checks both rejection and a valid selection.
+- **Desktop payload-exit kill switch.** Desktop helpers keep the TUN, routes and
+  DNS when tun2socks/native sidecar payloads exit, respawn the payload, and
+  report `tun.payload-failure`; the supervisor reconnects while retaining the
+  TUN under kill switch instead of leaking to the physical route. Helper-crash
+  itself remains the accepted AUD-009 residual.
+
 ## Fixed in v1.3.7
 
 - **Subscription toasts** auto-hide after 2 seconds; the progress bar follows

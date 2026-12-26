@@ -27,12 +27,10 @@ object WireGuardConfig {
         val mode = TunnelOptions.splitMode
         val apps = TunnelOptions.splitAppsFor(selfPackage)
         val bypass = TunnelOptions.bypass
-        if (mode == "allow" && apps.isEmpty()) {
+        TunnelOptions.validateSplit(selfPackage)?.let { message ->
             // Never strip the profile's app filters and silently widen an
             // allow-only tunnel to every app when nothing remains selected.
-            throw IllegalArgumentException(
-                "allow-only split tunneling requires at least one selected app",
-            )
+            throw IllegalArgumentException(message)
         }
         val overrideDns = dns.isNotEmpty()
         val overrideSplit = mode == "allow" || mode == "exclude"

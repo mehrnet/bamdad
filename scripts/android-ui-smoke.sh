@@ -109,6 +109,35 @@ relaunch() {
     sleep 5
 }
 
+echo '--- split-tunnel option validation ---'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es validateSplit '{"split_mode":"allow","split_apps":["com.mehrnet.bamdad"]}' >/dev/null
+for _ in $(seq 1 30); do
+    adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-rejected' && break
+    sleep 0.2
+done
+if ! adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-rejected allow-only split tunneling requires at least one selected app'; then
+    echo 'allow-only-empty-not-rejected'
+    adb logcat -d -s BamdadNativeProbe:I '*:S' || true
+    exit 1
+fi
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es validateSplit '{"split_mode":"allow","split_apps":["com.example.app"]}' >/dev/null
+for _ in $(seq 1 30); do
+    adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-ok' && break
+    sleep 0.2
+done
+if ! adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-ok'; then
+    echo 'allow-only-valid-app-rejected'
+    adb logcat -d -s BamdadNativeProbe:I '*:S' || true
+    exit 1
+fi
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es validateSplit '{"split_mode":"off"}' >/dev/null
+echo 'split-options-validation-ok'
+
 echo '--- settings page ---'
 tap_ratio 921 66
 sleep 2

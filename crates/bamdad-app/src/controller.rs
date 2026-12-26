@@ -12576,6 +12576,33 @@ fn spawn_desktop_tunnel_supervisor(
         {
             return;
         }
+        if let Some(detail) = crate::desktop_tun::take_payload_failure() {
+            let weak = weak.clone();
+            let logs = logs.clone();
+            let store = store.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = weak.upgrade() else { return };
+                if session() != supervised_session
+                    || !ui.get_connected()
+                    || !crate::desktop_tun::active()
+                {
+                    return;
+                }
+                let engine = ENGINE_HANDLE.lock().unwrap().clone();
+                if let Some(engine) = engine {
+                    report_session_failure(
+                        &ui,
+                        &engine,
+                        &logs,
+                        &store,
+                        supervised_session,
+                        format!("desktop tunnel payload exited unexpectedly ({detail}); reconnecting"),
+                        "Desktop tunnel stopped",
+                    );
+                }
+            });
+            return;
+        }
         if crate::desktop_tun::helper_running() {
             continue;
         }

@@ -63,6 +63,7 @@ fn usage() -> String {
         [--state FILE] [--stop-file FILE] [--restart-file FILE] [--parent-pid PID] \
         [--uid UID] [--gid GID] [--no-default] \
         [--dns-relay-port PORT] [--relay-dns ADDR]... \
+        [--payload-failure-file FILE] \
         [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE
 
@@ -95,6 +96,7 @@ struct Options {
     control_ack: Option<PathBuf>,
     dns_relay_port: Option<u16>,
     relay_dns: Vec<String>,
+    payload_failure_file: Option<PathBuf>,
     exec: Vec<String>,
 }
 
@@ -156,6 +158,9 @@ impl Options {
                     )
                 }
                 "--relay-dns" => options.relay_dns.push(value(&mut rest)?),
+                "--payload-failure-file" => {
+                    options.payload_failure_file = Some(PathBuf::from(value(&mut rest)?))
+                }
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -487,9 +492,34 @@ fn up(options: Options) -> Result<(), String> {
                 }
             }
         }
-        if let Some(child) = child.as_mut() {
-            if let Ok(Some(_)) = child.try_wait() {
-                break;
+        let mut payload_exited = None;
+        if let Some(running) = child.as_mut() {
+            if let Ok(Some(status)) = running.try_wait() {
+                payload_exited = Some(status);
+            }
+        }
+        if let Some(status) = payload_exited {
+            child = None;
+            eprintln!(
+                "bamdad-tun-helper: payload exited while holding tunnel ({status}); restarting"
+            );
+            if let Some(path) = &options.payload_failure_file {
+                let _ = fs::write(path, format!("payload exited ({status})\n"));
+            }
+        }
+        if child.is_none() && !options.exec.is_empty() {
+            match spawn_payload(&options.exec, fd, &options.name, options.uid, options.gid) {
+                Ok(spawned) => {
+                    eprintln!("bamdad-tun-helper: payload restarted");
+                    child = Some(spawned);
+                }
+                Err(error) => {
+                    eprintln!("bamdad-tun-helper: payload restart failed: {error}");
+                    if let Some(path) = &options.payload_failure_file {
+                        let _ = fs::write(path, format!("payload restart failed: {error}\n"));
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
             }
         }
         // If the app that started us disappeared, tear the tunnel down instead

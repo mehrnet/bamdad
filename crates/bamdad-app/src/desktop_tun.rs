@@ -144,6 +144,26 @@ fn error_path() -> PathBuf {
     paths::run_dir().join("tun.error")
 }
 
+/// Written by the helper when its payload exits unexpectedly. The controller
+/// supervisor turns this into a reconnect and keeps the TUN in place when the
+/// kill switch is enabled.
+fn payload_failure_path() -> PathBuf {
+    paths::run_dir().join("tun.payload-failure")
+}
+
+/// Reads and clears the helper's payload-exit notification.
+pub fn take_payload_failure() -> Option<String> {
+    let path = payload_failure_path();
+    let text = fs::read_to_string(&path).ok()?;
+    let _ = fs::remove_file(&path);
+    let text = text.trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_string())
+    }
+}
+
 fn native_restart_path() -> PathBuf {
     paths::run_dir().join("ovpn-native.restart")
 }
@@ -531,6 +551,7 @@ pub fn start(
     let _ = fs::remove_file(&control);
     let _ = fs::remove_file(&ack);
     let _ = fs::remove_file(error_path());
+    let _ = fs::remove_file(payload_failure_path());
 
     let mut args: Vec<String> = vec!["up".into()];
     // macOS lets the kernel pick the utun unit; Windows needs the adapter
@@ -907,6 +928,7 @@ pub fn start_native_openvpn(
     ] {
         let _ = fs::remove_file(path);
     }
+    let _ = fs::remove_file(payload_failure_path());
     remove_native_ready_files();
 
     let mut args: Vec<String> = vec!["up".into()];
@@ -964,6 +986,8 @@ pub fn start_native_openvpn(
     // family prefix itself). Passing the utun fd directly avoids double framing.
     #[cfg(target_os = "macos")]
     args.push("--raw-tun".into());
+    args.push("--payload-failure-file".into());
+    args.push(payload_failure_path().display().to_string());
     args.push("--exec".into());
     args.extend(native_sidecar_args(
         sidecar, config, auth, stats_port, &control, &ack, &ready, dns,
@@ -1182,6 +1206,7 @@ fn stop_locked() -> Result<(), String> {
     let _ = fs::remove_file(control_path());
     let _ = fs::remove_file(control_ack_path());
     let _ = fs::remove_file(error_path());
+    let _ = fs::remove_file(payload_failure_path());
     let run = paths::run_dir();
     let _ = fs::remove_file(run.join("ovpn-native.control"));
     let _ = fs::remove_file(run.join("ovpn-native.ack"));

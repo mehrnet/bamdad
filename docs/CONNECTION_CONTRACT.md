@@ -25,12 +25,15 @@ The UI may show `Connected` only while all applicable conditions hold:
    - Desktop system proxy (not tunnel mode): OS proxy enable succeeds before
      Connected. If OS proxy setup fails, apps are not routed and the attempt
      fails visibly.
-   - Desktop TUN: the helper TUN is ready, the OS route sends traffic into the
-     TUN (verified against the actual helper/interface address, including
-     server-pushed OpenVPN addresses), and system DNS resolves through the
-     selected resolver. Split tunnels verify the helper's installed effective
-     routes (after bypass subtraction and including pushed routes) through the
-     TUN source address.
+   - Desktop TUN: the helper TUN and its loopback DNS relay are ready, the OS
+     route sends traffic into the TUN (verified against the actual
+     helper/interface address, including server-pushed OpenVPN addresses), and
+     system DNS resolves through the selected resolver and the core's hijacked
+     DNS path. Core DNS upstreams point at the helper relay, whose sockets bind
+     to the physical interface so the core cannot loop its own DNS through the
+     TUN. Split tunnels verify the helper's installed effective routes (after
+     bypass subtraction and including pushed routes) through the TUN source
+     address.
 4. **Split routing and bypasses are installed.** Route installation failures
    are fatal rather than silently partially configured.
 5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels
@@ -49,23 +52,27 @@ The UI may show `Connected` only while all applicable conditions hold:
 9. **Native callbacks are session-tokenized.** Android and desktop asynchronous
    responses must carry the session/generation that started them; newer
    attempts reject old status, error, consent, and forwarder events.
-10. **Control/setup failures fail closed.** Helper DNS/route/address setup,
-   control-file acknowledgements, native tunnel address replacement, and
-   Android native DNS/Android VPN option errors are fatal or explicitly
-   corrected before `Connected` is shown; split/allow policies must not widen
-   to unintended capture.
+10. **Control/setup failures fail closed.** Helper DNS/route/address setup
+   (including the desktop DNS relay), control-file acknowledgements, native
+   tunnel address replacement, and Android native DNS/Android VPN option errors
+   are fatal or explicitly corrected before `Connected` is shown; split/allow
+   policies must not widen to unintended capture, including an allow-only
+   selection with no effective app (empty or only Bamdad itself).
 11. **Kill-switch arming is acknowledged.** Android kill-switch requests carry
    a monotonic generation; start, establish, and revoke failures are reported
    to Rust and retried with bounded backoff while the sinkhole is still
    requested, and an external takeover is never mistaken for internal
    handover.
-12. **Desktop native reconnect does not drop capture.** When the DNS/route split
+12. **Desktop reconnect does not drop capture.** When the DNS/route split
    matches and every existing helper bypass is still desired, a native OpenVPN
    reconnect replaces only the sidecar payload through the helper restart file;
    the TUN device, routes, DNS, and bypasses stay installed until the new
    sidecar is ready. If reuse is unsafe or the handoff fails after it starts,
    `LIVE` is invalidated and the helper is torn down before reporting the
-   failure.
+   failure. When a normal tun2socks or native sidecar payload exits while the
+   helper is healthy, the helper retains the TUN/routes/DNS and respawns it,
+   and reports the exit so the supervisor reconnects without a physical fallback
+   gap when the kill switch is enabled.
 
 Desktop kill-switch scope: the desktop app can keep an existing helper TUN in
 place across core restarts and native OpenVPN sidecar reconnects. If the privileged helper itself exits, the OS

@@ -858,6 +858,14 @@ class MainActivity : NativeActivity() {
             TunnelOptions.configure(json)
         }
 
+        /** Debug smoke hook: applies tunnel options and returns the split validation. */
+        @JvmStatic
+        fun debugValidateSplitOptions(json: String): String {
+            TunnelOptions.configure(json)
+            val selfPackage = appContext?.packageName ?: instance?.packageName ?: "com.mehrnet.bamdad"
+            return TunnelOptions.validateSplit(selfPackage) ?: "ok"
+        }
+
         /** True while any Bamdad VPN service still holds the Android VPN slot. */
         @JvmStatic
         fun vpnSlotBusy(): Boolean =

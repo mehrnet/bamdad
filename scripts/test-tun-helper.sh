@@ -14,6 +14,7 @@ PIDFILE=/tmp/bamdad-tun-helper.pid
 CONTROL=/tmp/bamdad-tun-helper.control
 ACK=/tmp/bamdad-tun-helper.ack
 RESTART=/tmp/bamdad-tun-helper.restart
+PAYLOAD_FAILURE=/tmp/bamdad-tun-helper.payload-failure
 
 [ -x "$HELPER" ] || {
     echo "helper not found: $HELPER (cargo build -p bamdad-tun-helper)" >&2
@@ -22,7 +23,7 @@ RESTART=/tmp/bamdad-tun-helper.restart
 
 cleanup() {
     sudo ip netns del "$NS" 2>/dev/null || true
-    sudo rm -f "$STATE" "$STOPFILE" "$PIDFILE" "$RESOLV" "${RESOLV}.bamdad-backup" "$CONTROL" "$ACK" "$RESTART"
+    sudo rm -f "$STATE" "$STOPFILE" "$PIDFILE" "$RESOLV" "${RESOLV}.bamdad-backup" "$CONTROL" "$ACK" "$RESTART" "$PAYLOAD_FAILURE"
 }
 trap cleanup EXIT
 
@@ -35,7 +36,7 @@ sudo ip -n "$NS" link set dummy0 up
 sudo ip -n "$NS" route add default via 192.0.2.1 dev dummy0
 
 echo '--- starting the helper ---'
-sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$RESTART"
+sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$RESTART" "$PAYLOAD_FAILURE"
 printf 'nameserver 192.0.2.53\nsearch example.test\n' | sudo tee "$RESOLV" >/dev/null
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
     --mtu 1400 --bypass 203.0.113.7/32 \
@@ -43,6 +44,7 @@ sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0
     --uid $(id -u) --gid $(id -g) \
     --state '$STATE' --stop-file '$STOPFILE' \
     --control-file '$CONTROL' --control-ack '$ACK' --restart-file '$RESTART' \
+    --payload-failure-file '$PAYLOAD_FAILURE' \
     --exec /bin/sleep 300 \
     >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 PID=$(cat "$PIDFILE")
@@ -86,6 +88,49 @@ grep -q '^nameserver 192.0.2.53$' "${RESOLV}.bamdad-backup" || {
 }
 echo 'helper-up-ok'
 echo 'helper-dns-ok'
+
+echo '--- payload crash keeps the tunnel and reports through the failure file ---'
+CHILD=$(sudo pgrep -P "$PID" sleep | head -1)
+[ -n "$CHILD" ] || {
+    echo 'payload-child-missing'
+    exit 1
+}
+sudo kill -9 "$CHILD"
+for _ in $(seq 1 100); do
+    grep -q 'payload exited while holding tunnel' "$LOG" 2>/dev/null && break
+    sleep 0.1
+done
+grep -q 'payload exited while holding tunnel' "$LOG" || {
+    echo 'payload-exit-not-detected'
+    cat "$LOG" || true
+    exit 1
+}
+for _ in $(seq 1 100); do
+    NEW_CHILD=$(sudo pgrep -P "$PID" sleep | head -1)
+    [ -n "$NEW_CHILD" ] && [ "$NEW_CHILD" != "$CHILD" ] && break
+    sleep 0.1
+done
+[ -n "${NEW_CHILD:-}" ] && [ "$NEW_CHILD" != "$CHILD" ] || {
+    echo 'payload-not-respawned'
+    ps -ef || true
+    exit 1
+}
+grep -q 'payload exited' "$PAYLOAD_FAILURE" || {
+    echo 'payload-failure-marker-missing'
+    cat "$PAYLOAD_FAILURE" 2>/dev/null || true
+    exit 1
+}
+sudo kill -0 "$PID" || {
+    echo 'helper-exited-with-payload'
+    cat "$LOG" || true
+    exit 1
+}
+grep -q '^default dev bamdad0' <<<"$(sudo ip -n "$NS" route)" || {
+    echo 'default-route-lost-with-payload-exit'
+    sudo ip -n "$NS" route || true
+    exit 1
+}
+echo 'helper-payload-respawn-ok'
 
 echo '--- live bypass update through the control file ---'
 printf 'bypass 198.51.100.9/32\n' | sudo tee "$CONTROL" >/dev/null

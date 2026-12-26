@@ -58,6 +58,18 @@ object TunnelOptions {
     fun appIsCaptured(selfPackage: String): Boolean =
         !(splitMode == "allow" && splitAppsFor(selfPackage).isNotEmpty())
 
+    /**
+     * Rejects an allow-only split selection that names no app other than
+     * Bamdad itself. Such a builder would otherwise capture every app while
+     * Bamdad's own probes bypass it.
+     */
+    fun validateSplit(selfPackage: String): String? {
+        if (splitMode == "allow" && splitAppsFor(selfPackage).isEmpty()) {
+            return "allow-only split tunneling requires at least one selected app"
+        }
+        return null
+    }
+
     /** [base] with every bypassed range cut out of it. */
     fun bypassRoutes(base: String): List<Cidr> {
         val parsed = CidrRoutes.parse(base) ?: return emptyList()
@@ -116,12 +128,8 @@ object TunnelOptions {
         // self package out of both lists also avoids duplicate builder calls
         // and prevents selecting only Bamdad from silently widening an
         // allow-list VPN to every app.
+        validateSplit(selfPackage)?.let { return it }
         val apps = splitAppsFor(selfPackage)
-        if (splitMode == "allow" && apps.isEmpty()) {
-            // An allow-list that selects nothing would otherwise leave the
-            // VpnService with no allowed apps and widen capture to every app.
-            return "allow-only split tunneling requires at least one selected app"
-        }
         when (splitMode) {
             "allow" -> apps.forEach { pkg ->
                 record("allow $pkg") { builder.addAllowedApplication(pkg) }

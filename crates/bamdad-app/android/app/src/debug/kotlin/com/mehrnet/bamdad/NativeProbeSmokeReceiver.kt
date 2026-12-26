@@ -21,6 +21,16 @@ import javax.net.ssl.HttpsURLConnection
  */
 class NativeProbeSmokeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val splitJson = intent.getStringExtra("validateSplit")
+        if (splitJson != null) {
+            val result = MainActivity.debugValidateSplitOptions(splitJson)
+            if (result == "ok") {
+                Log.i(TAG, "split-options-ok")
+            } else {
+                Log.i(TAG, "split-options-rejected $result")
+            }
+            return
+        }
         if (intent.getBooleanExtra("logBurst", false)) {
             val pending = goAsync()
             Thread {
