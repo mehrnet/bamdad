@@ -78,9 +78,10 @@ class KillSwitchService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val generation = intent?.getLongExtra(EXTRA_GENERATION, 0L) ?: 0L
-        if (generation <= 0L ||
-            latestRequestedGeneration != generation ||
-            !MainActivity.nativeIsCurrentKillSwitchGeneration(generation)
+        val fromApp = generation > 0L
+        if (fromApp &&
+            (latestRequestedGeneration != generation ||
+                !MainActivity.nativeIsCurrentKillSwitchGeneration(generation))
         ) {
             Log.i(TAG, "ignoring stale kill-switch start generation=$generation")
             stopSelf()
@@ -89,13 +90,15 @@ class KillSwitchService : VpnService() {
         stopping = false
         revoked = false
         requestGeneration = generation
-        Log.i(TAG, "sinkhole start requested generation=$generation")
+        Log.i(TAG, "sinkhole start requested generation=$generation fromApp=$fromApp")
         if (!startForegroundNotification()) {
-            MainActivity.nativeKillSwitchFailed(
-                generation,
-                "Could not start the kill-switch notification",
-                true,
-            )
+            if (fromApp) {
+                MainActivity.nativeKillSwitchFailed(
+                    generation,
+                    "Could not start the kill-switch notification",
+                    true,
+                )
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -119,18 +122,22 @@ class KillSwitchService : VpnService() {
             }
             if (tun == null) {
                 Log.e(TAG, "could not establish the sinkhole tun")
-                MainActivity.nativeKillSwitchFailed(
-                    generation,
-                    "Could not establish the kill-switch TUN",
-                    true,
-                )
+                if (fromApp) {
+                    MainActivity.nativeKillSwitchFailed(
+                        generation,
+                        "Could not establish the kill-switch TUN",
+                        true,
+                    )
+                }
                 stopSelf()
                 return START_NOT_STICKY
             }
             Log.i(TAG, "sinkhole tun established")
         }
         active = true
-        MainActivity.nativeKillSwitchStarted(generation)
+        if (fromApp) {
+            MainActivity.nativeKillSwitchStarted(generation)
+        }
         return START_NOT_STICKY
     }
 
