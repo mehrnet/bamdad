@@ -20,7 +20,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -60,7 +60,7 @@ fn usage() -> String {
         [--dns ADDR]... \
         [--dns-method auto|resolved|file] \
         [--resolv-conf FILE] \
-        [--state FILE] [--stop-file FILE] [--parent-pid PID] \
+        [--state FILE] [--stop-file FILE] [--restart-file FILE] [--parent-pid PID] \
         [--uid UID] [--gid GID] [--no-default] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE
 
@@ -84,6 +84,7 @@ struct Options {
     resolv: PathBuf,
     state: Option<PathBuf>,
     stop_file: Option<PathBuf>,
+    restart_file: Option<PathBuf>,
     parent_pid: Option<i32>,
     uid: Option<u32>,
     gid: Option<u32>,
@@ -133,6 +134,7 @@ impl Options {
                 "--resolv-conf" => options.resolv = PathBuf::from(value(&mut rest)?),
                 "--state" => options.state = Some(PathBuf::from(value(&mut rest)?)),
                 "--stop-file" => options.stop_file = Some(PathBuf::from(value(&mut rest)?)),
+                "--restart-file" => options.restart_file = Some(PathBuf::from(value(&mut rest)?)),
                 "--parent-pid" => {
                     options.parent_pid =
                         Some(value(&mut rest)?.parse().map_err(|_| "bad --parent-pid")?)
@@ -231,8 +233,10 @@ fn up(options: Options) -> Result<(), String> {
     let fd = open_tun(&options.name)?;
     let mut added: Vec<String> = Vec::new();
     let mut routed: Vec<String> = Vec::new();
+    let mut extra_bypass: Vec<String> = Vec::new();
     let mut dns = DnsMethod::None;
     let mut child: Option<std::process::Child> = None;
+    let mut fatal_error: Option<String> = None;
 
     let setup = (|| -> Result<(), String> {
         run_ip(&["addr", "add", &options.address, "dev", &options.name])?;
@@ -350,8 +354,7 @@ fn up(options: Options) -> Result<(), String> {
 
     let cleanup = |child: &mut Option<std::process::Child>, dns: &DnsMethod, added: &[String]| {
         if let Some(mut child) = child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            stop_payload(&mut child);
         }
         restore_dns(&options.name, dns, &options.resolv);
         restore(
@@ -387,6 +390,7 @@ fn up(options: Options) -> Result<(), String> {
             gateway6.as_ref(),
             &mut added,
             &mut routed,
+            &mut extra_bypass,
             &mut dns,
             &mut applied_control,
         ) {
@@ -395,6 +399,39 @@ fn up(options: Options) -> Result<(), String> {
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
             eprintln!("bamdad-tun-helper: stop file appeared, stopping");
             break;
+        }
+        if let Some(path) = &options.restart_file {
+            if path.exists() {
+                match read_restart_argv(path) {
+                    Ok(argv) => {
+                        if let Some(mut old) = child.take() {
+                            stop_payload(&mut old);
+                        }
+                        // Drop old sidecar control markers before the new
+                        // payload starts writing its own server-pushed state.
+                        if let Some(control) = &options.control_file {
+                            let _ = fs::remove_file(control);
+                        }
+                        if let Some(ack) = &options.control_ack {
+                            let _ = fs::remove_file(ack);
+                        }
+                        match spawn_payload(&argv, fd, &options.name, options.uid, options.gid) {
+                            Ok(spawned) => {
+                                eprintln!("bamdad-tun-helper: payload restarted");
+                                child = Some(spawned);
+                            }
+                            Err(error) => {
+                                fatal_error = Some(format!("restart payload: {error}"));
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        fatal_error = Some(format!("restart file: {error}"));
+                        break;
+                    }
+                }
+            }
         }
         if let Some(child) = child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
@@ -415,8 +452,7 @@ fn up(options: Options) -> Result<(), String> {
     }
 
     if let Some(mut child) = child {
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_payload(&mut child);
     }
 
     restore_dns(&options.name, &dns, &options.resolv);
@@ -433,6 +469,9 @@ fn up(options: Options) -> Result<(), String> {
     }
     unsafe { libc::close(fd) };
     println!("stopped");
+    if let Some(error) = fatal_error {
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -835,12 +874,58 @@ fn open_tun(name: &str) -> Result<i32, String> {
     Ok(fd)
 }
 
+fn cidr_matches(left: &str, right: &str) -> bool {
+    fn parsed(value: &str) -> Option<(std::net::IpAddr, u8)> {
+        let (address, prefix) = value.split_once('/')?;
+        Some((address.parse().ok()?, prefix.parse().ok()?))
+    }
+    matches!((parsed(left), parsed(right)), (Some(a), Some(b)) if a == b)
+}
+
+fn interface_global_addresses(name: &str, ipv6: bool) -> Result<Vec<String>, String> {
+    let family = if ipv6 { "-6" } else { "-4" };
+    let keyword = if ipv6 { "inet6" } else { "inet" };
+    let output = ip_output(&[family, "-o", "addr", "show", "dev", name])?;
+    let mut addresses = Vec::new();
+    for line in output.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let global = fields
+            .windows(2)
+            .any(|pair| pair[0] == "scope" && pair[1] == "global");
+        if !global {
+            continue;
+        }
+        if let Some(index) = fields.iter().position(|field| *field == keyword) {
+            if let Some(cidr) = fields.get(index + 1) {
+                addresses.push((*cidr).to_string());
+            }
+        }
+    }
+    Ok(addresses)
+}
+
+/// Swap a tunnel address without ever dropping the interface's last address.
+/// Linux flushes all routes on the device when its last address is removed, so
+/// native reconnects must add the pushed address before deleting the old one.
+fn replace_interface_address(name: &str, address: &str, ipv6: bool) -> Result<(), String> {
+    let family = if ipv6 { "-6" } else { "-4" };
+    let old = interface_global_addresses(name, ipv6)?;
+    run_ip(&[family, "addr", "replace", address, "dev", name])?;
+    for cidr in old {
+        if !cidr_matches(&cidr, address) {
+            let _ = run_ip(&[family, "addr", "del", &cidr, "dev", name]);
+        }
+    }
+    Ok(())
+}
+
 fn apply_control(
     options: &Options,
     gateway: Option<&DefaultRoute>,
     gateway6: Option<&DefaultRoute>,
     added: &mut Vec<String>,
     routed: &mut Vec<String>,
+    extra_bypass: &mut Vec<String>,
     dns: &mut DnsMethod,
     last: &mut String,
 ) -> Result<(), String> {
@@ -863,46 +948,42 @@ fn apply_control(
         return Ok(());
     }
     let mut control_dns: Vec<String> = Vec::new();
-    let split = !options.routes.is_empty() || !options.routes6.is_empty();
-    if split {
-        let mut bypass = options.bypass.clone();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((command, argument)) = line.split_once(char::is_whitespace) {
-                if command == "bypass" {
-                    let cidr = argument.split_whitespace().next().unwrap_or("");
-                    if !cidr.is_empty() && !bypass.iter().any(|entry| entry == cidr) {
-                        bypass.push(cidr.to_string());
-                    }
+    // Remember bypasses added through earlier control updates. The OpenVPN
+    // sidecar rewrites the control file on each connect without those lines,
+    // so losing them would re-capture the new server endpoint in split mode.
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((command, argument)) = line.split_once(char::is_whitespace) {
+            if command == "bypass" {
+                let cidr = argument.split_whitespace().next().unwrap_or("");
+                if !cidr.is_empty() && !extra_bypass.iter().any(|entry| entry == cidr) {
+                    extra_bypass.push(cidr.to_string());
                 }
+            }
+        }
+    }
+    let split = !options.routes.is_empty() || !options.routes6.is_empty();
+    let desired_split = if split {
+        let mut bypass = options.bypass.clone();
+        for cidr in extra_bypass.iter() {
+            if !bypass.iter().any(|entry| entry == cidr) {
+                bypass.push(cidr.clone());
             }
         }
         let desired4 = crate::cidr::subtract_routes(&options.routes, &bypass)?;
         let desired6 = crate::cidr::subtract_routes(&options.routes6, &bypass)?;
-        let desired: Vec<String> = desired4.into_iter().chain(desired6).collect();
-        for old in routed.iter() {
-            if !desired.contains(old) {
-                let _ = if old.contains(':') {
-                    run_ip(&["-6", "route", "del", old])
-                } else {
-                    run_ip(&["route", "del", old])
-                };
-            }
-        }
-        for cidr in &desired {
-            if !routed.contains(cidr) {
-                if cidr.contains(':') {
-                    run_ip(&["-6", "route", "replace", cidr, "dev", &options.name])?;
-                } else {
-                    run_ip(&["route", "replace", cidr, "dev", &options.name])?;
-                }
-            }
-        }
-        *routed = desired;
-    }
+        Some(
+            desired4
+                .into_iter()
+                .chain(desired6)
+                .collect::<Vec<String>>(),
+        )
+    } else {
+        None
+    };
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -922,21 +1003,20 @@ fn apply_control(
                     return Err(format!("bad address: {address}"));
                 }
                 if address.contains(':') {
-                    run_ip(&[
-                        "-6",
-                        "addr",
-                        "flush",
-                        "dev",
-                        &options.name,
-                        "scope",
-                        "global",
-                    ])?;
-                    run_ip(&["-6", "addr", "add", address, "dev", &options.name])?;
+                    replace_interface_address(&options.name, address, true)?;
+                    run_ip(&["link", "set", "dev", &options.name, "up"])?;
+                    if !split && !options.no_default {
+                        // Keep the tunnel default present across the address
+                        // swap so a reconnect never opens a leak gap.
+                        run_ip(&["-6", "route", "replace", "default", "dev", &options.name])?;
+                    }
                 } else {
-                    run_ip(&["-4", "addr", "flush", "dev", &options.name])?;
-                    run_ip(&["-4", "addr", "add", address, "dev", &options.name])?;
+                    replace_interface_address(&options.name, address, false)?;
+                    run_ip(&["link", "set", "dev", &options.name, "up"])?;
+                    if !split && !options.no_default {
+                        run_ip(&["route", "replace", "default", "dev", &options.name])?;
+                    }
                 }
-                run_ip(&["link", "set", "dev", &options.name, "up"])?;
             }
             "mtu" => {
                 run_ip(&["link", "set", "dev", &options.name, "mtu", argument])?;
@@ -956,7 +1036,7 @@ fn apply_control(
             "bypass" => {
                 // A profile added while connected may need its server endpoint
                 // kept on the physical route so an isolated probe can reach it.
-                // Split tunnels were reconciled above by subtracting the new
+                // Split tunnels reconcile after this loop and subtract the new
                 // bypass from their routed prefixes.
                 if split {
                     continue;
@@ -984,6 +1064,27 @@ fn apply_control(
             other => return Err(format!("unknown control command: {other}")),
         }
     }
+    if let Some(desired) = desired_split {
+        for old in routed.iter() {
+            if !desired.contains(old) {
+                let _ = if old.contains(':') {
+                    run_ip(&["-6", "route", "del", old])
+                } else {
+                    run_ip(&["route", "del", old])
+                };
+            }
+        }
+        for cidr in &desired {
+            if !routed.contains(cidr) {
+                if cidr.contains(':') {
+                    run_ip(&["-6", "route", "replace", cidr, "dev", &options.name])?;
+                } else {
+                    run_ip(&["route", "replace", cidr, "dev", &options.name])?;
+                }
+            }
+        }
+        *routed = desired;
+    }
     if !control_dns.is_empty() {
         // Native OpenVPN can push its own DNS servers after connect. Restore
         // the original resolver state first, then apply the pushed list so
@@ -1009,6 +1110,40 @@ fn apply_control(
         fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
     }
     Ok(())
+}
+
+fn read_restart_argv(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    fs::remove_file(path).map_err(|error| format!("remove {}: {error}", path.display()))?;
+    let argv: Vec<String> = text.lines().map(ToOwned::to_owned).collect();
+    if argv.is_empty() || argv[0].trim().is_empty() {
+        return Err("restart file has no program".to_string());
+    }
+    if argv.iter().any(|arg| arg.is_empty()) {
+        return Err("restart file contains an empty argument".to_string());
+    }
+    Ok(argv)
+}
+
+/// Ask the payload to exit cleanly first so the OpenVPN sidecar can terminate
+/// its core child. SIGKILL alone would orphan the core and leave it holding a
+/// duplicate TUN descriptor.
+fn stop_payload(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if Instant::now() >= deadline => break,
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn spawn_payload(
@@ -1178,6 +1313,15 @@ fn parse_cidr(value: &str) -> Option<(Ipv4Addr, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_cidr_comparison_normalizes_forms() {
+        assert!(cidr_matches("10.8.0.2/24", "10.8.0.2/24"));
+        assert!(cidr_matches("fd00:0::2/64", "fd00::2/64"));
+        assert!(!cidr_matches("10.255.0.1/24", "10.8.0.2/24"));
+        assert!(!cidr_matches("10.8.0.2/24", "10.8.0.2/32"));
+        assert!(!cidr_matches("bad", "10.8.0.2/24"));
+    }
 
     #[test]
     fn parses_on_link_default_routes() {

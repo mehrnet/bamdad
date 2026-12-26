@@ -144,6 +144,26 @@ fn error_path() -> PathBuf {
     paths::run_dir().join("tun.error")
 }
 
+fn native_restart_path() -> PathBuf {
+    paths::run_dir().join("ovpn-native.restart")
+}
+
+/// Remove per-attempt native OpenVPN ready markers so a reconnect cannot be
+/// fooled by a marker left by the previous sidecar (or the legacy fixed path).
+fn remove_native_ready_files() {
+    let run = paths::run_dir();
+    let _ = fs::remove_file(run.join("ovpn-native.ready"));
+    if let Ok(entries) = fs::read_dir(&run) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("ovpn-native-") && name.ends_with(".ready") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 /// True while the normal desktop tunnel helper is live with the control file.
 pub fn active() -> bool {
     LIVE.lock().map(|slot| slot.is_some()).unwrap_or(false)
@@ -157,18 +177,62 @@ pub fn invalidate_live() {
     }
 }
 
+fn sorted_unique(values: &[String]) -> Vec<String> {
+    let mut values = values.to_vec();
+    values.sort();
+    values.dedup();
+    values
+}
+
 fn live_key(port: u16, dns: &[String], routes: &[String]) -> String {
-    let mut dns = dns.to_vec();
-    dns.sort();
-    dns.dedup();
-    let mut routes = routes.to_vec();
-    routes.sort();
-    routes.dedup();
     format!(
         "port={port}\ndns={}\nroutes={}\n",
-        dns.join(","),
-        routes.join(",")
+        sorted_unique(dns).join(","),
+        sorted_unique(routes).join(",")
     )
+}
+
+/// Native OpenVPN reconnects allocate a fresh stats port and config file on
+/// every attempt, so only the DNS and route split define whether the existing
+/// helper TUN can carry the replacement payload.
+fn native_live_key(dns: &[String], routes: &[String]) -> String {
+    format!(
+        "native-openvpn\ndns={}\nroutes={}\n",
+        sorted_unique(dns).join(","),
+        sorted_unique(routes).join(",")
+    )
+}
+
+fn bypass_set(bypass: &[String]) -> HashSet<String> {
+    bypass
+        .iter()
+        .map(|cidr| cidr.trim())
+        .filter(|cidr| !cidr.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+fn bypass_within(sent: &HashSet<String>, desired: &HashSet<String>) -> bool {
+    sent.iter().all(|cidr| desired.contains(cidr))
+}
+
+/// Whether an existing native OpenVPN helper can be kept across reconnect and
+/// only its sidecar payload replaced. Extra helper bypasses are allowed (they
+/// stay on the physical interface), but every one they already have must be
+/// in the new desired set so the new connection cannot lose a physical route.
+fn native_openvpn_reusable(dns: &[String], routes: &[String], bypass: &[String]) -> bool {
+    let desired_bypass = bypass_set(bypass);
+    let matches = LIVE
+        .lock()
+        .map(|slot| {
+            slot.as_ref().is_some_and(|live| {
+                live.native_openvpn
+                    && live.key == native_live_key(dns, routes)
+                    && bypass_within(&live.sent, &desired_bypass)
+            })
+        })
+        .unwrap_or(false);
+    matches && helper_running()
 }
 
 /// Whether the live helper already carries the same port, DNS and route split.
@@ -180,18 +244,14 @@ pub fn active_matches(
     routes: &[String],
     bypass: &[String],
 ) -> bool {
-    let desired_bypass: HashSet<String> = bypass
-        .iter()
-        .map(|cidr| cidr.trim())
-        .filter(|cidr| !cidr.is_empty())
-        .map(ToOwned::to_owned)
-        .collect();
+    let desired_bypass = bypass_set(bypass);
     let matches = LIVE
         .lock()
         .map(|slot| {
             slot.as_ref().is_some_and(|live| {
-                live.key == live_key(socks_port, dns, routes)
-                    && live.sent.iter().all(|cidr| desired_bypass.contains(cidr))
+                !live.native_openvpn
+                    && live.key == live_key(socks_port, dns, routes)
+                    && bypass_within(&live.sent, &desired_bypass)
             })
         })
         .unwrap_or(false);
@@ -624,6 +684,147 @@ pub fn start(
     }
 }
 
+fn native_sidecar_args(
+    sidecar: &Path,
+    config: &Path,
+    auth: Option<&Path>,
+    stats_port: u16,
+    control: &Path,
+    ack: &Path,
+    ready: &Path,
+    dns: &[String],
+) -> Vec<String> {
+    let mut args = vec![
+        sidecar.display().to_string(),
+        "--native-tun".into(),
+        "--config".into(),
+        config.display().to_string(),
+        "--stats-port".into(),
+        stats_port.to_string(),
+        "--control-file".into(),
+        control.display().to_string(),
+        "--control-ack".into(),
+        ack.display().to_string(),
+        "--ready-file".into(),
+        ready.display().to_string(),
+    ];
+    if !dns.is_empty() {
+        // Tell the sidecar whether the user overrode DNS so it knows not to
+        // replace the helper's Custom DNS with server-pushed values.
+        args.push("--dns".into());
+        args.push(dns.join(","));
+    }
+    if let Some(auth) = auth {
+        args.push("--auth-file".into());
+        args.push(auth.display().to_string());
+    }
+    args
+}
+
+fn encode_restart_argv(argv: &[String]) -> Result<String, String> {
+    if argv.is_empty() {
+        return Err("restart command is empty".to_string());
+    }
+    if argv
+        .iter()
+        .any(|arg| arg.is_empty() || arg.contains('\n') || arg.contains('\r'))
+    {
+        return Err("restart command contains an empty or multiline argument".to_string());
+    }
+    let mut text = String::new();
+    for arg in argv {
+        text.push_str(arg);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+fn write_restart_argv(path: &Path, argv: &[String]) -> Result<(), String> {
+    let text = encode_restart_argv(argv)?;
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, text)
+        .and_then(|_| fs::rename(&tmp, path))
+        .map_err(|error| {
+            let _ = fs::remove_file(&tmp);
+            format!("write {}: {error}", path.display())
+        })
+}
+
+enum NativeRestartFailure {
+    BeforeHandoff(String),
+    AfterHandoff(String),
+}
+
+/// Replaces the OpenVPN sidecar inside the live helper process. The helper
+/// keeps the TUN device, routes and DNS intact while the new sidecar performs
+/// the new handshake, so traffic is blackholed instead of leaking to the
+/// physical interface during a reconnect.
+fn hot_restart_native_openvpn(
+    sidecar: &Path,
+    config: &Path,
+    auth: Option<&Path>,
+    stats_port: u16,
+    bypass: &[String],
+    dns: &[String],
+    token: u64,
+) -> Result<String, NativeRestartFailure> {
+    let run = paths::run_dir();
+    let control = run.join("ovpn-native.control");
+    let ack = run.join("ovpn-native.ack");
+    let ready = run.join(format!(
+        "ovpn-native-{}.ready",
+        bamdad_core::config::new_id()
+    ));
+    let restart = native_restart_path();
+    if let Err(error) = add_bypasses(bypass) {
+        return Err(NativeRestartFailure::BeforeHandoff(format!(
+            "refresh tunnel bypasses failed: {error}"
+        )));
+    }
+    let _ = fs::remove_file(&control);
+    let _ = fs::remove_file(&ack);
+    remove_native_ready_files();
+    let _ = fs::remove_file(&restart);
+    let args = native_sidecar_args(
+        sidecar, config, auth, stats_port, &control, &ack, &ready, dns,
+    );
+    if let Err(error) = write_restart_argv(&restart, &args) {
+        return Err(NativeRestartFailure::BeforeHandoff(error));
+    }
+    let deadline = Instant::now() + READY_TIMEOUT;
+    loop {
+        if !request_current(token) {
+            return Err(NativeRestartFailure::AfterHandoff(
+                "native tunnel restart was superseded".to_string(),
+            ));
+        }
+        if !helper_running() {
+            return Err(NativeRestartFailure::AfterHandoff(format!(
+                "native tunnel helper exited during reconnect{}",
+                log_tail()
+            )));
+        }
+        if ready.is_file() {
+            if !helper_running() {
+                return Err(NativeRestartFailure::AfterHandoff(format!(
+                    "native tunnel helper exited during reconnect{}",
+                    log_tail()
+                )));
+            }
+            return Ok(format!(
+                "native OpenVPN tunnel kept across reconnect via helper TUN (stats 127.0.0.1:{stats_port})"
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(NativeRestartFailure::AfterHandoff(format!(
+                "native OpenVPN did not become ready{}",
+                log_tail()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Starts the OpenVPN sidecar with the helper-owned TUN instead of
 /// tun2socks. The sidecar writes a ready file after CONNECTED; this waits for
 /// both the helper state and that file.
@@ -642,16 +843,29 @@ pub fn start_native_openvpn(
     if !request_current(token) {
         return Err("native tunnel start was superseded".to_string());
     }
-    stop_locked()?;
-    if !request_current(token) {
-        return Err("native tunnel start was superseded".to_string());
-    }
-
     if !supported() {
         return Err("tunnel mode is not implemented on this platform".to_string());
     }
     if cfg!(target_os = "windows") {
         return Err("native TUN is not implemented on Windows yet".to_string());
+    }
+    if native_openvpn_reusable(dns, routes, bypass) {
+        match hot_restart_native_openvpn(sidecar, config, auth, stats_port, bypass, dns, token) {
+            Ok(message) => return Ok(message),
+            Err(NativeRestartFailure::BeforeHandoff(error)) => {
+                eprintln!("bamdad: native OpenVPN hot reconnect unavailable: {error}");
+            }
+            Err(NativeRestartFailure::AfterHandoff(error)) => {
+                invalidate_live();
+                let _ = fs::remove_file(native_restart_path());
+                let _ = stop_locked();
+                return Err(error);
+            }
+        }
+    }
+    stop_locked()?;
+    if !request_current(token) {
+        return Err("native tunnel start was superseded".to_string());
     }
     let helper = helper_path()?;
     if let Err(error) = fs::create_dir_all(paths::run_dir()) {
@@ -663,10 +877,23 @@ pub fn start_native_openvpn(
     let bypass_file = bypass_path();
     let control = paths::run_dir().join("ovpn-native.control");
     let ack = paths::run_dir().join("ovpn-native.ack");
-    let ready = paths::run_dir().join("ovpn-native.ready");
-    for path in [&state, &stop, &bypass_file, &control, &ack, &ready] {
+    let ready = paths::run_dir().join(format!(
+        "ovpn-native-{}.ready",
+        bamdad_core::config::new_id()
+    ));
+    let restart = native_restart_path();
+    for path in [
+        &state,
+        &stop,
+        &bypass_file,
+        &control,
+        &ack,
+        &ready,
+        &restart,
+    ] {
         let _ = fs::remove_file(path);
     }
+    remove_native_ready_files();
 
     let mut args: Vec<String> = vec!["up".into()];
     #[cfg(not(target_os = "macos"))]
@@ -689,6 +916,8 @@ pub fn start_native_openvpn(
         control.display().to_string(),
         "--control-ack".into(),
         ack.display().to_string(),
+        "--restart-file".into(),
+        restart.display().to_string(),
     ]);
     #[cfg(unix)]
     {
@@ -722,30 +951,9 @@ pub fn start_native_openvpn(
     #[cfg(target_os = "macos")]
     args.push("--raw-tun".into());
     args.push("--exec".into());
-    args.push(sidecar.display().to_string());
-    args.extend([
-        "--native-tun".into(),
-        "--config".into(),
-        config.display().to_string(),
-        "--stats-port".into(),
-        stats_port.to_string(),
-        "--control-file".into(),
-        control.display().to_string(),
-        "--control-ack".into(),
-        ack.display().to_string(),
-        "--ready-file".into(),
-        ready.display().to_string(),
-    ]);
-    if !dns.is_empty() {
-        // Tell the sidecar whether the user overrode DNS so it knows not to
-        // replace the helper's Custom DNS with server-pushed values.
-        args.push("--dns".into());
-        args.push(dns.join(","));
-    }
-    if let Some(auth) = auth {
-        args.push("--auth-file".into());
-        args.push(auth.display().to_string());
-    }
+    args.extend(native_sidecar_args(
+        sidecar, config, auth, stats_port, &control, &ack, &ready, dns,
+    ));
 
     let log = fs::OpenOptions::new()
         .create(true)
@@ -796,7 +1004,7 @@ pub fn start_native_openvpn(
                     .filter(|cidr| !cidr.is_empty())
                     .map(ToOwned::to_owned)
                     .collect(),
-                key: format!("native-openvpn:stats={stats_port}"),
+                key: native_live_key(dns, routes),
                 control: control.clone(),
                 ack: ack.clone(),
                 native_openvpn: true,
@@ -963,7 +1171,8 @@ fn stop_locked() -> Result<(), String> {
     let run = paths::run_dir();
     let _ = fs::remove_file(run.join("ovpn-native.control"));
     let _ = fs::remove_file(run.join("ovpn-native.ack"));
-    let _ = fs::remove_file(run.join("ovpn-native.ready"));
+    let _ = fs::remove_file(native_restart_path());
+    remove_native_ready_files();
     Ok(())
 }
 
@@ -1144,6 +1353,57 @@ mod tests {
             args,
             vec!["--route", "198.51.100.0/24", "--route6", "2001:db8::/32"]
         );
+    }
+
+    #[test]
+    fn native_reuse_key_ignores_order_duplicates_and_stats_port() {
+        assert_eq!(
+            native_live_key(
+                &["8.8.8.8".into(), "1.1.1.1".into(), "8.8.8.8".into()],
+                &["2001:db8::/32".into(), "198.51.100.0/24".into()]
+            ),
+            native_live_key(
+                &["1.1.1.1".into(), "8.8.8.8".into()],
+                &["198.51.100.0/24".into(), "2001:db8::/32".into()]
+            )
+        );
+        assert_ne!(
+            native_live_key(&["1.1.1.1".into()], &[]),
+            native_live_key(&["1.1.1.1".into()], &["10.0.0.0/8".into()])
+        );
+    }
+
+    #[test]
+    fn native_bypass_reuse_requires_sent_subset_of_desired() {
+        let sent = bypass_set(&["203.0.113.9/32".into(), "198.51.100.7/32".into()]);
+        assert!(bypass_within(
+            &sent,
+            &bypass_set(&[
+                "203.0.113.9/32".into(),
+                "198.51.100.7/32".into(),
+                "192.0.2.0/24".into()
+            ])
+        ));
+        assert!(!bypass_within(
+            &sent,
+            &bypass_set(&["203.0.113.9/32".into()])
+        ));
+    }
+
+    #[test]
+    fn restart_argv_round_trips_one_argument_per_line() {
+        let argv = vec![
+            "/usr/bin/bamdad-ovpn".to_string(),
+            "--config".to_string(),
+            "/tmp/a b.ovpn".to_string(),
+        ];
+        let encoded = encode_restart_argv(&argv).unwrap();
+        assert_eq!(
+            encoded.lines().collect::<Vec<_>>(),
+            vec!["/usr/bin/bamdad-ovpn", "--config", "/tmp/a b.ovpn"]
+        );
+        assert!(encode_restart_argv(&[String::new()]).is_err());
+        assert!(encode_restart_argv(&["bad\narg".to_string()]).is_err());
     }
 
     #[test]

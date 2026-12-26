@@ -20,7 +20,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -55,7 +55,7 @@ fn usage() -> String {
         [--address6 ADDR/PREFIX] [--no-ipv6] \\
         (--route CIDR | --default --bypass IP)... [--route6 CIDR]... \
         [--dns ADDR]... [--dns-method auto|networksetup|none] \\
-        [--state FILE] [--stop-file FILE] \\
+        [--state FILE] [--stop-file FILE] [--restart-file FILE] \\
         [--parent-pid PID] [--uid UID] [--gid GID] [--exec PROGRAM [ARGS...]]
    bamdad-tun-helper down --state FILE"
         .to_string()
@@ -75,6 +75,7 @@ struct Options {
     dns_method: String,
     state: Option<PathBuf>,
     stop_file: Option<PathBuf>,
+    restart_file: Option<PathBuf>,
     parent_pid: Option<i32>,
     uid: Option<u32>,
     gid: Option<u32>,
@@ -120,6 +121,7 @@ impl Options {
                 "--dns-method" => options.dns_method = value()?,
                 "--state" => options.state = Some(PathBuf::from(value()?)),
                 "--stop-file" => options.stop_file = Some(PathBuf::from(value()?)),
+                "--restart-file" => options.restart_file = Some(PathBuf::from(value()?)),
                 "--parent-pid" => {
                     options.parent_pid = Some(value()?.parse().map_err(|_| "bad --parent-pid")?)
                 }
@@ -165,8 +167,11 @@ fn up(options: Options) -> Result<(), String> {
     let (fd, device) = open_utun(options.name.as_deref())?;
     let mut added: Vec<String> = Vec::new();
     let mut split_sources: Vec<String> = Vec::new();
+    let mut extra_bypass: Vec<String> = Vec::new();
     let mut dns_services: Vec<(String, Vec<String>)> = Vec::new();
     let mut child: Option<std::process::Child> = None;
+    let mut payload_fd: Option<i32> = None;
+    let mut fatal_error: Option<String> = None;
 
     let gateway4 = if options.default {
         default_gateway()
@@ -297,21 +302,20 @@ fn up(options: Options) -> Result<(), String> {
         // the real utun descriptor and applies the Darwin framing itself.
         // tun2socks consumes plain IP packets, so it goes through the adapter.
         if !options.exec.is_empty() {
-            if options.raw_tun {
-                child = Some(spawn_payload(
-                    &options.exec,
-                    fd,
-                    &device,
-                    options.uid,
-                    options.gid,
-                )?);
+            let payload_tun_fd = if options.raw_tun {
+                fd
             } else {
-                let payload_fd = start_header_adapter(fd)?;
-                let spawned =
-                    spawn_payload(&options.exec, payload_fd, &device, options.uid, options.gid);
-                unsafe { libc::close(payload_fd) };
-                child = Some(spawned?);
-            }
+                let adapter = start_header_adapter(fd)?;
+                payload_fd = Some(adapter);
+                adapter
+            };
+            child = Some(spawn_payload(
+                &options.exec,
+                payload_tun_fd,
+                &device,
+                options.uid,
+                options.gid,
+            )?);
         }
 
         if let Some(path) = &options.state {
@@ -331,8 +335,7 @@ fn up(options: Options) -> Result<(), String> {
 
     if let Err(error) = setup {
         if let Some(mut child) = child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            stop_payload(&mut child);
         }
         for (service, previous) in &dns_services {
             set_dns(service, previous);
@@ -343,6 +346,11 @@ fn up(options: Options) -> Result<(), String> {
         }
         if let Some(path) = &options.state {
             let _ = fs::remove_file(path);
+        }
+        if let Some(adapter) = payload_fd {
+            if adapter != fd {
+                unsafe { libc::close(adapter) };
+            }
         }
         unsafe { libc::close(fd) };
         return Err(error);
@@ -361,6 +369,7 @@ fn up(options: Options) -> Result<(), String> {
             gateway6.as_deref(),
             &split_sources,
             &mut added,
+            &mut extra_bypass,
             &mut dns_services,
             &mut applied_control,
         ) {
@@ -369,6 +378,53 @@ fn up(options: Options) -> Result<(), String> {
         if options.stop_file.as_ref().is_some_and(|path| path.exists()) {
             eprintln!("bamdad-tun-helper: stop file appeared, stopping");
             break;
+        }
+        if let Some(path) = &options.restart_file {
+            if path.exists() {
+                match read_restart_argv(path) {
+                    Ok(argv) => {
+                        if let Some(mut old) = child.take() {
+                            stop_payload(&mut old);
+                        }
+                        if let Some(control) = &options.control_file {
+                            let _ = fs::remove_file(control);
+                        }
+                        if let Some(ack) = &options.control_ack {
+                            let _ = fs::remove_file(ack);
+                        }
+                        let target_fd = if options.raw_tun {
+                            fd
+                        } else if let Some(adapter) = payload_fd {
+                            adapter
+                        } else {
+                            match start_header_adapter(fd) {
+                                Ok(adapter) => {
+                                    payload_fd = Some(adapter);
+                                    adapter
+                                }
+                                Err(error) => {
+                                    fatal_error = Some(format!("restart adapter: {error}"));
+                                    break;
+                                }
+                            }
+                        };
+                        match spawn_payload(&argv, target_fd, &device, options.uid, options.gid) {
+                            Ok(spawned) => {
+                                eprintln!("bamdad-tun-helper: payload restarted");
+                                child = Some(spawned);
+                            }
+                            Err(error) => {
+                                fatal_error = Some(format!("restart payload: {error}"));
+                                break;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        fatal_error = Some(format!("restart file: {error}"));
+                        break;
+                    }
+                }
+            }
         }
         if let Some(child) = child.as_mut() {
             if let Ok(Some(_)) = child.try_wait() {
@@ -387,8 +443,7 @@ fn up(options: Options) -> Result<(), String> {
     }
 
     if let Some(mut child) = child {
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_payload(&mut child);
     }
 
     for (service, previous) in &dns_services {
@@ -404,8 +459,16 @@ fn up(options: Options) -> Result<(), String> {
     if let Some(path) = &options.state {
         let _ = fs::remove_file(path);
     }
+    if let Some(adapter) = payload_fd {
+        if adapter != fd {
+            unsafe { libc::close(adapter) };
+        }
+    }
     unsafe { libc::close(fd) };
     println!("stopped");
+    if let Some(error) = fatal_error {
+        return Err(error);
+    }
     Ok(())
 }
 
@@ -569,6 +632,7 @@ fn apply_control(
     gateway6: Option<&str>,
     split_sources: &[String],
     added: &mut Vec<String>,
+    extra_bypass: &mut Vec<String>,
     dns_services: &mut Vec<(String, Vec<String>)>,
     last: &mut String,
 ) -> Result<(), String> {
@@ -589,20 +653,27 @@ fn apply_control(
         return Ok(());
     }
     let mut control_dns: Vec<String> = Vec::new();
+    // Keep dynamically added bypasses across sidecar control rewrites so a
+    // reconnect endpoint does not become captured by an existing split route.
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((command, argument)) = line.split_once(char::is_whitespace) {
+            if command == "bypass" {
+                let cidr = argument.split_whitespace().next().unwrap_or("");
+                if !cidr.is_empty() && !extra_bypass.iter().any(|entry| entry == cidr) {
+                    extra_bypass.push(cidr.to_string());
+                }
+            }
+        }
+    }
     if !options.default {
         let mut bypass = options.bypass.clone();
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((command, argument)) = line.split_once(char::is_whitespace) {
-                if command == "bypass" {
-                    let cidr = argument.split_whitespace().next().unwrap_or("");
-                    if !cidr.is_empty() && !bypass.iter().any(|entry| entry == cidr) {
-                        bypass.push(cidr.to_string());
-                    }
-                }
+        for cidr in extra_bypass.iter() {
+            if !bypass.iter().any(|entry| entry == cidr) {
+                bypass.push(cidr.clone());
             }
         }
         let desired = crate::cidr::subtract_routes(split_sources, &bypass)?;
@@ -736,6 +807,39 @@ fn prefix_to_mask(prefix: u8) -> String {
     std::net::Ipv4Addr::from(mask).to_string()
 }
 
+fn read_restart_argv(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let text =
+        fs::read_to_string(path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    fs::remove_file(path).map_err(|error| format!("remove {}: {error}", path.display()))?;
+    let argv: Vec<String> = text.lines().map(ToOwned::to_owned).collect();
+    if argv.is_empty() || argv[0].trim().is_empty() {
+        return Err("restart file has no program".to_string());
+    }
+    if argv.iter().any(|arg| arg.is_empty()) {
+        return Err("restart file contains an empty argument".to_string());
+    }
+    Ok(argv)
+}
+
+/// Ask the payload to exit cleanly first so the OpenVPN sidecar can terminate
+/// its core child before the helper replaces it with the new connection.
+fn stop_payload(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) if Instant::now() >= deadline => break,
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 fn spawn_payload(
     argv: &[String],
     tun_fd: i32,
@@ -791,8 +895,14 @@ fn spawn_payload(
 /// sidecar cannot keep the utun descriptor alive after its parent is gone.
 fn spawn_crash_guardian(parent: u32, child: u32) {
     let script = format!(
-        "while kill -0 {parent} 2>/dev/null; do sleep 0.25; done; \
-         kill -TERM {child} 2>/dev/null; sleep 1; kill -KILL {child} 2>/dev/null"
+        "while kill -0 {parent} 2>/dev/null; do \
+             kill -0 {child} 2>/dev/null || exit 0; sleep 0.25; \
+         done; \
+         kill -TERM {child} 2>/dev/null || exit 0; \
+         for _ in 1 2 3 4; do \
+             kill -0 {child} 2>/dev/null || exit 0; sleep 0.25; \
+         done; \
+         kill -KILL {child} 2>/dev/null"
     );
     let _ = Command::new("/bin/sh")
         .arg("-c")
@@ -864,6 +974,16 @@ fn start_header_adapter(utun: i32) -> Result<i32, String> {
     }
     let ours = pair[0];
     let payload = pair[1];
+    for fd in pair {
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+            let error = std::io::Error::last_os_error();
+            unsafe {
+                libc::close(ours);
+                libc::close(payload);
+            }
+            return Err(format!("socketpair CLOEXEC: {error}"));
+        }
+    }
     set_nonblocking(utun)?;
     set_nonblocking(ours)?;
 
@@ -961,6 +1081,15 @@ fn open_utun(hint: Option<&str>) -> Result<(i32, String), String> {
             "socket(PF_SYSTEM): {}",
             std::io::Error::last_os_error()
         ));
+    }
+    // Never leak the utun descriptor into helpers such as the crash guardian
+    // or payload children; spawn_payload explicitly dups it to fd 3 for the
+    // payload only.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        let error = std::io::Error::last_os_error();
+        unsafe { libc::close(fd) };
+        return Err(format!("fcntl(FD_CLOEXEC): {error}"));
     }
 
     let mut info = CtlInfo {

@@ -57,6 +57,7 @@ ip -n "$NS" route add default via "$HOST_IP" dev veth-ns
 sed -e "s|^remote .*|remote $HOST_IP 1194|" \
     "$WORK/client.ovpn" > "$WORK/client-native-host.ovpn"
 AUTH="$WORK/native-auth.txt"
+AUTH_NEXT="$WORK/native-auth-next.txt"
 printf 'bamdad\novpn-secret\n' > "$AUTH"
 chmod 600 "$AUTH"
 chown "$RUN_UID:$RUN_GID" "$AUTH"
@@ -64,7 +65,8 @@ chown "$RUN_UID:$RUN_GID" "$AUTH"
 LOG="$WORK/native.log"
 STATE="$WORK/native.state"
 STOP="$WORK/native.stop"
-rm -f "$LOG" "$STATE" "$STOP"
+RESTART="$WORK/native.restart"
+rm -f "$LOG" "$STATE" "$STOP" "$RESTART"
 
 # Bound the helper log (256 MiB) so a chatty run cannot fill /tmp.
 # ulimit -f is in 1024-byte blocks; on overflow the helper gets SIGXFSZ.
@@ -74,6 +76,7 @@ rm -f "$LOG" "$STATE" "$STOP"
         --mtu 1400 --no-ipv6 --no-default \
         --state "$STATE" --stop-file "$STOP" --parent-pid $$ \
         --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
+        --restart-file "$RESTART" \
         --uid "$RUN_UID" --gid "$RUN_GID" \
         --exec "$BIN" --native-tun --core "$CORE" \
             --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
@@ -168,6 +171,85 @@ if [[ "${rx:-0}" -le 0 || "${tx:-0}" -le 0 ]]; then
     exit 1
 fi
 echo "native-tun-counters-ok (tx=$tx rx=$rx)"
+
+echo "--- hot-restarting the native sidecar inside the live helper ---"
+BEFORE_CONNECTED=$(grep -c 'OpenVPN connected on the helper-owned tun' "$LOG" || true)
+BEFORE_NS_PIDS=$(ip netns pids "$NS")
+rm -f "$WORK/native.control" "$WORK/native.ack"
+# The app writes fresh credential/config files for every reconnect attempt;
+# mirror that here because the old sidecar removes its own auth file on exit.
+printf 'bamdad\novpn-secret\n' > "$AUTH_NEXT"
+chmod 600 "$AUTH_NEXT"
+chown "$RUN_UID:$RUN_GID" "$AUTH_NEXT"
+{
+    printf '%s\n' "$BIN" --native-tun --core "$CORE" \
+        --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
+        --config "$WORK/client-native-host.ovpn" --auth-file "$AUTH_NEXT"
+} > "$RESTART"
+chmod 644 "$RESTART"
+restarted=false
+for _ in $(seq 1 90); do
+    if ! kill -0 "$HELPER_PID" 2>/dev/null; then
+        break
+    fi
+    NOW_CONNECTED=$(grep -c 'OpenVPN connected on the helper-owned tun' "$LOG" || true)
+    if [[ "$NOW_CONNECTED" -gt "$BEFORE_CONNECTED" ]]; then
+        restarted=true
+        break
+    fi
+    sleep 1
+done
+if ! $restarted; then
+    echo "native-tun-hot-restart-not-connected" >&2
+    dump_log
+    exit 1
+fi
+if ! kill -0 "$HELPER_PID" 2>/dev/null; then
+    echo "native-tun-hot-restart-helper-exited" >&2
+    dump_log
+    exit 1
+fi
+for pid in $BEFORE_NS_PIDS; do
+    [[ "$pid" == "$HELPER_PID" ]] && continue
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "native-tun-hot-restart-old-process-survived: $pid" >&2
+        ps -o pid,ppid,stat,command -p "$pid" >&2 || true
+        dump_log
+        exit 1
+    fi
+done
+if [[ ! -e "$STATE" ]]; then
+    echo "native-tun-hot-restart-state-missing" >&2
+    dump_log
+    exit 1
+fi
+if ! ip -n "$NS" -4 addr show dev "$TUN_NAME" | grep -q '10.8.0.2/24'; then
+    echo "native-tun-hot-restart-address-lost" >&2
+    ip -n "$NS" -4 addr show dev "$TUN_NAME" >&2 || true
+    dump_log
+    exit 1
+fi
+if ! ip -n "$NS" route | grep -Eq "^1\\.1\\.1\\.1(/32)? dev $TUN_NAME"; then
+    echo "native-tun-hot-restart-route-lost" >&2
+    ip -n "$NS" route >&2 || true
+    dump_log
+    exit 1
+fi
+code=""
+for _ in $(seq 1 20); do
+    code=$(ip netns exec "$NS" curl --noproxy "*" --max-time 10 -sS \
+        -o /dev/null -w '%{http_code}' http://1.1.1.1 || true)
+    if [[ "$code" == "200" || "$code" == "204" || "$code" == "301" || "$code" == "302" ]]; then
+        break
+    fi
+    sleep 1
+done
+if [[ "$code" != "200" && "$code" != "204" && "$code" != "301" && "$code" != "302" ]]; then
+    echo "native-tun-hot-restart-probe-failed: $code" >&2
+    dump_log
+    exit 1
+fi
+echo "native-tun-hot-restart-ok"
 
 ip -n "$NS" route del 1.1.1.1/32 dev "$TUN_NAME" 2>/dev/null || true
 stop_helper
