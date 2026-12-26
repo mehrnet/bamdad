@@ -52,7 +52,7 @@ jobs:
 
   desktop:
     name: Desktop (${{ matrix.artifact }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && ((github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest') || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -63,9 +63,10 @@ jobs:
             artifact: linux-aarch64
           - os: windows-latest
             artifact: windows-x86_64
-          # Keep the macOS 15 arm64 baseline on Blacksmith's dedicated
-          # capacity instead of GitHub's frequently queued macOS pool.
-          - os: blacksmith-6vcpu-macos-15
+          # Keep the macOS 15 arm64 baseline. Runner allocation failures are
+          # retried by runner-fallback.yml on the current macOS arm64 fallback
+          # pool while keeping the matrix/image name unchanged.
+          - os: macos-15
             artifact: macos-aarch64
     steps:
       - uses: actions/checkout@v7
@@ -215,6 +216,7 @@ jobs:
         run: cargo test -p bamdad-core
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-${{ matrix.artifact }}
           path: dist/
 
@@ -306,11 +308,13 @@ jobs:
         run: ./scripts/verify-android-16k.sh crates/bamdad-app/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-android-debug
           path: crates/bamdad-app/android/app/build/outputs/apk/x86_64/debug/*.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-netcheck-android
           path: netcheck/
           if-no-files-found: error
@@ -349,6 +353,7 @@ jobs:
           find build/strongswan-android -maxdepth 2 -name '*.so' | sort
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-strongswan-android
           path: |
             build/strongswan-android/arm64-v8a/
@@ -399,7 +404,7 @@ jobs:
 
   macos-tun-helper:
     name: Desktop TUN helper (macos-aarch64)
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7

@@ -49,7 +49,7 @@ jobs:
 
   macos:
     name: macOS app bundle update
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7

@@ -23,7 +23,7 @@ env:
 jobs:
   desktop:
     name: Desktop (${{ matrix.artifact }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-15' && ((github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest') || matrix.os }}
     timeout-minutes: 60
     env:
       VERSION: ${{ inputs.version || github.ref_name }}
@@ -37,8 +37,10 @@ jobs:
             artifact: linux-aarch64
           - os: windows-latest
             artifact: windows-x86_64
-          - os: blacksmith-6vcpu-macos-15
+          - os: macos-15
             artifact: macos-aarch64
+          # Matrix/image names stay macos-aarch64; runner-fallback.yml
+          # retries allocation failures on macos-15 then macos-latest.
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -89,6 +91,7 @@ jobs:
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-ovpn-core-map
           path: .native-deps/openvpn3-desktop/build/**/*.map
           if-no-files-found: warn
@@ -131,6 +134,7 @@ jobs:
           ls -lh dist
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-${{ matrix.artifact }}
           path: dist/
 
@@ -248,6 +252,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v7
         with:
+          overwrite: true
           name: bamdad-android
           path: dist/android/*.apk
           if-no-files-found: error
