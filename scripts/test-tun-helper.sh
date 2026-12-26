@@ -86,8 +86,8 @@ echo 'helper-up-ok'
 echo 'helper-dns-ok'
 
 echo '--- live bypass update through the control file ---'
-sudo rm -f "$ACK"
 printf 'bypass 198.51.100.9/32\n' | sudo tee "$CONTROL" >/dev/null
+sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
     [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
     sleep 0.1
@@ -111,9 +111,9 @@ grep -q 'bypass=198.51.100.9/32' "$STATE" || {
 echo 'helper-live-bypass-ok'
 
 echo '--- native OpenVPN dual-stack address control ---'
-sudo rm -f "$ACK"
 printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\nbypass 198.51.100.9/32\ndns 203.0.113.54\n' \
     | sudo tee "$CONTROL" >/dev/null
+sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
     [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
     sleep 0.1
@@ -233,8 +233,8 @@ sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
 echo 'helper-split-bypass-ok'
 
 echo '--- live bypass update subtracts from a split route ---'
-sudo rm -f "$ACK"
 printf 'bypass 198.51.100.10/32\n' | sudo tee "$CONTROL" >/dev/null
+sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
     [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
     sleep 0.1
