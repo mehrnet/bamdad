@@ -874,6 +874,51 @@ fn open_tun(name: &str) -> Result<i32, String> {
     Ok(fd)
 }
 
+fn cidr_matches(left: &str, right: &str) -> bool {
+    fn parsed(value: &str) -> Option<(std::net::IpAddr, u8)> {
+        let (address, prefix) = value.split_once('/')?;
+        Some((address.parse().ok()?, prefix.parse().ok()?))
+    }
+    matches!((parsed(left), parsed(right)), (Some(a), Some(b)) if a == b)
+}
+
+fn interface_global_addresses(name: &str, ipv6: bool) -> Result<Vec<String>, String> {
+    let family = if ipv6 { "-6" } else { "-4" };
+    let keyword = if ipv6 { "inet6" } else { "inet" };
+    let output = ip_output(&[family, "-o", "addr", "show", "dev", name])?;
+    let mut addresses = Vec::new();
+    for line in output.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let global = fields
+            .windows(2)
+            .any(|pair| pair[0] == "scope" && pair[1] == "global");
+        if !global {
+            continue;
+        }
+        if let Some(index) = fields.iter().position(|field| *field == keyword) {
+            if let Some(cidr) = fields.get(index + 1) {
+                addresses.push((*cidr).to_string());
+            }
+        }
+    }
+    Ok(addresses)
+}
+
+/// Swap a tunnel address without ever dropping the interface's last address.
+/// Linux flushes all routes on the device when its last address is removed, so
+/// native reconnects must add the pushed address before deleting the old one.
+fn replace_interface_address(name: &str, address: &str, ipv6: bool) -> Result<(), String> {
+    let family = if ipv6 { "-6" } else { "-4" };
+    let old = interface_global_addresses(name, ipv6)?;
+    run_ip(&[family, "addr", "replace", address, "dev", name])?;
+    for cidr in old {
+        if !cidr_matches(&cidr, address) {
+            let _ = run_ip(&[family, "addr", "del", &cidr, "dev", name]);
+        }
+    }
+    Ok(())
+}
+
 fn apply_control(
     options: &Options,
     gateway: Option<&DefaultRoute>,
@@ -958,26 +1003,15 @@ fn apply_control(
                     return Err(format!("bad address: {address}"));
                 }
                 if address.contains(':') {
-                    run_ip(&[
-                        "-6",
-                        "addr",
-                        "flush",
-                        "dev",
-                        &options.name,
-                        "scope",
-                        "global",
-                    ])?;
-                    run_ip(&["-6", "addr", "add", address, "dev", &options.name])?;
+                    replace_interface_address(&options.name, address, true)?;
                     run_ip(&["link", "set", "dev", &options.name, "up"])?;
                     if !split && !options.no_default {
-                        // Flushing the interface address also drops routes
-                        // using it. Restore the tunnel default immediately so
-                        // native reconnects never open a leak gap.
+                        // Keep the tunnel default present across the address
+                        // swap so a reconnect never opens a leak gap.
                         run_ip(&["-6", "route", "replace", "default", "dev", &options.name])?;
                     }
                 } else {
-                    run_ip(&["-4", "addr", "flush", "dev", &options.name])?;
-                    run_ip(&["-4", "addr", "add", address, "dev", &options.name])?;
+                    replace_interface_address(&options.name, address, false)?;
                     run_ip(&["link", "set", "dev", &options.name, "up"])?;
                     if !split && !options.no_default {
                         run_ip(&["route", "replace", "default", "dev", &options.name])?;
@@ -1279,6 +1313,15 @@ fn parse_cidr(value: &str) -> Option<(Ipv4Addr, u8)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_cidr_comparison_normalizes_forms() {
+        assert!(cidr_matches("10.8.0.2/24", "10.8.0.2/24"));
+        assert!(cidr_matches("fd00:0::2/64", "fd00::2/64"));
+        assert!(!cidr_matches("10.255.0.1/24", "10.8.0.2/24"));
+        assert!(!cidr_matches("10.8.0.2/24", "10.8.0.2/32"));
+        assert!(!cidr_matches("bad", "10.8.0.2/24"));
+    }
 
     #[test]
     fn parses_on_link_default_routes() {
