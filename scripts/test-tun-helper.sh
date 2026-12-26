@@ -109,6 +109,30 @@ grep -q 'bypass=198.51.100.9/32' "$STATE" || {
 }
 echo 'helper-live-bypass-ok'
 
+echo '--- native OpenVPN dual-stack address control ---'
+printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\nbypass 198.51.100.9/32\n' \
+    | sudo tee "$CONTROL" >/dev/null
+for _ in $(seq 1 80); do
+    [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
+    sleep 0.1
+done
+if [ "$(sudo cat "$ACK" 2>/dev/null || true)" != "ok" ]; then
+    echo 'dual-stack-control-ack-missing'
+    cat "$LOG" || true
+    exit 1
+fi
+sudo ip -n "$NS" -4 addr show dev bamdad0 | grep -q '10.8.0.2/24' || {
+    echo 'dual-stack-ipv4-address-missing'
+    sudo ip -n "$NS" addr show dev bamdad0 || true
+    exit 1
+}
+sudo ip -n "$NS" -6 addr show dev bamdad0 | grep -q 'fd00::2/64' || {
+    echo 'dual-stack-ipv6-address-missing'
+    sudo ip -n "$NS" addr show dev bamdad0 || true
+    exit 1
+}
+echo 'helper-dual-stack-address-ok'
+
 echo '--- stopping the helper through the stop file ---'
 echo stop | sudo tee "$STOPFILE" >/dev/null
 for _ in $(seq 1 50); do

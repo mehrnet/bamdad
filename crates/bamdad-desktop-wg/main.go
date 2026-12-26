@@ -65,11 +65,13 @@ func setDialAddresses(addresses []netip.Addr) {
 		}
 	}
 	prefs := &dialNetworkPrefs{tcp: "tcp", udp: "udp"}
-	if hasV4 {
+	if hasV4 && !hasV6 {
 		prefs.tcp, prefs.udp = "tcp4", "udp4"
-	} else if hasV6 {
+	} else if hasV6 && !hasV4 {
 		prefs.tcp, prefs.udp = "tcp6", "udp6"
 	}
+	// A dual-stack tunnel must accept both families; forcing tcp4/udp4 would
+	// make every IPv6-only destination unreachable while IPv4 probes stayed green.
 	activeDialPrefs.Store(prefs)
 }
 
@@ -106,6 +108,7 @@ func main() {
 	socksPort := flag.Int("socks-port", 0, "loopback SOCKS5 port (0 chooses one)")
 	httpPort := flag.Int("http-port", 0, "loopback HTTP proxy port (0 disables)")
 	statsPort := flag.Int("stats-port", 0, "loopback stats HTTP port (0 chooses one)")
+	dnsOverride := flag.String("dns", "", "comma-separated custom DNS servers overriding the profile")
 	flag.Parse()
 
 	raw, err := readConfig(*configPath)
@@ -115,6 +118,13 @@ func main() {
 	config, err := parseConfig(raw)
 	if err != nil {
 		log.Fatalf("config: %v", err)
+	}
+	if strings.TrimSpace(*dnsOverride) != "" {
+		servers, err := parseDNSServers(*dnsOverride)
+		if err != nil {
+			log.Fatalf("dns: %v", err)
+		}
+		config.dns = servers
 	}
 	setDialAddresses(config.addresses)
 
@@ -306,6 +316,9 @@ func parseConfig(raw string) (tunnelConfig, error) {
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			section = strings.ToLower(strings.Trim(line, "[]"))
+			if section == "peer" {
+				config.peers = append(config.peers, peerConfig{})
+			}
 			continue
 		}
 		key, value, ok := strings.Cut(line, "=")
@@ -347,8 +360,7 @@ func parseConfig(raw string) (tunnelConfig, error) {
 				config.settings = append(config.settings, fmt.Sprintf("%s=%s", key, value))
 			}
 		case "peer":
-			if len(config.peers) == 0 ||
-				(key == "publickey" && config.peers[len(config.peers)-1].publicKey != "") {
+			if len(config.peers) == 0 {
 				config.peers = append(config.peers, peerConfig{})
 			}
 			peer := &config.peers[len(config.peers)-1]
@@ -382,10 +394,36 @@ func parseConfig(raw string) (tunnelConfig, error) {
 	if len(config.dns) == 0 {
 		config.dns = []netip.Addr{netip.MustParseAddr(defaultDNS)}
 	}
-	if len(config.peers) == 0 || config.peers[0].publicKey == "" {
+	if len(config.peers) == 0 {
 		return config, fmt.Errorf("missing peer PublicKey")
 	}
+	for index, peer := range config.peers {
+		if peer.publicKey == "" {
+			return config, fmt.Errorf("peer %d is missing PublicKey", index+1)
+		}
+	}
 	return config, nil
+}
+
+func parseDNSServers(value string) ([]netip.Addr, error) {
+	var servers []netip.Addr
+	for _, raw := range strings.FieldsFunc(value, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n'
+	}) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		address, err := netip.ParseAddr(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid DNS server %q: %w", raw, err)
+		}
+		servers = append(servers, address)
+	}
+	if len(servers) == 0 {
+		return nil, fmt.Errorf("empty DNS server list")
+	}
+	return servers, nil
 }
 
 func splitList(value string) []string {

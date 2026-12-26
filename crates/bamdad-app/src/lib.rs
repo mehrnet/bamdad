@@ -748,6 +748,9 @@ mod android {
             if !controller::native_events_expected() {
                 return;
             }
+            if status.session == 0 || status.session != controller::session_id() {
+                return;
+            }
             if !status.profile_id.is_empty() && status.profile_id != controller::active_profile_id()
             {
                 return;
@@ -860,6 +863,22 @@ mod android {
             controller::proxy_generation_current(generation as u64) as jboolean
         }
 
+        extern "system" fn native_session_current(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            generation: jlong,
+        ) -> jboolean {
+            controller::native_session_current(generation as u64) as jboolean
+        }
+
+        extern "system" fn update_tunnel_generation(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            generation: jlong,
+        ) -> jboolean {
+            tunnel::update_generation(generation as u64) as jboolean
+        }
+
         let methods = [
             NativeMethod {
                 name: "nativeProxyError".into(),
@@ -875,6 +894,16 @@ mod android {
                 name: "nativeIsCurrentProxyGeneration".into(),
                 sig: "(J)Z".into(),
                 fn_ptr: proxy_generation_current as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeIsCurrentNativeSession".into(),
+                sig: "(J)Z".into(),
+                fn_ptr: native_session_current as *mut c_void,
+            },
+            NativeMethod {
+                name: "updateTunnelGenerationNative".into(),
+                sig: "(J)Z".into(),
+                fn_ptr: update_tunnel_generation as *mut c_void,
             },
             NativeMethod {
                 name: "nativeSplitAppsSelected".into(),

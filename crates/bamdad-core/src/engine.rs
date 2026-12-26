@@ -257,6 +257,17 @@ async fn run_session(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Android can kill the app process while a core or sidecar is running;
+    // kill_on_drop only covers graceful teardown. A parent-death signal closes
+    // the child (including its inherited TUN fd) immediately on Linux/Android.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.as_std_mut().pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
 
     let mut config_file: Option<PathBuf> = None;
 
@@ -349,7 +360,7 @@ async fn run_session(
             sidecar.ready_timeout.unwrap_or(Duration::from_secs(5)),
             sidecar.require_ready,
         ),
-        LaunchMode::Core => (Duration::from_secs(5), false),
+        LaunchMode::Core => (Duration::from_secs(5), spec.ready_port.is_some()),
     };
     let mut ready = spec.ready_port.is_none();
     // A sidecar can exit during the readiness wait (a missing DLL, a rejected
@@ -512,10 +523,20 @@ impl Telemetry {
                 let Some(api_channel) = channel.clone() else {
                     return;
                 };
-                let Ok(totals) = stats::query_traffic(api_channel).await else {
-                    // The API may not be listening yet, or the core is gone.
-                    *channel = None;
-                    return;
+                let totals = match tokio::time::timeout(
+                    Duration::from_secs(1),
+                    stats::query_traffic(api_channel),
+                )
+                .await
+                {
+                    Ok(Ok(totals)) => totals,
+                    _ => {
+                        // The API may not be listening yet, the core is gone,
+                        // or a wedged request must not block the engine actor
+                        // from processing Stop/child-exit events.
+                        *channel = None;
+                        return;
+                    }
                 };
 
                 let elapsed = last_sample.elapsed().as_secs_f64().max(0.001);
@@ -539,8 +560,14 @@ impl Telemetry {
                 total_up,
                 total_down,
             } => {
-                let Ok((up, down)) = stats::query_clash_traffic(addr, *port).await else {
-                    return;
+                let (up, down) = match tokio::time::timeout(
+                    Duration::from_secs(1),
+                    stats::query_clash_traffic(addr, *port),
+                )
+                .await
+                {
+                    Ok(Ok(totals)) => totals,
+                    _ => return,
                 };
                 *total_up = total_up.saturating_add(up);
                 *total_down = total_down.saturating_add(down);

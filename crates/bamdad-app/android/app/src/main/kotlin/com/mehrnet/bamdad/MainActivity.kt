@@ -86,6 +86,11 @@ class MainActivity : NativeActivity() {
         stopNetworkMonitor()
         e2eReceiver?.let { runCatching { unregisterReceiver(it) } }
         e2eReceiver = null
+        pendingNativeTunnel = null
+        pendingNativeSession = 0L
+        if (instance === this) {
+            instance = null
+        }
         super.onDestroy()
     }
 
@@ -230,14 +235,26 @@ class MainActivity : NativeActivity() {
             }
         } else if (requestCode == VPN_REQUEST_NATIVE) {
             val json = pendingNativeTunnel
+            val session = pendingNativeSession
             pendingNativeTunnel = null
-            if (resultCode == RESULT_OK && json != null) {
-                releaseKillSwitch(this)
-                awaitVpnSlot { startNativeTunnelService(this, json) }
+            pendingNativeSession = 0L
+            if (resultCode == RESULT_OK && json != null && session > 0L) {
+                if (!nativeIsCurrentNativeSession(session)) {
+                    Log.i(TAG, "ignoring stale native VPN consent result session=$session")
+                } else {
+                    releaseKillSwitch(this)
+                    awaitVpnSlot {
+                        if (nativeIsCurrentNativeSession(session)) {
+                            startNativeTunnelService(this, json)
+                        }
+                    }
+                }
+            } else if (resultCode == RESULT_OK) {
+                Log.w(TAG, "native VPN consent missing session/profile")
             } else {
                 Log.w(TAG, "native VPN consent denied")
                 nativeTunnelEvent(
-                    """{"state":"error","error":"VPN permission denied"}""",
+                    nativeErrorJson("VPN permission denied", session),
                 )
             }
         }
@@ -268,6 +285,9 @@ class MainActivity : NativeActivity() {
 
         @Volatile
         private var pendingNativeTunnel: String? = null
+
+        @Volatile
+        private var pendingNativeSession: Long = 0L
 
         @Volatile
         private var pendingBackup: String? = null
@@ -356,6 +376,14 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; true when a proxy start attempt is still current. */
         @JvmStatic
         external fun nativeIsCurrentProxyGeneration(generation: Long): Boolean
+
+        /** Registered by Rust; true when a native tunnel start is still current. */
+        @JvmStatic
+        external fun nativeIsCurrentNativeSession(generation: Long): Boolean
+
+        /** Registered by Rust; retargets the live tun2socks monitor after reuse. */
+        @JvmStatic
+        external fun updateTunnelGenerationNative(generation: Long): Boolean
 
         /** Registered by Rust; starts the userspace forwarder for a session. */
         @JvmStatic
@@ -463,7 +491,10 @@ class MainActivity : NativeActivity() {
                         candidates.firstOrNull { network ->
                             manager.getNetworkCapabilities(network)
                                 ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-                        } ?: candidates.firstOrNull() ?: active
+                        } ?: candidates.firstOrNull() ?: run {
+                            Log.w(TAG, "no non-VPN physical network available for probe binding")
+                            return false
+                        }
                     }
                 val descriptor = ParcelFileDescriptor.fromFd(fd)
                 try {
@@ -642,29 +673,48 @@ class MainActivity : NativeActivity() {
          * own VpnService; the existing proxy VpnService must already be
          * stopped by Rust.
          */
+        private fun nativeErrorJson(message: String, session: Long): String =
+            JSONObject().apply {
+                put("state", "error")
+                put("error", message)
+                if (session != 0L) put("session", session)
+            }.toString()
+
         @JvmStatic
         fun startNativeTunnel(json: String) {
+            val session = runCatching { JSONObject(json).optLong("session", 0L) }
+                .getOrDefault(0L)
+            if (session <= 0L || !nativeIsCurrentNativeSession(session)) {
+                Log.i(TAG, "ignoring stale native tunnel start session=$session")
+                return
+            }
             if (instance == null) {
                 nativeTunnelEvent(
-                    """{"state":"error","error":"VPN could not start: the app window is gone"}""",
+                    nativeErrorJson("VPN could not start: the app window is gone", session),
                 )
                 return
             }
             Handler(Looper.getMainLooper()).post {
                 val activity = instance ?: run {
                     nativeTunnelEvent(
-                        """{"state":"error","error":"VPN could not start: the app window is gone"}""",
+                        nativeErrorJson("VPN could not start: the app window is gone", session),
                     )
                     return@post
                 }
+                if (!nativeIsCurrentNativeSession(session)) return@post
                 requestNotificationPermission(activity)
                 val consent = VpnService.prepare(activity)
                 if (consent != null) {
                     pendingNativeTunnel = json
+                    pendingNativeSession = session
                     activity.startActivityForResult(consent, VPN_REQUEST_NATIVE)
                 } else {
                     releaseKillSwitch(activity)
-                    awaitVpnSlot { startNativeTunnelService(activity, json) }
+                    awaitVpnSlot {
+                        if (nativeIsCurrentNativeSession(session)) {
+                            startNativeTunnelService(activity, json)
+                        }
+                    }
                 }
             }
         }
@@ -813,13 +863,22 @@ class MainActivity : NativeActivity() {
 
         @JvmStatic
         fun stopNativeTunnel() {
+            pendingNativeTunnel = null
+            pendingNativeSession = 0L
             val context = instance ?: appContext ?: return
             Handler(Looper.getMainLooper()).post {
                 val intent = Intent(context, TunnelService::class.java).apply {
                     action = TunnelService.ACTION_STOP
                 }
                 runCatching { context.startService(intent) }
-                    .onFailure { Log.w(TAG, "stopNativeTunnel failed: ${it.message}") }
+                    .onFailure { error ->
+                        Log.w(TAG, "stopNativeTunnel failed: ${error.message}")
+                        // A background start restriction must not leave the
+                        // native tunnel service running; stopService is allowed.
+                        runCatching {
+                            context.stopService(Intent(context, TunnelService::class.java))
+                        }
+                    }
             }
         }
 
@@ -1038,8 +1097,10 @@ class MainActivity : NativeActivity() {
             } catch (error: Throwable) {
                 Log.e(TAG, "could not start native tunnel service", error)
                 nativeLog("BamdadTunnel: could not start service: ${error.message}")
+                val session = runCatching { JSONObject(json).optLong("session", 0L) }
+                    .getOrDefault(0L)
                 nativeTunnelEvent(
-                    """{"state":"error","error":"Could not start the tunnel service"}""",
+                    nativeErrorJson("Could not start the tunnel service", session),
                 )
             }
         }

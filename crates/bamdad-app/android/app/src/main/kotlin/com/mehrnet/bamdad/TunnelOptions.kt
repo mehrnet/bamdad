@@ -39,16 +39,19 @@ object TunnelOptions {
 
     private var lastPayload: String? = null
 
+    @Synchronized
     fun configure(payload: String) {
-        if (payload != lastPayload) {
-            lastPayload = payload
-            revision += 1
-        }
         val json = runCatching { JSONObject(payload) }.getOrNull() ?: return
         dns = json.optJSONArray("dns").toStringList()
         splitMode = json.optString("split_mode", "off")
         splitApps = json.optJSONArray("split_apps").toStringList()
         bypass = CidrRoutes.parseAll(json.optJSONArray("bypass").toStringList())
+        // Publish the revision only after all fields are visible so a reader
+        // can never adopt a revision with old split/DNS/bypass values.
+        if (payload != lastPayload) {
+            lastPayload = payload
+            revision += 1
+        }
     }
 
     /** Whether the native/proxy backend captures Bamdad's own probe traffic. */
@@ -80,7 +83,11 @@ object TunnelOptions {
      * so VpnService builders can abort instead of establishing a partially
      * configured tunnel whose routes or allow-list silently do not match.
      */
-    fun apply(builder: VpnService.Builder, selfPackage: String = ""): String? {
+    fun apply(
+        builder: VpnService.Builder,
+        selfPackage: String = "",
+        ipv6Captured: Boolean = true,
+    ): String? {
         var failure: String? = null
         fun record(what: String, action: () -> Unit) {
             try {
@@ -90,7 +97,18 @@ object TunnelOptions {
                 if (failure == null) failure = "$what: ${error.message ?: error.javaClass.simpleName}"
             }
         }
-        dns.forEach { address ->
+        val configuredDns = dns.filter { address ->
+            if (!ipv6Captured && address.contains(':')) {
+                Log.w(TAG, "skipping IPv6 DNS $address without an IPv6 tunnel route")
+                false
+            } else {
+                true
+            }
+        }
+        if (dns.isNotEmpty() && configuredDns.isEmpty()) {
+            return "IPv6 DNS requires an IPv6 tunnel route"
+        }
+        configuredDns.forEach { address ->
             record("bad DNS $address") { builder.addDnsServer(address) }
         }
         // Bamdad is never allowed into its own allow list: the core shares
@@ -107,6 +125,25 @@ object TunnelOptions {
                 record("exclude $pkg") { builder.addDisallowedApplication(pkg) }
             }
             else -> Unit
+        }
+        return failure
+    }
+
+    /** Fail-closed DNS fallback used when neither custom nor pushed DNS exists. */
+    fun addFallbackDns(builder: VpnService.Builder, ipv6Captured: Boolean): String? {
+        var failure: String? = null
+        fun add(label: String, address: String) {
+            try {
+                builder.addDnsServer(address)
+            } catch (error: Throwable) {
+                Log.w(TAG, "$label failed: ${error.message}")
+                if (failure == null) failure = "$label: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }
+        add("fallback DNS 1.1.1.1", "1.1.1.1")
+        add("fallback DNS 8.8.8.8", "8.8.8.8")
+        if (ipv6Captured) {
+            add("fallback DNS 2606:4700:4700::1111", "2606:4700:4700::1111")
         }
         return failure
     }

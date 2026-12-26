@@ -78,6 +78,7 @@ struct Options {
     mtu: u16,
     bypass: Vec<String>,
     routes: Vec<String>,
+    routes6: Vec<String>,
     dns: Vec<String>,
     dns_method: String,
     resolv: PathBuf,
@@ -118,7 +119,15 @@ impl Options {
                 "--default" => {}
                 "--bypass" => options.bypass.push(value(&mut rest)?),
                 "--bypass-file" => read_bypass_file(&value(&mut rest)?, &mut options.bypass)?,
-                "--route" => options.routes.push(value(&mut rest)?),
+                "--route" => {
+                    let route = value(&mut rest)?;
+                    if route.contains(':') {
+                        options.routes6.push(route);
+                    } else {
+                        options.routes.push(route);
+                    }
+                }
+                "--route6" => options.routes6.push(value(&mut rest)?),
                 "--dns" => options.dns.push(value(&mut rest)?),
                 "--dns-method" => options.dns_method = value(&mut rest)?,
                 "--resolv-conf" => options.resolv = PathBuf::from(value(&mut rest)?),
@@ -156,6 +165,46 @@ fn read_bypass_file(path: &str, bypass: &mut Vec<String>) -> Result<(), String> 
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+struct DefaultRoute {
+    via: Option<String>,
+    dev: String,
+}
+
+fn route_args(
+    ipv6: bool,
+    operation: &str,
+    cidr: &str,
+    route: Option<&DefaultRoute>,
+    device: &str,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    if ipv6 {
+        args.push("-6".to_string());
+    }
+    args.push("route".to_string());
+    args.push(operation.to_string());
+    args.push(cidr.to_string());
+    if let Some(route) = route {
+        if let Some(via) = &route.via {
+            args.push("via".to_string());
+            args.push(via.clone());
+        }
+    }
+    args.push("dev".to_string());
+    args.push(
+        route
+            .map(|route| route.dev.clone())
+            .unwrap_or_else(|| device.to_string()),
+    );
+    args
+}
+
+fn run_ip_owned(args: &[String]) -> Result<(), String> {
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_ip(&borrowed)
+}
+
 fn up(options: Options) -> Result<(), String> {
     if options.name.is_empty() || options.address.is_empty() {
         return Err("--name and --address are required".to_string());
@@ -173,144 +222,163 @@ fn up(options: Options) -> Result<(), String> {
         .as_deref()
         .and_then(|text| text.lines().next())
         .map(|line| line.trim().to_string());
-
     let snapshot_default6 = default6
         .as_deref()
         .and_then(|text| text.lines().next())
         .map(|line| line.trim().to_string());
+    let split = !options.routes.is_empty() || !options.routes6.is_empty();
 
     let fd = open_tun(&options.name)?;
-    run_ip(&["addr", "add", &options.address, "dev", &options.name])?;
-    run_ip(&[
-        "link",
-        "set",
-        "dev",
-        &options.name,
-        "mtu",
-        &options.mtu.to_string(),
-        "up",
-    ])?;
-
-    // Give the tunnel an IPv6 address and send the v6 default into it, so hosts
-    // with IPv6 connectivity cannot bypass the tunnel. Needs the link up first.
-    // Split tunnelling leaves IPv6 alone: only the listed IPv4 prefixes are
-    // captured, so a v6 default route there would break that contract.
-    if let Some(address6) = options
-        .address6
-        .as_ref()
-        .filter(|_| options.routes.is_empty() && !options.no_default)
-    {
-        if run_ip(&["-6", "addr", "add", address6, "dev", &options.name]).is_ok() {
-            run_ip(&["-6", "route", "replace", "default", "dev", &options.name])?;
-        } else if snapshot_default6.is_some() {
-            return Err(format!(
-                "could not capture IPv6 with address {address6} while the host has an IPv6 default route"
-            ));
-        } else {
-            eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
-        }
-    }
-
-    let gateway = snapshot_default
-        .as_deref()
-        .and_then(|line| parse_default(line));
-    let gateway6 = snapshot_default6
-        .as_deref()
-        .and_then(|line| parse_default(line));
     let mut added: Vec<String> = Vec::new();
     let mut routed: Vec<String> = Vec::new();
-    if options.routes.is_empty() {
-        let mut bypass4 = Vec::new();
-        let mut bypass6 = Vec::new();
-        for cidr in &options.bypass {
-            if cidr.contains(':') {
-                bypass6.push(cidr.clone());
-            } else {
-                bypass4.push(cidr.clone());
+    let mut dns = DnsMethod::None;
+    let mut child: Option<std::process::Child> = None;
+
+    let setup = (|| -> Result<(), String> {
+        run_ip(&["addr", "add", &options.address, "dev", &options.name])?;
+        run_ip(&[
+            "link",
+            "set",
+            "dev",
+            &options.name,
+            "mtu",
+            &options.mtu.to_string(),
+            "up",
+        ])?;
+
+        // Full tunnels capture IPv6 with a default route so hosts with IPv6
+        // connectivity cannot bypass the tunnel. Split tunnels leave the
+        // default alone and only add the requested IPv6 prefixes.
+        if !split {
+            if !options.no_default {
+                if let Some(address6) = &options.address6 {
+                    if run_ip(&["-6", "addr", "add", address6, "dev", &options.name]).is_ok() {
+                        run_ip(&["-6", "route", "replace", "default", "dev", &options.name])?;
+                    } else if snapshot_default6.is_some() {
+                        return Err(format!(
+                            "could not capture IPv6 with address {address6} while the host has an IPv6 default route"
+                        ));
+                    } else {
+                        eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
+                    }
+                }
+            }
+        } else if !options.routes6.is_empty() {
+            let Some(address6) = &options.address6 else {
+                return Err("IPv6 split routes requested while IPv6 is disabled".to_string());
+            };
+            run_ip(&["-6", "addr", "add", address6, "dev", &options.name]).map_err(|error| {
+                format!("could not assign IPv6 address {address6} for split routes: {error}")
+            })?;
+        }
+
+        let gateway = snapshot_default.as_deref().and_then(parse_default);
+        let gateway6 = snapshot_default6.as_deref().and_then(parse_default);
+        if !split {
+            let mut bypass4 = Vec::new();
+            let mut bypass6 = Vec::new();
+            for cidr in &options.bypass {
+                if cidr.contains(':') {
+                    bypass6.push(cidr.clone());
+                } else {
+                    bypass4.push(cidr.clone());
+                }
+            }
+            if !bypass4.is_empty() {
+                let route = gateway.as_ref().ok_or_else(|| {
+                    "could not determine the physical IPv4 gateway for bypass routes".to_string()
+                })?;
+                add_bypass_routes(&bypass4, route, false, &mut added)?;
+            }
+            if !bypass6.is_empty() {
+                let route = gateway6.as_ref().ok_or_else(|| {
+                    "could not determine the physical IPv6 gateway for bypass routes".to_string()
+                })?;
+                add_bypass_routes(&bypass6, route, true, &mut added)?;
+            }
+            if !options.no_default {
+                run_ip(&["route", "replace", "default", "dev", &options.name])?;
+            }
+        } else {
+            for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
+                run_ip(&["route", "replace", &cidr, "dev", &options.name])?;
+                routed.push(cidr);
+            }
+            for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
+                run_ip(&["-6", "route", "replace", &cidr, "dev", &options.name])?;
+                routed.push(cidr);
             }
         }
-        if let Some((via, dev)) = &gateway {
-            added.extend(add_bypass_routes(&bypass4, via, dev, false)?);
-        }
-        if let Some((via, dev)) = &gateway6 {
-            added.extend(add_bypass_routes(&bypass6, via, dev, true)?);
-        } else if !bypass6.is_empty() {
-            eprintln!(
-                "bamdad-tun-helper: no IPv6 default route; ignoring {} IPv6 bypass entries",
-                bypass6.len()
-            );
-        }
-        // Prefer the tunnel for everything else. `replace` keeps the old route
-        // in the snapshot only; it is restored on the way down. `--no-default`
-        // leaves the host route alone (used by the isolated smoke test).
-        if !options.no_default {
-            run_ip(&["route", "replace", "default", "dev", &options.name])?;
-        }
-    } else {
-        // Split tunnelling: only the listed prefixes go through the tunnel, so
-        // the default route and the DNS setup stay untouched. Endpoint and
-        // bypass prefixes inside a selected route are cut out so they remain
-        // on the physical interface.
-        for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
-            run_ip(&["route", "replace", &cidr, "dev", &options.name])?;
-            routed.push(cidr);
-        }
-    }
 
-    let dns = if options.routes.is_empty() {
-        apply_dns(
-            &options.name,
-            &options.dns,
-            &options.dns_method,
-            &options.resolv,
-        )
-    } else {
-        DnsMethod::None
+        if !split {
+            dns = apply_dns(
+                &options.name,
+                &options.dns,
+                &options.dns_method,
+                &options.resolv,
+            )?;
+        }
+
+        install_signal_handlers();
+
+        // Spawn the payload before publishing the ready state file so the app
+        // never needs a fixed settle sleep after seeing the helper as ready.
+        if !options.exec.is_empty() {
+            child = Some(spawn_payload(
+                &options.exec,
+                fd,
+                &options.name,
+                options.uid,
+                options.gid,
+            )?);
+        }
+
+        if let Some(path) = &options.state {
+            write_state(
+                path,
+                snapshot_default.as_deref(),
+                snapshot_default6.as_deref(),
+                &added,
+                &routed,
+                &dns,
+                &options.resolv,
+                &options.name,
+            )?;
+        }
+        Ok(())
+    })();
+
+    let cleanup = |child: &mut Option<std::process::Child>, dns: &DnsMethod, added: &[String]| {
+        if let Some(mut child) = child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        restore_dns(&options.name, dns, &options.resolv);
+        restore(
+            snapshot_default.as_deref(),
+            snapshot_default6.as_deref(),
+            added,
+        );
     };
+    if let Err(error) = setup {
+        cleanup(&mut child, &dns, &added);
+        if let Some(path) = &options.state {
+            let _ = fs::remove_file(path);
+        }
+        unsafe { libc::close(fd) };
+        return Err(error);
+    }
     match &dns {
         DnsMethod::Resolved => println!("dns: systemd-resolved"),
         DnsMethod::File { .. } => println!("dns: {} (backup kept)", options.resolv.display()),
         DnsMethod::None => println!("dns: not configured"),
     }
 
-    install_signal_handlers();
-
-    // Spawn the payload before publishing the ready state file so the app
-    // never needs a fixed settle sleep after seeing the helper as ready.
-    let mut child = if options.exec.is_empty() {
-        None
-    } else {
-        match spawn_payload(&options.exec, fd, &options.name, options.uid, options.gid) {
-            Ok(child) => Some(child),
-            Err(error) => {
-                restore_dns(&options.name, &dns, &options.resolv);
-                restore(
-                    snapshot_default.as_deref(),
-                    snapshot_default6.as_deref(),
-                    &added,
-                );
-                unsafe { libc::close(fd) };
-                return Err(error);
-            }
-        }
-    };
-
-    if let Some(path) = &options.state {
-        write_state(
-            path,
-            snapshot_default.as_deref(),
-            snapshot_default6.as_deref(),
-            &added,
-            &routed,
-            &dns,
-            &options.resolv,
-            &options.name,
-        )?;
-    }
-
     println!("ready {}", options.name);
     let _ = std::io::stdout().flush();
     let mut applied_control = String::new();
+    let gateway = snapshot_default.as_deref().and_then(parse_default);
+    let gateway6 = snapshot_default6.as_deref().and_then(parse_default);
 
     while !STOP.load(Ordering::SeqCst) {
         if let Err(error) = apply_control(
@@ -379,7 +447,7 @@ fn down(options: Options) -> Result<(), String> {
     let mut default6 = None;
     let mut added = Vec::new();
     let mut routed: Vec<String> = Vec::new();
-    let mut dns = DnsMethod::None;
+    let mut dns_value = String::new();
     let mut resolv = PathBuf::from("/etc/resolv.conf");
     let mut iface = String::new();
     for line in text.lines() {
@@ -392,24 +460,36 @@ fn down(options: Options) -> Result<(), String> {
         } else if let Some(value) = line.strip_prefix("route=") {
             routed.push(value.to_string());
         } else if let Some(value) = line.strip_prefix("dns=") {
-            dns = match value {
-                "resolved" => DnsMethod::Resolved,
-                "file" => DnsMethod::File {
-                    backup: PathBuf::from(format!("{}.bamdad-backup", resolv.display())),
-                },
-                _ => DnsMethod::None,
-            };
+            dns_value = value.to_string();
         } else if let Some(value) = line.strip_prefix("resolv=") {
             resolv = PathBuf::from(value);
         } else if let Some(value) = line.strip_prefix("iface=") {
             iface = value.to_string();
         }
     }
+    let dns = match dns_value.as_str() {
+        "resolved" => DnsMethod::Resolved,
+        "file" => {
+            let target = resolv_target(&resolv);
+            let backup = PathBuf::from(format!("{}.bamdad-backup", target.display()));
+            let had_original = backup.exists();
+            DnsMethod::File {
+                backup,
+                target,
+                had_original,
+            }
+        }
+        _ => DnsMethod::None,
+    };
     if !iface.is_empty() {
         restore_dns(&iface, &dns, &resolv);
     }
     for cidr in &routed {
-        let _ = run_ip(&["route", "del", cidr]);
+        if cidr.contains(':') {
+            let _ = run_ip(&["-6", "route", "del", cidr]);
+        } else {
+            let _ = run_ip(&["route", "del", cidr]);
+        }
     }
     restore(default.as_deref(), default6.as_deref(), &added);
     let _ = fs::remove_file(&path);
@@ -419,21 +499,35 @@ fn down(options: Options) -> Result<(), String> {
 
 fn restore(default: Option<&str>, default6: Option<&str>, added: &[String]) {
     if let Some(line) = default {
-        if let Some((via, dev)) = parse_default(line) {
-            let _ = run_ip(&["route", "replace", "default", "via", &via, "dev", &dev]);
+        match parse_default(line) {
+            Some(route) => {
+                if let Err(error) =
+                    run_ip_owned(&route_args(false, "replace", "default", Some(&route), ""))
+                {
+                    eprintln!("bamdad-tun-helper: could not restore IPv4 default route: {error}");
+                }
+            }
+            None => {
+                eprintln!("bamdad-tun-helper: could not parse saved IPv4 default route: {line}")
+            }
         }
     } else {
         // No default route existed before: remove the one we added.
         let _ = run_ip(&["route", "del", "default"]);
     }
     match default6 {
-        Some(line) => {
-            if let Some((via, dev)) = parse_default(line) {
-                let _ = run_ip(&[
-                    "-6", "route", "replace", "default", "via", &via, "dev", &dev,
-                ]);
+        Some(line) => match parse_default(line) {
+            Some(route) => {
+                if let Err(error) =
+                    run_ip_owned(&route_args(true, "replace", "default", Some(&route), ""))
+                {
+                    eprintln!("bamdad-tun-helper: could not restore IPv6 default route: {error}");
+                }
             }
-        }
+            None => {
+                eprintln!("bamdad-tun-helper: could not parse saved IPv6 default route: {line}")
+            }
+        },
         None => {
             let _ = run_ip(&["-6", "route", "del", "default"]);
         }
@@ -498,9 +592,20 @@ enum DnsMethod {
     /// systemd-resolved: per-link servers plus a routing domain.
     Resolved,
     /// Plain `/etc/resolv.conf` rewrite with the original kept next to it.
-    File { backup: PathBuf },
-    /// No DNS configured (empty server list, or both paths failed).
+    File {
+        backup: PathBuf,
+        target: PathBuf,
+        had_original: bool,
+    },
+    /// No DNS configured (empty server list).
     None,
+}
+
+fn resolv_target(resolv: &std::path::Path) -> PathBuf {
+    // /etc/resolv.conf is commonly a symlink into /run or NetworkManager.
+    // Rewrite the link target and keep the link intact so restore puts the
+    // original file back instead of replacing the symlink itself.
+    fs::canonicalize(resolv).unwrap_or_else(|_| resolv.to_path_buf())
 }
 
 fn resolvectl_binary() -> Option<&'static str> {
@@ -509,18 +614,22 @@ fn resolvectl_binary() -> Option<&'static str> {
         .find(|candidate| std::path::Path::new(candidate).exists())
 }
 
-fn apply_dns(iface: &str, servers: &[String], method: &str, resolv: &std::path::Path) -> DnsMethod {
+fn apply_dns(
+    iface: &str,
+    servers: &[String],
+    method: &str,
+    resolv: &std::path::Path,
+) -> Result<DnsMethod, String> {
     if servers.is_empty() {
-        return DnsMethod::None;
+        return Ok(DnsMethod::None);
     }
 
     if method != "file" {
         if let Some(method) = apply_dns_resolved(iface, servers) {
-            return method;
+            return Ok(method);
         }
         if method == "resolved" {
-            eprintln!("bamdad-tun-helper: systemd-resolved is not usable here");
-            return DnsMethod::None;
+            return Err("systemd-resolved is not usable here".to_string());
         }
     }
 
@@ -528,31 +637,49 @@ fn apply_dns(iface: &str, servers: &[String], method: &str, resolv: &std::path::
 }
 
 fn apply_dns_resolved(iface: &str, servers: &[String]) -> Option<DnsMethod> {
-    if let Some(resolvectl) = resolvectl_binary() {
-        let ok = Command::new(resolvectl)
-            .arg("dns")
-            .arg(iface)
-            .args(servers)
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false);
-        let routed = Command::new(resolvectl)
-            .args(["domain", iface, "~."])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false);
-        if ok && routed {
-            return Some(DnsMethod::Resolved);
-        }
+    let Some(resolvectl) = resolvectl_binary() else {
+        return None;
+    };
+    let ok = Command::new(resolvectl)
+        .arg("dns")
+        .arg(iface)
+        .args(servers)
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if !ok {
+        return None;
     }
-    None
+    let routed = Command::new(resolvectl)
+        .args(["domain", iface, "~."])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
+    if routed {
+        Some(DnsMethod::Resolved)
+    } else {
+        let _ = Command::new(resolvectl).args(["revert", iface]).output();
+        None
+    }
 }
 
-fn apply_dns_file(servers: &[String], resolv: &std::path::Path) -> DnsMethod {
-    let backup = PathBuf::from(format!("{}.bamdad-backup", resolv.display()));
-    if let Ok(existing) = fs::read(resolv) {
-        let _ = fs::write(&backup, existing);
-    }
+fn apply_dns_file(servers: &[String], resolv: &std::path::Path) -> Result<DnsMethod, String> {
+    let target = resolv_target(resolv);
+    let backup = PathBuf::from(format!("{}.bamdad-backup", target.display()));
+    let had_original = match fs::read(&target) {
+        Ok(existing) => {
+            fs::write(&backup, existing)
+                .map_err(|error| format!("could not back up {}: {error}", target.display()))?;
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let _ = fs::remove_file(&backup);
+            false
+        }
+        Err(error) => {
+            return Err(format!("could not read {}: {error}", target.display()));
+        }
+    };
     let body = format!(
         "# generated by bamdad-tun-helper\n{}\n",
         servers
@@ -561,44 +688,62 @@ fn apply_dns_file(servers: &[String], resolv: &std::path::Path) -> DnsMethod {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    match fs::write(resolv, body) {
-        Ok(()) => DnsMethod::File { backup },
-        Err(error) => {
-            eprintln!(
-                "bamdad-tun-helper: could not update {}: {error}",
-                resolv.display()
-            );
-            DnsMethod::None
+    if let Err(error) = fs::write(&target, body) {
+        if had_original {
+            let _ = fs::rename(&backup, &target);
+        } else {
+            let _ = fs::remove_file(&target);
+            let _ = fs::remove_file(&backup);
         }
+        return Err(format!("could not update {}: {error}", target.display()));
     }
+    Ok(DnsMethod::File {
+        backup,
+        target,
+        had_original,
+    })
 }
 
-fn restore_dns(iface: &str, method: &DnsMethod, resolv: &std::path::Path) {
+fn restore_dns(iface: &str, method: &DnsMethod, _resolv: &std::path::Path) {
     match method {
         DnsMethod::Resolved => {
             if let Some(resolvectl) = resolvectl_binary() {
                 let _ = Command::new(resolvectl).args(["revert", iface]).output();
             }
         }
-        DnsMethod::File { backup } => {
-            let _ = fs::rename(backup, resolv);
+        DnsMethod::File {
+            backup,
+            target,
+            had_original,
+        } => {
+            if *had_original {
+                if let Err(error) = fs::rename(backup, target) {
+                    eprintln!(
+                        "bamdad-tun-helper: could not restore {}: {error}",
+                        target.display()
+                    );
+                }
+            } else {
+                let _ = fs::remove_file(target);
+                let _ = fs::remove_file(backup);
+            }
         }
         DnsMethod::None => {}
     }
 }
 
-fn parse_default(line: &str) -> Option<(String, String)> {
+fn parse_default(line: &str) -> Option<DefaultRoute> {
     let mut via = None;
     let mut dev = None;
     let mut parts = line.split_whitespace();
     while let Some(part) = parts.next() {
         match part {
-            "via" => via = parts.next().map(str::to_string),
-            "dev" => dev = parts.next().map(str::to_string),
+            "via" => via = Some(parts.next()?.to_string()),
+            "dev" => dev = Some(parts.next()?.to_string()),
             _ => {}
         }
     }
-    Some((via?, dev?))
+    Some(DefaultRoute { via, dev: dev? })
 }
 
 fn write_state(
@@ -663,8 +808,8 @@ fn open_tun(name: &str) -> Result<i32, String> {
 
 fn apply_control(
     options: &Options,
-    gateway: Option<&(String, String)>,
-    gateway6: Option<&(String, String)>,
+    gateway: Option<&DefaultRoute>,
+    gateway6: Option<&DefaultRoute>,
     added: &mut Vec<String>,
     routed: &mut Vec<String>,
     last: &mut String,
@@ -676,10 +821,18 @@ fn apply_control(
         Ok(text) => text,
         Err(_) => return Ok(()),
     };
-    if text.trim().is_empty() || text == *last {
+    if text.trim().is_empty() {
         return Ok(());
     }
-    let split = !options.routes.is_empty();
+    if text == *last {
+        // A reconnect that re-emits identical TUN settings still needs a fresh
+        // acknowledgement; the sidecar removes the ack file before waiting.
+        if let Some(ack) = &options.control_ack {
+            fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
+        }
+        return Ok(());
+    }
+    let split = !options.routes.is_empty() || !options.routes6.is_empty();
     if split {
         let mut bypass = options.bypass.clone();
         for line in text.lines() {
@@ -696,15 +849,25 @@ fn apply_control(
                 }
             }
         }
-        let desired = crate::cidr::subtract_routes(&options.routes, &bypass)?;
-        for old in routed.clone() {
-            if !desired.contains(&old) {
-                let _ = run_ip(&["route", "del", &old]);
+        let desired4 = crate::cidr::subtract_routes(&options.routes, &bypass)?;
+        let desired6 = crate::cidr::subtract_routes(&options.routes6, &bypass)?;
+        let desired: Vec<String> = desired4.into_iter().chain(desired6).collect();
+        for old in routed.iter() {
+            if !desired.contains(old) {
+                let _ = if old.contains(':') {
+                    run_ip(&["-6", "route", "del", old])
+                } else {
+                    run_ip(&["route", "del", old])
+                };
             }
         }
         for cidr in &desired {
             if !routed.contains(cidr) {
-                run_ip(&["route", "replace", cidr, "dev", &options.name])?;
+                if cidr.contains(':') {
+                    run_ip(&["-6", "route", "replace", cidr, "dev", &options.name])?;
+                } else {
+                    run_ip(&["route", "replace", cidr, "dev", &options.name])?;
+                }
             }
         }
         *routed = desired;
@@ -720,22 +883,41 @@ fn apply_control(
         let argument = argument.trim();
         match command {
             // The server pushes the tunnel address after the TUN already
-            // exists. Replace the placeholder so outbound packets use the
-            // address the server's pool expects.
+            // exists. Replace the placeholder in that address family only so
+            // dual-stack pushes keep both addresses and routes alive.
             "replace-addr" => {
                 let address = argument.split_whitespace().next().unwrap_or(argument);
                 if !address.contains('/') {
                     return Err(format!("bad address: {address}"));
                 }
-                run_ip(&["addr", "flush", "dev", &options.name])?;
-                run_ip(&["addr", "add", address, "dev", &options.name])?;
+                if address.contains(':') {
+                    run_ip(&[
+                        "-6",
+                        "addr",
+                        "flush",
+                        "dev",
+                        &options.name,
+                        "scope",
+                        "global",
+                    ])?;
+                    run_ip(&["-6", "addr", "add", address, "dev", &options.name])?;
+                } else {
+                    run_ip(&["-4", "addr", "flush", "dev", &options.name])?;
+                    run_ip(&["-4", "addr", "add", address, "dev", &options.name])?;
+                }
                 run_ip(&["link", "set", "dev", &options.name, "up"])?;
             }
             "mtu" => {
                 run_ip(&["link", "set", "dev", &options.name, "mtu", argument])?;
             }
             "route" => {
-                run_ip(&["route", "replace", argument, "dev", &options.name])?;
+                let ipv6 = argument.contains(':');
+                let operation_args = if ipv6 {
+                    vec!["-6", "route", "replace", argument, "dev", &options.name]
+                } else {
+                    vec!["route", "replace", argument, "dev", &options.name]
+                };
+                run_ip(&operation_args)?;
             }
             "bypass" => {
                 // A profile added while connected may need its server endpoint
@@ -750,14 +932,10 @@ fn apply_control(
                     continue;
                 }
                 let ipv6 = cidr.contains(':');
-                let Some((via, dev)) = (if ipv6 { gateway6 } else { gateway }) else {
+                let Some(route) = (if ipv6 { gateway6 } else { gateway }) else {
                     return Err(format!("no physical gateway for bypass {cidr}"));
                 };
-                if ipv6 {
-                    run_ip(&["-6", "route", "replace", cidr, "via", via, "dev", dev])?;
-                } else {
-                    run_ip(&["route", "replace", cidr, "via", via, "dev", dev])?;
-                }
+                run_ip_owned(&route_args(ipv6, "replace", cidr, Some(route), ""))?;
                 added.push(cidr.to_string());
                 if let Some(state) = &options.state {
                     if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
@@ -785,6 +963,7 @@ fn spawn_payload(
     uid: Option<u32>,
     gid: Option<u32>,
 ) -> Result<std::process::Child, String> {
+    let helper_pid = std::process::id() as libc::pid_t;
     let mut command = Command::new(&argv[0]);
     unsafe {
         command
@@ -819,6 +998,18 @@ fn spawn_payload(
                         return Err(std::io::Error::last_os_error());
                     }
                 }
+                // If the privileged helper dies abruptly, close the duplicated
+                // TUN descriptor with the sidecar instead of leaving an orphaned
+                // tun2socks owning bamdad0 and the default route.
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if libc::getppid() != helper_pid {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        "helper exited during payload spawn",
+                    ));
+                }
                 Ok(())
             });
     }
@@ -851,19 +1042,22 @@ fn ip_binary() -> &'static str {
 /// Installs the bypass routes in one `ip -batch` process. Country profiles
 /// carry thousands of prefixes; spawning one `ip` per prefix dominates the
 /// connect time. A failed batch falls back to individual calls so the first
-/// real error is still reported.
+/// real error is still reported, and every route actually changed is recorded
+/// so the caller can roll it back.
 fn add_bypass_routes(
     bypass: &[String],
-    via: &str,
-    dev: &str,
+    route: &DefaultRoute,
     ipv6: bool,
-) -> Result<Vec<String>, String> {
+    added: &mut Vec<String>,
+) -> Result<(), String> {
     if bypass.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut script = String::new();
     for cidr in bypass {
-        script.push_str(&format!("route replace {cidr} via {via} dev {dev}\n"));
+        let args = route_args(ipv6, "replace", cidr, Some(route), "");
+        script.push_str(&args.join(" "));
+        script.push('\n');
     }
     let mut command = Command::new(ip_binary());
     if ipv6 {
@@ -884,18 +1078,14 @@ fn add_bypass_routes(
         .wait_with_output()
         .map_err(|error| format!("ip -batch: {error}"))?;
     if output.status.success() {
-        return Ok(bypass.to_vec());
+        added.extend(bypass.iter().cloned());
+        return Ok(());
     }
-    let mut added = Vec::new();
     for cidr in bypass {
-        if ipv6 {
-            run_ip(&["-6", "route", "replace", cidr, "via", via, "dev", dev])?;
-        } else {
-            run_ip(&["route", "replace", cidr, "via", via, "dev", dev])?;
-        }
+        run_ip_owned(&route_args(ipv6, "replace", cidr, Some(route), ""))?;
         added.push(cidr.clone());
     }
-    Ok(added)
+    Ok(())
 }
 
 fn run_ip(args: &[&str]) -> Result<(), String> {
@@ -928,4 +1118,69 @@ fn ip_output(args: &[&str]) -> Result<String, String> {
 fn parse_cidr(value: &str) -> Option<(Ipv4Addr, u8)> {
     let (addr, prefix) = value.split_once('/')?;
     Some((addr.parse().ok()?, prefix.parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_on_link_default_routes() {
+        let route = parse_default("default dev ppp0 proto static metric 100").unwrap();
+        assert_eq!(route.via, None);
+        assert_eq!(route.dev, "ppp0");
+        let args = route_args(false, "replace", "default", Some(&route), "");
+        assert_eq!(args, vec!["route", "replace", "default", "dev", "ppp0"]);
+    }
+
+    #[test]
+    fn dns_file_restore_handles_existing_and_missing_original() {
+        let base = std::env::temp_dir().join(format!(
+            "bamdad-helper-dns-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let existing = base.join("resolv.conf");
+        fs::write(&existing, "nameserver 192.0.2.53\n").unwrap();
+        let dns = apply_dns_file(&["203.0.113.53".to_string()], &existing).unwrap();
+        assert!(fs::read_to_string(&existing)
+            .unwrap()
+            .contains("nameserver 203.0.113.53"));
+        restore_dns("bamdad0", &dns, &existing);
+        assert_eq!(
+            fs::read_to_string(&existing).unwrap(),
+            "nameserver 192.0.2.53\n"
+        );
+        assert!(!PathBuf::from(format!("{}.bamdad-backup", existing.display())).exists());
+
+        let absent = base.join("absent-resolv.conf");
+        let dns = apply_dns_file(&["203.0.113.53".to_string()], &absent).unwrap();
+        assert!(absent.exists());
+        restore_dns("bamdad0", &dns, &absent);
+        assert!(!absent.exists());
+        assert!(!PathBuf::from(format!("{}.bamdad-backup", absent.display())).exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_gateway_default_routes() {
+        let route = parse_default("default via 192.0.2.1 dev eth0 proto dhcp").unwrap();
+        assert_eq!(route.via.as_deref(), Some("192.0.2.1"));
+        assert_eq!(route.dev, "eth0");
+        let args = route_args(true, "replace", "203.0.113.0/24", Some(&route), "");
+        assert_eq!(
+            args,
+            vec![
+                "-6",
+                "route",
+                "replace",
+                "203.0.113.0/24",
+                "via",
+                "192.0.2.1",
+                "dev",
+                "eth0"
+            ]
+        );
+    }
 }

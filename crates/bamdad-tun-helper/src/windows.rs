@@ -93,7 +93,14 @@ impl Options {
                 "--address6" => options.address6 = Some(value()?),
                 "--no-ipv6" => options.address6 = None,
                 "--mtu" => options.mtu = value()?.parse().map_err(|_| "bad --mtu")?,
-                "--route" => options.routes.push(value()?),
+                "--route" => {
+                    let route = value()?;
+                    if route.contains(':') {
+                        options.routes6.push(route);
+                    } else {
+                        options.routes.push(route);
+                    }
+                }
                 "--route6" => options.routes6.push(value()?),
                 "--default" => options.default = true,
                 "--bypass" => options.bypass.push(value()?),
@@ -133,6 +140,9 @@ fn up(options: Options) -> Result<(), String> {
     if options.name.is_empty() || options.address.is_empty() {
         return Err("--name and --address are required".to_string());
     }
+    if !options.default && options.routes.is_empty() && options.routes6.is_empty() {
+        return Err("give at least one --route, --route6 or --default".to_string());
+    }
     if !elevated() {
         return Err("must run as administrator".to_string());
     }
@@ -142,63 +152,211 @@ fn up(options: Options) -> Result<(), String> {
     } else {
         Some(spawn_payload(&options.exec)?)
     };
-
-    // The sidecar creates the adapter; wait for it before configuring. A fresh
-    // runner may spend close to a minute installing the Wintun driver before
-    // the adapter shows up in the network stack.
-    if !wait_for_adapter(&options.name, Duration::from_secs(120)) {
-        // Dump while the sidecar is still alive: killing it removes the
-        // Wintun adapter and hides the actual name/visibility problem.
-        dump_adapter_state();
-        if let Some(child) = child.as_mut() {
-            let status = child.try_wait().ok().flatten();
-            let _ = child.kill();
-            return Err(format!(
-                "adapter {} never appeared (sidecar status: {status:?})",
-                options.name
-            ));
-        }
-        return Err(format!("adapter {} never appeared", options.name));
-    }
-
-    let (address, prefix) = options
-        .address
-        .split_once('/')
-        .ok_or_else(|| "--address needs a prefix, e.g. 10.255.0.1/24".to_string())?;
-    netsh(&[
-        "interface",
-        "ipv4",
-        "set",
-        "address",
-        &format!("name={}", options.name),
-        "static",
-        address,
-        &netmask(prefix.parse().map_err(|_| "bad prefix")?),
-    ])?;
-    netsh(&[
-        "interface",
-        "ipv4",
-        "set",
-        "subinterface",
-        &options.name,
-        &format!("mtu={}", options.mtu),
-        "store=active",
-    ])?;
-
     let mut added: Vec<String> = Vec::new();
     let mut split_sources: Vec<String> = Vec::new();
-    if options.default {
-        for route in &options.routes {
-            add_route(route, &options.name)?;
-            added.push(route.clone());
+
+    let setup = (|| -> Result<(), String> {
+        // The sidecar creates the adapter; wait for it before configuring. A fresh
+        // runner may spend close to a minute installing the Wintun driver before
+        // the adapter shows up in the network stack.
+        if !wait_for_adapter(&options.name, Duration::from_secs(120)) {
+            // Dump while the sidecar is still alive: killing it removes the
+            // Wintun adapter and hides the actual name/visibility problem.
+            dump_adapter_state();
+            if let Some(child) = child.as_mut() {
+                let status = child.try_wait().ok().flatten();
+                return Err(format!(
+                    "adapter {} never appeared (sidecar status: {status:?})",
+                    options.name
+                ));
+            }
+            return Err(format!("adapter {} never appeared", options.name));
         }
-    } else {
-        split_sources.extend(options.routes.iter().cloned());
-        for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
-            add_route(&cidr, &options.name)?;
-            added.push(cidr);
+
+        let (address, prefix) = options
+            .address
+            .split_once('/')
+            .ok_or_else(|| "--address needs a prefix, e.g. 10.255.0.1/24".to_string())?;
+        netsh(&[
+            "interface",
+            "ipv4",
+            "set",
+            "address",
+            &format!("name={}", options.name),
+            "static",
+            address,
+            &netmask(prefix.parse().map_err(|_| "bad prefix")?),
+        ])?;
+        netsh(&[
+            "interface",
+            "ipv4",
+            "set",
+            "subinterface",
+            &options.name,
+            &format!("mtu={}", options.mtu),
+            "store=active",
+        ])?;
+
+        if options.default {
+            for route in &options.routes {
+                add_route(route, &options.name)?;
+                added.push(route.clone());
+            }
+            for route in &options.routes6 {
+                add_route(route, &options.name)?;
+                added.push(route.clone());
+            }
+        } else {
+            split_sources.extend(options.routes.iter().cloned());
+            split_sources.extend(options.routes6.iter().cloned());
+            for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
+                add_route(&cidr, &options.name)?;
+                added.push(cidr);
+            }
+            // IPv6 split routes are installed after the adapter gets its IPv6
+            // address in the block below; adding them here too duplicated them.
         }
+        let gateway4 = if options.default {
+            default_gateway()
+        } else {
+            None
+        };
+        let gateway6 = if options.default {
+            default_gateway6()
+        } else {
+            None
+        };
+        if options.default {
+            for half in ["0.0.0.0/1", "128.0.0.0/1"] {
+                add_route(half, &options.name)?;
+                added.push(half.to_string());
+            }
+            let bypass4: Vec<&String> = options.bypass.iter().filter(|b| !is_ipv6(b)).collect();
+            if !bypass4.is_empty() {
+                let (alias, gateway) = gateway4.as_ref().ok_or_else(|| {
+                    "could not determine the physical IPv4 gateway for bypass routes".to_string()
+                })?;
+                add_bypass_routes(&bypass4, "ipv4", alias, gateway, &mut added)?;
+            }
+        }
+
+        // Full tunnels capture IPv6 with ::/1 + 8000::/1, leaving the real v6
+        // default untouched. Split tunnels only take --route and --route6.
+        if (!options.routes6.is_empty() || options.default) && options.address6.is_some() {
+            let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
+            let address = address6.split('/').next().unwrap_or(address6);
+            let prefix = address6.split('/').nth(1).unwrap_or("64");
+            let script = format!(
+                "New-NetIPAddress -InterfaceAlias '{}' -IPAddress '{}' \
+                 -PrefixLength {} -AddressFamily IPv6 -ErrorAction Stop | Out-Null",
+                options.name, address, prefix
+            );
+            let assigned = powershell(&script);
+            if let Err(error) = &assigned {
+                eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}: {error}");
+                if !options.routes6.is_empty() || gateway6.is_some() {
+                    return Err(format!(
+                        "could not configure IPv6 address {address6} for the requested IPv6 routes"
+                    ));
+                }
+            } else {
+                if options.default {
+                    for half in ["::/1", "8000::/1"] {
+                        add_route(half, &options.name)?;
+                        added.push(half.to_string());
+                    }
+                    let bypass6: Vec<&String> =
+                        options.bypass.iter().filter(|b| is_ipv6(b)).collect();
+                    if !bypass6.is_empty() {
+                        let (alias, gateway) = gateway6.as_ref().ok_or_else(|| {
+                            "could not determine the physical IPv6 gateway for bypass routes"
+                                .to_string()
+                        })?;
+                        add_bypass_routes(&bypass6, "ipv6", alias, gateway, &mut added)?;
+                    }
+                } else {
+                    for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
+                        add_route(&cidr, &options.name)?;
+                        added.push(cidr);
+                    }
+                }
+            }
+        } else if !options.routes6.is_empty() {
+            return Err("IPv6 split routes requested while IPv6 is disabled".to_string());
+        }
+
+        // Split tunnelling leaves DNS alone, matching the Linux/macOS helpers.
+        if options.default && !options.dns.is_empty() {
+            let mut v4_index = 0u32;
+            let mut v6_index = 0u32;
+            for server in &options.dns {
+                let ipv6 = is_ipv6(server);
+                let index = if ipv6 {
+                    v6_index += 1;
+                    v6_index
+                } else {
+                    v4_index += 1;
+                    v4_index
+                };
+                let family = if ipv6 { "ipv6" } else { "ipv4" };
+                if index == 1 {
+                    netsh(&[
+                        "interface",
+                        family,
+                        "set",
+                        "dnsservers",
+                        &format!("name={}", options.name),
+                        "static",
+                        server,
+                        "primary",
+                    ])?;
+                } else {
+                    netsh(&[
+                        "interface",
+                        family,
+                        "add",
+                        "dnsservers",
+                        &format!("name={}", options.name),
+                        server,
+                        &format!("index={index}"),
+                    ])?;
+                }
+            }
+        }
+
+        if let Some(path) = &options.state {
+            let mut text = format!("device={}\npid={}\n", options.name, std::process::id());
+            if let Some(stop) = &options.stop_file {
+                text.push_str(&format!("stop={}\n", stop.display()));
+            }
+            if let Some(child) = &child {
+                text.push_str(&format!("child={}\n", child.id()));
+            }
+            for entry in &added {
+                text.push_str(&format!("route={entry}\n"));
+            }
+            fs::write(path, text).map_err(|error| format!("state file: {error}"))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = setup {
+        remove_routes(&added, &options.name);
+        if let Some(mut child) = child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(path) = &options.state {
+            let _ = fs::remove_file(path);
+        }
+        return Err(error);
     }
+
+    println!("ready {}", options.name);
+    let _ = std::io::stdout().flush();
+
+    install_ctrl_handler();
+    let mut applied_control = String::new();
     let gateway4 = if options.default {
         default_gateway()
     } else {
@@ -209,107 +367,6 @@ fn up(options: Options) -> Result<(), String> {
     } else {
         None
     };
-    if options.default {
-        for half in ["0.0.0.0/1", "128.0.0.0/1"] {
-            add_route(half, &options.name)?;
-            added.push(half.to_string());
-        }
-        if let Some((alias, gateway)) = &gateway4 {
-            add_bypass_routes(&options.bypass, "ipv4", alias, gateway, &mut added);
-        }
-    }
-
-    // Full tunnels capture IPv6 with ::/1 + 8000::/1, leaving the real v6
-    // default untouched. Split tunnels only take the explicit --route6 list.
-    if (options.default || !options.routes6.is_empty()) && options.address6.is_some() {
-        let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
-        let address = address6.split('/').next().unwrap_or(address6);
-        let prefix = address6.split('/').nth(1).unwrap_or("64");
-        let script = format!(
-            "New-NetIPAddress -InterfaceAlias '{}' -IPAddress '{}' \
-             -PrefixLength {} -AddressFamily IPv6 -ErrorAction Stop | Out-Null",
-            options.name, address, prefix
-        );
-        let assigned = powershell(&script);
-        if let Err(error) = &assigned {
-            eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}: {error}");
-            if gateway6.is_some() {
-                if let Some(mut sidecar) = child.take() {
-                    let _ = sidecar.kill();
-                    let _ = sidecar.wait();
-                }
-                remove_routes(&added, &options.name);
-                return Err(format!(
-                    "could not capture IPv6 with address {address6} while the host has an IPv6 default route"
-                ));
-            }
-        }
-        if assigned.is_ok() {
-            if options.default {
-                for half in ["::/1", "8000::/1"] {
-                    add_route(half, &options.name)?;
-                    added.push(half.to_string());
-                }
-                if let Some((alias, gateway)) = &gateway6 {
-                    add_bypass_routes(&options.bypass, "ipv6", alias, gateway, &mut added);
-                }
-            } else {
-                split_sources.extend(options.routes6.iter().cloned());
-                for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
-                    add_route(&cidr, &options.name)?;
-                    added.push(cidr);
-                }
-            }
-        } else if gateway6.is_none() {
-            eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
-        }
-    }
-
-    for (index, server) in options.dns.iter().enumerate() {
-        let index = index + 1;
-        let family = if is_ipv6(server) { "ipv6" } else { "ipv4" };
-        let _ = netsh(&[
-            "interface",
-            family,
-            "set",
-            "dnsservers",
-            &format!("name={}", options.name),
-            "static",
-            server,
-            "primary",
-        ]);
-        if index > 1 {
-            let _ = netsh(&[
-                "interface",
-                family,
-                "add",
-                "dnsservers",
-                &format!("name={}", options.name),
-                server,
-                &format!("index={index}"),
-            ]);
-        }
-    }
-
-    if let Some(path) = &options.state {
-        let mut text = format!("device={}\npid={}\n", options.name, std::process::id());
-        if let Some(stop) = &options.stop_file {
-            text.push_str(&format!("stop={}\n", stop.display()));
-        }
-        if let Some(child) = &child {
-            text.push_str(&format!("child={}\n", child.id()));
-        }
-        for entry in &added {
-            text.push_str(&format!("route={entry}\n"));
-        }
-        fs::write(path, text).map_err(|error| format!("state file: {error}"))?;
-    }
-
-    println!("ready {}", options.name);
-    let _ = std::io::stdout().flush();
-
-    install_ctrl_handler();
-    let mut applied_control = String::new();
 
     while !STOP.load(Ordering::SeqCst) {
         if let Err(error) = apply_control(
@@ -371,7 +428,13 @@ fn apply_control(
         Ok(text) => text,
         Err(_) => return Ok(()),
     };
-    if text.trim().is_empty() || text == *last {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    if text == *last {
+        if let Some(ack) = &options.control_ack {
+            fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
+        }
         return Ok(());
     }
     if !options.default {
@@ -608,7 +671,7 @@ fn default_gateway() -> Option<(String, String)> {
         .args([
             "-NoProfile",
             "-Command",
-            "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Select-Object -First 1 | ForEach-Object { \"$($_.InterfaceAlias)|$($_.NextHop)\" })",
+            "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1 | ForEach-Object { \"$($_.InterfaceAlias)|$($_.NextHop)\" })",
         ])
         .output()
         .ok()?;
@@ -623,7 +686,7 @@ fn default_gateway6() -> Option<(String, String)> {
         .args([
             "-NoProfile",
             "-Command",
-            "(Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { \"$($_.InterfaceAlias)|$($_.NextHop)\" })",
+            "(Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1 | ForEach-Object { \"$($_.InterfaceAlias)|$($_.NextHop)\" })",
         ])
         .output()
         .ok()?;
@@ -709,16 +772,20 @@ fn powershell(script: &str) -> Result<String, String> {
 /// would exceed the app's connect timeout. A failed script falls back to
 /// individual calls so the first real error is still visible.
 fn add_bypass_routes(
-    bypass: &[String],
+    bypass: &[&String],
     family: &str,
     alias: &str,
     gateway: &str,
     added: &mut Vec<String>,
-) {
+) -> Result<(), String> {
     let ipv6 = family == "ipv6";
-    let matching: Vec<&String> = bypass.iter().filter(|cidr| is_ipv6(cidr) == ipv6).collect();
+    let matching: Vec<&String> = bypass
+        .iter()
+        .copied()
+        .filter(|cidr| is_ipv6(cidr) == ipv6)
+        .collect();
     if matching.is_empty() {
-        return;
+        return Ok(());
     }
     let script: Vec<String> = matching
         .iter()
@@ -730,10 +797,10 @@ fn add_bypass_routes(
         for cidr in matching {
             added.push(format!("bypass:{cidr}|{alias}|{gateway}"));
         }
-        return;
+        return Ok(());
     }
     for cidr in matching {
-        if netsh(&[
+        netsh(&[
             "interface",
             family,
             "add",
@@ -742,12 +809,10 @@ fn add_bypass_routes(
             alias,
             gateway,
             "store=active",
-        ])
-        .is_ok()
-        {
-            added.push(format!("bypass:{cidr}|{alias}|{gateway}"));
-        }
+        ])?;
+        added.push(format!("bypass:{cidr}|{alias}|{gateway}"));
     }
+    Ok(())
 }
 
 fn remove_routes(entries: &[String], device: &str) {

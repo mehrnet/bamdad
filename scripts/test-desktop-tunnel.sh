@@ -222,6 +222,7 @@ echo 'nameserver 10.200.0.1' | sudo tee "$WORK/resolv.conf" >/dev/null
 sudo chmod 644 "$WORK/resolv.conf"
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
     --mtu 1400 --state '$WORK/tun3.state' --route 198.51.100.0/24 \
+    --route6 2001:db8::/32 \
     --dns 1.1.1.1 --dns-method file --resolv-conf '$WORK/resolv.conf' \
     >'$WORK/helper3.log' 2>&1 & echo \$! > '$WORK/helper3.pid'"
 for _ in $(seq 1 100); do
@@ -255,6 +256,17 @@ if sudo ip -n "$NS" -6 route | grep -q '^default dev bamdad0'; then
     echo 'ipv6-default-added-in-split-mode'
     exit 1
 fi
+sudo ip -n "$NS" -6 route | grep -q '2001:db8::/32 dev bamdad0' || {
+    echo 'ipv6-split-route-missing'
+    sudo ip -n "$NS" -6 route || true
+    exit 1
+}
+sudo ip -n "$NS" -6 addr show dev bamdad0 | grep -q 'fd00::1' || {
+    echo 'ipv6-split-address-missing'
+    sudo ip -n "$NS" -6 addr show dev bamdad0 || true
+    exit 1
+}
+echo 'desktop-tunnel-split-ipv6-ok'
 echo 'desktop-tunnel-split-ok'
 
 sudo kill -TERM "$(cat "$WORK/helper3.pid")"

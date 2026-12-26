@@ -244,11 +244,13 @@ class OpenVpnService : VpnService() {
             }
 
             var localAddress = ""
+            var sawIpv6 = false
             val addresses = json.optJSONArray("addresses") ?: JSONArray()
             for (index in 0 until addresses.length()) {
                 val entry = addresses.optJSONObject(index) ?: continue
                 val address = entry.optString("addr")
-                val ipv6 = entry.optBoolean("ipv6")
+                val ipv6 = entry.optBoolean("ipv6") || address.contains(':')
+                if (ipv6) sawIpv6 = true
                 val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
                 try {
                     builder.addAddress(InetAddress.getByName(address), prefix)
@@ -263,27 +265,23 @@ class OpenVpnService : VpnService() {
             for (index in 0 until routes.length()) {
                 val entry = routes.optJSONObject(index) ?: continue
                 val address = entry.optString("addr")
-                val ipv6 = entry.optBoolean("ipv6")
+                val ipv6 = entry.optBoolean("ipv6") || address.contains(':')
+                if (ipv6) sawIpv6 = true
                 val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
                 // API 33 subtracts bypass ranges directly. Older releases have
                 // no excludeRoute, so every pushed route is cut into its
                 // complement prefixes first. Country lists are large, so the
                 // exclude path matters for connect time and the route table.
-                val routed = if (modernExclude) emptyList<Cidr>() else TunnelOptions.bypassRoutes("$address/$prefix")
-                if (routed.isEmpty()) {
-                    try {
+                try {
+                    if (modernExclude || TunnelOptions.bypass.isEmpty()) {
                         builder.addRoute(InetAddress.getByName(address), prefix)
-                    } catch (error: Throwable) {
-                        setupFailed("addRoute $address/$prefix failed", error)
-                    }
-                } else {
-                    for (route in routed) {
-                        try {
+                    } else {
+                        for (route in TunnelOptions.bypassRoutes("$address/$prefix")) {
                             builder.addRoute(InetAddress.getByName(route.address), route.prefix)
-                        } catch (error: Throwable) {
-                            setupFailed("addRoute ${route.address}/${route.prefix} failed", error)
                         }
                     }
+                } catch (error: Throwable) {
+                    setupFailed("addRoute $address/$prefix failed", error)
                 }
             }
 
@@ -312,19 +310,32 @@ class OpenVpnService : VpnService() {
                 }
             }
 
+            var dnsConfigured = false
             if (TunnelOptions.dns.isEmpty()) {
                 val dns = json.optJSONArray("dns") ?: JSONArray()
                 for (index in 0 until dns.length()) {
                     val address = dns.optString(index)
                     if (address.isBlank()) continue
+                    if (!sawIpv6 && address.contains(':')) {
+                        Log.w(TAG, "skipping pushed IPv6 DNS $address without an IPv6 route")
+                        continue
+                    }
                     try {
                         builder.addDnsServer(InetAddress.getByName(address))
+                        dnsConfigured = true
                     } catch (error: Throwable) {
                         setupFailed("addDnsServer $address failed", error)
                     }
                 }
             }
-            TunnelOptions.apply(builder, packageName)?.let { setupFailed("VPN options $it") }
+            TunnelOptions.apply(builder, packageName, sawIpv6)?.let {
+                setupFailed("VPN options $it")
+            }
+            if (TunnelOptions.dns.isEmpty() && !dnsConfigured) {
+                TunnelOptions.addFallbackDns(builder, sawIpv6)?.let {
+                    setupFailed("DNS options $it")
+                }
+            }
             if (setupError != null) {
                 update(
                     TunnelStatus(
@@ -390,9 +401,10 @@ class OpenVpnService : VpnService() {
         val fatal = event.optBoolean("fatal")
         MainActivity.nativeLog("BamdadOpenVpn: event $name${if (info.isNotBlank()) " $info" else ""}")
 
-        // Once a terminal state is reached, later events (the core keeps
-        // retrying for a moment) must not paint "Connecting" over the error.
-        val terminal = status.state == TunnelState.ERROR
+        // Once stopped or terminal, later core events must not paint
+        // Connected/Connecting over the error or a new session.
+        if (stopping || status.state == TunnelState.ERROR) return
+        val terminal = false
         when (name) {
             "CONNECTED" -> {
                 reconnects = 0
@@ -509,9 +521,14 @@ class OpenVpnService : VpnService() {
 
     override fun onDestroy() {
         runCatching { OpenVpnNative.nativeStop() }
+        // Wait (bounded) for the worker to release the detached TUN fd before
+        // the service disappears; otherwise Android can keep a "connected" VPN
+        // with no notification/service.
+        runCatching { OpenVpnNative.nativeShutdown() }
         runCatching { OpenVpnNative.nativeDetach() }
         starting = false
         releaseTun()
+        updateUnlessFailed(TunnelStatus(TunnelState.DOWN, endpoint = status.endpoint))
         if (instance === this) {
             instance = null
         }

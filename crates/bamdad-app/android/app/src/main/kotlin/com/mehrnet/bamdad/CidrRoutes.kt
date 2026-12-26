@@ -68,12 +68,13 @@ object CidrRoutes {
         return out
     }
 
-    /** [base] minus [bypass], keeping the base prefix when nothing is left. */
+    /**
+     * [base] minus [bypass]. An empty result means the bypass policy covers the
+     * entire route; callers must omit that route rather than resurrecting it
+     * (which would route the bypassed range into the VPN).
+     */
     fun subtractKeeping(base: Cidr, bypass: List<Cidr>): List<Cidr> =
-        subtract(base, bypass).ifEmpty {
-            Log.w(TAG, "bypass list covers all of $base; keeping the route")
-            listOf(base)
-        }
+        subtract(base, bypass)
 
     /** Decompose the inclusive integer range into aligned prefixes. */
     private fun prefixes(start: BigInteger, end: BigInteger, bits: Int): List<Cidr> {

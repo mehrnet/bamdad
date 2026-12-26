@@ -112,9 +112,11 @@ fn spawn_relay(
 ) {
     std::thread::spawn(move || {
         while let Ok(event) = events.recv() {
-            {
+            let current = controller::session_id();
+            let ignored_stop = matches!(&event, EngineEvent::State(engine::EngineState::Stopped))
+                && controller::ignore_engine_stop_pending(current);
+            if !ignored_stop {
                 let mut snap = snapshot.lock().unwrap();
-                let current = controller::session_id();
                 match &event {
                     EngineEvent::State(next) => {
                         snap.state = next.clone();
@@ -181,7 +183,6 @@ fn spawn_relay(
                 _ => {}
             }
 
-            let current = controller::session_id();
             let cleanup_generation = match &event {
                 EngineEvent::ProxyError { generation, .. }
                 | EngineEvent::ProxyForwarderFailed { generation }
@@ -191,6 +192,10 @@ fn spawn_relay(
                 }
                 _ => None,
             };
+            let session_error = matches!(
+                &event,
+                EngineEvent::State(engine::EngineState::Error(_))
+            );
             let sent = ui_tx
                 .lock()
                 .unwrap()
@@ -198,8 +203,13 @@ fn spawn_relay(
                 .map(|tx| tx.send(event).is_ok())
                 .unwrap_or(false);
             if !sent {
+                if ignored_stop {
+                    controller::clear_ignore_engine_stop(current);
+                }
                 if let Some(generation) = cleanup_generation {
                     controller::background_proxy_failure(generation);
+                } else if session_error {
+                    controller::background_session_failure();
                 }
             }
         }

@@ -54,6 +54,9 @@ static NETWORK_ONLINE: AtomicBool = AtomicBool::new(true);
 /// Identifies the newest native exit-IP lookup so older in-flight responses
 /// cannot overwrite a reconnect or route transition.
 static EXIT_IP_LOOKUP: AtomicU64 = AtomicU64::new(0);
+/// Identifies the newest periodic health/supervisor monitor. Reattaching an
+/// Activity starts a fresh monitor; stale copies exit on their next wake.
+static HEALTH_MONITOR_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Non-zero after proxy verification failed and asked the engine to stop. The
 /// next engine Stopping/Stopped pair is the teardown of that failed core and
 /// must not overwrite the failure state or a reconnect already in flight.
@@ -159,6 +162,21 @@ static PENDING_CONNECT: Mutex<Option<String>> = Mutex::new(None);
 /// no longer matches, so a previous session can never paint over the current
 /// one while switching.
 static SESSION: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+struct StartSnapshot {
+    session: u64,
+    phase: ConnectionPhase,
+    active_profile_name: String,
+    active_profile_id: String,
+    proxy_verify_session: u64,
+    proxy_verified_session: u64,
+    proxy_ready_session: u64,
+}
+
+/// Captured before a connection attempt changes the session/phase/profile, so
+/// an aborted preflight can restore the still-running tunnel's monitoring state.
+static START_SNAPSHOT: Mutex<Option<StartSnapshot>> = Mutex::new(None);
 /// When the current busy phase started, for double-click protection.
 static BUSY_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 struct ReconnectState {
@@ -1157,12 +1175,18 @@ fn profile_from_edited_text(
     }
 
     if let Ok(spec) = link::parse(None, trimmed) {
-        updated.core = CoreKind::Xray;
+        // SIP003 plugins are rendered by sing-box; plain links stay Xray.
+        let core = if spec.plugin.is_empty() {
+            CoreKind::Xray
+        } else {
+            CoreKind::SingBox
+        };
+        updated.core = core;
         updated.transport = bamdad_core::Transport::Proxy;
         updated.protocol = spec.protocol.as_str().to_string();
         updated.address = spec.address.clone();
         updated.port = spec.port;
-        updated.config = config::config_from_spec(CoreKind::Xray, &spec);
+        updated.config = config::config_from_spec(core, &spec);
         updated.raw_config = None;
         return Ok(updated);
     }
@@ -2381,6 +2405,20 @@ pub(crate) fn proxy_generation_current(generation: u64) -> bool {
         && !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
 }
 
+pub(crate) fn native_session_current(generation: u64) -> bool {
+    let current = session();
+    generation != 0
+        && generation == current
+        && NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+        && !matches!(
+            connection_phase(),
+            ConnectionPhase::Disconnected
+                | ConnectionPhase::Failed
+                | ConnectionPhase::Stopping
+                | ConnectionPhase::Disconnecting
+        )
+}
+
 /// Handles an Android proxy failure while no activity is attached: stop the
 /// core and stale VpnService directly instead of relying on UI callbacks.
 pub(crate) fn background_proxy_failure(generation: u64) {
@@ -2392,13 +2430,83 @@ pub(crate) fn background_proxy_failure(generation: u64) {
     {
         return;
     }
+    ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
+    PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
+    PROXY_VERIFIED_SESSION.store(0, Ordering::SeqCst);
+    PROXY_READY_SESSION.store(0, Ordering::SeqCst);
+    PROXY_FAILURE.store(false, Ordering::SeqCst);
+    PROXY_FORWARDER_FAILURE.store(false, Ordering::SeqCst);
+    IGNORE_ENGINE_STOP_SESSION.store(current, Ordering::SeqCst);
     if let Some(engine) = ENGINE_HANDLE.lock().unwrap().clone() {
         engine.stop();
     }
     crate::stop_android_vpn();
+    if let Ok(mut machine) = connection_machine().lock() {
+        machine.set_session(current);
+        machine.transition(
+            ConnectionPhase::Failed,
+            "background_proxy_failure",
+            "",
+        );
+    }
     if KILL_SWITCH.load(Ordering::SeqCst) {
         crate::start_kill_switch();
     }
+}
+
+/// Handles any terminal session failure while no activity is attached: stops
+/// the platform services, clears ownership flags, and preserves the user's
+/// kill-switch policy without relying on Slint callbacks.
+pub(crate) fn background_session_failure() {
+    let current = session();
+    if current == 0
+        || matches!(
+            connection_phase(),
+            ConnectionPhase::Failed | ConnectionPhase::Disconnected
+        )
+    {
+        return;
+    }
+    NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
+    ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+    NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
+    ACTIVE_HTTP_PROXY_PORT.store(0, Ordering::Relaxed);
+    PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
+    PROXY_VERIFIED_SESSION.store(0, Ordering::SeqCst);
+    PROXY_READY_SESSION.store(0, Ordering::SeqCst);
+    PROXY_FAILURE.store(false, Ordering::SeqCst);
+    PROXY_FORWARDER_FAILURE.store(false, Ordering::SeqCst);
+    crate::reset_native_event_state();
+    IGNORE_ENGINE_STOP_SESSION.store(current, Ordering::SeqCst);
+    crate::stop_native_tunnel();
+    crate::stop_android_vpn();
+    if let Some(engine) = ENGINE_HANDLE.lock().unwrap().clone() {
+        engine.stop();
+    }
+    if let Ok(mut machine) = connection_machine().lock() {
+        machine.set_session(current);
+        machine.transition(
+            ConnectionPhase::Failed,
+            "background_session_failure",
+            "",
+        );
+    }
+    if KILL_SWITCH.load(Ordering::SeqCst) {
+        crate::start_kill_switch();
+    }
+}
+
+pub(crate) fn ignore_engine_stop_pending(current: u64) -> bool {
+    current != 0 && IGNORE_ENGINE_STOP_SESSION.load(Ordering::SeqCst) == current
+}
+
+pub(crate) fn clear_ignore_engine_stop(current: u64) {
+    let _ = IGNORE_ENGINE_STOP_SESSION.compare_exchange(
+        current,
+        0,
+        Ordering::SeqCst,
+        Ordering::SeqCst,
+    );
 }
 
 pub fn init(
@@ -2873,13 +2981,21 @@ pub(crate) fn init_attached(
             .collect();
         ui.set_logs(ModelRc::new(VecModel::from(items)));
     }
-    let (idle, verify_proxy, attach_proxy_ready, attach_native_health, attach_error_cleanup) = {
+    let (
+        idle,
+        verify_proxy,
+        attach_proxy_ready,
+        attach_proxy_post_connect,
+        attach_native_health,
+        attach_error_cleanup,
+    ) = {
         let snapshot = snapshot.lock().unwrap();
         ui.set_total_up_text(format_bytes(snapshot.total_up).into());
         ui.set_total_down_text(format_bytes(snapshot.total_down).into());
         let mut idle = false;
         let mut verify_proxy = false;
         let mut attach_proxy_ready = false;
+        let mut attach_proxy_post_connect = false;
         let mut attach_native_health = false;
         let mut attach_error_cleanup = false;
         let current_session = session();
@@ -2910,7 +3026,10 @@ pub(crate) fn init_attached(
                         attach_proxy_ready = true;
                     } else {
                         // The core is verified, but the VpnService/forwarder
-                        // has not reported ready yet. Wait for ProxyReady.
+                        // has not reported ready yet (for example the old
+                        // Activity was destroyed while VPN consent was open).
+                        // Resume the platform handoff with the new Activity.
+                        attach_proxy_post_connect = true;
                         RECONNECT.mark_wanted();
                         record_connection_transition(
                             ui,
@@ -3058,6 +3177,7 @@ pub(crate) fn init_attached(
             idle,
             verify_proxy,
             attach_proxy_ready,
+            attach_proxy_post_connect,
             attach_native_health,
             attach_error_cleanup,
         )
@@ -3067,6 +3187,10 @@ pub(crate) fn init_attached(
     }
     if attach_proxy_ready {
         mark_proxy_connected(ui, &store, &engine, &logs, session());
+    }
+    if attach_proxy_post_connect {
+        let port = VPN_SOCKS_PORT.load(Ordering::Relaxed);
+        spawn_proxy_post_connect(ui, &store, &engine, &logs, port, session());
     }
     if attach_error_cleanup {
         NATIVE_TUNNEL_ACTIVE.store(false, Ordering::SeqCst);
@@ -4393,6 +4517,11 @@ pub(crate) fn split_apps_selected(csv: String, details: String) {
                 &logs,
                 format!("split tunneling: {count} app(s) selected"),
             );
+            disconnect_for_path_setting_change(
+                &ui,
+                &logs,
+                "split app selection changed",
+            );
         }
     });
 }
@@ -4890,10 +5019,27 @@ fn wait_android_tunnel_bypasses_current(timeout: Duration) {
 /// are separate processes.
 fn apply_system_proxy(ui: &AppWindow, logs: &LogBuffer, enabled: bool, socks: u16, http: u16) {
     let connected = ui.get_connected();
+    let tunnel_full = CURRENT_STORE
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .map(|store| {
+            store
+                .lock()
+                .map(|guard| {
+                    guard.settings.tunnel_mode && guard.settings.tunnel_routes.trim().is_empty()
+                })
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    // Full TUN captures everything; an OS proxy pointing at this core's old
+    // ports would only break apps. It must never be enabled while full tunnel
+    // is connected, even if the preference is on.
+    let should_enable = enabled && connected && !tunnel_full;
     let weak = ui.as_weak();
     let logs = logs.clone();
     std::thread::spawn(move || {
-        if enabled && connected {
+        if should_enable {
             if let Err(error) = system_proxy::enable(ProxySettings {
                 socks_port: socks,
                 http_port: http,
@@ -4904,10 +5050,27 @@ fn apply_system_proxy(ui: &AppWindow, logs: &LogBuffer, enabled: bool, socks: u1
                     }
                 });
             }
-        } else if !enabled {
+        } else {
             let _ = system_proxy::disable();
         }
     });
+}
+
+fn disconnect_for_path_setting_change(ui: &AppWindow, logs: &LogBuffer, reason: &str) {
+    if !(ui.get_connected() || ui.get_busy()) {
+        return;
+    }
+    let store = CURRENT_STORE.lock().ok().and_then(|slot| slot.clone());
+    let engine = ENGINE_HANDLE.lock().ok().and_then(|slot| slot.clone());
+    let (Some(store), Some(engine)) = (store, engine) else {
+        return;
+    };
+    push_log(
+        ui,
+        logs,
+        format!("{reason}; disconnecting to apply the new network settings"),
+    );
+    stop_connection(ui, &store, &engine, logs);
 }
 
 static UPDATE_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
@@ -7924,22 +8087,33 @@ fn setup_callbacks(
                     }
                 };
 
-                {
+                let normalized_split = match split_mode.as_str() {
+                    "allow" | "exclude" => split_mode.to_string(),
+                    _ => "off".to_string(),
+                };
+                let new_split_apps: Vec<String> = split_apps
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect();
+                let path_changed = {
                     let mut guard = store.lock().unwrap();
+                    let old = guard.settings.clone();
+                    let changed = old.socks_port != socks_port
+                        || old.http_port != http_port
+                        || old.system_proxy != system_proxy
+                        || old.custom_dns.trim() != custom_dns.trim()
+                        || old.split_mode != normalized_split
+                        || old.split_apps != new_split_apps
+                        || old.bypass_cidrs.trim() != bypass_cidrs.trim()
+                        || old.tunnel_routes.trim() != tunnel_routes.trim();
                     guard.settings.socks_port = socks_port;
                     guard.settings.http_port = http_port;
                     guard.settings.system_proxy = system_proxy;
                     guard.settings.custom_dns = custom_dns.trim().to_string();
-                    guard.settings.split_mode = match split_mode.as_str() {
-                        "allow" | "exclude" => split_mode.to_string(),
-                        _ => "off".to_string(),
-                    };
-                    guard.settings.split_apps = split_apps
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|value| !value.is_empty())
-                        .map(ToOwned::to_owned)
-                        .collect();
+                    guard.settings.split_mode = normalized_split;
+                    guard.settings.split_apps = new_split_apps;
                     guard.settings.bypass_cidrs = bypass_cidrs.trim().to_string();
                     guard.settings.tunnel_routes = tunnel_routes.trim().to_string();
                     guard.settings.subscription_ua = subscription_ua.trim().to_string();
@@ -7949,9 +8123,17 @@ fn setup_callbacks(
                     sync_dns_cache_settings(&guard.settings);
                     apply_tunnel_options(&guard.settings, &guard.profiles);
                     crate::persist::save(&guard);
+                    changed
+                };
+                if path_changed && (ui.get_connected() || ui.get_busy()) {
+                    disconnect_for_path_setting_change(
+                        &ui,
+                        &logs,
+                        "network settings changed",
+                    );
+                } else {
+                    apply_system_proxy(&ui, &logs, system_proxy, socks_port, http_port);
                 }
-
-                apply_system_proxy(&ui, &logs, system_proxy, socks_port, http_port);
 
                 ui.set_socks_port(socks_port.to_string().into());
                 ui.set_http_port(http_port.to_string().into());
@@ -8024,13 +8206,28 @@ fn setup_callbacks(
         let store = store.clone();
         let logs = logs.clone();
         ui.on_set_system_proxy(move |enabled| {
-            let (socks, http) = {
+            let (socks, http, tunnel_mode) = {
                 let mut guard = store.lock().unwrap();
                 guard.settings.system_proxy = enabled;
                 crate::persist::save(&guard);
-                (guard.settings.socks_port, guard.settings.http_port)
+                (
+                    guard.settings.socks_port,
+                    guard.settings.http_port,
+                    guard.settings.tunnel_mode,
+                )
             };
             if let Some(ui) = weak.upgrade() {
+                // Disabling the OS proxy in system-proxy-only mode removes the
+                // only thing carrying app traffic: disconnect instead of
+                // keeping a green Connected state over physical routing.
+                if !enabled && !tunnel_mode && ui.get_connected() {
+                    disconnect_for_path_setting_change(
+                        &ui,
+                        &logs,
+                        "system proxy disabled",
+                    );
+                    return;
+                }
                 // Enabling the proxy while disconnected would point the OS at
                 // a port that is not listening. Save the preference and apply
                 // it when the next connection is ready.
@@ -8045,6 +8242,7 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         let store = store.clone();
+        let logs = logs.clone();
         ui.on_set_allow_lan(move |enabled| {
             {
                 let mut guard = store.lock().unwrap();
@@ -8054,6 +8252,7 @@ fn setup_callbacks(
             }
             if let Some(ui) = weak.upgrade() {
                 ui.set_allow_lan(enabled);
+                disconnect_for_path_setting_change(&ui, &logs, "LAN bypass changed");
             }
         });
     }
@@ -8061,6 +8260,7 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         let store = store.clone();
+        let logs = logs.clone();
         ui.on_set_bypass_country(move |code, enabled| {
             let code = code.trim().to_ascii_uppercase();
             if !config::BYPASS_COUNTRIES.contains(&code.as_str()) {
@@ -8086,6 +8286,7 @@ fn setup_callbacks(
                     "RU" => ui.set_bypass_ru(enabled),
                     _ => {}
                 }
+                disconnect_for_path_setting_change(&ui, &logs, "country bypass changed");
             }
         });
     }
@@ -8093,6 +8294,7 @@ fn setup_callbacks(
     {
         let weak = ui.as_weak();
         let store = store.clone();
+        let logs = logs.clone();
         ui.on_set_split_mode(move |mode| {
             let mode = match mode.as_str() {
                 "allow" | "exclude" => mode.to_string(),
@@ -8106,6 +8308,7 @@ fn setup_callbacks(
             }
             if let Some(ui) = weak.upgrade() {
                 ui.set_split_mode(mode.into());
+                disconnect_for_path_setting_change(&ui, &logs, "split mode changed");
             }
         });
     }
@@ -8304,14 +8507,30 @@ fn setup_callbacks(
         let store = store.clone();
         let logs = logs.clone();
         ui.on_set_tunnel_mode(move |enabled| {
-            {
+            let changed = {
                 let mut guard = store.lock().unwrap();
+                let changed = guard.settings.tunnel_mode != enabled;
                 guard.settings.tunnel_mode = enabled;
                 crate::persist::save(&guard);
-            }
-            #[cfg(not(target_os = "android"))]
-            if !enabled {
-                stop_desktop_tunnel_async();
+                changed
+            };
+            let connected = weak
+                .upgrade()
+                .map(|ui| ui.get_connected() || ui.get_busy())
+                .unwrap_or(false);
+            if changed && connected {
+                if let Some(ui) = weak.upgrade() {
+                    disconnect_for_path_setting_change(
+                        &ui,
+                        &logs,
+                        "tunnel mode changed",
+                    );
+                }
+            } else {
+                #[cfg(not(target_os = "android"))]
+                if !enabled {
+                    stop_desktop_tunnel_async();
+                }
             }
             let probe: Result<(), String> = if enabled {
                 #[cfg(target_os = "android")]
@@ -11417,7 +11636,6 @@ fn spawn_proxy_verification(
             }
         };
         let _ = slint::invoke_from_event_loop(move || {
-            let Some(ui) = weak.upgrade() else { return };
             if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) == probe_session {
                 PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
             }
@@ -11435,28 +11653,40 @@ fn spawn_proxy_verification(
                     PROXY_VERIFIED_SESSION.store(probe_session, Ordering::SeqCst);
                     #[cfg(target_os = "android")]
                     crate::logcat(&message);
-                    push_log(&ui, &logs, message);
-                    spawn_proxy_post_connect(
-                        &ui,
-                        &store,
-                        &engine,
-                        &logs,
-                        port,
-                        probe_session,
-                    );
+                    if let Some(ui) = weak.upgrade() {
+                        push_log(&ui, &logs, message);
+                        spawn_proxy_post_connect(
+                            &ui,
+                            &store,
+                            &engine,
+                            &logs,
+                            port,
+                            probe_session,
+                        );
+                    }
+                    // With no Activity attached, reattach sees the verified
+                    // marker and resumes spawn_proxy_post_connect.
                 }
                 Outcome::Failed { message, summary } => {
                     #[cfg(target_os = "android")]
                     crate::logcat(&message);
-                    report_session_failure(
-                        &ui,
-                        &engine,
-                        &logs,
-                        &store,
-                        probe_session,
-                        message,
-                        summary,
-                    );
+                    if let Some(ui) = weak.upgrade() {
+                        report_session_failure(
+                            &ui,
+                            &engine,
+                            &logs,
+                            &store,
+                            probe_session,
+                            message,
+                            summary,
+                        );
+                    } else {
+                        background_session_failure();
+                        #[cfg(target_os = "android")]
+                        crate::tunnel::emit_event(EngineEvent::State(
+                            EngineState::Error(summary.to_string()),
+                        ));
+                    }
                 }
             }
         });
@@ -12144,7 +12374,20 @@ fn spawn_start_watchdog(
 /// Restores the previous visual state because an aborted switch leaves the
 /// running tunnel untouched.
 fn cancel_starting(ui: &AppWindow, was_connected: bool) {
-    if let Ok(mut machine) = connection_machine().lock() {
+    let snapshot = START_SNAPSHOT.lock().unwrap().take();
+    if let Some(snapshot) = snapshot {
+        SESSION.store(snapshot.session, Ordering::SeqCst);
+        if let Ok(mut machine) = connection_machine().lock() {
+            machine.set_session(snapshot.session);
+            machine.transition(snapshot.phase, "start_cancelled", "");
+        }
+        PROXY_VERIFY_SESSION.store(snapshot.proxy_verify_session, Ordering::SeqCst);
+        PROXY_VERIFIED_SESSION.store(snapshot.proxy_verified_session, Ordering::SeqCst);
+        PROXY_READY_SESSION.store(snapshot.proxy_ready_session, Ordering::SeqCst);
+        set_active_profile_name(&snapshot.active_profile_name);
+        set_active_profile_id(&snapshot.active_profile_id);
+        ui.set_active_profile(snapshot.active_profile_name.into());
+    } else if let Ok(mut machine) = connection_machine().lock() {
         machine.transition(
             if was_connected {
                 ConnectionPhase::Connected
@@ -12190,8 +12433,12 @@ fn spawn_desktop_tunnel_supervisor(
     let weak = ui.as_weak();
     let logs = logs.clone();
     let store = store.clone();
+    let monitor_generation = HEALTH_MONITOR_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(500));
+        if HEALTH_MONITOR_GENERATION.load(Ordering::SeqCst) != monitor_generation {
+            return;
+        }
         if session() != supervised_session
             || connection_phase() != ConnectionPhase::Connected
             || !crate::desktop_tun::active()
@@ -12247,10 +12494,14 @@ fn spawn_desktop_native_health_check(
     let store = store.clone();
     let engine = engine.clone();
     let logs = logs.clone();
+    let monitor_generation = HEALTH_MONITOR_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let mut health = HealthHysteresis::new(3, 2);
         loop {
             std::thread::sleep(Duration::from_secs(15));
+            if HEALTH_MONITOR_GENERATION.load(Ordering::SeqCst) != monitor_generation {
+                return;
+            }
             if session() != supervised_session
                 || connection_phase() != ConnectionPhase::Connected
                 || !crate::desktop_tun::active()
@@ -12611,6 +12862,15 @@ fn start_connection_inner(
     // or doing any engine work: the click must be acknowledged on the next
     // frame even when another thread holds the store lock.
     let was_connected = ui.get_connected();
+    *START_SNAPSHOT.lock().unwrap() = Some(StartSnapshot {
+        session: session(),
+        phase: connection_phase(),
+        active_profile_name: ui.get_active_profile().to_string(),
+        active_profile_id: active_profile_id(),
+        proxy_verify_session: PROXY_VERIFY_SESSION.load(Ordering::SeqCst),
+        proxy_verified_session: PROXY_VERIFIED_SESSION.load(Ordering::SeqCst),
+        proxy_ready_session: PROXY_READY_SESSION.load(Ordering::SeqCst),
+    });
     // A new session invalidates any native-tunnel pollers and the previous
     // helper. Starting the native path below re-creates the helper.
     NATIVE_GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -12635,19 +12895,31 @@ fn start_connection_inner(
         cancel_starting(ui, was_connected);
         return;
     }
+    #[cfg(target_os = "android")]
+    if settings.split_mode == "allow" {
+        let self_package = "com.mehrnet.bamdad";
+        let has_effective_app = settings.split_apps.iter().any(|raw| {
+            let package = raw.trim();
+            !package.is_empty() && package != self_package
+        });
+        if !has_effective_app {
+            push_log(
+                ui,
+                logs,
+                "select at least one app for allow-only split tunneling".to_string(),
+            );
+            cancel_starting(ui, was_connected);
+            if !was_connected {
+                set_status(&ui, "Select apps for split tunneling");
+            }
+            return;
+        }
+    }
     ui.set_active_profile(profile.name.clone().into());
     set_active_profile_name(&profile.name);
     set_active_profile_id(&profile.id);
     #[cfg(target_os = "android")]
     let tunnel_bypass_generation = apply_tunnel_options(&settings, &profiles);
-
-    // A SOCKS-only profile no longer needs the previous native/tunnel helper.
-    // Tunnel-mode starts stop the old helper inside their own start path, so
-    // they do not race this thread.
-    #[cfg(not(target_os = "android"))]
-    if !settings.tunnel_mode {
-        stop_desktop_tunnel_async();
-    }
 
     // OpenVPN profiles that need auth-user-pass but have neither an inline
     // block nor saved credentials ask before anything starts; the bar falls
@@ -12681,6 +12953,7 @@ fn start_connection_inner(
                 return;
             }
             request.accent = settings.accent.clone();
+            request.session = session();
             let json = match serde_json::to_string(&request) {
                 Ok(json) => json,
                 Err(error) => {
@@ -12783,6 +13056,7 @@ fn start_connection_inner(
                         match write_ovpn_auth_file(&paths::run_dir(), user, pass, "") {
                             Ok(path) => Some(path),
                             Err(error) => {
+                                let _ = std::fs::remove_file(&config_path);
                                 push_log(ui, logs, format!("could not store credentials: {error}"));
                                 cancel_starting(ui, was_connected);
                                 return;
@@ -12861,6 +13135,14 @@ fn start_connection_inner(
                             })?;
                             Ok(message)
                         });
+                        // The core has parsed the config and credentials by the
+                        // time start_native_openvpn returns (or the launch
+                        // failed and was torn down); never leave private profile
+                        // material or credentials in the run directory.
+                        let _ = std::fs::remove_file(&config_path);
+                        if let Some(path) = &auth_path {
+                            let _ = std::fs::remove_file(path);
+                        }
                         let _ = slint::invoke_from_event_loop(move || {
                             if session() != started {
                                 return;
@@ -12994,6 +13276,10 @@ fn start_connection_inner(
                         require_ready: true,
                     }),
                 };
+                #[cfg(not(target_os = "android"))]
+                if !settings.tunnel_mode {
+                    stop_desktop_tunnel_async();
+                }
                 engine.start(spec);
                 spawn_start_watchdog(ui, store, engine, logs, false, Duration::from_secs(120));
                 return;
@@ -13062,6 +13348,10 @@ fn start_connection_inner(
                         require_ready: false,
                     }),
                 };
+                #[cfg(not(target_os = "android"))]
+                if !settings.tunnel_mode {
+                    stop_desktop_tunnel_async();
+                }
                 engine.start(spec);
                 spawn_start_watchdog(ui, store, engine, logs, false, Duration::from_secs(20));
                 return;
@@ -13077,12 +13367,6 @@ fn start_connection_inner(
             cancel_starting(ui, was_connected);
             return;
         }
-    }
-
-    if NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst) {
-        ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
-        NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
-        crate::stop_native_tunnel();
     }
 
     // Log the transport shape (never credentials) so reports can identify
@@ -13194,6 +13478,15 @@ fn start_connection_inner(
         return;
     }
 
+    if NATIVE_TUNNEL_ACTIVE.swap(false, Ordering::SeqCst) {
+        ACTIVE_NATIVE_OPENVPN.store(false, Ordering::SeqCst);
+        NATIVE_CONNECTED_SESSION.store(0, Ordering::SeqCst);
+        crate::stop_native_tunnel();
+    }
+    #[cfg(not(target_os = "android"))]
+    if !settings.tunnel_mode {
+        stop_desktop_tunnel_async();
+    }
     VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
     ACTIVE_HTTP_PROXY_PORT.store(settings.http_port, Ordering::Relaxed);
 
@@ -13456,13 +13749,19 @@ fn spawn_through_tunnel_health_check(
     let store = store.clone();
     let engine = engine.clone();
     let logs = logs.clone();
+    let monitor_generation = HEALTH_MONITOR_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let mut health = HealthHysteresis::new(3, 2);
         loop {
             std::thread::sleep(Duration::from_secs(15));
+            if HEALTH_MONITOR_GENERATION.load(Ordering::SeqCst) != monitor_generation {
+                return;
+            }
             if session() != probe_session || connection_phase() != ConnectionPhase::Connected {
                 return;
             }
+            let settings = store.lock().ok().map(|guard| guard.settings.clone());
+            let http_port = settings.as_ref().map(|s| s.http_port).unwrap_or(0);
             let uri = socks_proxy_uri(port);
             let mut detail = String::new();
             let mut ok = match domain_probe_via(&uri, Duration::from_secs(8)) {
@@ -13472,6 +13771,12 @@ fn spawn_through_tunnel_health_check(
                     false
                 }
             };
+            if ok && http_port > 0 && http_port != port {
+                if let Err(error) = http_proxy_probe(http_port) {
+                    ok = false;
+                    detail = format!(" (http: {error})");
+                }
+            }
             #[cfg(not(target_os = "android"))]
             if ok {
                 let tunnel = store
@@ -13575,10 +13880,14 @@ fn spawn_native_health_check(
     let _ = (store, engine);
     let weak = ui.as_weak();
     let logs = logs.clone();
+    let monitor_generation = HEALTH_MONITOR_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let mut health = HealthHysteresis::new(3, 2);
         loop {
             std::thread::sleep(Duration::from_secs(15));
+            if HEALTH_MONITOR_GENERATION.load(Ordering::SeqCst) != monitor_generation {
+                return;
+            }
             if session() != probe_session
                 || connection_phase() != ConnectionPhase::Connected
                 || !NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
@@ -13928,7 +14237,7 @@ fn apply_event(
                 // usual "the TUN stays up as a blackhole" does not apply, so
                 // hand the slot to the sinkhole explicitly.
                 #[cfg(target_os = "android")]
-                if (proxy_failure || native_failure || forwarder_failure)
+                if (proxy_failure || native_failure || forwarder_failure || !crate::vpn_slot_busy())
                     && KILL_SWITCH.load(Ordering::SeqCst)
                     && !external_takeover
                 {
@@ -13957,6 +14266,16 @@ fn apply_event(
                     )
                 {
                     return;
+                }
+                // Terminal failure: no reconnect owns the core/VPN anymore.
+                // Stop a retained Android TUN/tun2socks rather than leaving a
+                // permanent blackhole/notification with a dead SOCKS backend.
+                #[cfg(target_os = "android")]
+                {
+                    crate::stop_android_vpn();
+                    if KILL_SWITCH.load(Ordering::SeqCst) && !external_takeover {
+                        crate::start_kill_switch();
+                    }
                 }
                 if was_connected && !permanent && RECONNECT.wants_connection() {
                     let max_attempts = store
