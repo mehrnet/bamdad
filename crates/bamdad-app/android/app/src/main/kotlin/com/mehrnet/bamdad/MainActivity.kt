@@ -863,7 +863,9 @@ class MainActivity : NativeActivity() {
         fun debugValidateSplitOptions(json: String): String {
             TunnelOptions.configure(json)
             val selfPackage = appContext?.packageName ?: instance?.packageName ?: "com.mehrnet.bamdad"
-            return TunnelOptions.validateSplit(selfPackage) ?: "ok"
+            return TunnelOptions.validateSplit(selfPackage)
+                ?: TunnelOptions.validateBypass(ipv6Captured = true)
+                ?: "ok"
         }
 
         /** True while any Bamdad VPN service still holds the Android VPN slot. */

@@ -136,6 +136,18 @@ if ! adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-ok'; th
 fi
 adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
     --es validateSplit '{"split_mode":"off"}' >/dev/null
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --ez validateCapture true >/dev/null
+for _ in $(seq 1 30); do
+    adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'capture-default-ok' && break
+    sleep 0.2
+done
+if ! adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'capture-default-ok'; then
+    echo 'split-default-route-capture-not-detected'
+    adb logcat -d -s BamdadNativeProbe:I '*:S' || true
+    exit 1
+fi
 echo 'split-options-validation-ok'
 
 echo '--- settings page ---'

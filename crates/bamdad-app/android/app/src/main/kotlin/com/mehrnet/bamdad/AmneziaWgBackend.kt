@@ -125,9 +125,10 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
         if (included.isNotEmpty() && packageName !in included) return false
         if (packageName in excluded) return false
         if (!TunnelOptions.appIsCaptured(packageName)) return false
-        return parsed.peers.any { peer ->
-            peer.allowedIps.any { network -> network.mask == 0 }
+        val routes = parsed.peers.flatMap { peer ->
+            peer.allowedIps.mapNotNull { network -> CidrRoutes.parse(network.toString()) }
         }
+        return CidrRoutes.coversDefault(routes, ipv6 = false)
     }
 
     override fun released(): Boolean? {

@@ -18,6 +18,15 @@ closed when there is a test or a reproducible CI check for it.
   rejects empty/self-only allow-only selections in the proxy, OpenVPN, strongSwan
   and WireGuard/AmneziaWG paths instead of stripping app filters and widening
   capture; the debug UI smoke checks both rejection and a valid selection.
+- **Android bypass fail-closed.** A bypass list covering a whole address family
+  is rejected instead of building a VpnService/AllowedIPs set with no capture;
+  active capture detection and native health probes use the effective,
+  bypass-subtracted route set.
+- **Android split-default capture detection.** Native backends now compute
+  default-route coverage as a CIDR union (`0/1` + `128/1`, `AllowedIPs` splits)
+  instead of checking only a literal `/0`, so full-tunnel strongSwan/OpenVPN/
+  WireGuard health checks actually run; debug UI smoke validates the union and
+  rejects partial routes.
 - **Desktop payload-exit kill switch.** Desktop helpers keep the TUN, routes and
   DNS when tun2socks/native sidecar payloads exit, respawn the payload, and
   report `tun.payload-failure`; the supervisor reconnects while retaining the

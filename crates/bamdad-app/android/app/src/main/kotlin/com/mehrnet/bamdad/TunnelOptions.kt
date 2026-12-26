@@ -95,11 +95,26 @@ object TunnelOptions {
      * so VpnService builders can abort instead of establishing a partially
      * configured tunnel whose routes or allow-list silently do not match.
      */
+    fun validateBypass(ipv6Captured: Boolean): String? {
+        if (bypass.isEmpty()) return null
+        // A bypass list that covers the whole address family would build a
+        // VpnService with no capture while still reporting it live.
+        if (!CidrRoutes.coversDefault(bypassRoutes("0.0.0.0/0"), ipv6 = false)) {
+            return "bypass routes leave no IPv4 tunnel capture"
+        }
+        if (ipv6Captured && !CidrRoutes.coversDefault(bypassRoutes("::/0"), ipv6 = true)) {
+            return "bypass routes leave no IPv6 tunnel capture"
+        }
+        return null
+    }
+
     fun apply(
         builder: VpnService.Builder,
         selfPackage: String = "",
         ipv6Captured: Boolean = true,
     ): String? {
+        validateSplit(selfPackage)?.let { return it }
+        validateBypass(ipv6Captured)?.let { return it }
         var failure: String? = null
         fun record(what: String, action: () -> Unit) {
             try {
@@ -128,7 +143,6 @@ object TunnelOptions {
         // self package out of both lists also avoids duplicate builder calls
         // and prevents selecting only Bamdad from silently widening an
         // allow-list VPN to every app.
-        validateSplit(selfPackage)?.let { return it }
         val apps = splitAppsFor(selfPackage)
         when (splitMode) {
             "allow" -> apps.forEach { pkg ->

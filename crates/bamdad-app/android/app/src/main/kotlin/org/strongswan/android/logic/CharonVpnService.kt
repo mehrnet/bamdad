@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.util.Log
+import com.mehrnet.bamdad.Cidr
+import com.mehrnet.bamdad.CidrRoutes
 import com.mehrnet.bamdad.IpSecConfig
 import com.mehrnet.bamdad.MainActivity
 import com.mehrnet.bamdad.TunnelOptions
@@ -442,7 +444,7 @@ class CharonVpnService : VpnService() {
     ) {
         private var established: VpnService.Builder? = null
         private var sawIpv6 = false
-        private var sawDefaultRoute = false
+        private val routesForCapture = mutableListOf<Cidr>()
         private val dnsServers = mutableListOf<String>()
 
         @Synchronized
@@ -455,7 +457,15 @@ class CharonVpnService : VpnService() {
         @Synchronized
         fun addRoute(address: String, prefixLength: Int): Boolean = runCatching {
             if (address.contains(':') || prefixLength > 32) sawIpv6 = true
-            if (prefixLength == 0) sawDefaultRoute = true
+            CidrRoutes.parse("$address/$prefixLength")?.let { route ->
+                routesForCapture.addAll(
+                    if (TunnelOptions.bypass.isEmpty()) {
+                        listOf(route)
+                    } else {
+                        CidrRoutes.subtractKeeping(route, TunnelOptions.bypass)
+                    },
+                )
+            }
             // API 33 subtracts the bypass set in establish(). Older releases
             // have no excludeRoute, so the pushed route is cut into its
             // complement prefixes here.
@@ -525,7 +535,9 @@ class CharonVpnService : VpnService() {
                 ?: return -1
             established = builder
             builder = newBuilder()
-            appTrafficCaptured = sawDefaultRoute && TunnelOptions.appIsCaptured(selfPackage)
+            appTrafficCaptured =
+                CidrRoutes.coversDefault(routesForCapture, ipv6 = false) &&
+                    TunnelOptions.appIsCaptured(selfPackage)
             return fd.detachFd()
         }
 

@@ -31,6 +31,30 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
             }
             return
         }
+        if (intent.getBooleanExtra("validateCapture", false)) {
+            val split = CidrRoutes.parseAll(
+                listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
+            )
+            val partial = CidrRoutes.parseAll(listOf("0.0.0.0/1", "192.168.0.0/16"))
+            val allBypass = TunnelOptions.validateBypass(ipv6Captured = true) == null
+            val fullBypassRejected = run {
+                TunnelOptions.configure(
+                    """{"split_mode":"off","bypass":["0.0.0.0/0","::/0"]}""",
+                )
+                TunnelOptions.validateBypass(ipv6Captured = true)?.contains("IPv4") == true
+            }
+            TunnelOptions.configure("""{"split_mode":"off"}""")
+            val ok = allBypass && fullBypassRejected &&
+                CidrRoutes.coversDefault(split, ipv6 = false) &&
+                CidrRoutes.coversDefault(split, ipv6 = true) &&
+                !CidrRoutes.coversDefault(partial, ipv6 = false)
+            if (ok) {
+                Log.i(TAG, "capture-default-ok")
+            } else {
+                Log.e(TAG, "capture-default-failed")
+            }
+            return
+        }
         if (intent.getBooleanExtra("logBurst", false)) {
             val pending = goAsync()
             Thread {

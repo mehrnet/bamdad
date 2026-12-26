@@ -76,6 +76,18 @@ object CidrRoutes {
     fun subtractKeeping(base: Cidr, bypass: List<Cidr>): List<Cidr> =
         subtract(base, bypass)
 
+    /**
+     * True when [routes] cover the whole IPv4 or IPv6 space, including the
+     * common `0.0.0.0/1` + `128.0.0.0/1` (or `::/1` + `8000::/1`) split used
+     * to avoid replacing the platform default route.
+     */
+    fun coversDefault(routes: List<Cidr>, ipv6: Boolean): Boolean {
+        val matching = routes.filter { it.ipv6 == ipv6 }
+        if (matching.isEmpty()) return false
+        val base = Cidr(if (ipv6) "::" else "0.0.0.0", 0, ipv6)
+        return subtract(base, matching).isEmpty()
+    }
+
     /** Decompose the inclusive integer range into aligned prefixes. */
     private fun prefixes(start: BigInteger, end: BigInteger, bits: Int): List<Cidr> {
         val out = mutableListOf<Cidr>()

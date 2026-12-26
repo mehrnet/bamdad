@@ -53,7 +53,18 @@ object WireGuardConfig {
             val index = kept.indexOfFirst { it.trim().equals("[Interface]", ignoreCase = true) }
             if (index >= 0) kept.addAll(index + 1, options)
         }
+        val hadAllowedIps = kept.any { line ->
+            val trimmed = line.trim()
+            trimmed.startsWith("AllowedIPs", ignoreCase = true) && trimmed.contains('=')
+        }
         applyBypass(kept, bypass)
+        val hasAllowedIps = kept.any { line ->
+            val trimmed = line.trim()
+            trimmed.startsWith("AllowedIPs", ignoreCase = true) && trimmed.contains('=')
+        }
+        if (hadAllowedIps && !hasAllowedIps) {
+            throw IllegalArgumentException("bypass routes leave no AllowedIPs for the tunnel")
+        }
         filterUnavailableIpv6Dns(kept)
         return kept.joinToString("\n")
     }

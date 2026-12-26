@@ -20,8 +20,9 @@ The UI may show `Connected` only while all applicable conditions hold:
    - Android native: the backend reports a real protocol handshake/SA
      (`UP` for WireGuard/AmneziaWG requires a peer handshake). Periodic
      captured-path HTTPS health checks run when Bamdad's own traffic is
-     captured; when split tunneling excludes Bamdad, protocol/freshness
-     checks cover the transport.
+     captured (union coverage of the full default route, including `/1`
+     split-default routes and AllowedIPs); when split tunneling excludes
+     Bamdad, protocol/freshness checks cover the transport.
    - Desktop system proxy (not tunnel mode): OS proxy enable succeeds before
      Connected. If OS proxy setup fails, apps are not routed and the attempt
      fails visibly.
