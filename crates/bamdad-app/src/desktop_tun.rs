@@ -204,11 +204,20 @@ fn sorted_unique(values: &[String]) -> Vec<String> {
     values
 }
 
-fn live_key(port: u16, dns: &[String], routes: &[String]) -> String {
+fn effective_relay_dns<'a>(dns: &'a [String], relay_dns: &'a [String]) -> &'a [String] {
+    if relay_dns.is_empty() {
+        dns
+    } else {
+        relay_dns
+    }
+}
+
+fn live_key(port: u16, dns: &[String], routes: &[String], relay_dns: &[String]) -> String {
     format!(
-        "port={port}\ndns={}\nroutes={}\n",
+        "port={port}\ndns={}\nroutes={}\nrelay={}\n",
         sorted_unique(dns).join(","),
-        sorted_unique(routes).join(",")
+        sorted_unique(routes).join(","),
+        sorted_unique(effective_relay_dns(dns, relay_dns)).join(",")
     )
 }
 
@@ -263,6 +272,7 @@ pub fn active_matches(
     dns: &[String],
     routes: &[String],
     bypass: &[String],
+    relay_dns: &[String],
 ) -> bool {
     let desired_bypass = bypass_set(bypass);
     let matches = LIVE
@@ -270,7 +280,7 @@ pub fn active_matches(
         .map(|slot| {
             slot.as_ref().is_some_and(|live| {
                 !live.native_openvpn
-                    && live.key == live_key(socks_port, dns, routes)
+                    && live.key == live_key(socks_port, dns, routes, relay_dns)
                     && bypass_within(&live.sent, &desired_bypass)
             })
         })
@@ -687,7 +697,7 @@ pub fn start(
                     .filter(|cidr| !cidr.is_empty())
                     .map(ToOwned::to_owned)
                     .collect(),
-                key: live_key(socks_port, dns, routes),
+                key: live_key(socks_port, dns, routes, relay_dns),
                 control: control.clone(),
                 ack: ack.clone(),
                 native_openvpn: false,
@@ -1391,6 +1401,23 @@ mod tests {
         assert_eq!(
             args,
             vec!["--route", "198.51.100.0/24", "--route6", "2001:db8::/32"]
+        );
+    }
+
+    #[test]
+    fn proxy_reuse_key_includes_relay_dns() {
+        let dns = vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()];
+        assert_eq!(
+            live_key(1080, &dns, &[], &["9.9.9.9".into()]),
+            live_key(1080, &dns, &[], &["9.9.9.9".into(), "9.9.9.9".into()])
+        );
+        assert_ne!(
+            live_key(1080, &dns, &[], &["9.9.9.9".into()]),
+            live_key(1080, &dns, &[], &["1.1.1.1".into()])
+        );
+        assert_eq!(
+            live_key(1080, &dns, &[], &[]),
+            live_key(1080, &dns, &[], &dns)
         );
     }
 

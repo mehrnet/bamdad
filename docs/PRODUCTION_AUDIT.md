@@ -27,6 +27,14 @@ closed when there is a test or a reproducible CI check for it.
   instead of checking only a literal `/0`, so full-tunnel strongSwan/OpenVPN/
   WireGuard health checks actually run; debug UI smoke validates the union and
   rejects partial routes.
+- **Desktop split-check and health-reconnect gaps.** Desktop split verification
+  now fails when bypass subtraction leaves zero effective tunnel routes instead
+  of reporting Connected vacuously, and a through-tunnel health failure keeps
+  the helper TUN in place across reconnect while the kill switch is enabled.
+- **Desktop DNS reuse key.** Tunnel-mode reconnect reuse now compares the
+  helper relay upstream list as well as system DNS and split routes, so
+  switching profiles with different profile DNS servers cannot silently keep
+  the old relay resolver.
 - **Desktop payload-exit kill switch.** Desktop helpers keep the TUN, routes and
   DNS when tun2socks/native sidecar payloads exit, respawn the payload, and
   report `tun.payload-failure`; the supervisor reconnects while retaining the

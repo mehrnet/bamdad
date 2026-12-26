@@ -12032,7 +12032,7 @@ fn setup_desktop_tunnel(
             ),
         );
     }
-    let result = if crate::desktop_tun::active_matches(port, &dns, &routes, &bypass) {
+    let result = if crate::desktop_tun::active_matches(port, &dns, &routes, &bypass, &relay_dns) {
         // Keep the live TUN across a reconnect so the routing gap stays
         // blocked; the helper can absorb newly added endpoint bypasses
         // through its control file.
@@ -12175,6 +12175,29 @@ fn parse_installed_split_routes(state: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every configured split prefix can be covered by bypass routes. The helper
+/// then installs no TUN route, so verifying an empty set would vacuously pass
+/// and report Connected while system traffic stays on the physical network.
+#[cfg(not(target_os = "android"))]
+fn ensure_split_routes_effective(installed: &[String]) -> Result<(), String> {
+    if installed.is_empty() {
+        Err("split tunnel has no effective routes after bypass subtraction".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// Keep an active desktop helper TUN across an engine stop only when it is
+/// acting as the kill-switch blackhole for an automatic reconnect.
+#[cfg(not(target_os = "android"))]
+fn should_keep_desktop_tunnel_on_stop(
+    kill_switch: bool,
+    active: bool,
+    external_takeover: bool,
+) -> bool {
+    kill_switch && active && !external_takeover
+}
+
 /// Verifies that system traffic actually enters the desktop TUN:
 /// - split tunnels: every configured CIDR resolves to the TUN source address;
 /// - full tunnels: a real system DNS + TCP connection resolves and connects
@@ -12201,6 +12224,7 @@ fn verify_desktop_tun_path(
         let state = std::fs::read_to_string(paths::run_dir().join("tun.state"))
             .map_err(|error| format!("tunnel state unavailable for split routes: {error}"))?;
         let installed = parse_installed_split_routes(&state);
+        ensure_split_routes_effective(&installed)?;
         for route in &installed {
             if route.contains(':') {
                 let target = parse_ipv6_route_target(route)?;
@@ -12596,7 +12620,9 @@ fn spawn_desktop_tunnel_supervisor(
                         &logs,
                         &store,
                         supervised_session,
-                        format!("desktop tunnel payload exited unexpectedly ({detail}); reconnecting"),
+                        format!(
+                            "desktop tunnel payload exited unexpectedly ({detail}); reconnecting"
+                        ),
                         "Desktop tunnel stopped",
                     );
                 }
@@ -14329,7 +14355,17 @@ fn apply_event(
                 set_status(&ui, "Stopping…");
                 crate::stop_android_vpn();
                 #[cfg(not(target_os = "android"))]
-                stop_desktop_tunnel_async();
+                // With the kill switch enabled, keep the helper TUN holding
+                // the route while a health-failure stop is being replaced by a
+                // reconnect, matching Error/Stopped. An explicit disconnect
+                // stops the helper directly before requesting this stop.
+                if !should_keep_desktop_tunnel_on_stop(
+                    KILL_SWITCH.load(Ordering::SeqCst),
+                    crate::desktop_tun::active(),
+                    EXTERNAL_TAKEOVER.load(Ordering::SeqCst),
+                ) {
+                    stop_desktop_tunnel_async();
+                }
             }
             EngineState::Error(message) => {
                 let had_live_tunnel = NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
@@ -17146,6 +17182,20 @@ mod tests {
                 "198.51.100.128/25".to_string()
             ]
         );
+        assert!(super::ensure_split_routes_effective(&installed).is_ok());
+        let all_bypassed = super::parse_installed_split_routes(
+            "default=default via 192.0.2.1 dev eth0\nbypass=198.51.100.0/24\n",
+        );
+        assert!(all_bypassed.is_empty());
+        assert!(super::ensure_split_routes_effective(&all_bypassed).is_err());
+        assert!(super::should_keep_desktop_tunnel_on_stop(true, true, false));
+        assert!(!super::should_keep_desktop_tunnel_on_stop(
+            false, true, false
+        ));
+        assert!(!super::should_keep_desktop_tunnel_on_stop(
+            true, false, false
+        ));
+        assert!(!super::should_keep_desktop_tunnel_on_stop(true, true, true));
     }
 
     #[test]

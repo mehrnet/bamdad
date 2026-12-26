@@ -34,7 +34,8 @@ The UI may show `Connected` only while all applicable conditions hold:
      to the physical interface so the core cannot loop its own DNS through the
      TUN. Split tunnels verify the helper's installed effective routes (after
      bypass subtraction and including pushed routes) through the TUN source
-     address.
+     address, and fail if bypass subtraction leaves no effective route to
+     verify.
 4. **Split routing and bypasses are installed.** Route installation failures
    are fatal rather than silently partially configured.
 5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels
@@ -46,7 +47,9 @@ The UI may show `Connected` only while all applicable conditions hold:
    kill-switch state without requiring an attached Slint window.
 7. **Cleanup is complete on every failure.** Core/helper/forwarder/VpnService
    processes, VPN slots, OS proxy, routes, DNS, and kill switches are restored
-   or deliberately held according to the kill-switch setting.
+   or deliberately held according to the kill-switch setting. Through-tunnel
+   health failures preserve an active desktop helper TUN across reconnect when
+   the kill switch is enabled, just like core-process errors.
 8. **Connectivity/background policy is explicit.** Background Android sessions
    must not paint stale `Connected` state after a failure detected while no
    activity was attached.
@@ -64,8 +67,9 @@ The UI may show `Connected` only while all applicable conditions hold:
    to Rust and retried with bounded backoff while the sinkhole is still
    requested, and an external takeover is never mistaken for internal
    handover.
-12. **Desktop reconnect does not drop capture.** When the DNS/route split
-   matches and every existing helper bypass is still desired, a native OpenVPN
+12. **Desktop reconnect does not drop capture.** When the DNS/route split and
+   helper relay upstreams match and every existing helper bypass is still
+   desired, a proxy reconnect keeps the helper TUN and a native OpenVPN
    reconnect replaces only the sidecar payload through the helper restart file;
    the TUN device, routes, DNS, and bypasses stay installed until the new
    sidecar is ready. If reuse is unsafe or the handoff fails after it starts,

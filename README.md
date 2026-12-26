@@ -916,8 +916,9 @@ and a UAC prompt through PowerShell on Windows.
   fed back into the connection state machine instead of leaving a green status
   over unprotected traffic. If tun2socks or a native sidecar payload exits, the
   helper keeps the TUN/routes/DNS and respawns it while notifying the app to
-  reconnect; the helper process crashing itself remains the documented
-  privileged-sinkhole residual.
+  reconnect, and a failed through-tunnel health check likewise reconnects
+  without dropping an active helper TUN under the kill switch; the helper
+  process crashing itself remains the documented privileged-sinkhole residual.
 - In tunnel mode the helper (and its DNS relay) starts after the core opens its
   local listener but before proxy verification, so the core's relay-backed DNS
   is live for bootstrap and the OS path is checked before Connected. The UI
