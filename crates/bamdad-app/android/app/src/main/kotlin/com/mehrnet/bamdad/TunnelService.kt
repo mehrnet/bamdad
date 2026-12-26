@@ -11,9 +11,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Foreground owner for native tunnel backends. The backend itself owns the
@@ -30,23 +32,29 @@ class TunnelService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private sealed class Command {
+        data class Start(val raw: String?, val startId: Int, val generation: Long) : Command()
+        data class Stop(val startId: Int, val generation: Long) : Command()
+    }
+
     @Volatile
     private var profile: TunnelProfile? = null
     @Volatile
     private var lastStatus: TunnelStatus? = null
     @Volatile
     private var pollingJob: Job? = null
+    private var connectJob: Job? = null
+    private var commandJob: Job? = null
     private var lastLoggedState: TunnelState? = null
     private var shuttingDown = false
 
     /**
-     * Bumped for every start command. A stop that was queued before a newer
-     * start must not tear down that newer tunnel, cancel its polling, or
-     * remove its notification: the two commands arrive milliseconds apart
-     * when the user reconnects quickly.
+     * Every start/stop command is enqueued with a monotonically increasing
+     * ticket and processed by one serialized actor. A queued stop cannot race
+     * a newer connect, and a newer start invalidates all older callbacks.
      */
-    @Volatile
-    private var generation = 0
+    private val commands = Channel<Command>(Channel.UNLIMITED)
+    private val generation = AtomicLong(0L)
 
     private fun log(message: String) {
         Log.i(TAG, message)
@@ -58,37 +66,65 @@ class TunnelService : Service() {
     override fun onCreate() {
         super.onCreate()
         BamdadNotification.ensureChannel(this)
+        commandJob = scope.launch {
+            for (command in commands) {
+                handleCommand(command)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                shuttingDown = true
-                val mine = generation
-                scope.launch {
-                    if (generation == mine) {
-                        pollingJob?.cancel()
-                        TunnelController.disconnect()
-                        // Rust already moved the bar to "Stopping…" and
-                        // closes the event gate itself; publishing a DOWN
-                        // here could land after the next attempt started.
-                        stopForegroundCompat()
-                    }
-                    // Ignored when a newer start arrived meanwhile.
-                    stopSelf(startId)
+                val ticket = generation.incrementAndGet()
+                if (!commands.trySend(Command.Stop(startId, ticket)).isSuccess) {
+                    log("stop command dropped: service queue closed")
                 }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
-                val previousState = lastStatus?.state
+                val raw = intent.getStringExtra(EXTRA_PROFILE)
+                val ticket = generation.incrementAndGet()
+                if (!commands.trySend(Command.Start(raw, startId, ticket)).isSuccess) {
+                    log("start command dropped: service queue closed")
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+        }
+        log("unknown start action: ${intent?.action}")
+        if (lastStatus?.state == null) {
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun handleCommand(command: Command) {
+        when (command) {
+            is Command.Stop -> {
+                shuttingDown = true
+                if (generation.get() == command.generation) {
+                    pollingJob?.cancel()
+                    pollingJob = null
+                    connectJob?.cancel()
+                    connectJob = null
+                    TunnelController.disconnect()
+                    // Rust already moved the bar to "Stopping…" and closes the
+                    // event gate itself; publishing DOWN here could land after
+                    // the next attempt started.
+                    stopForegroundCompat()
+                }
+                stopSelf(command.startId)
+            }
+            is Command.Start -> {
                 shuttingDown = false
-                generation++
-                // The previous attempt's poller must not keep its handshake
-                // watchdog armed against the tunnel we are about to start.
+                val previousState = lastStatus?.state
                 pollingJob?.cancel()
                 pollingJob = null
+                connectJob?.cancel()
+                connectJob = null
                 lastStatus = null
-                val raw = intent.getStringExtra(EXTRA_PROFILE) ?: run {
+                val raw = command.raw ?: run {
                     log("native tunnel start without a profile")
                     val placeholder = TunnelProfile(
                         "",
@@ -103,8 +139,8 @@ class TunnelService : Service() {
                         )
                     }
                     MainActivity.nativeTunnelEvent(errorJson("Invalid native tunnel profile", 0L))
-                    stopSelf()
-                    return START_NOT_STICKY
+                    stopSelf(command.startId)
+                    return
                 }
                 val rawSession = runCatching { JSONObject(raw).optLong("session", 0L) }
                     .getOrDefault(0L)
@@ -126,8 +162,8 @@ class TunnelService : Service() {
                         MainActivity.nativeTunnelEvent(
                             errorJson("Invalid native tunnel profile", rawSession),
                         )
-                        stopSelf()
-                        return START_NOT_STICKY
+                        stopSelf(command.startId)
+                        return
                     }
                 profile = parsed
                 if (previousState == TunnelState.ERROR) {
@@ -135,22 +171,29 @@ class TunnelService : Service() {
                 }
                 log("service start ${parsed.name} (${parsed.transport})")
                 try {
-                    startForegroundCompat(parsed, NativeLocale.string(this, R.string.notification_connecting))
+                    startForegroundCompat(
+                        parsed,
+                        NativeLocale.string(this, R.string.notification_connecting),
+                    )
                 } catch (error: Throwable) {
                     log("startForeground failed: ${error.message}")
                     MainActivity.nativeTunnelEvent(
                         errorJson("Could not start the VPN notification", parsed.session),
                     )
-                    stopSelf()
-                    return START_NOT_STICKY
+                    stopSelf(command.startId)
+                    return
                 }
-                val attemptGeneration = generation
-                scope.launch {
+                val attemptGeneration = command.generation
+                connectJob = scope.launch {
                     try {
                         val connected = TunnelController.connect(this@TunnelService, parsed) { status ->
-                            publish(parsed, status)
+                            if (generation.get() == attemptGeneration) {
+                                publish(parsed, status)
+                            }
                         }
-                        if (connected && generation == attemptGeneration) startStatusPolling(parsed)
+                        if (connected && generation.get() == attemptGeneration) {
+                            startStatusPolling(parsed, attemptGeneration)
+                        }
                     } catch (cancelled: CancellationException) {
                         // A stop or a newer profile pick cancelled this
                         // attempt; it must not report an error.
@@ -158,7 +201,7 @@ class TunnelService : Service() {
                     } catch (error: Throwable) {
                         Log.e(TAG, "tunnel connect failed", error)
                         log("connect failed: ${error.message}")
-                        if (generation == attemptGeneration) {
+                        if (generation.get() == attemptGeneration) {
                             publish(
                                 parsed,
                                 TunnelStatus(
@@ -169,10 +212,8 @@ class TunnelService : Service() {
                         }
                     }
                 }
-                return START_NOT_STICKY
             }
         }
-        return START_NOT_STICKY
     }
 
     @Synchronized
@@ -209,9 +250,8 @@ class TunnelService : Service() {
      * services that disappear. State transitions are pushed immediately by
      * OpenVpnService, CharonVpnService and the WireGuard backend observers.
      */
-    private fun startStatusPolling(profile: TunnelProfile) {
+    private fun startStatusPolling(profile: TunnelProfile, attemptGeneration: Long) {
         pollingJob?.cancel()
-        val attemptGeneration = generation
         pollingJob = scope.launch {
             var upPolls = 0
             var lastHandshakeSeen = 0L
@@ -220,7 +260,7 @@ class TunnelService : Service() {
             var stalledSince = 0L
             while (isActive) {
                 delay(1_000)
-                if (generation != attemptGeneration) return@launch
+                if (generation.get() != attemptGeneration) return@launch
                 val status = TunnelController.status()
                 if (status == null) {
                     log("native backend disappeared while tunnel was active")
@@ -359,6 +399,9 @@ class TunnelService : Service() {
     }
 
     override fun onDestroy() {
+        generation.incrementAndGet()
+        commands.close()
+        commandJob?.cancel()
         pollingJob?.cancel()
         val active = lastStatus?.state == TunnelState.UP ||
             lastStatus?.state == TunnelState.CONNECTING ||

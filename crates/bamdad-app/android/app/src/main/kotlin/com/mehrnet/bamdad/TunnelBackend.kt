@@ -125,4 +125,10 @@ interface TunnelBackend {
      * backend cannot tell (the caller then waits a fixed settle time).
      */
     fun released(): Boolean? = null
+
+    /**
+     * Whether this backend's VPN route/app rules capture Bamdad's own probe
+     * traffic. Null means the backend cannot determine it yet.
+     */
+    fun capturesAppTraffic(): Boolean? = null
 }

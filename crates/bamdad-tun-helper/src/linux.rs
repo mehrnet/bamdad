@@ -387,6 +387,7 @@ fn up(options: Options) -> Result<(), String> {
             gateway6.as_ref(),
             &mut added,
             &mut routed,
+            &mut dns,
             &mut applied_control,
         ) {
             eprintln!("bamdad-tun-helper: control: {error}");
@@ -778,6 +779,34 @@ fn write_state(
     fs::write(path, text).map_err(|error| format!("state file: {error}"))
 }
 
+fn append_state_line(path: &std::path::Path, line: &str) {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    if text.lines().any(|existing| existing == line) {
+        return;
+    }
+    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn update_state_dns(path: &std::path::Path, dns: &DnsMethod) {
+    let value = match dns {
+        DnsMethod::Resolved => "resolved",
+        DnsMethod::File { .. } => "file",
+        DnsMethod::None => "none",
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return;
+    };
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|line| !line.starts_with("dns="))
+        .map(ToOwned::to_owned)
+        .collect();
+    lines.push(format!("dns={value}"));
+    let _ = fs::write(path, format!("{}\n", lines.join("\n")));
+}
+
 fn open_tun(name: &str) -> Result<i32, String> {
     let cpath = std::ffi::CString::new(DEV_NET_TUN).map_err(|error| error.to_string())?;
     let fd = unsafe { libc::open(cpath.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
@@ -812,6 +841,7 @@ fn apply_control(
     gateway6: Option<&DefaultRoute>,
     added: &mut Vec<String>,
     routed: &mut Vec<String>,
+    dns: &mut DnsMethod,
     last: &mut String,
 ) -> Result<(), String> {
     let Some(path) = &options.control_file else {
@@ -832,6 +862,7 @@ fn apply_control(
         }
         return Ok(());
     }
+    let mut control_dns: Vec<String> = Vec::new();
     let split = !options.routes.is_empty() || !options.routes6.is_empty();
     if split {
         let mut bypass = options.bypass.clone();
@@ -918,6 +949,9 @@ fn apply_control(
                     vec!["route", "replace", argument, "dev", &options.name]
                 };
                 run_ip(&operation_args)?;
+                if let Some(state) = &options.state {
+                    append_state_line(state, &format!("route={argument}"));
+                }
             }
             "bypass" => {
                 // A profile added while connected may need its server endpoint
@@ -938,15 +972,36 @@ fn apply_control(
                 run_ip_owned(&route_args(ipv6, "replace", cidr, Some(route), ""))?;
                 added.push(cidr.to_string());
                 if let Some(state) = &options.state {
-                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
-                        let _ = writeln!(file, "bypass={cidr}");
-                    }
+                    append_state_line(state, &format!("bypass={cidr}"));
                 }
             }
             "dns" => {
-                // DNS is handled by the helper's --dns path; ignore here.
+                let server = argument.split_whitespace().next().unwrap_or("");
+                if !server.is_empty() {
+                    control_dns.push(server.to_string());
+                }
             }
             other => return Err(format!("unknown control command: {other}")),
+        }
+    }
+    if !control_dns.is_empty() {
+        // Native OpenVPN can push its own DNS servers after connect. Restore
+        // the original resolver state first, then apply the pushed list so
+        // teardown still returns to the pre-tunnel DNS configuration.
+        restore_dns(&options.name, dns, &options.resolv);
+        match apply_dns(
+            &options.name,
+            &control_dns,
+            &options.dns_method,
+            &options.resolv,
+        ) {
+            Ok(updated) => {
+                *dns = updated;
+                if let Some(state) = &options.state {
+                    update_state_dns(state, dns);
+                }
+            }
+            Err(error) => return Err(format!("control DNS failed: {error}")),
         }
     }
     *last = text;
@@ -1135,10 +1190,8 @@ mod tests {
 
     #[test]
     fn dns_file_restore_handles_existing_and_missing_original() {
-        let base = std::env::temp_dir().join(format!(
-            "bamdad-helper-dns-test-{}",
-            std::process::id()
-        ));
+        let base =
+            std::env::temp_dir().join(format!("bamdad-helper-dns-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let existing = base.join("resolv.conf");

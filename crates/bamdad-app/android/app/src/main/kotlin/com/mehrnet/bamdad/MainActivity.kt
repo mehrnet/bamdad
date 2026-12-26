@@ -88,6 +88,15 @@ class MainActivity : NativeActivity() {
         e2eReceiver = null
         pendingNativeTunnel = null
         pendingNativeSession = 0L
+        val killGeneration = pendingKillSwitchGeneration
+        pendingKillSwitchGeneration = 0L
+        if (killGeneration > 0L) {
+            nativeKillSwitchFailed(
+                killGeneration,
+                "VPN consent dialog was closed before the kill switch could start",
+                true,
+            )
+        }
         if (instance === this) {
             instance = null
         }
@@ -225,13 +234,23 @@ class MainActivity : NativeActivity() {
                 data?.data?.let { FileImporter.handle(this, it) }
             }
         } else if (requestCode == VPN_REQUEST_KILL) {
+            val generation = pendingKillSwitchGeneration
+            pendingKillSwitchGeneration = 0L
             if (resultCode == RESULT_OK) {
-                KillSwitchService.start(this)
+                if (generation > 0L && nativeIsCurrentKillSwitchGeneration(generation)) {
+                    KillSwitchService.start(this, generation)
+                } else {
+                    Log.i(TAG, "ignoring stale kill-switch VPN consent result generation=$generation")
+                }
             } else {
                 Log.w(TAG, "kill switch VPN consent denied")
-                nativeTunnelEvent(
-                    """{"state":"error","error":"VPN permission denied for the kill switch"}""",
-                )
+                if (generation > 0L) {
+                    nativeKillSwitchFailed(
+                        generation,
+                        "VPN permission denied for the kill switch",
+                        false,
+                    )
+                }
             }
         } else if (requestCode == VPN_REQUEST_NATIVE) {
             val json = pendingNativeTunnel
@@ -288,6 +307,9 @@ class MainActivity : NativeActivity() {
 
         @Volatile
         private var pendingNativeSession: Long = 0L
+
+        @Volatile
+        private var pendingKillSwitchGeneration: Long = 0L
 
         @Volatile
         private var pendingBackup: String? = null
@@ -352,9 +374,9 @@ class MainActivity : NativeActivity() {
          * and awaitVpnSlot waits for the sinkhole service to actually go away.
          */
         private fun releaseKillSwitch(context: Context) {
-            if (KillSwitchService.isActive()) {
-                KillSwitchService.stop(context)
-            }
+            // Stop even a still-starting sinkhole: it must not become active
+            // after the real tunnel has claimed the VPN slot.
+            KillSwitchService.stop(context)
         }
 
         /** Registered by Rust; forwards native backend state into the session. */
@@ -364,6 +386,22 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; receives the split-tunneling app selection. */
         @JvmStatic
         external fun nativeSplitAppsSelected(csv: String, details: String)
+
+        /** Registered by Rust; true while a kill-switch request is still current. */
+        @JvmStatic
+        external fun nativeIsCurrentKillSwitchGeneration(generation: Long): Boolean
+
+        /** Registered by Rust; the kill-switch sinkhole established its TUN. */
+        @JvmStatic
+        external fun nativeKillSwitchStarted(generation: Long)
+
+        /** Registered by Rust; the kill-switch sinkhole failed to arm. */
+        @JvmStatic
+        external fun nativeKillSwitchFailed(
+            generation: Long,
+            message: String,
+            retryable: Boolean,
+        )
 
         /** Registered by Rust; reports a proxy VpnService that could not start. */
         @JvmStatic
@@ -524,6 +562,8 @@ class MainActivity : NativeActivity() {
                 val active = manager.activeNetwork ?: return false
                 val caps = manager.getNetworkCapabilities(active) ?: return false
                 if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+                val backendCapture = TunnelController.current()?.capturesAppTraffic()
+                if (backendCapture != null) return backendCapture
                 TunnelOptions.appIsCaptured(context.packageName)
             } catch (error: Throwable) {
                 Log.w(TAG, "could not inspect the active VPN network: ${error.message}")
@@ -606,9 +646,15 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         fun probeNativeConfig(request: String): String {
             return try {
-                val raw = JSONObject(request).getString("config")
+                val json = JSONObject(request)
+                val raw = json.getString("config")
+                val dnsOverride = json.optString("dns")
                 val clean = raw.trimStart { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
-                val options = WireGuardConfig.applyTunnelOptions(clean, instance?.packageName ?: "")
+                val options = WireGuardConfig.applyTunnelOptions(
+                    clean,
+                    instance?.packageName ?: appContext?.packageName ?: "",
+                    dnsOverride,
+                )
                 val resolved = WireGuardConfig.prepare(options)
                 val parsed = Config.parse(BufferedReader(StringReader(resolved)))
                 val addresses = parsed.`interface`.addresses
@@ -833,21 +879,44 @@ class MainActivity : NativeActivity() {
         }
 
         @JvmStatic
-        fun startKillSwitch() {
+        fun startKillSwitch(generation: Long) {
+            if (generation <= 0L || !nativeIsCurrentKillSwitchGeneration(generation)) {
+                Log.i(TAG, "ignoring stale kill-switch start generation=$generation")
+                return
+            }
             if (instance == null && appContext == null) {
                 Log.w(TAG, "startKillSwitch: no context available")
+                nativeKillSwitchFailed(generation, "Kill switch could not start: no Android context", true)
                 return
             }
             Handler(Looper.getMainLooper()).post {
+                if (!nativeIsCurrentKillSwitchGeneration(generation)) return@post
                 awaitVpnSlot(includeNative = true, includeKillSwitch = false) {
-                    val context = instance ?: appContext ?: return@awaitVpnSlot
+                    if (!nativeIsCurrentKillSwitchGeneration(generation)) return@awaitVpnSlot
+                    val context = instance ?: appContext ?: run {
+                        nativeKillSwitchFailed(
+                            generation,
+                            "Kill switch could not start: no Android context",
+                            true,
+                        )
+                        return@awaitVpnSlot
+                    }
                     val activity = instance
                     val consent = VpnService.prepare(context)
                     Log.i(TAG, "startKillSwitch: consent=${consent != null}")
                     if (consent != null) {
-                        activity?.startActivityForResult(consent, VPN_REQUEST_KILL)
+                        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                            nativeKillSwitchFailed(
+                                generation,
+                                "Kill switch needs the app window to grant VPN permission",
+                                true,
+                            )
+                        } else {
+                            pendingKillSwitchGeneration = generation
+                            activity.startActivityForResult(consent, VPN_REQUEST_KILL)
+                        }
                     } else {
-                        KillSwitchService.start(context)
+                        KillSwitchService.start(context, generation)
                     }
                 }
             }

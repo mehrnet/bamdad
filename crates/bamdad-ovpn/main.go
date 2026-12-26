@@ -112,32 +112,39 @@ type coreEvent struct {
 }
 
 // pollTunCounters feeds /traffic from the kernel TUN counters. From the host's
-// point of view rx_bytes are packets the core wrote into the kernel (download)
-// and tx_bytes are packets the kernel handed to the core (upload).
+// point of view the first value is packets the core wrote into the kernel
+// (download) and the second is packets the kernel handed to the core (upload).
 func pollTunCounters(ctx context.Context, name string, counters *byteCounters) {
-	base := filepath.Join("/sys/class/net", name, "statistics")
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
 		}
-		counters.down.Store(readCounter(filepath.Join(base, "rx_bytes")))
-		counters.up.Store(readCounter(filepath.Join(base, "tx_bytes")))
+		down, up := readTunCounters(name)
+		counters.down.Store(down)
+		counters.up.Store(up)
 		time.Sleep(time.Second)
 	}
 }
 
-func readCounter(path string) uint64 {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0
+// parseDarwinNetstat extracts interface byte counters from `netstat -bI`.
+// Each data row exposes ... Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll at
+// the right edge; Address is optional, so index from the end instead of
+// trusting fixed column positions.
+func parseDarwinNetstat(name, output string) (uint64, uint64) {
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 10 || fields[0] != name {
+			continue
+		}
+		inBytes, errIn := strconv.ParseUint(fields[len(fields)-5], 10, 64)
+		outBytes, errOut := strconv.ParseUint(fields[len(fields)-2], 10, 64)
+		if errIn == nil && errOut == nil {
+			return inBytes, outBytes
+		}
 	}
-	value, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
-	if err != nil {
-		return 0
-	}
-	return value
+	return 0, 0
 }
 
 type byteCounters struct {
@@ -428,6 +435,17 @@ scanLoop:
 							}
 							if json.Unmarshal(raw, &route) == nil && route.Prefix > 0 {
 								fmt.Fprintf(&control, "route %s/%d\n", route.Addr, route.Prefix)
+							}
+						}
+						if strings.TrimSpace(*dnsOverride) == "" {
+							dnsValues := settings.DNS
+							if len(dnsValues) == 0 {
+								dnsValues = []string{"1.1.1.1", "8.8.8.8"}
+							}
+							for _, server := range dnsValues {
+								if _, err := netip.ParseAddr(strings.TrimSpace(server)); err == nil {
+									fmt.Fprintf(&control, "dns %s\n", strings.TrimSpace(server))
+								}
 							}
 						}
 						acknowledged := *controlAck == ""

@@ -84,6 +84,11 @@ class CharonVpnService : VpnService() {
         @Volatile
         private var observer: ((TunnelState, String?) -> Unit)? = null
 
+        @Volatile
+        private var appTrafficCaptured = false
+
+        fun capturesAppTraffic(): Boolean? = instance?.let { appTrafficCaptured }
+
         fun setObserver(listener: ((TunnelState, String?) -> Unit)?) {
             observer = listener
         }
@@ -108,6 +113,7 @@ class CharonVpnService : VpnService() {
             state = TunnelState.CONNECTING
             hadConnection = false
             error = null
+            appTrafficCaptured = false
             val intent = Intent(context, CharonVpnService::class.java)
                 .setAction(ACTION_CONNECT)
                 .putExtra(EXTRA_NAME, name)
@@ -130,6 +136,7 @@ class CharonVpnService : VpnService() {
         fun released(): Boolean = instance == null && !deinitPending
 
         fun stop(context: Context) {
+            appTrafficCaptured = false
             instance?.let { service ->
                 service.stopping = true
                 service.shutdown()
@@ -204,6 +211,7 @@ class CharonVpnService : VpnService() {
         }
         if (instance === this) {
             instance = null
+            appTrafficCaptured = false
         }
         super.onDestroy()
     }
@@ -434,6 +442,7 @@ class CharonVpnService : VpnService() {
     ) {
         private var established: VpnService.Builder? = null
         private var sawIpv6 = false
+        private var sawDefaultRoute = false
         private val dnsServers = mutableListOf<String>()
 
         @Synchronized
@@ -446,6 +455,7 @@ class CharonVpnService : VpnService() {
         @Synchronized
         fun addRoute(address: String, prefixLength: Int): Boolean = runCatching {
             if (address.contains(':') || prefixLength > 32) sawIpv6 = true
+            if (prefixLength == 0) sawDefaultRoute = true
             // API 33 subtracts the bypass set in establish(). Older releases
             // have no excludeRoute, so the pushed route is cut into its
             // complement prefixes here.
@@ -515,6 +525,7 @@ class CharonVpnService : VpnService() {
                 ?: return -1
             established = builder
             builder = newBuilder()
+            appTrafficCaptured = sawDefaultRoute && TunnelOptions.appIsCaptured(selfPackage)
             return fd.detachFd()
         }
 

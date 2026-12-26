@@ -355,6 +355,13 @@ cp "$CORE_BIN" "$OUT/bamdad-ovpn-core$EXE"
 (
     cd "$GO_SRC"
     go mod tidy
+    # Go unit tests cover core protocol helpers and platform counter parsing.
+    # Only run when compiling for the host architecture.
+    host_goos="$(go env GOHOSTOS)"
+    host_goarch="$(go env GOHOSTARCH)"
+    if [[ "${GOOS:-$host_goos}" == "$host_goos" && "${GOARCH:-$host_goarch}" == "$host_goarch" ]]; then
+        go test ./...
+    fi
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$OUT/bamdad-ovpn$EXE" .
 )
 

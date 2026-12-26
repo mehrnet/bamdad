@@ -119,29 +119,46 @@ async fn tcp_attempt(addrs: Arc<Vec<SocketAddr>>, timeout: Duration) -> Result<u
 }
 
 fn tcp_connect_blocking(addrs: &[SocketAddr], timeout: Duration) -> Result<u64> {
-    let addr = addrs
-        .iter()
-        .find(|addr| addr.is_ipv4())
-        .or_else(|| addrs.first())
-        .copied()
-        .ok_or_else(|| CoreError::Spawn("no resolved address".to_string()))?;
-    let domain = if addr.is_ipv4() {
-        Domain::IPV4
-    } else {
-        Domain::IPV6
-    };
-    let socket =
-        Socket::new(domain, Type::STREAM, Some(SocketProtocol::TCP)).map_err(CoreError::Io)?;
-    protect_socket(&socket);
-    socket.set_nonblocking(false).map_err(CoreError::Io)?;
-    socket
-        .set_write_timeout(Some(timeout))
-        .map_err(CoreError::Io)?;
-    let start = Instant::now();
-    match socket.connect(&addr.into()) {
-        Ok(()) => Ok(start.elapsed().as_millis() as u64),
-        Err(error) => Err(CoreError::Io(error)),
+    if addrs.is_empty() {
+        return Err(CoreError::Spawn("no resolved address".to_string()));
     }
+    let deadline = Instant::now() + timeout;
+    let mut ordered: Vec<&SocketAddr> = addrs.iter().collect();
+    ordered.sort_by_key(|addr| if addr.is_ipv4() { 0 } else { 1 });
+    let mut last_error: Option<std::io::Error> = None;
+    let total = ordered.len();
+    for (index, addr) in ordered.into_iter().enumerate() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        // Share the remaining deadline across untried addresses so a filtered
+        // first address cannot starve a working second address.
+        let untried = (total - index) as u32;
+        let budget = (remaining / untried)
+            .max(Duration::from_millis(50))
+            .min(remaining);
+        let domain = if addr.is_ipv4() {
+            Domain::IPV4
+        } else {
+            Domain::IPV6
+        };
+        let socket =
+            Socket::new(domain, Type::STREAM, Some(SocketProtocol::TCP)).map_err(CoreError::Io)?;
+        protect_socket(&socket);
+        let start = Instant::now();
+        match socket.connect_timeout(&(*addr).into(), budget) {
+            Ok(()) => return Ok(start.elapsed().as_millis() as u64),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(match last_error {
+        Some(error) => CoreError::Io(error),
+        None => CoreError::Spawn(format!(
+            "TCP probe timed out after {} ms",
+            timeout.as_millis()
+        )),
+    })
 }
 
 /// How an endpoint latency was measured.
@@ -614,6 +631,24 @@ mod tests {
             method: LatencyMethod::TcpApproximate
         }
         .approximate());
+    }
+
+    #[tokio::test]
+    async fn tcp_probe_falls_through_dead_resolved_address() {
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let live_port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
+        let addrs = vec![
+            SocketAddr::from(([127, 0, 0, 1], dead_port)),
+            SocketAddr::from(([127, 0, 0, 1], live_port)),
+        ];
+        let latency = tcp_connect_blocking(&addrs, Duration::from_secs(1)).unwrap();
+        assert!(latency < 1_000);
     }
 
     #[tokio::test]

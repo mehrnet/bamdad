@@ -52,6 +52,8 @@ class IpSecBackend(private val context: Context) : TunnelBackend {
 
     override fun released(): Boolean? = CharonVpnService.released()
 
+    override fun capturesAppTraffic(): Boolean? = CharonVpnService.capturesAppTraffic()
+
     override fun status(): TunnelStatus {
         val state = CharonVpnService.state
         if (state == TunnelState.UP && connectedSince == 0L) {

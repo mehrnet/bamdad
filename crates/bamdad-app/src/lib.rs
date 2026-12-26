@@ -28,6 +28,14 @@ mod updater;
 
 slint::include_modules!();
 
+#[cfg(target_os = "android")]
+static KILL_SWITCH_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(target_os = "android")]
+pub(crate) fn kill_switch_generation() -> u64 {
+    KILL_SWITCH_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub(crate) fn register_bundled_fonts() {
     use slint::fontique_011::fontique;
 
@@ -184,15 +192,95 @@ fn run_ui(ui: AppWindow, runtime: tokio::runtime::Runtime) -> anyhow::Result<()>
 }
 
 #[cfg(not(target_os = "android"))]
-fn desktop_network_available() -> bool {
-    let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") else {
-        return true;
+fn udp_source_for(target: &str) -> Option<std::net::IpAddr> {
+    let bind = if target.starts_with('[') {
+        "[::]:0"
+    } else {
+        "0.0.0.0:0"
     };
-    for target in ["1.1.1.1:80", "[2606:4700:4700::1111]:80"] {
-        if socket.connect(target).is_ok() {
-            if let Ok(local) = socket.local_addr() {
-                if !local.ip().is_unspecified() && !local.ip().is_loopback() {
-                    return true;
+    let socket = std::net::UdpSocket::bind(bind).ok()?;
+    socket.connect(target).ok()?;
+    let source = socket.local_addr().ok()?.ip();
+    if source.is_unspecified() || source.is_loopback() {
+        None
+    } else {
+        Some(source)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn bypass_probe_target(cidr: &str) -> Option<String> {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    let (address, prefix) = cidr.trim().split_once('/')?;
+    let prefix: u32 = prefix.trim().parse().ok()?;
+    match address.trim().parse::<IpAddr>().ok()? {
+        IpAddr::V4(ip) => {
+            if prefix > 32 {
+                return None;
+            }
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - prefix)
+            };
+            let network = u32::from(ip) & mask;
+            let target = if prefix < 31 { network | 1 } else { network };
+            Some(format!("{}:80", Ipv4Addr::from(target)))
+        }
+        IpAddr::V6(ip) => {
+            if prefix > 128 {
+                return None;
+            }
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX << (128 - prefix)
+            };
+            let network = u128::from(ip) & mask;
+            let target = if prefix < 127 { network | 1 } else { network };
+            Some(format!("[{}]:80", Ipv6Addr::from(target)))
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_network_available() -> bool {
+    let tunnel_active = crate::desktop_tun::active();
+    let tunnel_v4 = std::net::IpAddr::V4(crate::desktop_tun::TUN_ADDRESS_V4);
+    let tunnel_v6 = std::net::IpAddr::V6(crate::desktop_tun::TUN_ADDRESS_V6);
+    let usable = |source: std::net::IpAddr| {
+        !source.is_unspecified()
+            && !source.is_loopback()
+            && !(tunnel_active && (source == tunnel_v4 || source == tunnel_v6))
+    };
+    if let Some(source) = udp_source_for("1.1.1.1:80") {
+        if usable(source) {
+            return true;
+        }
+    }
+    if let Some(source) = udp_source_for("[2606:4700:4700::1111]:80") {
+        if usable(source) {
+            return true;
+        }
+    }
+    if tunnel_active {
+        // A full tunnel owns the default route; route lookups to public
+        // addresses select the TUN source even when the physical link is gone.
+        // The helper's bypass routes stay on the physical interface, so their
+        // source is the truthful online signal while the tunnel is up.
+        let state = bamdad_core::paths::run_dir().join("tun.state");
+        if let Ok(text) = std::fs::read_to_string(state) {
+            for line in text.lines() {
+                let Some(cidr) = line.strip_prefix("bypass=") else {
+                    continue;
+                };
+                let Some(target) = bypass_probe_target(cidr) else {
+                    continue;
+                };
+                if let Some(source) = udp_source_for(&target) {
+                    if usable(source) {
+                        return true;
+                    }
                 }
             }
         }
@@ -859,7 +947,11 @@ mod android {
             });
         }
 
-        extern "system" fn proxy_generation_current(_env: jni::JNIEnv, _class: JClass, generation: jlong) -> jboolean {
+        extern "system" fn proxy_generation_current(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            generation: jlong,
+        ) -> jboolean {
             controller::proxy_generation_current(generation as u64) as jboolean
         }
 
@@ -877,6 +969,39 @@ mod android {
             generation: jlong,
         ) -> jboolean {
             tunnel::update_generation(generation as u64) as jboolean
+        }
+
+        extern "system" fn kill_switch_generation_current(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            generation: jlong,
+        ) -> jboolean {
+            let current = super::kill_switch_generation();
+            let generation = generation as u64;
+            (generation != 0 && generation == current && controller::kill_switch_requested())
+                as jboolean
+        }
+
+        extern "system" fn kill_switch_started(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            generation: jlong,
+        ) {
+            controller::kill_switch_event(generation as u64, true, String::new(), false);
+        }
+
+        extern "system" fn kill_switch_failed(
+            mut env: jni::JNIEnv,
+            _class: JClass,
+            generation: jlong,
+            message: JString,
+            retryable: jboolean,
+        ) {
+            let message: String = env
+                .get_string(&message)
+                .map(|value| value.into())
+                .unwrap_or_else(|_| "Kill switch failed".to_string());
+            controller::kill_switch_event(generation as u64, false, message, retryable != 0);
         }
 
         let methods = [
@@ -904,6 +1029,21 @@ mod android {
                 name: "updateTunnelGenerationNative".into(),
                 sig: "(J)Z".into(),
                 fn_ptr: update_tunnel_generation as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeIsCurrentKillSwitchGeneration".into(),
+                sig: "(J)Z".into(),
+                fn_ptr: kill_switch_generation_current as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeKillSwitchStarted".into(),
+                sig: "(J)V".into(),
+                fn_ptr: kill_switch_started as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeKillSwitchFailed".into(),
+                sig: "(JLjava/lang/String;Z)V".into(),
+                fn_ptr: kill_switch_failed as *mut c_void,
             },
             NativeMethod {
                 name: "nativeSplitAppsSelected".into(),
@@ -1244,14 +1384,33 @@ mod android {
         android_ping_call("stopNativeTunnel");
     }
 
-    pub(super) fn start_kill_switch() {
-        logcat("kill switch: start requested");
-        android_ping_call("startKillSwitch");
+    pub(super) fn start_kill_switch(generation: u64) {
+        logcat(&format!(
+            "kill switch: start requested generation={generation}"
+        ));
+        android_long_call("startKillSwitch", generation as i64);
     }
 
     pub(super) fn stop_kill_switch() {
         logcat("kill switch: stop requested");
         android_ping_call("stopKillSwitch");
+    }
+
+    fn android_long_call(method: &str, value: i64) {
+        with_activity(|env, class| {
+            let method_id = env.get_static_method_id(class, method, "(J)V").ok()?;
+            let args = [JValue::Long(value).as_jni()];
+            // SAFETY: method_id was resolved from this exact jclass.
+            let _ = unsafe {
+                env.call_static_method_unchecked(
+                    class,
+                    method_id,
+                    ReturnType::Primitive(Primitive::Void),
+                    &args,
+                )
+            };
+            Some(())
+        });
     }
 
     pub(super) fn configure_tunnel(json: &str) {
@@ -1344,9 +1503,7 @@ mod android {
 
     fn android_int_long_call(method: &str, value: i32, generation: i64) {
         with_activity(|env, class| {
-            let method_id = env
-                .get_static_method_id(class, method, "(IJ)V")
-                .ok()?;
+            let method_id = env.get_static_method_id(class, method, "(IJ)V").ok()?;
             let args = [
                 JValue::Int(value).as_jni(),
                 JValue::Long(generation).as_jni(),
@@ -1597,11 +1754,13 @@ pub fn android_openvpn_version() -> String {
 
 #[cfg(target_os = "android")]
 pub fn start_kill_switch() {
-    android::start_kill_switch();
+    let generation = KILL_SWITCH_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    android::start_kill_switch(generation);
 }
 
 #[cfg(target_os = "android")]
 pub fn stop_kill_switch() {
+    KILL_SWITCH_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     android::stop_kill_switch();
 }
 
@@ -1665,3 +1824,25 @@ pub fn start_android_vpn(_port: u16, _generation: u64) {}
 
 #[cfg(not(target_os = "android"))]
 pub fn stop_android_vpn() {}
+
+#[cfg(all(test, not(target_os = "android")))]
+mod network_tests {
+    use super::*;
+
+    #[test]
+    fn bypass_cidr_probe_targets_are_valid() {
+        assert_eq!(
+            bypass_probe_target("198.51.100.0/24").as_deref(),
+            Some("198.51.100.1:80")
+        );
+        assert_eq!(
+            bypass_probe_target("203.0.113.7/32").as_deref(),
+            Some("203.0.113.7:80")
+        );
+        assert_eq!(
+            bypass_probe_target("2001:db8::/32").as_deref(),
+            Some("[2001:db8::1]:80")
+        );
+        assert!(bypass_probe_target("not-a-cidr").is_none());
+    }
+}

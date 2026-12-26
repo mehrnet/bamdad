@@ -86,9 +86,9 @@ echo 'macos-helper-up-ok'
 echo 'macos-helper-ipv6-ok'
 
 echo '--- dual-stack address control ---'
-sudo rm -f "$ACK"
 printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\n' \
     | sudo tee "$CONTROL" >/dev/null
+sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
     [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
     sleep 0.1

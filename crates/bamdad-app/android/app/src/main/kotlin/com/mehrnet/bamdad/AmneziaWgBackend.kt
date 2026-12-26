@@ -48,6 +48,8 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
     private var lastHandshake: Long = 0L
     @Volatile
     private var connecting = false
+    @Volatile
+    private var appTrafficCaptured = false
 
     private val tunnel = object : Tunnel {
         override fun getName(): String = TUNNEL_NAME
@@ -77,6 +79,7 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             val resolved = WireGuardConfig.prepare(options)
             val parsed = Config.parse(BufferedReader(StringReader(resolved)))
             config = parsed
+            appTrafficCaptured = capturesProfileApp(parsed, context.packageName)
             val endpoint = parsed.peers.firstOrNull()?.endpoint?.orElse(null)
             val address = parsed.`interface`.addresses.joinToString(", ")
             MainActivity.nativeLog(
@@ -103,8 +106,27 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             state = Tunnel.State.DOWN
             connectedSince = 0L
             lastHandshake = 0L
+            appTrafficCaptured = false
             // No status event: Rust owns the bar during a stop/switch, and a
             // late DOWN would close the next attempt's event gate.
+        }
+    }
+
+    override fun capturesAppTraffic(): Boolean? = appTrafficCaptured
+
+    /**
+     * A profile can exclude Bamdad itself or route only selected AllowedIPs.
+     * A probe from this UID then leaves physically and must not be treated as
+     * tunnel health. Only a default route plus app inclusion is captured.
+     */
+    private fun capturesProfileApp(parsed: Config, packageName: String): Boolean {
+        val included = parsed.`interface`.includedApplications
+        val excluded = parsed.`interface`.excludedApplications
+        if (included.isNotEmpty() && packageName !in included) return false
+        if (packageName in excluded) return false
+        if (!TunnelOptions.appIsCaptured(packageName)) return false
+        return parsed.peers.any { peer ->
+            peer.allowedIps.any { network -> network.mask == 0 }
         }
     }
 
