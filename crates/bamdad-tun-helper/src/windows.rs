@@ -189,16 +189,14 @@ fn up(options: Options) -> Result<(), String> {
     let mut split_sources: Vec<String> = Vec::new();
     if options.default {
         for route in &options.routes {
-            if add_route(route, &options.name).is_ok() {
-                added.push(route.clone());
-            }
+            add_route(route, &options.name)?;
+            added.push(route.clone());
         }
     } else {
         split_sources.extend(options.routes.iter().cloned());
         for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
-            if add_route(&cidr, &options.name).is_ok() {
-                added.push(cidr);
-            }
+            add_route(&cidr, &options.name)?;
+            added.push(cidr);
         }
     }
     let gateway4 = if options.default {
@@ -235,6 +233,16 @@ fn up(options: Options) -> Result<(), String> {
         let assigned = powershell(&script);
         if let Err(error) = &assigned {
             eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}: {error}");
+            if gateway6.is_some() {
+                if let Some(mut sidecar) = child.take() {
+                    let _ = sidecar.kill();
+                    let _ = sidecar.wait();
+                }
+                remove_routes(&added, &options.name);
+                return Err(format!(
+                    "could not capture IPv6 with address {address6} while the host has an IPv6 default route"
+                ));
+            }
         }
         if assigned.is_ok() {
             if options.default {
@@ -252,8 +260,8 @@ fn up(options: Options) -> Result<(), String> {
                     added.push(cidr);
                 }
             }
-        } else {
-            eprintln!("bamdad-tun-helper: could not assign IPv6 address {address6}");
+        } else if gateway6.is_none() {
+            eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
         }
     }
 

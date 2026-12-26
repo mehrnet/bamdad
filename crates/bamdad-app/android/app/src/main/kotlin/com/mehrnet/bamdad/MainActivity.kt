@@ -38,9 +38,6 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : NativeActivity() {
-    // Registered by Rust from android_main via RegisterNatives.
-    private external fun startTunnelNative(fd: Int, socksPort: Int): Boolean
-    private external fun stopTunnelNative()
     private var e2eReceiver: BroadcastReceiver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -203,13 +200,20 @@ class MainActivity : NativeActivity() {
         }
         if (requestCode == VPN_REQUEST) {
             if (resultCode == RESULT_OK) {
-                releaseKillSwitch(this)
-                awaitVpnSlot(includeNative = true, allowProxyReuse = true) {
-                    startVpnService(this, pendingVpnPort)
+                val generation = pendingVpnGeneration
+                if (!nativeIsCurrentProxyGeneration(generation)) {
+                    Log.i(TAG, "ignoring stale VPN consent result generation=$generation")
+                } else {
+                    releaseKillSwitch(this)
+                    awaitVpnSlot(includeNative = true, allowProxyReuse = true) {
+                        if (nativeIsCurrentProxyGeneration(generation)) {
+                            startVpnService(this, pendingVpnPort, generation)
+                        }
+                    }
                 }
             } else {
                 Log.w(TAG, "VPN consent denied")
-                nativeProxyError("VPN permission denied")
+                nativeProxyError("VPN permission denied", pendingVpnGeneration)
             }
         } else if (requestCode == IMPORT_FILE_REQUEST) {
             if (resultCode == RESULT_OK) {
@@ -258,6 +262,9 @@ class MainActivity : NativeActivity() {
 
         @Volatile
         private var pendingVpnPort: Int = 10808
+
+        @Volatile
+        private var pendingVpnGeneration: Long = 0L
 
         @Volatile
         private var pendingNativeTunnel: String? = null
@@ -340,11 +347,23 @@ class MainActivity : NativeActivity() {
 
         /** Registered by Rust; reports a proxy VpnService that could not start. */
         @JvmStatic
-        external fun nativeProxyError(message: String)
+        external fun nativeProxyError(message: String, generation: Long)
 
         /** Registered by Rust; reports that the proxy VpnService TUN and forwarder are live. */
         @JvmStatic
-        external fun nativeProxyReady(socksPort: Int)
+        external fun nativeProxyReady(socksPort: Int, generation: Long)
+
+        /** Registered by Rust; true when a proxy start attempt is still current. */
+        @JvmStatic
+        external fun nativeIsCurrentProxyGeneration(generation: Long): Boolean
+
+        /** Registered by Rust; starts the userspace forwarder for a session. */
+        @JvmStatic
+        external fun startTunnelNative(fd: Int, socksPort: Int, generation: Long): Boolean
+
+        /** Registered by Rust; stops the userspace forwarder. */
+        @JvmStatic
+        external fun stopTunnelNative()
 
         /** Registered by Rust; imports one or more config bodies. */
         @JvmStatic
@@ -424,10 +443,10 @@ class MainActivity : NativeActivity() {
          */
         @JvmStatic
         fun bindSocketToPhysicalNetwork(fd: Int): Boolean {
-            val activity = instance ?: return false
+            val context = instance ?: appContext ?: return false
             return try {
                 val manager =
-                    activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                    context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                 val active = manager.activeNetwork ?: return false
                 val activeCaps = manager.getNetworkCapabilities(active)
                 val vpnActive =
@@ -467,24 +486,14 @@ class MainActivity : NativeActivity() {
          */
         @JvmStatic
         fun vpnCapturesAppTraffic(): Boolean {
-            val activity = instance ?: return false
+            val context = instance ?: appContext ?: return false
             return try {
                 val manager =
-                    activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                    context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
                 val active = manager.activeNetwork ?: return false
                 val caps = manager.getNetworkCapabilities(active) ?: return false
                 if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
-                // Native backends use the same filtered split list as
-                // TunnelOptions.apply, so Bamdad's own traffic is only left
-                // out when an allow list actually excludes it.
-                val apps = TunnelOptions.splitAppsFor(activity.packageName)
-                when (TunnelOptions.splitMode) {
-                    // An empty allow list means every app (including the
-                    // native backend's own probes) is captured.
-                    "allow" -> apps.isEmpty()
-                    "exclude" -> true
-                    else -> true
-                }
+                TunnelOptions.appIsCaptured(context.packageName)
             } catch (error: Throwable) {
                 Log.w(TAG, "could not inspect the active VPN network: ${error.message}")
                 false
@@ -522,15 +531,16 @@ class MainActivity : NativeActivity() {
          * VpnService consent flow on the main thread, then starts the tunnel.
          */
         @JvmStatic
-        fun startVpn(socksPort: Int) {
+        fun startVpn(socksPort: Int, generation: Long) {
             if (instance == null) {
-                nativeProxyError("VPN could not start: the app window is gone")
+                nativeProxyError("VPN could not start: the app window is gone", generation)
                 return
             }
             Handler(Looper.getMainLooper()).post {
                 pendingVpnPort = socksPort
+                pendingVpnGeneration = generation
                 val activity = instance ?: run {
-                    nativeProxyError("VPN could not start: the app window is gone")
+                    nativeProxyError("VPN could not start: the app window is gone", generation)
                     return@post
                 }
                 requestNotificationPermission(activity)
@@ -540,7 +550,9 @@ class MainActivity : NativeActivity() {
                 } else {
                     releaseKillSwitch(activity)
                     awaitVpnSlot(includeNative = true, allowProxyReuse = true) {
-                        startVpnService(activity, socksPort)
+                        if (nativeIsCurrentProxyGeneration(generation)) {
+                            startVpnService(activity, socksPort, generation)
+                        }
                     }
                 }
             }
@@ -548,10 +560,10 @@ class MainActivity : NativeActivity() {
 
         @JvmStatic
         fun stopVpn() {
-            val activity = instance ?: return
+            val context = instance ?: appContext ?: return
             Log.i(TAG, "stopVpn requested")
             Handler(Looper.getMainLooper()).post {
-                BamdadVpnService.stop(activity)
+                BamdadVpnService.stop(context)
             }
         }
 
@@ -633,12 +645,16 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         fun startNativeTunnel(json: String) {
             if (instance == null) {
-                nativeProxyError("VPN could not start: the app window is gone")
+                nativeTunnelEvent(
+                    """{"state":"error","error":"VPN could not start: the app window is gone"}""",
+                )
                 return
             }
             Handler(Looper.getMainLooper()).post {
                 val activity = instance ?: run {
-                    nativeProxyError("VPN could not start: the app window is gone")
+                    nativeTunnelEvent(
+                        """{"state":"error","error":"VPN could not start: the app window is gone"}""",
+                    )
                     return@post
                 }
                 requestNotificationPermission(activity)
@@ -768,20 +784,20 @@ class MainActivity : NativeActivity() {
 
         @JvmStatic
         fun startKillSwitch() {
-            val activity = instance
-            if (activity == null) {
-                Log.w(TAG, "startKillSwitch: no activity attached")
+            if (instance == null && appContext == null) {
+                Log.w(TAG, "startKillSwitch: no context available")
                 return
             }
             Handler(Looper.getMainLooper()).post {
                 awaitVpnSlot(includeNative = true, includeKillSwitch = false) {
-                    if (instance == null) return@awaitVpnSlot
-                    val consent = VpnService.prepare(activity)
+                    val context = instance ?: appContext ?: return@awaitVpnSlot
+                    val activity = instance
+                    val consent = VpnService.prepare(context)
                     Log.i(TAG, "startKillSwitch: consent=${consent != null}")
                     if (consent != null) {
-                        activity.startActivityForResult(consent, VPN_REQUEST_KILL)
+                        activity?.startActivityForResult(consent, VPN_REQUEST_KILL)
                     } else {
-                        KillSwitchService.start(activity)
+                        KillSwitchService.start(context)
                     }
                 }
             }
@@ -789,20 +805,20 @@ class MainActivity : NativeActivity() {
 
         @JvmStatic
         fun stopKillSwitch() {
-            val activity = instance ?: return
+            val context = instance ?: appContext ?: return
             Handler(Looper.getMainLooper()).post {
-                KillSwitchService.stop(activity)
+                KillSwitchService.stop(context)
             }
         }
 
         @JvmStatic
         fun stopNativeTunnel() {
-            val activity = instance ?: return
+            val context = instance ?: appContext ?: return
             Handler(Looper.getMainLooper()).post {
-                val intent = Intent(activity, TunnelService::class.java).apply {
+                val intent = Intent(context, TunnelService::class.java).apply {
                     action = TunnelService.ACTION_STOP
                 }
-                activity.startService(intent)
+                context.startService(intent)
             }
         }
 
@@ -985,9 +1001,9 @@ class MainActivity : NativeActivity() {
 
         /** Starts tun2socks against the VpnService descriptor (Rust native). */
         @JvmStatic
-        fun startTunnel(fd: Int, socksPort: Int): Boolean =
+        fun startTunnel(fd: Int, socksPort: Int, generation: Long): Boolean =
             try {
-                instance?.startTunnelNative(fd, socksPort) ?: false
+                startTunnelNative(fd, socksPort, generation)
             } catch (error: Throwable) {
                 Log.e(TAG, "native startTunnel failed", error)
                 false
@@ -997,14 +1013,14 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         fun stopTunnel() {
             try {
-                instance?.stopTunnelNative()
+                stopTunnelNative()
             } catch (error: Throwable) {
                 Log.e(TAG, "native stopTunnel failed", error)
             }
         }
 
-        private fun startVpnService(context: Context, socksPort: Int) {
-            BamdadVpnService.start(context, socksPort)
+        private fun startVpnService(context: Context, socksPort: Int, generation: Long) {
+            BamdadVpnService.start(context, socksPort, generation)
         }
 
         private fun startNativeTunnelService(context: Context, json: String) {

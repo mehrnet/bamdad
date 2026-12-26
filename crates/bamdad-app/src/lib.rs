@@ -576,20 +576,21 @@ mod android {
     }
 
     fn register_tunnel_natives(env: &mut jni::JNIEnv, class: &JClass) {
-        use jni::sys::{jboolean, jint};
+        use jni::sys::{jboolean, jint, jlong};
         use jni::NativeMethod;
         use std::os::raw::c_void;
 
         extern "system" fn start(
             _env: jni::JNIEnv,
-            _this: JObject,
+            _class: JClass,
             fd: jint,
             socks_port: jint,
+            generation: jlong,
         ) -> jboolean {
-            tunnel::start(fd, socks_port as u16) as jboolean
+            tunnel::start(fd, socks_port as u16, generation as u64) as jboolean
         }
 
-        extern "system" fn stop(_env: jni::JNIEnv, _this: JObject) {
+        extern "system" fn stop(_env: jni::JNIEnv, _class: JClass) {
             tunnel::stop();
         }
 
@@ -818,7 +819,12 @@ mod android {
         /// service start rejected, establish/tun2socks failure). Not gated by
         /// NATIVE_TUNNEL_ACTIVE: the proxy path never sets that flag, and the
         /// user has to be told that the bar is not actually connected.
-        extern "system" fn proxy_error(mut env: jni::JNIEnv, _class: JClass, message: JString) {
+        extern "system" fn proxy_error(
+            mut env: jni::JNIEnv,
+            _class: JClass,
+            message: JString,
+            generation: jlong,
+        ) {
             let message: String = env
                 .get_string(&message)
                 .map(|value| value.into())
@@ -828,30 +834,47 @@ mod android {
             } else {
                 message
             };
-            controller::proxy_vpn_failed();
-            tunnel::emit_event(EngineEvent::State(bamdad_core::engine::EngineState::Error(
+            tunnel::emit_event(EngineEvent::ProxyError {
                 message,
-            )));
+                generation: generation as u64,
+            });
         }
 
         /// The proxy VpnService established its TUN and spawned the userspace
         /// forwarder. Rust only marks the connection Connected after this,
         /// not when the core's local SOCKS listener first answered.
-        extern "system" fn proxy_ready(_env: jni::JNIEnv, _class: JClass, socks_port: jint) {
+        extern "system" fn proxy_ready(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            socks_port: jint,
+            generation: jlong,
+        ) {
             let socks_port = u16::try_from(socks_port).unwrap_or(0);
-            tunnel::emit_event(EngineEvent::ProxyReady { socks_port });
+            tunnel::emit_event(EngineEvent::ProxyReady {
+                socks_port,
+                generation: generation as u64,
+            });
+        }
+
+        extern "system" fn proxy_generation_current(_env: jni::JNIEnv, _class: JClass, generation: jlong) -> jboolean {
+            controller::proxy_generation_current(generation as u64) as jboolean
         }
 
         let methods = [
             NativeMethod {
                 name: "nativeProxyError".into(),
-                sig: "(Ljava/lang/String;)V".into(),
+                sig: "(Ljava/lang/String;J)V".into(),
                 fn_ptr: proxy_error as *mut c_void,
             },
             NativeMethod {
                 name: "nativeProxyReady".into(),
-                sig: "(I)V".into(),
+                sig: "(IJ)V".into(),
                 fn_ptr: proxy_ready as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeIsCurrentProxyGeneration".into(),
+                sig: "(J)Z".into(),
+                fn_ptr: proxy_generation_current as *mut c_void,
             },
             NativeMethod {
                 name: "nativeSplitAppsSelected".into(),
@@ -860,7 +883,7 @@ mod android {
             },
             NativeMethod {
                 name: "startTunnelNative".into(),
-                sig: "(II)Z".into(),
+                sig: "(IIJ)Z".into(),
                 fn_ptr: start as *mut c_void,
             },
             NativeMethod {
@@ -1265,8 +1288,8 @@ mod android {
         string_activity_call("shareConfig", &payload);
     }
 
-    pub(super) fn start_vpn(port: u16) {
-        android_int_call("startVpn", port as i32);
+    pub(super) fn start_vpn(port: u16, generation: u64) {
+        android_int_long_call("startVpn", port as i32, generation as i64);
     }
 
     pub(super) fn stop_vpn() {
@@ -1277,6 +1300,28 @@ mod android {
         with_activity(|env, class| {
             let method_id = env.get_static_method_id(class, method, "(I)V").ok()?;
             let args = [JValue::Int(value).as_jni()];
+            // SAFETY: method_id was resolved from this exact jclass.
+            let _ = unsafe {
+                env.call_static_method_unchecked(
+                    class,
+                    method_id,
+                    ReturnType::Primitive(Primitive::Void),
+                    &args,
+                )
+            };
+            Some(())
+        });
+    }
+
+    fn android_int_long_call(method: &str, value: i32, generation: i64) {
+        with_activity(|env, class| {
+            let method_id = env
+                .get_static_method_id(class, method, "(IJ)V")
+                .ok()?;
+            let args = [
+                JValue::Int(value).as_jni(),
+                JValue::Long(generation).as_jni(),
+            ];
             // SAFETY: method_id was resolved from this exact jclass.
             let _ = unsafe {
                 env.call_static_method_unchecked(
@@ -1507,8 +1552,8 @@ pub fn scan_qr() {
 pub fn scan_qr() {}
 
 #[cfg(target_os = "android")]
-pub fn start_android_vpn(port: u16) {
-    android::start_vpn(port);
+pub fn start_android_vpn(port: u16, generation: u64) {
+    android::start_vpn(port, generation);
 }
 
 #[cfg(target_os = "android")]
@@ -1587,7 +1632,7 @@ pub(crate) fn android_vpn_captures_app_traffic() -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn start_android_vpn(_port: u16) {}
+pub fn start_android_vpn(_port: u16, _generation: u64) {}
 
 #[cfg(not(target_os = "android"))]
 pub fn stop_android_vpn() {}

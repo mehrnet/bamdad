@@ -1,0 +1,53 @@
+# Connection contract
+
+`Connected` is a claim that **user traffic for the selected mode is actually
+using the intended tunnel**. It is never inferred from a local listener or a
+protocol state alone.
+
+The UI may show `Connected` only while all applicable conditions hold:
+
+1. **Current session.** Every asynchronous result, health failure, platform
+   readiness signal, and error carries the monotonic Rust session id (or is
+   rejected by an explicit phase/session check).
+2. **Core path verified.** A real HTTPS request through the core's local
+   SOCKS inbound succeeds, and the HTTP proxy inbound is verified when
+   configured. DNS-only success through a fixed IP is a failure, not a green
+   warning.
+3. **Platform capture is live.**
+   - Android proxy: `BamdadVpnService` established its TUN, spawned
+     tun2socks, and reports ready with the current session token. A forwarder
+     exit tears the service down and reconnects; it cannot be reused as live.
+   - Android native: the backend reports a real protocol handshake/SA
+     (`UP` for WireGuard/AmneziaWG requires a peer handshake). Periodic
+     captured-path HTTPS health checks run when Bamdad's own traffic is
+     captured; when split tunneling excludes Bamdad, protocol/freshness
+     checks cover the transport.
+   - Desktop system proxy (not tunnel mode): OS proxy enable succeeds before
+     Connected. If OS proxy setup fails, apps are not routed and the attempt
+     fails visibly.
+   - Desktop TUN: the helper TUN is ready, the OS route sends traffic into the
+     TUN (verified against the actual helper/interface address, including
+     server-pushed OpenVPN addresses), and system DNS resolves through the
+     selected resolver. Split tunnels verify their configured routes through
+     the TUN source address.
+4. **Split routing and bypasses are installed.** Route installation failures
+   are fatal rather than silently partially configured.
+5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels
+   must capture IPv6 or fail startup; health checks detect IPv6 leaving the
+   physical interface. Split tunnels leave IPv6 on the physical path by
+   policy.
+6. **Health monitoring is independent of UI attachment.** Android VPNs outlive
+   the activity/UI; health failures stop the core/service and preserve the
+   kill-switch state without requiring an attached Slint window.
+7. **Cleanup is complete on every failure.** Core/helper/forwarder/VpnService
+   processes, VPN slots, OS proxy, routes, DNS, and kill switches are restored
+   or deliberately held according to the kill-switch setting.
+8. **Connectivity/background policy is explicit.** Background Android sessions
+   must not paint stale `Connected` state after a failure detected while no
+   activity was attached.
+
+Desktop kill-switch scope: the desktop app can keep an existing helper TUN in
+place across core restarts. If the privileged helper itself exits, the OS
+restores physical routing; without a privileged sinkhole helper the app cannot
+block traffic on its own. That residual is tracked explicitly rather than
+reported as blocked.

@@ -17,7 +17,13 @@ use bamdad_core::engine::{EngineEvent, LogStream};
 use bamdad_core::paths;
 
 static EVENT_SENDER: OnceLock<Sender<EngineEvent>> = OnceLock::new();
-static CHILD: Mutex<Option<Child>> = Mutex::new(None);
+
+struct ManagedChild {
+    child: Child,
+    generation: u64,
+}
+
+static CHILD: Mutex<Option<ManagedChild>> = Mutex::new(None);
 
 pub fn set_event_sender(sender: Sender<EngineEvent>) {
     let _ = EVENT_SENDER.set(sender);
@@ -58,7 +64,7 @@ fn binary_path() -> Option<std::path::PathBuf> {
 }
 
 /// Start tun2socks against the already-established TUN descriptor.
-pub fn start(fd: i32, socks_port: u16) -> bool {
+pub fn start(fd: i32, socks_port: u16, generation: u64) -> bool {
     stop();
 
     let Some(binary) = binary_path() else {
@@ -120,28 +126,31 @@ pub fn start(fd: i32, socks_port: u16) -> bool {
     }
 
     log(format!("tun2socks running (pid {:?})", child.id()));
-    *CHILD.lock().unwrap() = Some(child);
-    spawn_monitor();
+    *CHILD.lock().unwrap() = Some(ManagedChild { child, generation });
+    spawn_monitor(generation);
     true
 }
 
-/// Watch for an unexpected tunnel exit. The VPN is intentionally left up:
-/// stopping it would let apps fall back to the physical network and leak.
-fn spawn_monitor() {
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(2));
+/// Watch for an unexpected tunnel exit. A stale monitor from a previous
+/// generation exits as soon as it sees the slot now belongs to a newer child.
+fn spawn_monitor(generation: u64) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(500));
         let mut slot = CHILD.lock().unwrap();
-        let Some(child) = slot.as_mut() else {
+        let Some(managed) = slot.as_mut() else {
             return;
         };
-        match child.try_wait() {
+        if managed.generation != generation {
+            return;
+        }
+        match managed.child.try_wait() {
             Ok(Some(status)) => {
                 log(format!(
                     "tun2socks exited unexpectedly ({status}); reporting failure"
                 ));
                 *slot = None;
                 drop(slot);
-                emit_event(EngineEvent::ProxyForwarderFailed);
+                emit_event(EngineEvent::ProxyForwarderFailed { generation });
                 return;
             }
             Ok(None) => {}
@@ -190,12 +199,12 @@ fn spawn_reader<R: Read + Send + 'static>(reader: R) {
 /// Stop the tunnel process, if any.
 pub fn stop() {
     let mut slot = CHILD.lock().unwrap();
-    let Some(mut child) = slot.take() else {
+    let Some(mut managed) = slot.take() else {
         return;
     };
     log("stopping tun2socks");
-    let _ = child.kill();
-    match child.wait() {
+    let _ = managed.child.kill();
+    match managed.child.wait() {
         Ok(status) => log(format!("tun2socks stopped ({status})")),
         Err(error) => log(format!("tun2socks wait failed: {error}")),
     }

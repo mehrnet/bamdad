@@ -177,6 +177,10 @@ class TunnelService : Service() {
         pollingJob?.cancel()
         pollingJob = scope.launch {
             var upPolls = 0
+            var lastHandshakeSeen = 0L
+            var lastRxSeen = 0L
+            var lastTxSeen = 0L
+            var stalledSince = 0L
             while (isActive) {
                 delay(1_000)
                 val status = TunnelController.status()
@@ -219,6 +223,31 @@ class TunnelService : Service() {
                 } else if (status.state == TunnelState.UP && status.lastHandshake > 0) {
                     if (upPolls == 0) log("handshake established")
                     upPolls++
+                    val now = System.currentTimeMillis()
+                    val captured = MainActivity.vpnCapturesAppTraffic()
+                    if (captured ||
+                        status.lastHandshake != lastHandshakeSeen ||
+                        status.rxBytes > lastRxSeen
+                    ) {
+                        stalledSince = 0L
+                    } else if (status.txBytes > lastTxSeen) {
+                        if (stalledSince == 0L) stalledSince = now
+                    }
+                    lastHandshakeSeen = status.lastHandshake
+                    lastRxSeen = status.rxBytes
+                    lastTxSeen = status.txBytes
+                    if (!captured && stalledSince != 0L && now - stalledSince >= 45_000L) {
+                        log("WireGuard peer stopped responding while outbound traffic was active")
+                        publish(
+                            profile,
+                            TunnelStatus(
+                                state = TunnelState.ERROR,
+                                error = "WireGuard peer stopped responding. Check the endpoint and network.",
+                            ),
+                        )
+                        TunnelController.disconnect()
+                        break
+                    }
                     publish(profile, status)
                     continue
                 } else if (status.state == TunnelState.UP) {

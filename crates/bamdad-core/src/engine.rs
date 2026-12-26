@@ -52,10 +52,18 @@ pub enum EngineEvent {
     /// both live and user traffic can enter the core.
     ProxyReady {
         socks_port: u16,
+        generation: u64,
+    },
+    /// Android proxy mode: the VpnService or forwarder reported a failure.
+    ProxyError {
+        message: String,
+        generation: u64,
     },
     /// Android proxy mode: the userspace forwarder exited unexpectedly while
     /// the VpnService TUN may still be present.
-    ProxyForwarderFailed,
+    ProxyForwarderFailed {
+        generation: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
