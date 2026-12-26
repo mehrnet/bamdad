@@ -482,6 +482,10 @@ void connect(const std::string &profile, const std::string &username,
              const std::string &password, const std::string &private_key_password,
              const std::string &gui_version, bool probe) {
   std::lock_guard<std::mutex> lock(g_thread_mutex);
+  // Bump the generation before joining the old worker so stale callbacks are
+  // already invalid while we wait for it to unwind.
+  const std::uint64_t generation =
+      g_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
   if (g_thread.joinable()) {
     // Never join a live client without stopping it: a connected session would
     // make this call block forever and keep the old core alive next to the new
@@ -490,8 +494,6 @@ void connect(const std::string &profile, const std::string &username,
     if (Client *old = g_client.load()) old->stop();
     g_thread.join();
   }
-  const std::uint64_t generation =
-      g_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
   g_stop.store(false);
   {
     std::lock_guard<std::mutex> done(g_done_mutex);
@@ -585,6 +587,9 @@ std::string eval(const std::string &profile) {
 void set_vm_and_service(JavaVM *vm, jobject service) {
   g_vm = vm;
   if (!vm || !service) return;
+  // A new live service or probe invalidates callbacks from any previous core
+  // before the JNI target changes.
+  g_generation.fetch_add(1, std::memory_order_acq_rel);
 
   JNIEnv *env = nullptr;
   if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) return;

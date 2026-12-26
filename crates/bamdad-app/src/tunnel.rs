@@ -89,7 +89,20 @@ pub fn start(fd: i32, socks_port: u16, generation: u64) -> bool {
         binary.display()
     ));
 
-    let mut child = match Command::new(&binary)
+    let mut command = Command::new(&binary);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Android may kill the app process while tun2socks is running; make
+        // sure the forwarder (and its duplicated TUN fd) dies with it.
+        unsafe {
+            command.pre_exec(|| {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                Ok(())
+            });
+        }
+    }
+    let mut child = match command
         .arg("--device")
         .arg("fd://0")
         .arg("--proxy")
@@ -128,6 +141,33 @@ pub fn start(fd: i32, socks_port: u16, generation: u64) -> bool {
     log(format!("tun2socks running (pid {:?})", child.id()));
     *CHILD.lock().unwrap() = Some(ManagedChild { child, generation });
     spawn_monitor(generation);
+    true
+}
+
+/// Reuses the live tun2socks child for a new connection generation after an
+/// Android VpnService reconnect. The old monitor sees the generation change
+/// and exits; a monitor watching the new token detects a later forwarder exit.
+pub fn update_generation(generation: u64) -> bool {
+    let mut slot = CHILD.lock().unwrap();
+    let (alive, changed) = {
+        let Some(managed) = slot.as_mut() else {
+            return false;
+        };
+        let alive = matches!(managed.child.try_wait(), Ok(None));
+        let changed = alive && managed.generation != generation;
+        if changed {
+            managed.generation = generation;
+        }
+        (alive, changed)
+    };
+    if !alive {
+        *slot = None;
+        return false;
+    }
+    drop(slot);
+    if changed {
+        spawn_monitor(generation);
+    }
     true
 }
 

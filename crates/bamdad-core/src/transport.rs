@@ -80,6 +80,9 @@ pub struct TunnelProfile {
     pub auth_user: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_pass: Option<String>,
+    /// Monotonic Rust connection session that requested this backend start.
+    #[serde(default)]
+    pub session: u64,
 }
 
 fn default_accent() -> String {
@@ -102,4 +105,7 @@ pub struct TunnelStatus {
     /// Profile the backend belongs to; empty when the sender cannot know it.
     #[serde(default)]
     pub profile_id: String,
+    /// Session that started this backend; stale events from old attempts are rejected.
+    #[serde(default)]
+    pub session: u64,
 }

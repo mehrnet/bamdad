@@ -45,6 +45,14 @@ The UI may show `Connected` only while all applicable conditions hold:
 8. **Connectivity/background policy is explicit.** Background Android sessions
    must not paint stale `Connected` state after a failure detected while no
    activity was attached.
+9. **Native callbacks are session-tokenized.** Android and desktop asynchronous
+   responses must carry the session/generation that started them; newer
+   attempts reject old status, error, consent, and forwarder events.
+10. **Control/setup failures fail closed.** Helper DNS/route/address setup,
+   control-file acknowledgements, native tunnel address replacement, and
+   Android native DNS/Android VPN option errors are fatal or explicitly
+   corrected before `Connected` is shown; split/allow policies must not widen
+   to unintended capture.
 
 Desktop kill-switch scope: the desktop app can keep an existing helper TUN in
 place across core restarts. If the privileged helper itself exits, the OS

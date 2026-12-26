@@ -37,7 +37,6 @@ class BamdadVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopping = true
-            startRequested = false
             Log.i(TAG, "stop action received")
             stopTunnel()
             stopSelf()
@@ -47,8 +46,9 @@ class BamdadVpnService : VpnService() {
         stopping = false
         val requestedPort = intent?.getIntExtra(EXTRA_SOCKS_PORT, 0) ?: 0
         val requestedGeneration = intent?.getLongExtra(EXTRA_GENERATION, 0L) ?: 0L
-        val fromApp = startRequested && requestedPort > 0 && requestedGeneration > 0
-        startRequested = false
+        // Per-intent extras identify an app-authorized start; a shared boolean
+        // could be consumed by an older queued intent and drop the current one.
+        val fromApp = requestedPort > 0 && requestedGeneration > 0
         if (!fromApp && !running) {
             // Android's Always-on VPN can start this service with no profile.
             // There is no core to forward to yet, so do not establish an
@@ -71,13 +71,38 @@ class BamdadVpnService : VpnService() {
         ) {
             stopTunnel()
         }
-        startForegroundNotification()
+        if (!startForegroundNotification()) {
+            MainActivity.nativeProxyError(
+                "Could not start the VPN notification",
+                socksGeneration,
+            )
+            stopTunnel()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!running) {
             startTunnel()
         } else if (fromApp) {
-            // A reconnect reuses the live VpnService/tun2socks path; report
-            // ready with the session token instead of waiting forever.
-            MainActivity.nativeProxyReady(socksPort, socksGeneration)
+            // A reconnect can reuse the live VpnService/TUN, but the Rust
+            // forwarder monitor must be retargeted to this session token. If
+            // tun2socks already died, rebuild the TUN instead of reporting a
+            // dead forwarder as ready.
+            if (MainActivity.updateTunnelGenerationNative(socksGeneration)) {
+                runningGeneration = socksGeneration
+                MainActivity.nativeProxyReady(socksPort, socksGeneration)
+            } else {
+                Log.w(TAG, "traffic forwarder was gone on reuse; rebuilding TUN")
+                stopTunnel()
+                if (!startForegroundNotification()) {
+                    MainActivity.nativeProxyError(
+                        "Could not start the VPN notification",
+                        socksGeneration,
+                    )
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startTunnel()
+            }
         }
         // Do not resurrect a VPN after the user explicitly disconnects.
         return START_NOT_STICKY
@@ -240,30 +265,41 @@ class BamdadVpnService : VpnService() {
     override fun onDestroy() {
         Log.i(TAG, "service destroyed")
         val unexpected = running && !stopping
-        instance = null
+        val generation = if (runningGeneration > 0L) runningGeneration else socksGeneration
+        if (instance === this) {
+            instance = null
+        }
         stopTunnel()
         if (unexpected) {
             // The system tore down the forwarding service without a user
-            // stop or an onRevoke callback. Hand the slot state to Rust so the
-            // connection machine can report/recover instead of showing stale
-            // "connected" state.
-            MainActivity.nativeVpnRevoked("proxy-service-destroyed")
+            // stop or an onRevoke callback. Report it as an internal proxy
+            // failure so Rust reconnects / arms the kill switch instead of
+            // treating another VPN as the owner and stopping the sinkhole.
+            MainActivity.nativeProxyError(
+                "Android VPN service stopped unexpectedly",
+                generation,
+            )
         }
         super.onDestroy()
     }
 
     private fun notificationText(): String = "↓ $downText   ↑ $upText"
 
-    private fun startForegroundNotification() {
-        BamdadNotification.startForeground(
-            this,
-            BamdadNotification.TUNNEL_ID,
-            activeProfile,
-            notificationText(),
-            NativeLocale.string(this, R.string.transport_proxy),
-            activeAccent,
-        )
-    }
+    private fun startForegroundNotification(): Boolean =
+        try {
+            BamdadNotification.startForeground(
+                this,
+                BamdadNotification.TUNNEL_ID,
+                activeProfile,
+                notificationText(),
+                NativeLocale.string(this, R.string.transport_proxy),
+                activeAccent,
+            )
+            true
+        } catch (error: Throwable) {
+            Log.e(TAG, "could not start the VPN foreground notification", error)
+            false
+        }
 
     private fun refreshNotification() {
         BamdadNotification.update(
@@ -286,9 +322,6 @@ class BamdadVpnService : VpnService() {
 
         @Volatile
         private var instance: BamdadVpnService? = null
-        /** A foreground start was requested by the app (not by Always-on VPN). */
-        @Volatile
-        private var startRequested = false
 
         @Volatile
         private var activeProfile: String = ""
@@ -320,7 +353,6 @@ class BamdadVpnService : VpnService() {
         fun protectSocket(fd: Int): Boolean = instance?.protect(fd) == true
 
         fun start(context: Context, socksPort: Int, generation: Long) {
-            startRequested = true
             Log.i(TAG, "start requested (socks $socksPort generation $generation)")
             val intent = Intent(context, BamdadVpnService::class.java)
                 .putExtra(EXTRA_SOCKS_PORT, socksPort)

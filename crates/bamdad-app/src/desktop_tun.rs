@@ -37,8 +37,7 @@ static LIFECYCLE: Mutex<()> = Mutex::new(());
 /// Fixed IPv4/IPv6 addresses the desktop helper assigns to its TUN before
 /// native OpenVPN replaces them with server-pushed addresses.
 pub const TUN_ADDRESS_V4: std::net::Ipv4Addr = std::net::Ipv4Addr::new(10, 255, 0, 1);
-pub const TUN_ADDRESS_V6: std::net::Ipv6Addr =
-    std::net::Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
+pub const TUN_ADDRESS_V6: std::net::Ipv6Addr = std::net::Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 1);
 
 /// How long the user has to approve the elevation prompt and the helper has to
 /// configure the device. Country bypass lists can contain thousands of routes,
@@ -380,6 +379,24 @@ fn sidecar_args(socks_port: u16) -> Vec<String> {
     ]
 }
 
+/// Adds split-tunnel route arguments. IPv6 routes must use `--route6` so the
+/// helpers assign an IPv6 address to the TUN and install the route with the
+/// IPv6 routing table instead of rejecting or silently dropping it.
+fn push_route_args(args: &mut Vec<String>, routes: &[String]) {
+    for raw in routes {
+        let cidr = raw.trim();
+        if cidr.is_empty() {
+            continue;
+        }
+        args.push(if cidr.contains(':') {
+            "--route6".into()
+        } else {
+            "--route".into()
+        });
+        args.push(cidr.to_string());
+    }
+}
+
 /// Starts the tunnel and returns a human readable description for the log.
 pub fn start(
     socks_port: u16,
@@ -388,7 +405,7 @@ pub fn start(
     routes: &[String],
 ) -> Result<String, String> {
     let _lifecycle = LIFECYCLE.lock().unwrap();
-    stop_locked();
+    stop_locked()?;
 
     if !supported() {
         return Err("tunnel mode is not implemented on this platform".to_string());
@@ -439,10 +456,7 @@ pub fn start(
         args.push("--gid".into());
         args.push(unsafe { libc::getegid() }.to_string());
     }
-    for cidr in routes {
-        args.push("--route".into());
-        args.push(cidr.clone());
-    }
+    push_route_args(&mut args, routes);
     if routes.is_empty() {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         args.push("--default".into());
@@ -489,11 +503,20 @@ pub fn start(
         if state.is_file() {
             // The helpers write the state file only after the payload sidecar
             // has been spawned; on Windows the PowerShell launcher has already
-            // exited after UAC started the independent helper.
-            if let Ok(Some(status)) = child.try_wait() {
-                if !status.success() && !cfg!(target_os = "windows") {
-                    return Err(format!("tunnel helper exited with {status}{}", log_tail()));
+            // exited after UAC started the independent helper. On Unix the
+            // helper must still be alive: an early clean exit means its child
+            // already died and routing may have been torn down.
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if !cfg!(target_os = "windows") || !status.success() {
+                        return Err(format!(
+                            "tunnel helper exited before the tunnel was active ({status}){}",
+                            log_tail()
+                        ));
+                    }
                 }
+                Ok(None) => {}
+                Err(error) => return Err(format!("tunnel helper: {error}")),
             }
             *ACTIVE.lock().unwrap() = Some(child);
             *LIVE.lock().unwrap() = Some(LiveControl {
@@ -546,7 +569,7 @@ pub fn start_native_openvpn(
     routes: &[String],
 ) -> Result<String, String> {
     let _lifecycle = LIFECYCLE.lock().unwrap();
-    stop_locked();
+    stop_locked()?;
 
     if !supported() {
         return Err("tunnel mode is not implemented on this platform".to_string());
@@ -598,10 +621,7 @@ pub fn start_native_openvpn(
         args.push("--gid".into());
         args.push(unsafe { libc::getegid() }.to_string());
     }
-    for cidr in routes {
-        args.push("--route".into());
-        args.push(cidr.clone());
-    }
+    push_route_args(&mut args, routes);
     if routes.is_empty() {
         #[cfg(target_os = "macos")]
         args.push("--default".into());
@@ -621,6 +641,10 @@ pub fn start_native_openvpn(
         args.push("--dns".into());
         args.push(server.clone());
     }
+    // OpenVPN3 expects raw utun frames (it handles the Darwin 4-byte address
+    // family prefix itself). Passing the utun fd directly avoids double framing.
+    #[cfg(target_os = "macos")]
+    args.push("--raw-tun".into());
     args.push("--exec".into());
     args.push(sidecar.display().to_string());
     args.extend([
@@ -658,6 +682,21 @@ pub fn start_native_openvpn(
         if !state_ready && state.is_file() {
             state_ready = true;
         }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                // The helper stays alive for the whole session (native TUN is
+                // not implemented through the Windows launcher). A clean exit
+                // before ready still means the sidecar/tunnel is already gone;
+                // treating status 0 as "still starting" hung Connecting for the
+                // entire 180-second readiness timeout.
+                return Err(format!(
+                    "native tunnel helper exited before ready ({status}){}",
+                    log_tail()
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => return Err(format!("tunnel helper: {error}")),
+        }
         if state_ready && ready.is_file() {
             *ACTIVE.lock().unwrap() = Some(child);
             *LIVE.lock().unwrap() = Some(LiveControl {
@@ -667,15 +706,6 @@ pub fn start_native_openvpn(
             return Ok(format!(
                 "native OpenVPN tunnel up via helper TUN (stats 127.0.0.1:{stats_port})"
             ));
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return Err(format!("tunnel helper exited with {status}{}", log_tail()));
-                }
-            }
-            Ok(None) => {}
-            Err(error) => return Err(format!("tunnel helper: {error}")),
         }
         if Instant::now() >= deadline {
             let _ = fs::write(&stop, b"stop");
@@ -690,20 +720,23 @@ pub fn start_native_openvpn(
 /// Stops the helper (which restores routing) and the sidecar.
 pub fn stop() {
     let _lifecycle = LIFECYCLE.lock().unwrap();
-    stop_locked();
+    if let Err(error) = stop_locked() {
+        eprintln!("bamdad: {error}");
+    }
 }
 
-fn stop_locked() {
+fn stop_locked() -> Result<(), String> {
     *LIVE.lock().unwrap() = None;
     let stop = stop_path();
     let state = state_path();
-    if fs::create_dir_all(paths::run_dir()).is_err() {
-        return;
-    }
+    fs::create_dir_all(paths::run_dir())
+        .map_err(|error| format!("create {}: {error}", paths::run_dir().display()))?;
     // The stop file works across the privilege boundary and for a helper
-    // started by an earlier app process.
+    // started by an earlier app process. Never remove it before the helper has
+    // observed it and restored routing/DNS.
     let _ = fs::write(&stop, b"stop");
 
+    let mut timed_out = false;
     let child = ACTIVE.lock().unwrap().take();
     if let Some(mut child) = child {
         let deadline = Instant::now() + STOP_TIMEOUT;
@@ -711,6 +744,7 @@ fn stop_locked() {
             match child.try_wait() {
                 Ok(Some(_)) | Err(_) => break,
                 Ok(None) if Instant::now() >= deadline => {
+                    timed_out = true;
                     let _ = child.kill();
                     let _ = child.wait();
                     break;
@@ -725,12 +759,23 @@ fn stop_locked() {
     while state.is_file() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(25));
     }
+    if state.is_file() || timed_out {
+        return Err(
+            "desktop tunnel helper did not finish restoring routing/DNS; recovery state retained"
+                .to_string(),
+        );
+    }
+    // The helper restored cleanly and removed its state file. Remove the
+    // remaining control/stop markers now; while it is alive they must stay.
     let _ = fs::remove_file(&stop);
-    let _ = fs::remove_file(&bypass_path());
+    let _ = fs::remove_file(bypass_path());
     let _ = fs::remove_file(control_path());
     let _ = fs::remove_file(control_ack_path());
-    // A stale state file would make the next start think the tunnel is ready.
-    let _ = fs::remove_file(&state);
+    let run = paths::run_dir();
+    let _ = fs::remove_file(run.join("ovpn-native.control"));
+    let _ = fs::remove_file(run.join("ovpn-native.ack"));
+    let _ = fs::remove_file(run.join("ovpn-native.ready"));
+    Ok(())
 }
 
 fn log_tail() -> String {
@@ -897,6 +942,27 @@ mod tests {
         assert!(args.iter().any(|arg| arg == "--device"));
         assert!(args.iter().any(|arg| arg == "--proxy"));
         assert!(!args.iter().any(|arg| arg == "-device" || arg == "-proxy"));
+    }
+
+    #[test]
+    fn route_args_separate_ipv4_and_ipv6_split_routes() {
+        let mut args = Vec::new();
+        push_route_args(
+            &mut args,
+            &[
+                "198.51.100.0/24".to_string(),
+                "2001:db8::/32".to_string(),
+            ],
+        );
+        assert_eq!(
+            args,
+            vec![
+                "--route",
+                "198.51.100.0/24",
+                "--route6",
+                "2001:db8::/32"
+            ]
+        );
     }
 
     #[test]

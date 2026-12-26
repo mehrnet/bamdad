@@ -48,6 +48,7 @@ slint = { version = "1.18", default-features = false, features = [
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+libc = "0.2"
 slint = { version = "1.18", default-features = false, features = [
     "std",
     "compat-1-2",

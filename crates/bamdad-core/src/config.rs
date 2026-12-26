@@ -376,6 +376,7 @@ impl Profile {
             accent: "cyan".to_string(),
             auth_user: self.auth_user.clone(),
             auth_pass: self.auth_pass.clone(),
+            session: 0,
         })
     }
 
@@ -694,12 +695,14 @@ impl Store {
             // Link-based profiles are generated artifacts: re-render them so
             // transport/config fixes (for example XHTTP settings) reach users
             // without requiring a re-import.
-            if profile.is_proxy() {
+            if profile.is_proxy() && !profile.config_customized {
                 if let Some(source) = profile.source.clone() {
                     if !source.trim().is_empty() {
                         if let Ok(spec) = crate::link::parse(Some(&profile.name), &source) {
                             let mut core = profile.core;
-                            if matches!(spec.network.as_str(), "xhttp" | "splithttp")
+                            if !spec.plugin.is_empty() {
+                                core = CoreKind::SingBox;
+                            } else if matches!(spec.network.as_str(), "xhttp" | "splithttp")
                                 && core == CoreKind::SingBox
                             {
                                 core = CoreKind::Xray;
@@ -1255,15 +1258,17 @@ fn ensure_dns_route(
                 .and_then(|servers| servers.first())
                 .and_then(|server| server.get("tag"))
                 .and_then(Value::as_str)
-                .unwrap_or("dns-1")
-                .to_string();
+                .filter(|tag| !tag.is_empty())
+                .map(ToOwned::to_owned);
 
             if !object.contains_key("route") {
                 object.insert("route".into(), json!({ "rules": [] }));
             }
             if let Some(route) = object.get_mut("route").and_then(Value::as_object_mut) {
                 if !route.contains_key("default_domain_resolver") {
-                    route.insert("default_domain_resolver".into(), json!(resolver_tag));
+                    if let Some(resolver_tag) = resolver_tag {
+                        route.insert("default_domain_resolver".into(), json!(resolver_tag));
+                    }
                 }
                 let rules = route
                     .entry("rules".to_string())
@@ -1322,12 +1327,17 @@ pub fn prepare_config(
             let Some(inbound) = inbound.as_object_mut() else {
                 continue;
             };
-            let tag = inbound.get("tag").and_then(Value::as_str).unwrap_or("");
+            let tag = inbound
+                .get("tag")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let protocol = inbound
                 .get("protocol")
                 .or_else(|| inbound.get("type"))
                 .and_then(Value::as_str)
-                .unwrap_or("");
+                .unwrap_or("")
+                .to_string();
             let is_mixed = protocol == "mixed";
             let port_key = if core == CoreKind::Xray {
                 "port"
@@ -1335,6 +1345,38 @@ pub fn prepare_config(
                 "listen_port"
             };
 
+            if is_mixed
+                || tag == "socks"
+                || protocol == "socks"
+                || tag == "http"
+                || protocol == "http"
+            {
+                // These managed listeners are consumed by the app itself and
+                // local system proxy without credentials. Force loopback and
+                // no-auth so a custom config cannot expose the local proxy on
+                // all interfaces or require credentials the app never sends.
+                inbound.insert("listen".into(), json!("127.0.0.1"));
+                if core == CoreKind::Xray {
+                    match protocol.as_str() {
+                        "http" => {
+                            inbound.insert("settings".into(), json!({}));
+                        }
+                        _ => {
+                            let inbound_settings = inbound
+                                .entry("settings".to_string())
+                                .or_insert_with(|| json!({}));
+                            if !inbound_settings.is_object() {
+                                *inbound_settings = json!({});
+                            }
+                            if let Some(object) = inbound_settings.as_object_mut() {
+                                object.insert("auth".into(), json!("noauth"));
+                            }
+                        }
+                    }
+                } else {
+                    inbound.remove("users");
+                }
+            }
             if is_mixed {
                 inbound.insert(port_key.into(), json!(settings.http_port));
                 has_http = true;

@@ -54,6 +54,7 @@ data class TunnelProfile(
     val accent: String = "cyan",
     val authUser: String = "",
     val authPass: String = "",
+    val session: Long = 0L,
 ) {
     companion object {
         fun fromJson(text: String): TunnelProfile {
@@ -71,6 +72,7 @@ data class TunnelProfile(
                 accent = json.optString("accent", "cyan"),
                 authUser = json.optString("auth_user"),
                 authPass = json.optString("auth_pass"),
+                session = json.optLong("session", 0L),
             )
         }
     }
@@ -93,10 +95,13 @@ data class TunnelStatus(
     val localAddress: String = "",
     val lastHandshake: Long = 0L,
     val error: String? = null,
+    val session: Long = 0L,
 ) {
-    fun toJson(profileId: String = ""): String = JSONObject().apply {
+    fun toJson(profileId: String = "", sessionToken: Long = 0L): String = JSONObject().apply {
         put("state", state.name.lowercase())
         if (profileId.isNotEmpty()) put("profile_id", profileId)
+        val token = if (sessionToken != 0L) sessionToken else session
+        if (token != 0L) put("session", token)
         put("rx_bytes", rxBytes)
         put("tx_bytes", txBytes)
         put("endpoint", endpoint)

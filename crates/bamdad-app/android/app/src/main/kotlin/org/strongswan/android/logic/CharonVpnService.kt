@@ -120,8 +120,14 @@ class CharonVpnService : VpnService() {
             context.startService(intent)
         }
 
-        /** True once the service is gone and the VPN slot is free. */
-        fun released(): Boolean = instance == null
+        /**
+         * True once the service is gone and any asynchronous charon teardown
+         * has completed, so a new initializeCharon cannot race a late deinit.
+         */
+        @Volatile
+        private var deinitPending = false
+
+        fun released(): Boolean = instance == null && !deinitPending
 
         fun stop(context: Context) {
             instance?.let { service ->
@@ -205,12 +211,14 @@ class CharonVpnService : VpnService() {
     // --------------------------------------------------------------- connect
 
     private fun connect(xml: String, fallbackUser: String, fallbackPass: String) {
+        if (stopping || instance !== this) return
         val config = IpSecConfig.parse(xml)
         if (config.server.isBlank()) {
             fail("profile has no gateway address")
             return
         }
         loadCredentials(config)
+        if (stopping || instance !== this) return
 
         val appDir = File(filesDir, "ipsec").apply { mkdirs() }
         val builder = Builder()
@@ -235,6 +243,12 @@ class CharonVpnService : VpnService() {
             return
         }
         initialized = true
+        if (stopping || instance !== this) {
+            // stop() raced the native initializeCharon call; tear it down
+            // before it can initiate a session for a dead service.
+            shutdown()
+            return
+        }
 
         val user = config.username ?: fallbackUser.takeIf { it.isNotBlank() }
         val pass = config.password ?: fallbackPass.takeIf { it.isNotBlank() }
@@ -327,6 +341,7 @@ class CharonVpnService : VpnService() {
 
     /** Called by charon on every state change (see charonservice.h). */
     fun updateStatus(code: Int) {
+        if (stopping || instance !== this) return
         Log.i(TAG, "state: $code")
         when (code) {
             CHILD_SA_UP -> {
@@ -361,6 +376,7 @@ class CharonVpnService : VpnService() {
     // ---------------------------------------------------------------- helpers
 
     private fun publish(newState: TunnelState, message: String? = null) {
+        if (instance !== this) return
         state = newState
         error = message
         Log.i(TAG, "state -> ${newState.name}" + (message?.let { " ($it)" } ?: ""))
@@ -377,13 +393,18 @@ class CharonVpnService : VpnService() {
     private fun shutdown() {
         if (initialized) {
             initialized = false
+            deinitPending = true
             Log.i(TAG, "deinit: start")
             // charon's teardown can block while it winds down its threads.
             // Never let that hold up the caller: the VpnService is stopped
             // right after this, which is what actually removes the tun.
             Thread {
-                synchronized(charonLock) { runCatching { deinitializeCharon() } }
-                Log.i(TAG, "deinit: done")
+                try {
+                    synchronized(charonLock) { runCatching { deinitializeCharon() } }
+                } finally {
+                    deinitPending = false
+                    Log.i(TAG, "deinit: done")
+                }
             }.apply { isDaemon = true }.start()
         }
     }
@@ -412,28 +433,29 @@ class CharonVpnService : VpnService() {
         private val newBuilder: () -> VpnService.Builder,
     ) {
         private var established: VpnService.Builder? = null
+        private var sawIpv6 = false
+        private val dnsServers = mutableListOf<String>()
 
         @Synchronized
         fun addAddress(address: String, prefixLength: Int): Boolean = runCatching {
+            if (address.contains(':') || prefixLength > 32) sawIpv6 = true
             builder.addAddress(address, prefixLength)
             true
         }.getOrDefault(false)
 
         @Synchronized
         fun addRoute(address: String, prefixLength: Int): Boolean = runCatching {
+            if (address.contains(':') || prefixLength > 32) sawIpv6 = true
             // API 33 subtracts the bypass set in establish(). Older releases
             // have no excludeRoute, so the pushed route is cut into its
             // complement prefixes here.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ||
+                TunnelOptions.bypass.isEmpty()
+            ) {
                 builder.addRoute(address, prefixLength)
             } else {
-                val routed = TunnelOptions.bypassRoutes("$address/$prefixLength")
-                if (routed.isEmpty()) {
-                    builder.addRoute(address, prefixLength)
-                } else {
-                    for (route in routed) {
-                        builder.addRoute(InetAddress.getByName(route.address), route.prefix)
-                    }
+                for (route in TunnelOptions.bypassRoutes("$address/$prefixLength")) {
+                    builder.addRoute(InetAddress.getByName(route.address), route.prefix)
                 }
             }
             true
@@ -441,11 +463,9 @@ class CharonVpnService : VpnService() {
 
         @Synchronized
         fun addDnsServer(address: String): Boolean = runCatching {
-            // A custom DNS list replaces the gateway's; TunnelOptions.apply
-            // adds it just before establish().
-            if (TunnelOptions.dns.isEmpty()) {
-                builder.addDnsServer(address)
-            }
+            // Defer until establish() so IPv6 DNS filtering knows which
+            // address families the negotiated tunnel actually routes.
+            if (address.isNotBlank()) dnsServers.add(address)
             true
         }.getOrDefault(false)
 
@@ -457,10 +477,29 @@ class CharonVpnService : VpnService() {
 
         @Synchronized
         fun establish(): Int {
-            val optionsError = TunnelOptions.apply(builder, selfPackage)
+            val optionsError = TunnelOptions.apply(builder, selfPackage, sawIpv6)
             if (optionsError != null) {
                 Log.w(TAG, "VPN options failed: $optionsError")
                 return -1
+            }
+            if (TunnelOptions.dns.isEmpty()) {
+                var added = 0
+                for (server in dnsServers) {
+                    if (!sawIpv6 && server.contains(':')) {
+                        Log.w(TAG, "skipping pushed IPv6 DNS $server without IPv6 routes")
+                        continue
+                    }
+                    if (runCatching { builder.addDnsServer(server) }.isSuccess) {
+                        added++
+                    }
+                }
+                if (added == 0) {
+                    val fallbackError = TunnelOptions.addFallbackDns(builder, sawIpv6)
+                    if (fallbackError != null) {
+                        Log.w(TAG, "fallback DNS failed: $fallbackError")
+                        return -1
+                    }
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 for (cidr in TunnelOptions.bypass) {

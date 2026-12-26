@@ -11,6 +11,7 @@
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
+use std::sync::Mutex;
 
 use crate::error::{CoreError, Result};
 
@@ -20,20 +21,19 @@ pub struct ProxySettings {
     pub http_port: u16,
 }
 
+static OP_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn enable(settings: ProxySettings) -> Result<()> {
+    let _guard = OP_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     platform_enable(settings)
 }
 
 pub fn disable() -> Result<()> {
+    let _guard = OP_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     platform_disable()
 }
 
-#[cfg(any(
-    test,
-    target_os = "linux",
-    target_os = "macos",
-    target_os = "windows"
-))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlannedCommand {
     program: &'static str,
@@ -41,12 +41,7 @@ struct PlannedCommand {
     best_effort: bool,
 }
 
-#[cfg(any(
-    test,
-    target_os = "linux",
-    target_os = "macos",
-    target_os = "windows"
-))]
+#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl PlannedCommand {
     fn new(program: &'static str, args: &[&str]) -> Self {
         Self {
@@ -120,7 +115,12 @@ fn linux_enable_plan(settings: ProxySettings, backend: LinuxProxyBackend) -> Vec
                 ),
                 PlannedCommand::new(
                     "gsettings",
-                    &["set", "org.gnome.system.proxy.socks", "port", socks_port.as_str()],
+                    &[
+                        "set",
+                        "org.gnome.system.proxy.socks",
+                        "port",
+                        socks_port.as_str(),
+                    ],
                 ),
                 PlannedCommand::new(
                     "gsettings",
@@ -128,7 +128,12 @@ fn linux_enable_plan(settings: ProxySettings, backend: LinuxProxyBackend) -> Vec
                 ),
                 PlannedCommand::new(
                     "gsettings",
-                    &["set", "org.gnome.system.proxy.http", "port", http_port.as_str()],
+                    &[
+                        "set",
+                        "org.gnome.system.proxy.http",
+                        "port",
+                        http_port.as_str(),
+                    ],
                 ),
                 PlannedCommand::new(
                     "gsettings",
@@ -136,7 +141,12 @@ fn linux_enable_plan(settings: ProxySettings, backend: LinuxProxyBackend) -> Vec
                 ),
                 PlannedCommand::new(
                     "gsettings",
-                    &["set", "org.gnome.system.proxy.https", "port", http_port.as_str()],
+                    &[
+                        "set",
+                        "org.gnome.system.proxy.https",
+                        "port",
+                        http_port.as_str(),
+                    ],
                 ),
             ]
         }
@@ -207,17 +217,66 @@ fn linux_disable_plan(backend: LinuxProxyBackend) -> Vec<PlannedCommand> {
     }
 }
 
+#[cfg(any(test, target_os = "linux"))]
+fn linux_desktop_is_kde() -> bool {
+    if std::env::var("KDE_FULL_SESSION")
+        .map(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("false"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let current = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if current
+        .split(':')
+        .any(|part| matches!(part.to_ascii_lowercase().as_str(), "kde" | "plasma"))
+    {
+        return true;
+    }
+    std::env::var("DESKTOP_SESSION")
+        .map(|value| {
+            let value = value.to_ascii_lowercase();
+            value.contains("kde") || value.contains("plasma")
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn choose_linux_backend(
+    kde_session: bool,
+    has_gsettings: bool,
+    has_kwriteconfig6: bool,
+    has_kwriteconfig5: bool,
+) -> Option<LinuxProxyBackend> {
+    let kde = || {
+        if has_kwriteconfig6 {
+            Some(LinuxProxyBackend::Kde("kwriteconfig6"))
+        } else if has_kwriteconfig5 {
+            Some(LinuxProxyBackend::Kde("kwriteconfig5"))
+        } else {
+            None
+        }
+    };
+    // On KDE, gsettings usually exists because GTK libraries are installed, but
+    // KDE applications read kioslaverc. Writing only the GNOME setting would
+    // report success while user apps ignored the proxy.
+    if kde_session {
+        return kde();
+    }
+    if has_gsettings {
+        Some(LinuxProxyBackend::Gnome)
+    } else {
+        kde()
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn linux_backend() -> Option<LinuxProxyBackend> {
-    if command_exists("gsettings") {
-        Some(LinuxProxyBackend::Gnome)
-    } else if command_exists("kwriteconfig6") {
-        Some(LinuxProxyBackend::Kde("kwriteconfig6"))
-    } else if command_exists("kwriteconfig5") {
-        Some(LinuxProxyBackend::Kde("kwriteconfig5"))
-    } else {
-        None
-    }
+    choose_linux_backend(
+        linux_desktop_is_kde(),
+        command_exists("gsettings"),
+        command_exists("kwriteconfig6"),
+        command_exists("kwriteconfig5"),
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -251,7 +310,12 @@ fn macos_enable_plan(settings: ProxySettings, services: &[String]) -> Vec<Planne
         let service = service.as_str();
         commands.push(PlannedCommand::new(
             "networksetup",
-            &["-setsocksfirewallproxy", service, "127.0.0.1", socks.as_str()],
+            &[
+                "-setsocksfirewallproxy",
+                service,
+                "127.0.0.1",
+                socks.as_str(),
+            ],
         ));
         commands.push(PlannedCommand::new(
             "networksetup",
@@ -300,29 +364,47 @@ fn macos_disable_plan(services: &[String]) -> Vec<PlannedCommand> {
 
 #[cfg(target_os = "macos")]
 fn platform_enable(settings: ProxySettings) -> Result<()> {
-    let mut any = false;
-    for command in macos_enable_plan(settings, &network_services()) {
+    let services = network_services();
+    if services.is_empty() {
+        return Err(CoreError::Spawn(
+            "networksetup reported no network services".to_string(),
+        ));
+    }
+    // Every command for every enabled service must succeed. A partial success
+    // is not a working system proxy: traffic on the unconfigured service would
+    // bypass the VPN while the UI says Connected.
+    let plan = macos_enable_plan(settings, &services);
+    for command in plan {
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
-        if run(command.program, &args).is_ok() {
-            any = true;
-        }
+        run(command.program, &args).map_err(|error| {
+            CoreError::Spawn(format!(
+                "networksetup command `{}` failed: {error}",
+                command.args.join(" ")
+            ))
+        })?;
     }
-    if any {
-        Ok(())
-    } else {
-        Err(CoreError::Spawn(
-            "could not configure any network service with networksetup".to_string(),
-        ))
-    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
 fn platform_disable() -> Result<()> {
+    let mut first_error: Option<String> = None;
     for command in macos_disable_plan(&network_services()) {
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
-        let _ = run(command.program, &args);
+        if let Err(error) = run(command.program, &args) {
+            first_error.get_or_insert_with(|| {
+                format!(
+                    "networksetup command `{}` failed: {error}",
+                    command.args.join(" ")
+                )
+            });
+        }
     }
-    Ok(())
+    if let Some(error) = first_error {
+        Err(CoreError::Spawn(error))
+    } else {
+        Ok(())
+    }
 }
 
 /// Every user-visible network service. Hard-coding "Wi-Fi"/"Ethernet" missed
@@ -509,6 +591,30 @@ mod plan_tests {
     }
 
     #[test]
+    fn linux_backend_prefers_kde_session_over_gsettings() {
+        assert_eq!(
+            choose_linux_backend(true, true, true, true),
+            Some(LinuxProxyBackend::Kde("kwriteconfig6"))
+        );
+        assert_eq!(
+            choose_linux_backend(true, true, false, true),
+            Some(LinuxProxyBackend::Kde("kwriteconfig5"))
+        );
+        // On KDE with no KDE proxy tool, do not silently write a GNOME setting
+        // that KDE applications ignore.
+        assert_eq!(choose_linux_backend(true, true, false, false), None);
+        assert_eq!(
+            choose_linux_backend(false, true, true, false),
+            Some(LinuxProxyBackend::Gnome)
+        );
+        assert_eq!(
+            choose_linux_backend(false, false, true, true),
+            Some(LinuxProxyBackend::Kde("kwriteconfig6"))
+        );
+        assert_eq!(choose_linux_backend(false, false, false, false), None);
+    }
+
+    #[test]
     fn kde_plan_uses_kioslaverc() {
         let plan = linux_enable_plan(SETTINGS, LinuxProxyBackend::Kde("kwriteconfig6"));
         assert_eq!(plan.len(), 3);
@@ -568,6 +674,7 @@ mod plan_tests {
             "networksetup",
             &["-setwebproxy", "Ethernet", "127.0.0.1", "18081"]
         ));
+        assert!(plan.iter().all(|command| !command.best_effort));
         let disable = macos_disable_plan(&services);
         assert_eq!(disable.len(), 6);
         assert!(disable.iter().all(|command| command.best_effort));
@@ -626,8 +733,7 @@ mod plan_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn gnome_read_path_works_when_a_session_bus_exists() {
-        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() || !command_exists("gsettings")
-        {
+        if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() || !command_exists("gsettings") {
             return;
         }
         let status = Command::new("gsettings")
@@ -665,10 +771,7 @@ mod tests {
             .unwrap();
         assert!(output.status.success());
         let text = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            text.contains("127.0.0.1:18081"),
-            "{text}"
-        );
+        assert!(text.contains("127.0.0.1:18081"), "{text}");
 
         let output = Command::new("reg")
             .args(["query", key, "/v", "ProxyEnable"])

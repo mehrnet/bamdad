@@ -66,11 +66,13 @@ func setDialAddresses(addresses []netip.Addr) {
 		}
 	}
 	prefs := &dialNetworkPrefs{tcp: "tcp", udp: "udp"}
-	if hasV4 {
+	if hasV4 && !hasV6 {
 		prefs.tcp, prefs.udp = "tcp4", "udp4"
-	} else if hasV6 {
+	} else if hasV6 && !hasV4 {
 		prefs.tcp, prefs.udp = "tcp6", "udp6"
 	}
+	// A dual-stack tunnel must accept both families; forcing tcp4/udp4 would
+	// make every IPv6-only destination unreachable while IPv4 probes stayed green.
 	activeDialPrefs.Store(prefs)
 }
 
@@ -398,6 +400,7 @@ func main() {
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+scanLoop:
 	for scanner.Scan() {
 		line := scanner.Text()
 		switch {
@@ -423,21 +426,30 @@ func main() {
 								Prefix int    `json:"prefix"`
 								IPv6   bool   `json:"ipv6"`
 							}
-							if json.Unmarshal(raw, &route) == nil && route.Prefix > 0 && !route.IPv6 {
+							if json.Unmarshal(raw, &route) == nil && route.Prefix > 0 {
 								fmt.Fprintf(&control, "route %s/%d\n", route.Addr, route.Prefix)
 							}
 						}
+						acknowledged := *controlAck == ""
 						if err := os.WriteFile(*controlFile, []byte(control.String()), 0600); err != nil {
 							log.Printf("native tun control: %v", err)
 						} else if *controlAck != "" {
 							_ = os.Remove(*controlAck)
 							for i := 0; i < 40; i++ {
-								if _, err := os.Stat(*controlAck); err == nil {
+								if data, err := os.ReadFile(*controlAck); err == nil {
 									_ = os.Remove(*controlAck)
+									if strings.TrimSpace(string(data)) == "ok" {
+										acknowledged = true
+									}
 									break
 								}
 								time.Sleep(100 * time.Millisecond)
 							}
+						}
+						if !acknowledged {
+							log.Printf("native tun control was not acknowledged by the helper")
+							_ = core.Process.Kill()
+							break scanLoop
 						}
 					}
 				}

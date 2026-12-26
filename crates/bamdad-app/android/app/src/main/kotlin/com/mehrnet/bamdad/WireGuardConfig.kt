@@ -21,7 +21,6 @@ object WireGuardConfig {
         val bypass = TunnelOptions.bypass
         val overrideDns = dns.isNotEmpty()
         val overrideSplit = mode == "allow" || mode == "exclude"
-        if (!overrideDns && !overrideSplit && bypass.isEmpty()) return text
         val kept = text.lines().filterNot { line ->
             if (!line.contains('=')) return@filterNot false
             val key = line.substringBefore('=').trim().lowercase()
@@ -42,15 +41,52 @@ object WireGuardConfig {
             if (index >= 0) kept.addAll(index + 1, options)
         }
         applyBypass(kept, bypass)
+        filterUnavailableIpv6Dns(kept)
         return kept.joinToString("\n")
+    }
+
+    /**
+     * An IPv6 DNS server implicitly allows the IPv6 family on Android. When
+     * the tunnel has no IPv6 AllowedIPs, that would let IPv6 traffic fall back
+     * to the physical network. Drop IPv6 DNS entries unless IPv6 is routed.
+     */
+    private fun filterUnavailableIpv6Dns(lines: MutableList<String>) {
+        var hasIpv6Route = false
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("AllowedIPs", ignoreCase = true) || !trimmed.contains('=')) {
+                continue
+            }
+            val items = trimmed.substringAfter('=').split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (items.any { CidrRoutes.parse(it)?.ipv6 == true }) {
+                hasIpv6Route = true
+                break
+            }
+        }
+        if (hasIpv6Route) return
+        for ((index, line) in lines.withIndex()) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("DNS", ignoreCase = true) || !trimmed.contains('=')) continue
+            val values = trimmed.substringAfter('=').split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val ipv4 = values.filterNot { it.contains(':') }
+            if (ipv4.size == values.size) continue
+            val replacement = if (ipv4.isEmpty()) "1.1.1.1" else ipv4.joinToString(", ")
+            lines[index] = line.substringBefore('=') + "= $replacement"
+            MainActivity.nativeLog(
+                "BamdadAmnezia: filtered IPv6 DNS without IPv6 AllowedIPs -> $replacement",
+            )
+        }
     }
 
     /** Cut the bypassed prefixes out of every AllowedIPs line. */
     private fun applyBypass(lines: MutableList<String>, bypass: List<Cidr>) {
         if (bypass.isEmpty()) return
-        for ((index, line) in lines.withIndex()) {
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
             val trimmed = line.trim()
             if (!trimmed.startsWith("AllowedIPs", ignoreCase = true) || !trimmed.contains('=')) {
+                index++
                 continue
             }
             val value = trimmed.substringAfter('=').trim()
@@ -58,8 +94,16 @@ object WireGuardConfig {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
             val parsed = cidrs.mapNotNull { CidrRoutes.parse(it) }
-            if (parsed.size != cidrs.size) continue
+            if (parsed.size != cidrs.size) {
+                index++
+                continue
+            }
             val rewritten = parsed.flatMap { cidr -> CidrRoutes.subtractKeeping(cidr, bypass) }
+            if (rewritten.isEmpty()) {
+                MainActivity.nativeLog("BamdadAmnezia: bypass covers all AllowedIPs; removing route line")
+                lines.removeAt(index)
+                continue
+            }
             val text = rewritten.joinToString(", ")
             if (text != value) {
                 lines[index] = line.substringBefore('=') + "= " + text
@@ -72,12 +116,14 @@ object WireGuardConfig {
                 }
                 MainActivity.nativeLog("BamdadAmnezia: bypass $value -> $detail")
             }
+            index++
         }
     }
 
     fun prepare(raw: String): String {
         val lines = raw.lines().toMutableList()
         var excludedIpv4: Int? = null
+        var excludedIpv6: String? = null
         for ((index, line) in lines.withIndex()) {
             val trimmed = line.trim()
             if (!trimmed.startsWith("Endpoint", ignoreCase = true) || !trimmed.contains('=')) {
@@ -94,29 +140,46 @@ object WireGuardConfig {
             val formatted = if (address is Inet6Address) "[${address.hostAddress}]" else address.hostAddress
             if (address is Inet4Address) {
                 excludedIpv4 = ipv4ToInt(address.hostAddress)
+            } else if (address is Inet6Address) {
+                excludedIpv6 = address.hostAddress
             }
             lines[index] = line.substringBefore('=') + "= $formatted:$port"
             MainActivity.nativeLog("BamdadAmnezia: resolved $host -> $formatted:$port")
         }
 
-        val excluded = excludedIpv4
-        if (excluded != null) {
-            for ((index, line) in lines.withIndex()) {
+        val excludedV4 = excludedIpv4
+        val excludedV6 = excludedIpv6
+        if (excludedV4 != null || excludedV6 != null) {
+            var index = 0
+            while (index < lines.size) {
+                val line = lines[index]
                 val trimmed = line.trim()
                 if (!trimmed.startsWith("AllowedIPs", ignoreCase = true) || !trimmed.contains('=')) {
+                    index++
                     continue
                 }
                 val value = trimmed.substringAfter('=').trim()
-                val rewritten = value.split(',')
+                val normalized = value.split(',')
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
-                    .flatMap { cidr -> excludeIpv4FromCidr(cidr, excluded) }
-                if (rewritten.isNotEmpty()) {
-                    lines[index] = line.substringBefore('=') + "= " + rewritten.joinToString(", ")
-                    MainActivity.nativeLog(
-                        "BamdadAmnezia: excluded endpoint from ${value.split(',').size} allowed CIDRs",
-                    )
+                    .flatMap { cidr ->
+                        when {
+                            cidr.contains(':') && excludedV6 != null ->
+                                excludeIpv6FromCidr(cidr, excludedV6)
+                            !cidr.contains(':') && excludedV4 != null ->
+                                excludeIpv4FromCidr(cidr, excludedV4)
+                            else -> listOf(cidr)
+                        }
+                    }
+                if (normalized.isEmpty()) {
+                    lines.removeAt(index)
+                    continue
                 }
+                lines[index] = line.substringBefore('=') + "= " + normalized.joinToString(", ")
+                if (normalized.size != value.split(',').size) {
+                    MainActivity.nativeLog("BamdadAmnezia: excluded endpoint from AllowedIPs")
+                }
+                index++
             }
         }
         return lines.joinToString("\n")
@@ -173,5 +236,17 @@ object WireGuardConfig {
             currentPrefix++
         }
         return result
+    }
+
+    /** Return CIDRs covering IPv6 [cidr] minus the single endpoint address. */
+    private fun excludeIpv6FromCidr(cidr: String, excluded: String): List<String> {
+        val base = CidrRoutes.parse(cidr) ?: return listOf(cidr)
+        if (!base.ipv6) return listOf(cidr)
+        val address = CidrRoutes.parse(excluded) ?: return listOf(cidr)
+        if (address.ipv6 != true) return listOf(cidr)
+        val point = Cidr(address.address, 128, true)
+        return CidrRoutes.subtract(base, listOf(point)).map {
+            "${it.address}/${it.prefix}"
+        }
     }
 }

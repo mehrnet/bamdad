@@ -10,6 +10,8 @@ WORK=/tmp/bamdad-tun-macos
 STATE="$WORK/state"
 LOG="$WORK/helper.log"
 PIDFILE="$WORK/helper.pid"
+CONTROL="$WORK/helper.control"
+ACK="$WORK/helper.ack"
 TEST_NET=203.0.113.0/24
 
 [ -x "$HELPER" ] || {
@@ -29,7 +31,8 @@ trap cleanup EXIT
 echo '--- starting the helper ---'
 sudo bash -c "'$HELPER' up --address 10.255.0.1/24 \
     --address6 fd00::1/64 --route '$TEST_NET' --route6 2001:db8::/32 \
-    --state '$STATE' >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
+    --state '$STATE' --control-file '$CONTROL' --control-ack '$ACK' \
+    >'$LOG' 2>&1 & echo \$! > '$PIDFILE'"
 for _ in $(seq 1 100); do
     grep -q '^ready' "$LOG" 2>/dev/null && break
     sleep 0.1
@@ -81,6 +84,30 @@ grep -q 'route=2001:db8::/32' "$STATE" || {
 }
 echo 'macos-helper-up-ok'
 echo 'macos-helper-ipv6-ok'
+
+echo '--- dual-stack address control ---'
+printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\n' \
+    | sudo tee "$CONTROL" >/dev/null
+for _ in $(seq 1 80); do
+    [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
+    sleep 0.1
+done
+if [ "$(sudo cat "$ACK" 2>/dev/null || true)" != "ok" ]; then
+    echo 'macos-dual-stack-ack-missing'
+    sudo cat "$LOG" || true
+    exit 1
+fi
+ifconfig "$DEVICE" | grep -q '10.8.0.2' || {
+    echo 'macos-dual-stack-ipv4-missing'
+    ifconfig "$DEVICE" || true
+    exit 1
+}
+ifconfig "$DEVICE" inet6 | grep -q 'fd00::2' || {
+    echo 'macos-dual-stack-ipv6-missing'
+    ifconfig "$DEVICE" || true
+    exit 1
+}
+echo 'macos-helper-dual-stack-ok'
 
 echo '--- stopping the helper ---'
 sudo kill -TERM "$(cat "$PIDFILE")"

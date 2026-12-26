@@ -35,7 +35,10 @@ pub fn detect(text: &str) -> Option<NativeConfig> {
             port,
         });
     }
-    if !trimmed.starts_with("[Interface]") {
+    let has_wireguard_interface = trimmed
+        .lines()
+        .any(|line| line.trim().eq_ignore_ascii_case("[Interface]"));
+    if !has_wireguard_interface {
         let lower = trimmed.to_ascii_lowercase();
         if lower.contains("client")
             && (lower.contains("remote ")
@@ -51,7 +54,7 @@ pub fn detect(text: &str) -> Option<NativeConfig> {
         }
         return None;
     }
-    if !trimmed.contains("PrivateKey") {
+    if !trimmed.to_ascii_lowercase().contains("privatekey") {
         return None;
     }
 
@@ -364,6 +367,11 @@ fn parse_wireguard_uri(
         ("h2", "H2"),
         ("h3", "H3"),
         ("h4", "H4"),
+        ("i1", "I1"),
+        ("i2", "I2"),
+        ("i3", "I3"),
+        ("i4", "I4"),
+        ("i5", "I5"),
     ] {
         if let Some(value) = params.get(query_key).filter(|value| !value.is_empty()) {
             config.push_str(&format!("{field} = {value}\n"));

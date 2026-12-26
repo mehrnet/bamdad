@@ -80,6 +80,7 @@ struct Options {
     gid: Option<u32>,
     control_file: Option<PathBuf>,
     control_ack: Option<PathBuf>,
+    raw_tun: bool,
     exec: Vec<String>,
 }
 
@@ -103,7 +104,14 @@ impl Options {
                 "--address6" => options.address6 = Some(value()?),
                 "--no-ipv6" => options.address6 = None,
                 "--mtu" => options.mtu = value()?.parse().map_err(|_| "bad --mtu")?,
-                "--route" => options.routes.push(value()?),
+                "--route" => {
+                    let route = value()?;
+                    if route.contains(':') {
+                        options.routes6.push(route);
+                    } else {
+                        options.routes.push(route);
+                    }
+                }
                 "--route6" => options.routes6.push(value()?),
                 "--default" => options.default = true,
                 "--bypass" => options.bypass.push(value()?),
@@ -119,6 +127,7 @@ impl Options {
                 "--gid" => options.gid = Some(value()?.parse().map_err(|_| "bad --gid")?),
                 "--control-file" => options.control_file = Some(PathBuf::from(value()?)),
                 "--control-ack" => options.control_ack = Some(PathBuf::from(value()?)),
+                "--raw-tun" => options.raw_tun = true,
                 "--exec" => {
                     options.exec = rest.collect();
                     break;
@@ -146,7 +155,7 @@ fn up(options: Options) -> Result<(), String> {
     if options.address.is_empty() {
         return Err("--address is required".to_string());
     }
-    if !options.default && options.routes.is_empty() {
+    if !options.default && options.routes.is_empty() && options.routes6.is_empty() {
         return Err("give at least one --route or --default".to_string());
     }
     if unsafe { libc::geteuid() } != 0 {
@@ -155,40 +164,9 @@ fn up(options: Options) -> Result<(), String> {
 
     let (fd, device) = open_utun(options.name.as_deref())?;
     let mut added: Vec<String> = Vec::new();
-
-    let address = options
-        .address
-        .split('/')
-        .next()
-        .unwrap_or(&options.address);
-    exec_command(
-        "ifconfig",
-        &[
-            &device,
-            "inet",
-            address,
-            address,
-            "netmask",
-            "255.255.255.0",
-            "up",
-        ],
-    )?;
-    exec_command("ifconfig", &[&device, "mtu", &options.mtu.to_string()])?;
-
-    let mut added: Vec<String> = Vec::new();
     let mut split_sources: Vec<String> = Vec::new();
-    if options.default {
-        for route in &options.routes {
-            add_route(route, &device)?;
-            added.push(route.clone());
-        }
-    } else {
-        split_sources.extend(options.routes.iter().cloned());
-        for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
-            add_route(&cidr, &device)?;
-            added.push(cidr);
-        }
-    }
+    let mut dns_services: Vec<(String, Vec<String>)> = Vec::new();
+    let mut child: Option<std::process::Child> = None;
 
     let gateway4 = if options.default {
         default_gateway()
@@ -200,123 +178,174 @@ fn up(options: Options) -> Result<(), String> {
     } else {
         None
     };
-    if options.default {
-        // Split default: two /1 routes cover IPv4 without touching the real
-        // default, which makes restoring trivial.
-        for half in ["0.0.0.0/1", "128.0.0.0/1"] {
-            add_route(half, &device)?;
-            added.push(half.to_string());
+
+    let setup = (|| -> Result<(), String> {
+        let address = options
+            .address
+            .split('/')
+            .next()
+            .unwrap_or(&options.address);
+        exec_command(
+            "ifconfig",
+            &[
+                &device,
+                "inet",
+                address,
+                address,
+                "netmask",
+                "255.255.255.0",
+                "up",
+            ],
+        )?;
+        exec_command("ifconfig", &[&device, "mtu", &options.mtu.to_string()])?;
+
+        if options.default {
+            for route in &options.routes {
+                add_route(route, &device)?;
+                added.push(route.clone());
+            }
+            for route in &options.routes6 {
+                add_route(route, &device)?;
+                added.push(route.clone());
+            }
+        } else {
+            split_sources.extend(options.routes.iter().cloned());
+            split_sources.extend(options.routes6.iter().cloned());
+            for cidr in crate::cidr::subtract_routes(&options.routes, &options.bypass)? {
+                add_route(&cidr, &device)?;
+                added.push(cidr);
+            }
+            for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
+                add_route(&cidr, &device)?;
+                added.push(cidr);
+            }
         }
-        if let Some(gateway) = &gateway4 {
-            for bypass in &options.bypass {
-                if is_ipv6(bypass) {
-                    continue;
-                }
-                if exec_command("route", &["-n", "add", "-net", bypass, gateway]).is_ok() {
+
+        if options.default {
+            // Split default: two /1 routes cover IPv4 without touching the real
+            // default, which makes restoring trivial.
+            for half in ["0.0.0.0/1", "128.0.0.0/1"] {
+                add_route(half, &device)?;
+                added.push(half.to_string());
+            }
+            let bypass4: Vec<&String> = options.bypass.iter().filter(|b| !is_ipv6(b)).collect();
+            if !bypass4.is_empty() {
+                let gateway = gateway4
+                    .as_deref()
+                    .ok_or_else(|| "no physical IPv4 gateway for bypass routes".to_string())?;
+                for bypass in bypass4 {
+                    exec_command("route", &["-n", "add", "-net", bypass, gateway])?;
                     added.push(bypass.clone());
                 }
             }
         }
-    }
 
-    // Full tunnels capture IPv6 with ::/1 + 8000::/1, leaving the real v6
-    // default untouched. Split tunnels only take the explicit --route6 list.
-    if (options.default || !options.routes6.is_empty()) && options.address6.is_some() {
-        let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
-        let address = address6.split('/').next().unwrap_or(address6);
-        if exec_command(
-            "ifconfig",
-            &[&device, "inet6", address, "prefixlen", "64", "up"],
-        )
-        .is_ok()
-        {
-            if options.default {
-                for half in ["::/1", "8000::/1"] {
-                    add_route(half, &device)?;
-                    added.push(half.to_string());
-                }
-                if let Some(gateway) = &gateway6 {
-                    for bypass in &options.bypass {
-                        if !is_ipv6(bypass) {
-                            continue;
-                        }
-                        if exec_command("route", &["-n", "add", "-inet6", "-net", bypass, gateway])
-                            .is_ok()
-                        {
+        // Full tunnels capture IPv6 with ::/1 + 8000::/1, leaving the real v6
+        // default untouched. Split tunnels only take the explicit --route6 list.
+        if (options.default || !options.routes6.is_empty()) && options.address6.is_some() {
+            let address6 = options.address6.as_deref().unwrap_or("fd00::1/64");
+            let address = address6.split('/').next().unwrap_or(address6);
+            if exec_command(
+                "ifconfig",
+                &[&device, "inet6", address, "prefixlen", "64", "up"],
+            )
+            .is_ok()
+            {
+                if options.default {
+                    for half in ["::/1", "8000::/1"] {
+                        add_route(half, &device)?;
+                        added.push(half.to_string());
+                    }
+                    let bypass6: Vec<&String> =
+                        options.bypass.iter().filter(|b| is_ipv6(b)).collect();
+                    if !bypass6.is_empty() {
+                        let gateway = gateway6.as_deref().ok_or_else(|| {
+                            "no physical IPv6 gateway for bypass routes".to_string()
+                        })?;
+                        for bypass in bypass6 {
+                            exec_command(
+                                "route",
+                                &["-n", "add", "-inet6", "-net", bypass, gateway],
+                            )?;
                             added.push(bypass.clone());
                         }
                     }
+                } else {
+                    for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
+                        add_route(&cidr, &device)?;
+                        added.push(cidr);
+                    }
                 }
+            } else if !options.routes6.is_empty() || (options.default && gateway6.is_some()) {
+                return Err(format!(
+                    "could not configure IPv6 address {address6} for the requested IPv6 routes"
+                ));
             } else {
-                split_sources.extend(options.routes6.iter().cloned());
-                for cidr in crate::cidr::subtract_routes(&options.routes6, &options.bypass)? {
-                    add_route(&cidr, &device)?;
-                    added.push(cidr);
-                }
+                eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
             }
-        } else if gateway6.is_some() {
-            return Err(format!(
-                "could not capture IPv6 with address {address6} while the host has an IPv6 default route"
-            ));
-        } else {
-            eprintln!("bamdad-tun-helper: ignoring IPv6 address {address6}; host has no IPv6 default route");
         }
-    }
 
-    // Split tunnelling leaves DNS alone, matching the Linux helper.
-    let dns_services = if options.default {
-        apply_dns(&options.dns, &options.dns_method)
-    } else {
-        Vec::new()
-    };
+        // Split tunnelling leaves DNS alone, matching the Linux helper.
+        if options.default {
+            dns_services = apply_dns(&options.dns, &options.dns_method)?;
+        }
 
-    install_signal_handlers();
+        install_signal_handlers();
 
-    // utun frames carry a 4-byte address-family header that tun2socks does not
-    // expect, so packets go through a socketpair that strips and re-adds it.
-    // Spawn the payload before publishing the ready state file so the app
-    // never needs a fixed settle sleep after seeing the helper as ready.
-    let mut child = if options.exec.is_empty() {
-        None
-    } else {
-        let payload_fd = start_header_adapter(fd).map_err(|error| {
-            for (service, previous) in &dns_services {
-                set_dns(service, previous);
+        // utun frames carry a 4-byte address-family header that OpenVPN3 and
+        // tun2socks handle differently. Native OpenVPN3 (--raw-tun) requests
+        // the real utun descriptor and applies the Darwin framing itself.
+        // tun2socks consumes plain IP packets, so it goes through the adapter.
+        if !options.exec.is_empty() {
+            if options.raw_tun {
+                child = Some(spawn_payload(
+                    &options.exec,
+                    fd,
+                    &device,
+                    options.uid,
+                    options.gid,
+                )?);
+            } else {
+                let payload_fd = start_header_adapter(fd)?;
+                let spawned =
+                    spawn_payload(&options.exec, payload_fd, &device, options.uid, options.gid);
+                unsafe { libc::close(payload_fd) };
+                child = Some(spawned?);
             }
-            flush_dns();
+        }
+
+        if let Some(path) = &options.state {
+            // The pid lets a privileged `kill` stop us after a crash; the app
+            // cannot signal a root process on its own.
+            let mut text = format!("device={device}\npid={}\n", unsafe { libc::getpid() });
             for entry in &added {
-                let _ = remove_route(entry);
+                text.push_str(&format!("route={entry}\n"));
             }
-            unsafe { libc::close(fd) };
-            error
-        })?;
-        match spawn_payload(&options.exec, payload_fd, &device, options.uid, options.gid) {
-            Ok(child) => Some(child),
-            Err(error) => {
-                for (service, previous) in &dns_services {
-                    set_dns(service, previous);
-                }
-                flush_dns();
-                for entry in &added {
-                    let _ = remove_route(entry);
-                }
-                unsafe { libc::close(fd) };
-                return Err(error);
+            for (service, previous) in &dns_services {
+                text.push_str(&format!("dns={service}\t{}\n", previous.join(",")));
             }
+            fs::write(path, text).map_err(|error| format!("state file: {error}"))?;
         }
-    };
+        Ok(())
+    })();
 
-    if let Some(path) = &options.state {
-        // The pid lets a privileged `kill` stop us after a crash; the app
-        // cannot signal a root process on its own.
-        let mut text = format!("device={device}\npid={}\n", unsafe { libc::getpid() });
-        for entry in &added {
-            text.push_str(&format!("route={entry}\n"));
+    if let Err(error) = setup {
+        if let Some(mut child) = child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
         for (service, previous) in &dns_services {
-            text.push_str(&format!("dns={service}\t{}\n", previous.join(",")));
+            set_dns(service, previous);
         }
-        fs::write(path, text).map_err(|error| format!("state file: {error}"))?;
+        flush_dns();
+        for entry in &added {
+            let _ = remove_route(entry);
+        }
+        if let Some(path) = &options.state {
+            let _ = fs::remove_file(path);
+        }
+        unsafe { libc::close(fd) };
+        return Err(error);
     }
 
     println!("ready {device}");
@@ -410,30 +439,39 @@ fn down(options: Options) -> Result<(), String> {
 /// Points every network service at the tunnel's DNS servers. Returns the
 /// services that were changed together with their previous servers so the
 /// originals can be restored on the way down.
-fn apply_dns(servers: &[String], method: &str) -> Vec<(String, Vec<String>)> {
+fn apply_dns(servers: &[String], method: &str) -> Result<Vec<(String, Vec<String>)>, String> {
     if servers.is_empty() || method == "none" {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    let Ok(output) = exec_command("networksetup", &["-listallnetworkservices"]) else {
-        return Vec::new();
-    };
-    let mut changed = Vec::new();
+    let output = exec_command("networksetup", &["-listallnetworkservices"])?;
+    let mut services = Vec::new();
     for line in output.lines().skip(1) {
         let service = line.trim();
-        // Disabled services are prefixed with an asterisk.
         if service.is_empty() || service.starts_with('*') {
             continue;
         }
-        let previous = current_dns(service);
-        if set_dns(service, servers) {
-            changed.push((service.to_string(), previous));
+        services.push(service.to_string());
+    }
+    if services.is_empty() {
+        return Err("networksetup reported no enabled network services".to_string());
+    }
+    let mut changed: Vec<(String, Vec<String>)> = Vec::new();
+    for service in services {
+        let previous = current_dns(&service);
+        if set_dns(&service, servers) {
+            changed.push((service, previous));
+        } else {
+            for (changed_service, previous) in &changed {
+                set_dns(changed_service, previous);
+            }
+            flush_dns();
+            return Err(format!(
+                "networksetup rejected DNS servers for service {service}"
+            ));
         }
     }
-    if changed.is_empty() {
-        eprintln!("bamdad-tun-helper: no network service accepted the DNS servers");
-    }
     flush_dns();
-    changed
+    Ok(changed)
 }
 
 fn current_dns(service: &str) -> Vec<String> {
@@ -529,7 +567,13 @@ fn apply_control(
         Ok(text) => text,
         Err(_) => return Ok(()),
     };
-    if text.trim().is_empty() || text == *last {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    if text == *last {
+        if let Some(ack) = &options.control_ack {
+            fs::write(ack, b"ok\n").map_err(|error| format!("write ack: {error}"))?;
+        }
         return Ok(());
     }
     if !options.default {
@@ -578,18 +622,44 @@ fn apply_control(
                     return Err(format!("bad address: {first}"));
                 };
                 let prefix: u8 = prefix.parse().map_err(|_| "bad prefix")?;
-                let peer = parts.next().unwrap_or(address);
-                let mask = prefix_to_mask(prefix);
-                exec_command(
-                    "ifconfig",
-                    &[device, "inet", address, peer, "netmask", &mask, "up"],
-                )?;
+                if address.contains(':') {
+                    if prefix > 128 {
+                        return Err(format!("bad IPv6 prefix: {prefix}"));
+                    }
+                    exec_command(
+                        "ifconfig",
+                        &[
+                            device,
+                            "inet6",
+                            address,
+                            "prefixlen",
+                            &prefix.to_string(),
+                            "up",
+                        ],
+                    )?;
+                } else {
+                    if prefix > 32 {
+                        return Err(format!("bad IPv4 prefix: {prefix}"));
+                    }
+                    let peer = parts.next().unwrap_or(address);
+                    let mask = prefix_to_mask(prefix);
+                    exec_command(
+                        "ifconfig",
+                        &[device, "inet", address, peer, "netmask", &mask, "up"],
+                    )?;
+                }
             }
             "mtu" => {
                 exec_command("ifconfig", &[device, "mtu", first])?;
             }
             "route" => {
                 add_route(first, device)?;
+                added.push(first.to_string());
+                if let Some(state) = &options.state {
+                    if let Ok(mut file) = fs::OpenOptions::new().append(true).open(state) {
+                        let _ = writeln!(file, "route={first}");
+                    }
+                }
             }
             "bypass" => {
                 if !options.default {

@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ class TunnelService : Service() {
     private var profile: TunnelProfile? = null
     @Volatile
     private var lastStatus: TunnelStatus? = null
+    @Volatile
     private var pollingJob: Job? = null
     private var lastLoggedState: TunnelState? = null
     private var shuttingDown = false
@@ -86,18 +88,43 @@ class TunnelService : Service() {
                 pollingJob?.cancel()
                 pollingJob = null
                 lastStatus = null
-                val raw = intent.getStringExtra(EXTRA_PROFILE) ?: return START_NOT_STICKY
+                val raw = intent.getStringExtra(EXTRA_PROFILE) ?: run {
+                    log("native tunnel start without a profile")
+                    val placeholder = TunnelProfile(
+                        "",
+                        NativeLocale.string(this, R.string.app_name),
+                        TunnelTransport.PROXY,
+                        "",
+                    )
+                    runCatching {
+                        startForegroundCompat(
+                            placeholder,
+                            NativeLocale.string(this, R.string.profile_invalid),
+                        )
+                    }
+                    MainActivity.nativeTunnelEvent(errorJson("Invalid native tunnel profile", 0L))
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                val rawSession = runCatching { JSONObject(raw).optLong("session", 0L) }
+                    .getOrDefault(0L)
                 val parsed = runCatching { TunnelProfile.fromJson(raw) }.getOrNull()
                     ?: run {
                         log("invalid native profile payload")
+                        val placeholder = TunnelProfile(
+                            "",
+                            NativeLocale.string(this, R.string.app_name),
+                            TunnelTransport.PROXY,
+                            "",
+                        )
                         runCatching {
                             startForegroundCompat(
-                                TunnelProfile("", NativeLocale.string(this, R.string.app_name), TunnelTransport.PROXY, ""),
+                                placeholder,
                                 NativeLocale.string(this, R.string.profile_invalid),
                             )
                         }
                         MainActivity.nativeTunnelEvent(
-                            """{"state":"error","error":"Invalid native tunnel profile"}""",
+                            errorJson("Invalid native tunnel profile", rawSession),
                         )
                         stopSelf()
                         return START_NOT_STICKY
@@ -112,17 +139,18 @@ class TunnelService : Service() {
                 } catch (error: Throwable) {
                     log("startForeground failed: ${error.message}")
                     MainActivity.nativeTunnelEvent(
-                        """{"state":"error","error":"Could not start the VPN notification"}""",
+                        errorJson("Could not start the VPN notification", parsed.session),
                     )
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                val attemptGeneration = generation
                 scope.launch {
                     try {
                         val connected = TunnelController.connect(this@TunnelService, parsed) { status ->
                             publish(parsed, status)
                         }
-                        if (connected) startStatusPolling(parsed)
+                        if (connected && generation == attemptGeneration) startStatusPolling(parsed)
                     } catch (cancelled: CancellationException) {
                         // A stop or a newer profile pick cancelled this
                         // attempt; it must not report an error.
@@ -130,13 +158,15 @@ class TunnelService : Service() {
                     } catch (error: Throwable) {
                         Log.e(TAG, "tunnel connect failed", error)
                         log("connect failed: ${error.message}")
-                        publish(
-                            parsed,
-                            TunnelStatus(
-                                state = TunnelState.ERROR,
-                                error = error.message ?: "tunnel failed",
-                            ),
-                        )
+                        if (generation == attemptGeneration) {
+                            publish(
+                                parsed,
+                                TunnelStatus(
+                                    state = TunnelState.ERROR,
+                                    error = error.message ?: "tunnel failed",
+                                ),
+                            )
+                        }
                     }
                 }
                 return START_NOT_STICKY
@@ -165,8 +195,14 @@ class TunnelService : Service() {
             transportLabel(profile),
             profile.accent,
         )
-        MainActivity.nativeTunnelEvent(status.toJson(profile.id))
+        MainActivity.nativeTunnelEvent(status.toJson(profile.id, profile.session))
     }
+
+    private fun errorJson(message: String, session: Long): String = JSONObject().apply {
+        put("state", "error")
+        put("error", message)
+        if (session != 0L) put("session", session)
+    }.toString()
 
     /**
      * Periodic fallback for byte counters/handshake timestamps and for
@@ -175,6 +211,7 @@ class TunnelService : Service() {
      */
     private fun startStatusPolling(profile: TunnelProfile) {
         pollingJob?.cancel()
+        val attemptGeneration = generation
         pollingJob = scope.launch {
             var upPolls = 0
             var lastHandshakeSeen = 0L
@@ -183,6 +220,7 @@ class TunnelService : Service() {
             var stalledSince = 0L
             while (isActive) {
                 delay(1_000)
+                if (generation != attemptGeneration) return@launch
                 val status = TunnelController.status()
                 if (status == null) {
                     log("native backend disappeared while tunnel was active")
@@ -333,7 +371,7 @@ class TunnelService : Service() {
             log("service destroyed unexpectedly; releasing backend")
             runCatching {
                 MainActivity.nativeTunnelEvent(
-                    """{"state":"error","error":"Tunnel service was stopped by the system"}""",
+                    errorJson("Tunnel service was stopped by the system", profile?.session ?: 0L),
                 )
             }
             Thread {
