@@ -57,6 +57,7 @@ ip -n "$NS" route add default via "$HOST_IP" dev veth-ns
 sed -e "s|^remote .*|remote $HOST_IP 1194|" \
     "$WORK/client.ovpn" > "$WORK/client-native-host.ovpn"
 AUTH="$WORK/native-auth.txt"
+AUTH_NEXT="$WORK/native-auth-next.txt"
 printf 'bamdad\novpn-secret\n' > "$AUTH"
 chmod 600 "$AUTH"
 chown "$RUN_UID:$RUN_GID" "$AUTH"
@@ -175,10 +176,15 @@ echo "--- hot-restarting the native sidecar inside the live helper ---"
 BEFORE_CONNECTED=$(grep -c 'OpenVPN connected on the helper-owned tun' "$LOG" || true)
 BEFORE_NS_PIDS=$(ip netns pids "$NS")
 rm -f "$WORK/native.control" "$WORK/native.ack"
+# The app writes fresh credential/config files for every reconnect attempt;
+# mirror that here because the old sidecar removes its own auth file on exit.
+printf 'bamdad\novpn-secret\n' > "$AUTH_NEXT"
+chmod 600 "$AUTH_NEXT"
+chown "$RUN_UID:$RUN_GID" "$AUTH_NEXT"
 {
     printf '%s\n' "$BIN" --native-tun --core "$CORE" \
         --control-file "$WORK/native.control" --control-ack "$WORK/native.ack" \
-        --config "$WORK/client-native-host.ovpn" --auth-file "$AUTH"
+        --config "$WORK/client-native-host.ovpn" --auth-file "$AUTH_NEXT"
 } > "$RESTART"
 chmod 644 "$RESTART"
 restarted=false
