@@ -12,7 +12,9 @@ The UI may show `Connected` only while all applicable conditions hold:
 2. **Core path verified.** A real HTTPS request through the core's local
    SOCKS inbound succeeds, and the HTTP proxy inbound is verified when
    configured. DNS-only success through a fixed IP is a failure, not a green
-   warning.
+   warning. Temporary desktop sidecar probes keep draining the sidecar stdout
+   pipe until the process exits after reading `READY`, so probe teardown cannot
+   kill the sidecar with SIGPIPE while the measured request is in flight.
 3. **Platform capture is live.**
    - Android proxy: `BamdadVpnService` established its TUN, spawned
      tun2socks, and reports ready with the current session token. A forwarder

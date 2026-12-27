@@ -10992,16 +10992,25 @@ fn probe_native(raw: &str, dns_override: &str, timeout: Duration) -> Result<u64,
     let (sender, receiver) = mpsc::channel::<Option<u16>>();
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
+        let mut announced = false;
+        // Keep draining stdout after READY: the sidecar prints its STATS line
+        // next, and closing the pipe early would kill the Go process with
+        // SIGPIPE while the probe is connecting through its SOCKS listener.
         for line in reader.lines().map_while(Result::ok) {
+            if announced {
+                continue;
+            }
             if let Some(port) = line
                 .strip_prefix("READY ")
                 .and_then(|value| value.trim().parse::<u16>().ok())
             {
+                announced = true;
                 let _ = sender.send(Some(port));
-                return;
             }
         }
-        let _ = sender.send(None);
+        if !announced {
+            let _ = sender.send(None);
+        }
     });
     let port = match receiver.recv_timeout(Duration::from_secs(12)) {
         Ok(Some(port)) => port,
@@ -11131,13 +11140,16 @@ fn probe_openvpn_desktop(
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         use std::io::BufRead;
+        let mut announced = false;
+        // Keep the pipe open until the sidecar exits so a later stdout write
+        // cannot kill the Go process with SIGPIPE while the probe is running.
         for line in std::io::BufReader::new(stdout)
             .lines()
             .map_while(Result::ok)
         {
-            if line.starts_with("READY ") {
+            if !announced && line.starts_with("READY ") {
+                announced = true;
                 let _ = ready_tx.send(());
-                break;
             }
         }
     });

@@ -41,6 +41,10 @@ closed when there is a test or a reproducible CI check for it.
   every WireGuard `[Peer] Endpoint` and OpenVPN `remote` server from a native
   profile, so secondary servers are also kept outside desktop full-tunnel
   capture and Android VpnService bypass lists.
+- **Desktop native probe stdout drain.** Temporary WireGuard/AmneziaWG and
+  OpenVPN probe helpers keep reading sidecar stdout until exit after `READY`,
+  preventing `STATS`/log writes from killing the Go sidecar with SIGPIPE while
+  the probe request is in flight.
 - **Desktop split route state refresh.** Linux/macOS/Windows helpers atomically
   rewrite their state `route=` entries when live bypass updates change the
   effective split routes, keeping controller verification, crash recovery, and
