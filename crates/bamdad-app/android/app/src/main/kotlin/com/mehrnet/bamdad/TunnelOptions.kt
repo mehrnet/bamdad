@@ -70,6 +70,23 @@ object TunnelOptions {
         return null
     }
 
+    /**
+     * Applies [payload] and validates it atomically so a concurrent settings
+     * refresh cannot interleave between configure() and validation.
+     */
+    @Synchronized
+    fun validateOptionsPayload(
+        payload: String,
+        selfPackage: String?,
+        ipv6Captured: Boolean = true,
+    ): String? {
+        configure(payload)
+        if (selfPackage != null) {
+            validateSplit(selfPackage)?.let { return it }
+        }
+        return validateBypass(ipv6Captured)
+    }
+
     /** [base] with every bypassed range cut out of it. */
     fun bypassRoutes(base: String): List<Cidr> {
         val parsed = CidrRoutes.parse(base) ?: return emptyList()

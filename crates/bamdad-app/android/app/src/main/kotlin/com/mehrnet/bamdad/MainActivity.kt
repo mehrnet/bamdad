@@ -861,10 +861,8 @@ class MainActivity : NativeActivity() {
         /** Debug smoke hook: applies tunnel options and returns the split validation. */
         @JvmStatic
         fun debugValidateSplitOptions(json: String): String {
-            TunnelOptions.configure(json)
             val selfPackage = appContext?.packageName ?: instance?.packageName ?: "com.mehrnet.bamdad"
-            return TunnelOptions.validateSplit(selfPackage)
-                ?: TunnelOptions.validateBypass(ipv6Captured = true)
+            return TunnelOptions.validateOptionsPayload(json, selfPackage, ipv6Captured = true)
                 ?: "ok"
         }
 
