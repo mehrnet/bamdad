@@ -115,11 +115,12 @@ object TunnelOptions {
     fun validateBypass(ipv6Captured: Boolean): String? {
         if (bypass.isEmpty()) return null
         // A bypass list that covers the whole address family would build a
-        // VpnService with no capture while still reporting it live.
-        if (!CidrRoutes.coversDefault(bypassRoutes("0.0.0.0/0"), ipv6 = false)) {
+        // VpnService with no capture while still reporting it live. Ordinary
+        // bypasses (endpoints, LAN, countries) still leave capture routes.
+        if (bypassRoutes("0.0.0.0/0").isEmpty()) {
             return "bypass routes leave no IPv4 tunnel capture"
         }
-        if (ipv6Captured && !CidrRoutes.coversDefault(bypassRoutes("::/0"), ipv6 = true)) {
+        if (ipv6Captured && bypassRoutes("::/0").isEmpty()) {
             return "bypass routes leave no IPv6 tunnel capture"
         }
         return null

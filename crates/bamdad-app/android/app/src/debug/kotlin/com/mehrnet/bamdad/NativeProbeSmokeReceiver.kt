@@ -46,8 +46,13 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
                 selfPackage = null,
                 ipv6Captured = true,
             )?.contains("IPv4") == true
+            val ordinaryBypassAccepted = TunnelOptions.validateOptionsPayload(
+                """{"split_mode":"off","bypass":["192.168.0.0/16","203.0.113.9/32"]}""",
+                selfPackage = null,
+                ipv6Captured = true,
+            ) == null
             TunnelOptions.configure("""{"split_mode":"off"}""")
-            val ok = allBypass && fullBypassRejected &&
+            val ok = allBypass && fullBypassRejected && ordinaryBypassAccepted &&
                 CidrRoutes.coversDefault(split, ipv6 = false) &&
                 CidrRoutes.coversDefault(split, ipv6 = true) &&
                 !CidrRoutes.coversDefault(partial, ipv6 = false)
