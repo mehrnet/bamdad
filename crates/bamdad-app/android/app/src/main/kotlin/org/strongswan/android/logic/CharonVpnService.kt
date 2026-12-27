@@ -444,7 +444,7 @@ class CharonVpnService : VpnService() {
     ) {
         private var established: VpnService.Builder? = null
         private var sawIpv6 = false
-        private val routesForCapture = mutableListOf<Cidr>()
+        private val pushedRoutes = mutableListOf<Cidr>()
         private val dnsServers = mutableListOf<String>()
 
         @Synchronized
@@ -457,15 +457,7 @@ class CharonVpnService : VpnService() {
         @Synchronized
         fun addRoute(address: String, prefixLength: Int): Boolean = runCatching {
             if (address.contains(':') || prefixLength > 32) sawIpv6 = true
-            CidrRoutes.parse("$address/$prefixLength")?.let { route ->
-                routesForCapture.addAll(
-                    if (TunnelOptions.bypass.isEmpty()) {
-                        listOf(route)
-                    } else {
-                        CidrRoutes.subtractKeeping(route, TunnelOptions.bypass)
-                    },
-                )
-            }
+            CidrRoutes.parse("$address/$prefixLength")?.let { pushedRoutes.add(it) }
             // API 33 subtracts the bypass set in establish(). Older releases
             // have no excludeRoute, so the pushed route is cut into its
             // complement prefixes here.
@@ -523,6 +515,7 @@ class CharonVpnService : VpnService() {
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 for (cidr in TunnelOptions.bypass) {
+                    if (cidr.ipv6 && !sawIpv6) continue
                     try {
                         builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
                     } catch (error: Throwable) {
@@ -536,7 +529,7 @@ class CharonVpnService : VpnService() {
             established = builder
             builder = newBuilder()
             appTrafficCaptured =
-                CidrRoutes.coversDefault(routesForCapture, ipv6 = false) &&
+                CidrRoutes.coversDefault(pushedRoutes, ipv6 = false) &&
                     TunnelOptions.appIsCaptured(selfPackage)
             return fd.detachFd()
         }

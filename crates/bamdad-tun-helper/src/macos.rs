@@ -818,11 +818,9 @@ fn apply_control(
                 exec_command("ifconfig", &[device, "mtu", first])?;
             }
             "route" => {
-                add_route(first, device)?;
-                added.push(first.to_string());
-                if let Some(state) = &options.state {
-                    append_state_line(state, &format!("route={first}"));
-                }
+                // Configured split routes or the full-tunnel /1 routes plus
+                // physical bypass routes already define capture. Server-pushed
+                // routes must not widen a split tunnel or replace a bypass.
             }
             "bypass" => {
                 if !options.default {

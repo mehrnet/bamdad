@@ -27,6 +27,21 @@ closed when there is a test or a reproducible CI check for it.
   instead of checking only a literal `/0`, so full-tunnel strongSwan/OpenVPN/
   WireGuard health checks actually run; debug UI smoke validates the union and
   rejects partial routes.
+- **Android native capture and bypass families.** OpenVPN/IPsec/WireGuard
+  capture detection now uses pre-bypass, pre-endpoint-exclusion default route
+  coverage so full tunnels with normal bypass/endpoint holes still run
+  captured-path health checks; WireGuard rejects losing every AllowedIPs entry
+  for a family and IPv4-only profiles skip IPv6 `excludeRoute`.
+- **Desktop sidecar Custom DNS.** Live WireGuard/AmneziaWG sidecars now receive
+  normalized `--dns`, matching the probe path and OpenVPN sidecar separator.
+- **Native OpenVPN route authority and hostname remotes.** Desktop helpers
+  ignore sidecar control route lines in configured/full modes so server pushes
+  cannot widen split capture or replace a bypass; native OpenVPN hostnames are
+  rewritten to pre-resolved addresses before the helper takes over DNS/routes.
+- **Desktop tunnel direct-outbound loops.** Xray freedom/direct and sing-box
+  direct outbounds are bound to the detected physical interface in desktop
+  tunnel mode, and sing-box dynamic interface detection is disabled, so direct
+  rules and Direct profiles cannot loop through the core's own TUN.
 - **Desktop split-check and health-reconnect gaps.** Desktop split verification
   now fails when bypass subtraction leaves zero effective tunnel routes instead
   of reporting Connected vacuously, and a through-tunnel health failure keeps

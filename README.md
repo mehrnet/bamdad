@@ -919,6 +919,13 @@ and a UAC prompt through PowerShell on Windows.
   reconnect, and a failed through-tunnel health check likewise reconnects
   without dropping an active helper TUN under the kill switch; the helper
   process crashing itself remains the documented privileged-sinkhole residual.
+- Core `freedom`/`direct` outbounds are bound to the physical interface in
+  desktop tunnel mode and sing-box's dynamic interface detection is disabled,
+  so direct rules (including the generated private-IP rule) and Direct
+  profiles cannot loop through the core's own TUN. Native OpenVPN hostname
+  remotes are resolved and added as physical endpoint bypasses before the
+  helper installs routes/DNS, and helpers ignore server-pushed route commands
+  so they cannot widen split capture or replace a bypass.
 - In tunnel mode the helper (and its DNS relay) starts after the core opens its
   local listener but before proxy verification, so the core's relay-backed DNS
   is live for bootstrap and the OS path is checked before Connected. The UI

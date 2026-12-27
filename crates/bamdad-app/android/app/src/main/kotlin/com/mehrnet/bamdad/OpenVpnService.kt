@@ -251,7 +251,7 @@ class OpenVpnService : VpnService() {
 
             var localAddress = ""
             var sawIpv6 = false
-            val routesForCapture = mutableListOf<Cidr>()
+            val pushedRoutes = mutableListOf<Cidr>()
             val addresses = json.optJSONArray("addresses") ?: JSONArray()
             for (index in 0 until addresses.length()) {
                 val entry = addresses.optJSONObject(index) ?: continue
@@ -275,15 +275,7 @@ class OpenVpnService : VpnService() {
                 val ipv6 = entry.optBoolean("ipv6") || address.contains(':')
                 if (ipv6) sawIpv6 = true
                 val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
-                CidrRoutes.parse("$address/$prefix")?.let { route ->
-                    routesForCapture.addAll(
-                        if (TunnelOptions.bypass.isEmpty()) {
-                            listOf(route)
-                        } else {
-                            CidrRoutes.subtractKeeping(route, TunnelOptions.bypass)
-                        },
-                    )
-                }
+                CidrRoutes.parse("$address/$prefix")?.let { pushedRoutes.add(it) }
                 // API 33 subtracts bypass ranges directly. Older releases have
                 // no excludeRoute, so every pushed route is cut into its
                 // complement prefixes first. Country lists are large, so the
@@ -303,6 +295,7 @@ class OpenVpnService : VpnService() {
 
             if (modernExclude) {
                 for (cidr in TunnelOptions.bypass) {
+                    if (cidr.ipv6 && !sawIpv6) continue
                     try {
                         builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
                     } catch (error: Throwable) {
@@ -382,7 +375,7 @@ class OpenVpnService : VpnService() {
 
             established = true
             appTrafficCaptured =
-                CidrRoutes.coversDefault(routesForCapture, ipv6 = false) &&
+                CidrRoutes.coversDefault(pushedRoutes, ipv6 = false) &&
                     TunnelOptions.appIsCaptured(packageName)
             update(status.copy(localAddress = localAddress))
             Log.i(TAG, "tun established local=$localAddress mtu=$mtu")

@@ -630,12 +630,9 @@ fn apply_control(
                 ]);
             }
             "route" => {
-                if !first.is_empty() {
-                    add_route(first, &options.name)?;
-                    if let Some(state) = &options.state {
-                        append_state_line(state, &format!("route={first}"));
-                    }
-                }
+                // Configured split routes or the full-tunnel default plus
+                // physical bypass routes already define capture. Server-pushed
+                // routes must not widen a split tunnel or replace a bypass.
             }
             "bypass" => {
                 if !options.default {

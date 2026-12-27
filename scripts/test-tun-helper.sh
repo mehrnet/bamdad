@@ -158,7 +158,7 @@ grep -q 'bypass=198.51.100.9/32' "$STATE" || {
 echo 'helper-live-bypass-ok'
 
 echo '--- native OpenVPN dual-stack address control ---'
-printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\nbypass 198.51.100.9/32\ndns 203.0.113.54\n' \
+printf 'replace-addr 10.8.0.2/24 10.8.0.1\nreplace-addr fd00::2/64 fd00::1\nbypass 198.51.100.9/32\nroute 198.51.100.9/32\ndns 203.0.113.54\n' \
     | sudo tee "$CONTROL" >/dev/null
 sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
@@ -183,6 +183,11 @@ sudo ip -n "$NS" -6 addr show dev bamdad0 | grep -q 'fd00::2/64' || {
 grep -q '^nameserver 203.0.113.54$' "$RESOLV" || {
     echo 'pushed-dns-not-applied'
     cat "$RESOLV" || true
+    exit 1
+}
+sudo ip -n "$NS" route get 198.51.100.9 | grep -q 'dev dummy0' || {
+    echo 'server-route-overrode-physical-bypass'
+    sudo ip -n "$NS" route get 198.51.100.9 || true
     exit 1
 }
 echo 'helper-dual-stack-address-ok'
@@ -337,7 +342,8 @@ sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
 echo 'helper-split-bypass-ok'
 
 echo '--- live bypass update subtracts from a split route ---'
-printf 'bypass 198.51.100.10/32\n' | sudo tee "$CONTROL" >/dev/null
+printf 'bypass 198.51.100.10/32\nroute 0.0.0.0/0\nroute 203.0.113.77/32\n' \
+    | sudo tee "$CONTROL" >/dev/null
 sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
     [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
@@ -356,6 +362,16 @@ fi
 sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
     echo 'live-split-route-lost-other-prefix'
     sudo ip -n "$NS" route get 198.51.100.20 || true
+    exit 1
+}
+sudo ip -n "$NS" route | grep -q '^default via 192.0.2.1 dev dummy0' || {
+    echo 'control-route-overrode-split-default'
+    sudo ip -n "$NS" route || true
+    exit 1
+}
+sudo ip -n "$NS" route get 203.0.113.77 | grep -q 'dev dummy0' || {
+    echo 'control-route-widened-split-tunnel'
+    sudo ip -n "$NS" route get 203.0.113.77 || true
     exit 1
 }
 echo 'helper-split-live-bypass-ok'

@@ -1173,15 +1173,38 @@ fn apply_control(
                 run_ip(&["link", "set", "dev", &options.name, "mtu", argument])?;
             }
             "route" => {
-                let ipv6 = argument.contains(':');
-                let operation_args = if ipv6 {
-                    vec!["-6", "route", "replace", argument, "dev", &options.name]
-                } else {
-                    vec!["route", "replace", argument, "dev", &options.name]
-                };
-                run_ip(&operation_args)?;
-                if let Some(state) = &options.state {
-                    append_state_line(state, &format!("route={argument}"));
+                // The helper already installed the configured split routes or
+                // the full-tunnel default route along with physical bypass
+                // routes. Server-pushed routes must not widen a split tunnel
+                // or replace a bypass route. Only the standalone
+                // --no-default mode needs them, and still subtracts bypasses.
+                if split || !options.no_default {
+                    continue;
+                }
+                let mut bypass = options.bypass.clone();
+                for cidr in extra_bypass.iter() {
+                    if !bypass.iter().any(|entry| entry == cidr) {
+                        bypass.push(cidr.clone());
+                    }
+                }
+                for effective in crate::cidr::subtract_routes(&[argument.to_string()], &bypass)? {
+                    let ipv6 = effective.contains(':');
+                    let operation_args = if ipv6 {
+                        vec![
+                            "-6",
+                            "route",
+                            "replace",
+                            effective.as_str(),
+                            "dev",
+                            &options.name,
+                        ]
+                    } else {
+                        vec!["route", "replace", effective.as_str(), "dev", &options.name]
+                    };
+                    run_ip(&operation_args)?;
+                    if let Some(state) = &options.state {
+                        append_state_line(state, &format!("route={effective}"));
+                    }
                 }
             }
             "bypass" => {

@@ -691,6 +691,79 @@ fn import_display_name(name: &str) -> &str {
     name
 }
 
+/// Replace hostname `remote` directives with the addresses resolved before the
+/// tunnel is up. Native OpenVPN resolves its server during the handshake,
+/// before it reads from the helper-owned TUN; leaving a hostname there would
+/// send DNS into a TUN that cannot answer yet when the resolver routes through
+/// the tunnel. Returns the rewritten config and the endpoint bypass CIDRs.
+#[cfg(not(target_os = "android"))]
+fn rewrite_openvpn_remote_hosts<F>(raw: &str, resolve: &F) -> (String, Vec<String>)
+where
+    F: Fn(&str, u16) -> Vec<IpAddr> + ?Sized,
+{
+    let mut out = String::with_capacity(raw.len());
+    let mut bypasses = Vec::new();
+    for line in raw.lines() {
+        let leading = line.len() - line.trim_start().len();
+        let indent = &line[..leading];
+        let trimmed = line.trim_start();
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        if tokens.first().copied() != Some("remote") || tokens.len() < 2 {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        let host = tokens[1].trim_matches('"');
+        if host.parse::<IpAddr>().is_ok() {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        let explicit_port = tokens.get(2).and_then(|token| token.parse::<u16>().ok());
+        let port = explicit_port.unwrap_or(1194);
+        let tail = if explicit_port.is_some() {
+            &tokens[3..]
+        } else {
+            &tokens[2..]
+        };
+        let mut addresses = resolve(host, port);
+        if addresses.is_empty() {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        addresses.sort_by_key(|address| address.is_ipv6());
+        for address in addresses {
+            out.push_str(indent);
+            out.push_str("remote ");
+            out.push_str(&address.to_string());
+            out.push(' ');
+            out.push_str(&port.to_string());
+            for extra in tail {
+                out.push(' ');
+                out.push_str(extra);
+            }
+            out.push('\n');
+            if let Some(cidr) = endpoint_bypass_cidr(address) {
+                if !bypasses.contains(&cidr) {
+                    bypasses.push(cidr);
+                }
+            }
+        }
+    }
+    (out, bypasses)
+}
+
+#[cfg(not(target_os = "android"))]
+fn resolve_native_openvpn_remote(host: &str, port: u16) -> Vec<IpAddr> {
+    if let Some(cached) = cached_endpoint_addresses(host) {
+        if !cached.is_empty() {
+            return cached;
+        }
+    }
+    resolve_endpoint_addresses(host, port, None, true)
+}
+
 /// Inline `auth-user-pass <file>` references that point at another entry in
 /// the same import (for example a ZIP containing the .ovpn and its
 /// credentials file). The core then sees a normal inline block.
@@ -13017,6 +13090,38 @@ fn open_credentials_dialog(ui: &AppWindow, store: &Arc<Mutex<Store>>, id: &str) 
     ui.set_credentials_open(true);
 }
 
+#[cfg(not(target_os = "android"))]
+fn desktop_custom_dns_csv(settings: &config::AppSettings) -> Option<String> {
+    let values: Vec<&str> = settings
+        .custom_dns
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect();
+    if values.is_empty() {
+        None
+    } else {
+        Some(values.join(","))
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_wireguard_sidecar_args(settings: &config::AppSettings, stats_port: u16) -> Vec<String> {
+    let mut args = vec![
+        "--socks-port".to_string(),
+        settings.socks_port.to_string(),
+        "--http-port".to_string(),
+        settings.http_port.to_string(),
+        "--stats-port".to_string(),
+        stats_port.to_string(),
+    ];
+    if let Some(custom_dns) = desktop_custom_dns_csv(settings) {
+        args.push("--dns".to_string());
+        args.push(custom_dns);
+    }
+    args
+}
+
 fn start_connection(
     ui: &AppWindow,
     store: &Arc<Mutex<Store>>,
@@ -13223,9 +13328,11 @@ fn start_connection_inner(
                             return;
                         }
                     };
+                    let (native_raw, remote_bypasses) =
+                        rewrite_openvpn_remote_hosts(&raw, &resolve_native_openvpn_remote);
                     let config_path =
                         paths::run_dir().join(format!("ovpn-native-{}.ovpn", config::new_id()));
-                    if let Err(error) = write_private_text(&config_path, &raw) {
+                    if let Err(error) = write_private_text(&config_path, &native_raw) {
                         push_log(ui, logs, format!("could not write OpenVPN config: {error}"));
                         cancel_starting(ui, was_connected);
                         return;
@@ -13255,12 +13362,17 @@ fn start_connection_inner(
                             bypass.push(cidr);
                         }
                     }
+                    for cidr in remote_bypasses {
+                        if !bypass.contains(&cidr) {
+                            bypass.push(cidr);
+                        }
+                    }
                     // Loopback is already local; a host route via the physical
                     // gateway would break the OpenVPN transport itself.
                     bypass.retain(|cidr| !cidr.starts_with("127.") && !cidr.starts_with("::1"));
                     let dns: Vec<String> = settings
                         .custom_dns
-                        .split(',')
+                        .split(|character: char| character == ',' || character.is_whitespace())
                         .map(str::trim)
                         .filter(|value| !value.is_empty())
                         .map(ToOwned::to_owned)
@@ -13421,9 +13533,9 @@ fn start_connection_inner(
                         }
                     }
                 }
-                if !settings.custom_dns.trim().is_empty() {
+                if let Some(custom_dns) = desktop_custom_dns_csv(&settings) {
                     extra_args.push("--dns".to_string());
-                    extra_args.push(settings.custom_dns.trim().to_string());
+                    extra_args.push(custom_dns);
                 }
                 VPN_SOCKS_PORT.store(settings.socks_port, Ordering::Relaxed);
                 ACTIVE_HTTP_PROXY_PORT.store(settings.http_port, Ordering::Relaxed);
@@ -13510,14 +13622,7 @@ fn start_connection_inner(
                         label: profile.transport_label().to_string(),
                         config_flag: "--config".to_string(),
                         config: raw,
-                        extra_args: vec![
-                            "--socks-port".to_string(),
-                            settings.socks_port.to_string(),
-                            "--http-port".to_string(),
-                            settings.http_port.to_string(),
-                            "--stats-port".to_string(),
-                            stats_port.to_string(),
-                        ],
+                        extra_args: desktop_wireguard_sidecar_args(&settings, stats_port),
                         ready_timeout: None,
                         require_ready: false,
                     }),
@@ -17136,6 +17241,41 @@ mod tests {
         assert_eq!(super::native_exit_candidate(Some(public), "8.8.8.8"), None);
         assert_eq!(super::native_exit_candidate(Some(private), ""), None);
         assert_eq!(super::native_exit_candidate(None, ""), None);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn native_openvpn_remote_hostnames_resolve_before_tunnel_dns() {
+        let raw = "client\ndev tun\nremote vpn.example.com 1194 udp\n\
+                   remote 203.0.113.9 443 tcp\nremote backup.example\n";
+        let (rewritten, bypasses) =
+            super::rewrite_openvpn_remote_hosts(raw, &|host, _port| match host {
+                "vpn.example.com" => vec![
+                    "2001:db8::7".parse().unwrap(),
+                    "203.0.113.7".parse().unwrap(),
+                ],
+                "backup.example" => vec!["203.0.113.8".parse().unwrap()],
+                _ => Vec::new(),
+            });
+        assert!(rewritten.contains("remote 203.0.113.7 1194 udp\n"));
+        assert!(rewritten.contains("remote 2001:db8::7 1194 udp\n"));
+        assert!(rewritten.contains("remote 203.0.113.9 443 tcp\n"));
+        assert!(rewritten.contains("remote 203.0.113.8 1194\n"));
+        assert!(bypasses.contains(&"203.0.113.7/32".to_string()));
+        assert!(bypasses.contains(&"2001:db8::7/128".to_string()));
+        assert!(bypasses.contains(&"203.0.113.8/32".to_string()));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn desktop_wireguard_sidecar_args_pass_custom_dns() {
+        let mut settings = crate::config::AppSettings::default();
+        let args = super::desktop_wireguard_sidecar_args(&settings, 9900);
+        assert!(!args.iter().any(|arg| arg == "--dns"));
+        settings.custom_dns = " 9.9.9.9, 1.1.1.1 ".to_string();
+        let args = super::desktop_wireguard_sidecar_args(&settings, 9900);
+        let index = args.iter().position(|arg| arg == "--dns").unwrap();
+        assert_eq!(args[index + 1], "9.9.9.9,1.1.1.1");
     }
 
     #[cfg(not(target_os = "android"))]

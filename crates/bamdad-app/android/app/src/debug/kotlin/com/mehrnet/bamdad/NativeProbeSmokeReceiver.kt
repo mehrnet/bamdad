@@ -51,8 +51,19 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
                 selfPackage = null,
                 ipv6Captured = true,
             ) == null
+            val wireguardDefault = WireGuardConfig.coversDefaultIpv4(
+                "AllowedIPs = 0.0.0.0/0, ::/0\n",
+            )
+            val wireguardPartialExcluded = !WireGuardConfig.coversDefaultIpv4(
+                "AllowedIPs = 10.0.0.0/8\n",
+            )
+            val wireguardFamilyBypassRejected = runCatching {
+                TunnelOptions.configure("""{"split_mode":"off","bypass":["0.0.0.0/0"]}""")
+                WireGuardConfig.applyTunnelOptions("AllowedIPs = 0.0.0.0/0, ::/0\n")
+            }.isFailure
             TunnelOptions.configure("""{"split_mode":"off"}""")
             val ok = allBypass && fullBypassRejected && ordinaryBypassAccepted &&
+                wireguardDefault && wireguardPartialExcluded && wireguardFamilyBypassRejected &&
                 CidrRoutes.coversDefault(split, ipv6 = false) &&
                 CidrRoutes.coversDefault(split, ipv6 = true) &&
                 !CidrRoutes.coversDefault(partial, ipv6 = false)

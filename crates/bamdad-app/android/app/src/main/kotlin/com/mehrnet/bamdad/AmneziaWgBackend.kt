@@ -75,11 +75,16 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             state = Tunnel.State.DOWN
             publish()
             val clean = profile.config.trimStart { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
+            val capturesDefaultRoute = WireGuardConfig.coversDefaultIpv4(clean)
             val options = WireGuardConfig.applyTunnelOptions(clean, context.packageName)
             val resolved = WireGuardConfig.prepare(options)
             val parsed = Config.parse(BufferedReader(StringReader(resolved)))
             config = parsed
-            appTrafficCaptured = capturesProfileApp(parsed, context.packageName)
+            appTrafficCaptured = capturesProfileApp(
+                parsed,
+                context.packageName,
+                capturesDefaultRoute,
+            )
             val endpoint = parsed.peers.firstOrNull()?.endpoint?.orElse(null)
             val address = parsed.`interface`.addresses.joinToString(", ")
             MainActivity.nativeLog(
@@ -119,16 +124,17 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
      * A probe from this UID then leaves physically and must not be treated as
      * tunnel health. Only a default route plus app inclusion is captured.
      */
-    private fun capturesProfileApp(parsed: Config, packageName: String): Boolean {
+    private fun capturesProfileApp(
+        parsed: Config,
+        packageName: String,
+        capturesDefaultRoute: Boolean,
+    ): Boolean {
         val included = parsed.`interface`.includedApplications
         val excluded = parsed.`interface`.excludedApplications
         if (included.isNotEmpty() && packageName !in included) return false
         if (packageName in excluded) return false
         if (!TunnelOptions.appIsCaptured(packageName)) return false
-        val routes = parsed.peers.flatMap { peer ->
-            peer.allowedIps.mapNotNull { network -> CidrRoutes.parse(network.toString()) }
-        }
-        return CidrRoutes.coversDefault(routes, ipv6 = false)
+        return capturesDefaultRoute
     }
 
     override fun released(): Boolean? {

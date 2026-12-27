@@ -13,6 +13,25 @@ import java.net.InetAddress
  *  - apply app-wide DNS, per-app split tunneling, and bypass routes
  */
 object WireGuardConfig {
+    /**
+     * Whether the profile's own AllowedIPs cover IPv4 by default. Capture
+     * detection must use this before prepare() temporarily removes the peer
+     * endpoint from AllowedIPs to keep the handshake from looping.
+     */
+    fun coversDefaultIpv4(text: String): Boolean {
+        val routes = mutableListOf<Cidr>()
+        for (line in text.lines()) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("AllowedIPs", ignoreCase = true) || !trimmed.contains('=')) {
+                continue
+            }
+            for (value in trimmed.substringAfter('=').split(',')) {
+                CidrRoutes.parse(value.trim())?.let { routes.add(it) }
+            }
+        }
+        return CidrRoutes.coversDefault(routes, ipv6 = false)
+    }
+
     /** Apply the app-wide DNS override, per-app split tunneling, and bypass routes. */
     fun applyTunnelOptions(
         text: String,
@@ -53,17 +72,14 @@ object WireGuardConfig {
             val index = kept.indexOfFirst { it.trim().equals("[Interface]", ignoreCase = true) }
             if (index >= 0) kept.addAll(index + 1, options)
         }
-        val hadAllowedIps = kept.any { line ->
-            val trimmed = line.trim()
-            trimmed.startsWith("AllowedIPs", ignoreCase = true) && trimmed.contains('=')
-        }
+        val beforeBypass = allowedFamilies(kept)
         applyBypass(kept, bypass)
-        val hasAllowedIps = kept.any { line ->
-            val trimmed = line.trim()
-            trimmed.startsWith("AllowedIPs", ignoreCase = true) && trimmed.contains('=')
+        val afterBypass = allowedFamilies(kept)
+        if (beforeBypass.first && !afterBypass.first) {
+            throw IllegalArgumentException("bypass routes leave no IPv4 AllowedIPs for the tunnel")
         }
-        if (hadAllowedIps && !hasAllowedIps) {
-            throw IllegalArgumentException("bypass routes leave no AllowedIPs for the tunnel")
+        if (beforeBypass.second && !afterBypass.second) {
+            throw IllegalArgumentException("bypass routes leave no IPv6 AllowedIPs for the tunnel")
         }
         filterUnavailableIpv6Dns(kept)
         return kept.joinToString("\n")
@@ -100,6 +116,23 @@ object WireGuardConfig {
                 "BamdadAmnezia: filtered IPv6 DNS without IPv6 AllowedIPs -> $replacement",
             )
         }
+    }
+
+    /** Whether the config has any parsed IPv4/IPv6 AllowedIPs entries. */
+    private fun allowedFamilies(lines: List<String>): Pair<Boolean, Boolean> {
+        var hasIpv4 = false
+        var hasIpv6 = false
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("AllowedIPs", ignoreCase = true) || !trimmed.contains('=')) {
+                continue
+            }
+            for (value in trimmed.substringAfter('=').split(',')) {
+                val cidr = CidrRoutes.parse(value.trim()) ?: continue
+                if (cidr.ipv6) hasIpv6 = true else hasIpv4 = true
+            }
+        }
+        return hasIpv4 to hasIpv6
     }
 
     /** Cut the bypassed prefixes out of every AllowedIPs line. */

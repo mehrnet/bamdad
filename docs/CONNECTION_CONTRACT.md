@@ -20,9 +20,11 @@ The UI may show `Connected` only while all applicable conditions hold:
    - Android native: the backend reports a real protocol handshake/SA
      (`UP` for WireGuard/AmneziaWG requires a peer handshake). Periodic
      captured-path HTTPS health checks run when Bamdad's own traffic is
-     captured (union coverage of the full default route, including `/1`
-     split-default routes and AllowedIPs); when split tunneling excludes
-     Bamdad, protocol/freshness checks cover the transport.
+     captured (union coverage of the profile's full default route, including
+     `/1` split-default routes and AllowedIPs, measured before endpoint
+     exclusion or bypass subtraction while family-covering bypasses fail
+     closed); when split tunneling excludes Bamdad, protocol/freshness checks
+     cover the transport.
    - Desktop system proxy (not tunnel mode): OS proxy enable succeeds before
      Connected. If OS proxy setup fails, apps are not routed and the attempt
      fails visibly.
@@ -61,7 +63,8 @@ The UI may show `Connected` only while all applicable conditions hold:
    tunnel address replacement, and Android native DNS/Android VPN option errors
    are fatal or explicitly corrected before `Connected` is shown; split/allow
    policies must not widen to unintended capture, including an allow-only
-   selection with no effective app (empty or only Bamdad itself).
+   selection with no effective app (empty or only Bamdad itself) or a bypass
+   list that removes an entire routed address family.
 11. **Kill-switch arming is acknowledged.** Android kill-switch requests carry
    a monotonic generation; start, establish, and revoke failures are reported
    to Rust and retried with bounded backoff while the sinkhole is still

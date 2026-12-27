@@ -1276,6 +1276,228 @@ fn dns_server_ip(raw: &str) -> Option<String> {
         .map(|ip| ip.to_string())
 }
 
+/// Parse the default-route interface from Linux `/proc/net/route`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_ipv4_default_interface(table: &str) -> Option<String> {
+    let mut best: Option<(u32, String)> = None;
+    for line in table.lines().skip(1) {
+        let columns: Vec<&str> = line.split_whitespace().collect();
+        if columns.len() < 8 {
+            continue;
+        }
+        let iface = columns[0];
+        if iface == "lo" || iface.starts_with("bamdad") {
+            continue;
+        }
+        if columns[1] != "00000000" || columns[7] != "00000000" {
+            continue;
+        }
+        let flags = u32::from_str_radix(columns[3], 16).unwrap_or(0);
+        if flags & 0x1 == 0 {
+            continue;
+        }
+        let metric = columns[6].parse::<u32>().unwrap_or(u32::MAX);
+        if best
+            .as_ref()
+            .map_or(true, |(best_metric, _)| metric < *best_metric)
+        {
+            best = Some((metric, iface.to_string()));
+        }
+    }
+    best.map(|(_, iface)| iface)
+}
+
+/// Parse the default-route interface from Linux `/proc/net/ipv6_route`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_ipv6_default_interface(table: &str) -> Option<String> {
+    let mut best: Option<(u32, String)> = None;
+    for line in table.lines() {
+        let columns: Vec<&str> = line.split_whitespace().collect();
+        if columns.len() < 10 {
+            continue;
+        }
+        let iface = columns[9];
+        if iface == "lo" || iface.starts_with("bamdad") {
+            continue;
+        }
+        if columns[0].len() != 32
+            || columns[0].bytes().any(|byte| byte != b'0')
+            || columns[1] != "00"
+        {
+            continue;
+        }
+        let flags = u32::from_str_radix(columns[8], 16).unwrap_or(0);
+        if flags & 0x1 == 0 {
+            continue;
+        }
+        let metric = u32::from_str_radix(columns[5], 16).unwrap_or(u32::MAX);
+        if best
+            .as_ref()
+            .map_or(true, |(best_metric, _)| metric < *best_metric)
+        {
+            best = Some((metric, iface.to_string()));
+        }
+    }
+    best.map(|(_, iface)| iface)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_route_interface(output: &str) -> Option<String> {
+    output.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("interface:")
+            .map(|iface| iface.trim().to_string())
+            .filter(|iface| !iface.is_empty())
+    })
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_default_interface(output: &str) -> Option<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("bamdad"))
+        .map(ToOwned::to_owned)
+}
+
+fn desktop_physical_interface() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(iface) = std::fs::read_to_string("/proc/net/route")
+            .ok()
+            .and_then(|table| linux_ipv4_default_interface(&table))
+        {
+            return Some(iface);
+        }
+        return std::fs::read_to_string("/proc/net/ipv6_route")
+            .ok()
+            .and_then(|table| linux_ipv6_default_interface(&table));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for binary in ["/sbin/route", "route"] {
+            if let Ok(output) = std::process::Command::new(binary)
+                .args(["-n", "get", "default"])
+                .output()
+            {
+                if let Some(iface) = macos_route_interface(&String::from_utf8_lossy(&output.stdout))
+                {
+                    return Some(iface);
+                }
+            }
+        }
+        return None;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = std::process::Command::new("powershell");
+        crate::process::hide_console(&mut command);
+        let output = command
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -notlike 'bamdad*' } | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1 -ExpandProperty InterfaceAlias)",
+            ])
+            .output()
+            .ok()?;
+        return windows_default_interface(&String::from_utf8_lossy(&output.stdout));
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        None
+    }
+}
+
+fn bind_direct_outbounds(
+    core: CoreKind,
+    object: &mut serde_json::Map<String, Value>,
+    interface: &str,
+) {
+    let Some(outbounds) = object.get_mut("outbounds").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for outbound in outbounds {
+        let Some(map) = outbound.as_object_mut() else {
+            continue;
+        };
+        match core {
+            CoreKind::Xray => {
+                let protocol = map
+                    .get("protocol")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if protocol != "freedom" && protocol != "direct" {
+                    continue;
+                }
+                let stream = map
+                    .entry("streamSettings".to_string())
+                    .or_insert_with(|| json!({}));
+                if !stream.is_object() {
+                    continue;
+                }
+                let sockopt = stream
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("sockopt".to_string())
+                    .or_insert_with(|| json!({}));
+                if !sockopt.is_object() {
+                    continue;
+                }
+                let sockopt = sockopt.as_object_mut().unwrap();
+                let has_interface = sockopt
+                    .get("interface")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty());
+                if !has_interface {
+                    sockopt.insert("interface".into(), json!(interface));
+                }
+            }
+            CoreKind::SingBox => {
+                let kind = map
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if kind != "direct" && kind != "freedom" {
+                    continue;
+                }
+                let has_interface = map
+                    .get("bind_interface")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.trim().is_empty());
+                if !has_interface {
+                    map.insert("bind_interface".into(), json!(interface));
+                }
+            }
+        }
+    }
+}
+
+/// In desktop tunnel mode the core's own direct/freedom sockets would be
+/// captured by the TUN and loop back through tun2socks. Bind them to the
+/// physical interface before the helper installs the tunnel, and avoid
+/// sing-box's dynamic default-interface watcher switching to the TUN.
+fn prepare_desktop_tunnel_outbounds(
+    core: CoreKind,
+    object: &mut serde_json::Map<String, Value>,
+    settings: &AppSettings,
+) {
+    if cfg!(target_os = "android") || !settings.tunnel_mode {
+        return;
+    }
+    if core == CoreKind::SingBox {
+        if let Some(route) = object.get_mut("route").and_then(Value::as_object_mut) {
+            route.insert("auto_detect_interface".into(), json!(false));
+        }
+    }
+    let Some(interface) = desktop_physical_interface() else {
+        return;
+    };
+    bind_direct_outbounds(core, object, &interface);
+}
+
 pub(crate) fn ensure_dns_route(
     core: CoreKind,
     object: &mut serde_json::Map<String, Value>,
@@ -1668,6 +1890,7 @@ pub fn prepare_config(
     }
 
     ensure_dns_route(core, object, settings);
+    prepare_desktop_tunnel_outbounds(core, object, settings);
 
     // Android bans the netlink socket that sing-box's CLI network monitor
     // uses for automatic interface detection. The VPN already binds traffic
@@ -2068,6 +2291,7 @@ mod tests {
         assert_eq!(singbox["dns"]["servers"][0]["server"], "127.0.0.1");
         assert_eq!(singbox["dns"]["servers"][0]["server_port"], 15353);
         assert_eq!(singbox["route"]["rules"][0]["action"], "hijack-dns");
+        assert_eq!(singbox["route"]["auto_detect_interface"], false);
 
         let custom_before = AppSettings {
             tunnel_mode: true,
@@ -2137,6 +2361,55 @@ mod tests {
             desktop_dns_upstreams(CoreKind::Xray, &xray, &settings),
             vec!["9.9.9.9".to_string(), "1.1.1.1".to_string()]
         );
+    }
+
+    #[test]
+    fn physical_interface_parsers_pick_physical_default() {
+        let v4 = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
+                  lo\t00000000\t00000000\t0001\t0\t0\t0\t00000000\n\
+                  bamdad0\t00000000\t00000000\t0003\t0\t0\t0\t00000000\n\
+                  eth0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n";
+        assert_eq!(linux_ipv4_default_interface(v4), Some("eth0".to_string()));
+        let v6 = "00000000000000000000000000000000 00 00000000000000000000000000000000 00 00000000000000000000000000000000 00000400 00000000 00000000 00000001 eth0\n";
+        assert_eq!(linux_ipv6_default_interface(v6), Some("eth0".to_string()));
+        assert_eq!(
+            macos_route_interface("route to: default\ninterface: en0\n"),
+            Some("en0".to_string())
+        );
+        assert_eq!(
+            windows_default_interface("Wi-Fi\r\n"),
+            Some("Wi-Fi".to_string())
+        );
+    }
+
+    #[test]
+    fn tunnel_mode_binds_core_direct_outbounds_to_physical_interface() {
+        let mut xray = json!({
+            "outbounds": [
+                { "tag": "proxy", "protocol": "vless" },
+                { "tag": "direct", "protocol": "freedom" },
+                { "tag": "block", "protocol": "blackhole" }
+            ]
+        });
+        bind_direct_outbounds(CoreKind::Xray, xray.as_object_mut().unwrap(), "eth0");
+        assert_eq!(
+            xray["outbounds"][1]["streamSettings"]["sockopt"]["interface"],
+            json!("eth0")
+        );
+        assert!(xray["outbounds"][0].get("streamSettings").is_none());
+        assert!(xray["outbounds"][2].get("streamSettings").is_none());
+
+        let mut singbox = json!({
+            "outbounds": [
+                { "type": "vless", "tag": "proxy" },
+                { "type": "direct", "tag": "direct" },
+                { "type": "block", "tag": "block" }
+            ]
+        });
+        bind_direct_outbounds(CoreKind::SingBox, singbox.as_object_mut().unwrap(), "en0");
+        assert_eq!(singbox["outbounds"][1]["bind_interface"], json!("en0"));
+        assert!(singbox["outbounds"][0].get("bind_interface").is_none());
+        assert!(singbox["outbounds"][2].get("bind_interface").is_none());
     }
 
     #[test]
