@@ -57,7 +57,9 @@ The UI may show `Connected` only while all applicable conditions hold:
      refreshes its state `route=` entries whenever dynamic bypass reconciliation
      changes the installed split routes.
 4. **Split routing and bypasses are installed.** Route installation failures
-   are fatal rather than silently partially configured.
+   are fatal rather than silently partially configured. Bypass setup preserves
+   existing exact host/connected routes instead of replacing and later deleting
+   them, so stopping a tunnel cannot remove LAN or static host routing.
 5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels
    must capture IPv6 or fail startup; health checks detect IPv6 leaving the
    physical interface. Split tunnels leave IPv6 on the physical path by

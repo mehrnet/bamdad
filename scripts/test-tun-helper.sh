@@ -70,7 +70,7 @@ echo '--- starting the helper ---'
 sudo rm -f "$LOG" "$STOPFILE" "$CONTROL" "$ACK" "$RESTART" "$PAYLOAD_FAILURE"
 printf 'nameserver 192.0.2.53\nsearch example.test\n' | sudo tee "$RESOLV" >/dev/null
 sudo bash -c "ip netns exec '$NS' '$HELPER' up --name bamdad0 --address 10.255.0.1/24 \
-    --mtu 1400 --bypass 203.0.113.7/32 \
+    --mtu 1400 --bypass 203.0.113.7/32 --bypass 192.0.2.0/24 \
     --dns 203.0.113.53 --dns-method file --resolv-conf '$RESOLV' \
     --uid $(id -u) --gid $(id -g) \
     --state '$STATE' --stop-file '$STOPFILE' \
@@ -97,6 +97,16 @@ grep -q '^default dev bamdad0' <<<"$ROUTES" || {
 }
 grep -q '203.0.113.7 via 192.0.2.1 dev dummy0' <<<"$ROUTES" || {
     echo 'bypass-route-missing'
+    exit 1
+}
+sudo ip -n "$NS" route show 192.0.2.0/24 | grep -q 'proto kernel' || {
+    echo 'existing-connected-route-replaced-by-bypass'
+    sudo ip -n "$NS" route show 192.0.2.0/24 || true
+    exit 1
+}
+grep -q '^bypass=192.0.2.0/24$' "$STATE" && {
+    echo 'existing-connected-route-recorded-as-added'
+    sudo cat "$STATE" || true
     exit 1
 }
 sudo ip -n "$NS" link show bamdad0 | grep -q 'mtu 1400' || {
@@ -164,7 +174,7 @@ grep -q '^default dev bamdad0' <<<"$(sudo ip -n "$NS" route)" || {
 echo 'helper-payload-respawn-ok'
 
 echo '--- live bypass update through the control file ---'
-printf 'bypass 198.51.100.9/32\n' | sudo tee "$CONTROL" >/dev/null
+printf 'bypass 198.51.100.9/32\nbypass 192.0.2.0/24\n' | sudo tee "$CONTROL" >/dev/null
 sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
     [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
@@ -183,6 +193,16 @@ grep -q '198.51.100.9 via 192.0.2.1 dev dummy0' <<<"$ROUTES" || {
 }
 grep -q 'bypass=198.51.100.9/32' "$STATE" || {
     echo 'live-bypass-not-in-state'
+    sudo cat "$STATE" || true
+    exit 1
+}
+sudo ip -n "$NS" route show 192.0.2.0/24 | grep -q 'proto kernel' || {
+    echo 'live-bypass-replaced-existing-connected-route'
+    sudo ip -n "$NS" route show 192.0.2.0/24 || true
+    exit 1
+}
+grep -q '^bypass=192.0.2.0/24$' "$STATE" && {
+    echo 'live-bypass-recorded-existing-connected-route'
     sudo cat "$STATE" || true
     exit 1
 }
@@ -305,6 +325,11 @@ if grep -q '198.51.100.9' <<<"$ROUTES"; then
     echo 'live-bypass-route-not-removed'
     exit 1
 fi
+sudo ip -n "$NS" route show 192.0.2.0/24 | grep -q 'proto kernel' || {
+    echo 'existing-connected-route-lost-after-stop'
+    sudo ip -n "$NS" route show 192.0.2.0/24 || true
+    exit 1
+}
 if sudo ip -n "$NS" link show bamdad0 >/dev/null 2>&1; then
     echo 'tun-device-still-present'
     exit 1

@@ -95,7 +95,17 @@ fn parse(value: &str) -> Result<Prefix, String> {
         std::net::IpAddr::V4(address) => (false, u32::from(address) as u128),
         std::net::IpAddr::V6(address) => (true, u128::from(address)),
     };
-    Ok(Prefix { v6, bits, len: prefix })
+    Ok(Prefix {
+        v6,
+        bits,
+        len: prefix,
+    })
+}
+
+/// Canonical normalized key for a CIDR or bare host address, used to compare
+/// route prefixes without depending on formatting or host bits.
+pub fn prefix_key(value: &str) -> Option<String> {
+    parse(value).ok().map(|prefix| prefix.format())
 }
 
 fn merge_intervals(mut intervals: Vec<(u128, u128)>) -> Vec<(u128, u128)> {
@@ -229,7 +239,7 @@ pub fn subtract_routes(routes: &[String], bypass: &[String]) -> Result<Vec<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::subtract_routes;
+    use super::{prefix_key, subtract_routes};
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
@@ -245,9 +255,11 @@ mod tests {
 
     #[test]
     fn subtracts_host_from_split_route() {
-        let result =
-            subtract_routes(&strings(&["198.51.100.0/24"]), &strings(&["198.51.100.9/32"]))
-                .unwrap();
+        let result = subtract_routes(
+            &strings(&["198.51.100.0/24"]),
+            &strings(&["198.51.100.9/32"]),
+        )
+        .unwrap();
         assert!(!result.contains(&"198.51.100.0/24".to_string()));
         assert!(!result.iter().any(|route| route == "198.51.100.9/32"));
         assert!(result.iter().any(|route| route == "198.51.100.0/29"));
@@ -300,13 +312,24 @@ mod tests {
             strings(&["198.51.100.0/24"])
         );
         assert_eq!(
-            subtract_routes(
-                &strings(&["2001:db8::/32"]),
-                &strings(&["198.51.100.9/32"])
-            )
-            .unwrap(),
+            subtract_routes(&strings(&["2001:db8::/32"]), &strings(&["198.51.100.9/32"])).unwrap(),
             strings(&["2001:db8::/32"])
         );
+    }
+
+    #[test]
+    fn prefix_key_normalizes_hosts_and_networks() {
+        assert_eq!(prefix_key("192.0.2.1/24").as_deref(), Some("192.0.2.0/24"));
+        assert_eq!(prefix_key("192.0.2.1").as_deref(), Some("192.0.2.1/32"));
+        assert_eq!(
+            prefix_key("2001:db8::1/32").as_deref(),
+            Some("2001:db8::/32")
+        );
+        assert_eq!(
+            prefix_key("2001:db8::1").as_deref(),
+            Some("2001:db8::1/128")
+        );
+        assert!(prefix_key("blackhole").is_none());
     }
 
     #[test]

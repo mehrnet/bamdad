@@ -56,6 +56,10 @@ closed when there is a test or a reproducible CI check for it.
   payload in its own process group and kill the group when the payload exits
   unexpectedly, preventing orphaned OpenVPN cores from holding a TUN fd or
   competing with a respawned sidecar.
+- **Existing host routes survive tunnel bypass setup.** Linux bypass setup now
+  skips bypass CIDRs that exactly match existing routes, preserving connected
+  and static LAN routes on teardown; macOS and Windows treat an existing exact
+  route as preserved instead of replacing it or failing startup.
 - **Desktop split route state refresh.** Linux/macOS/Windows helpers atomically
   rewrite their state `route=` entries when live bypass updates change the
   effective split routes, keeping controller verification, crash recovery, and

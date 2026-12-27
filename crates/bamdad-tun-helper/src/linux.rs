@@ -13,6 +13,7 @@
 //!   bamdad-tun-helper up --name bamdad0 --address 10.255.0.1/24 --mtu 1400 \
 //!       --bypass 203.0.113.7/32 --state /run/bamdad-tun.bamdad0 \
 //!       --exec /usr/bin/bamdad-tun2socks
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -1105,6 +1106,8 @@ fn apply_control(
         return Ok(());
     }
     let mut control_dns: Vec<String> = Vec::new();
+    let mut existing4: Option<HashSet<String>> = None;
+    let mut existing6: Option<HashSet<String>> = None;
     // Remember bypasses added through earlier control updates. The OpenVPN
     // sidecar rewrites the control file on each connect without those lines,
     // so losing them would re-capture the new server endpoint in split mode.
@@ -1226,10 +1229,21 @@ fn apply_control(
                     continue;
                 }
                 let ipv6 = cidr.contains(':');
+                let key = crate::cidr::prefix_key(cidr);
+                let cache = if ipv6 { &mut existing6 } else { &mut existing4 };
+                if let Some(key) = &key {
+                    let existing = cache.get_or_insert_with(|| existing_route_prefixes(ipv6));
+                    if existing.contains(key) {
+                        continue;
+                    }
+                }
                 let Some(route) = (if ipv6 { gateway6 } else { gateway }) else {
                     return Err(format!("no physical gateway for bypass {cidr}"));
                 };
                 run_ip_owned(&route_args(ipv6, "replace", cidr, Some(route), ""))?;
+                if let (Some(cache), Some(key)) = (cache.as_mut(), key) {
+                    cache.insert(key);
+                }
                 added.push(cidr.to_string());
                 if let Some(state) = &options.state {
                     append_state_line(state, &format!("bypass={cidr}"));
@@ -1438,6 +1452,52 @@ fn ip_binary() -> &'static str {
 /// connect time. A failed batch falls back to individual calls so the first
 /// real error is still reported, and every route actually changed is recorded
 /// so the caller can roll it back.
+fn existing_route_prefixes(ipv6: bool) -> HashSet<String> {
+    let args: Vec<&str> = if ipv6 {
+        vec!["-6", "-o", "route", "show", "table", "main"]
+    } else {
+        vec!["-o", "route", "show", "table", "main"]
+    };
+    let Ok(output) = ip_output(&args) else {
+        return HashSet::new();
+    };
+    let default = if ipv6 { "::/0" } else { "0.0.0.0/0" };
+    let mut prefixes = HashSet::new();
+    for line in output.lines() {
+        let mut tokens = line.split_whitespace();
+        let Some(first) = tokens.next() else {
+            continue;
+        };
+        let candidate = if first == "default" {
+            Some(default.to_string())
+        } else if matches!(
+            first,
+            "blackhole"
+                | "unreachable"
+                | "prohibit"
+                | "throw"
+                | "local"
+                | "broadcast"
+                | "anycast"
+                | "unicast"
+                | "multicast"
+                | "nat"
+        ) {
+            match tokens.next() {
+                Some("default") => Some(default.to_string()),
+                Some(token) => crate::cidr::prefix_key(token),
+                None => None,
+            }
+        } else {
+            crate::cidr::prefix_key(first)
+        };
+        if let Some(candidate) = candidate {
+            prefixes.insert(candidate);
+        }
+    }
+    prefixes
+}
+
 fn add_bypass_routes(
     bypass: &[String],
     route: &DefaultRoute,
@@ -1447,8 +1507,29 @@ fn add_bypass_routes(
     if bypass.is_empty() {
         return Ok(());
     }
-    let mut script = String::new();
+    // A connected or static route already covering this exact prefix must not
+    // be replaced and then deleted on teardown. Leave existing routes alone so
+    // stopping the tunnel never removes the host's LAN/static routing.
+    let existing = existing_route_prefixes(ipv6);
+    let mut keys = HashSet::new();
+    let mut selected = Vec::new();
+    let mut skipped = 0usize;
     for cidr in bypass {
+        let key = crate::cidr::prefix_key(cidr).unwrap_or_else(|| cidr.clone());
+        if existing.contains(&key) || !keys.insert(key) {
+            skipped += 1;
+            continue;
+        }
+        selected.push(cidr.clone());
+    }
+    if skipped > 0 {
+        eprintln!("bamdad-tun-helper: kept {skipped} existing bypass route(s) untouched");
+    }
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let mut script = String::new();
+    for cidr in &selected {
         let args = route_args(ipv6, "replace", cidr, Some(route), "");
         script.push_str(&args.join(" "));
         script.push('\n');
@@ -1472,12 +1553,12 @@ fn add_bypass_routes(
         .wait_with_output()
         .map_err(|error| format!("ip -batch: {error}"))?;
     if output.status.success() {
-        added.extend(bypass.iter().cloned());
+        added.extend(selected);
         return Ok(());
     }
-    for cidr in bypass {
-        run_ip_owned(&route_args(ipv6, "replace", cidr, Some(route), ""))?;
-        added.push(cidr.clone());
+    for cidr in selected {
+        run_ip_owned(&route_args(ipv6, "replace", &cidr, Some(route), ""))?;
+        added.push(cidr);
     }
     Ok(())
 }

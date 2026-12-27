@@ -251,8 +251,9 @@ fn up(options: Options) -> Result<(), String> {
                     .as_deref()
                     .ok_or_else(|| "no physical IPv4 gateway for bypass routes".to_string())?;
                 for bypass in bypass4 {
-                    exec_command("route", &["-n", "add", "-net", bypass, gateway])?;
-                    added.push(bypass.clone());
+                    if add_bypass_route(bypass, gateway)? {
+                        added.push(bypass.clone());
+                    }
                 }
             }
         }
@@ -280,11 +281,9 @@ fn up(options: Options) -> Result<(), String> {
                             "no physical IPv6 gateway for bypass routes".to_string()
                         })?;
                         for bypass in bypass6 {
-                            exec_command(
-                                "route",
-                                &["-n", "add", "-inet6", "-net", bypass, gateway],
-                            )?;
-                            added.push(bypass.clone());
+                            if add_bypass_route(bypass, gateway)? {
+                                added.push(bypass.clone());
+                            }
                         }
                     }
                 } else {
@@ -652,6 +651,22 @@ fn add_route(cidr: &str, device: &str) -> Result<(), String> {
     exec_command("route", &args).map(|_| ())
 }
 
+/// Add a physical bypass route unless the prefix already has an exact host
+/// route. Keeping an existing connected/static route avoids failing startup
+/// and ensures teardown never deletes it.
+fn add_bypass_route(cidr: &str, gateway: &str) -> Result<bool, String> {
+    let mut args = vec!["-n", "add"];
+    if is_ipv6(cidr) {
+        args.push("-inet6");
+    }
+    args.extend(["-net", cidr, gateway]);
+    match exec_command("route", &args) {
+        Ok(_) => Ok(true),
+        Err(error) if error.to_ascii_lowercase().contains("file exists") => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn remove_route(entry: &str) -> Result<(), String> {
     if let Some(host) = entry.strip_prefix("host:") {
         let mut args = vec!["-n", "delete"];
@@ -839,16 +854,13 @@ fn apply_control(
                 if cidr.is_empty() || added.iter().any(|entry| entry == cidr) {
                     continue;
                 }
-                if is_ipv6(cidr) {
-                    let Some(gateway) = gateway6 else {
-                        return Err(format!("no IPv6 physical gateway for bypass {cidr}"));
-                    };
-                    exec_command("route", &["-n", "add", "-inet6", "-net", cidr, gateway])?;
+                let gateway = if is_ipv6(cidr) {
+                    gateway6.ok_or_else(|| format!("no IPv6 physical gateway for bypass {cidr}"))?
                 } else {
-                    let Some(gateway) = gateway4 else {
-                        return Err(format!("no IPv4 physical gateway for bypass {cidr}"));
-                    };
-                    exec_command("route", &["-n", "add", "-net", cidr, gateway])?;
+                    gateway4.ok_or_else(|| format!("no IPv4 physical gateway for bypass {cidr}"))?
+                };
+                if !add_bypass_route(cidr, gateway)? {
+                    continue;
                 }
                 added.push(cidr.to_string());
                 if let Some(state) = &options.state {

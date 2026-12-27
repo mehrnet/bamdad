@@ -10,6 +10,7 @@
 //! Everything here runs elevated (Windows requires administrator rights to
 //! create a Wintun adapter and change routes).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -596,6 +597,8 @@ fn apply_control(
             crate::state::replace_lines(state, "route", &desired);
         }
     }
+    let mut existing4: Option<HashSet<String>> = None;
+    let mut existing6: Option<HashSet<String>> = None;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -650,6 +653,14 @@ fn apply_control(
                     continue;
                 }
                 let ipv6 = is_ipv6(cidr);
+                let key = crate::cidr::prefix_key(cidr);
+                let cache = if ipv6 { &mut existing6 } else { &mut existing4 };
+                if let Some(key) = &key {
+                    let existing = cache.get_or_insert_with(|| existing_route_prefixes(ipv6));
+                    if existing.contains(key) {
+                        continue;
+                    }
+                }
                 let Some((alias, gateway)) = (if ipv6 { gateway6 } else { gateway4 }) else {
                     return Err(format!("no physical gateway for bypass {cidr}"));
                 };
@@ -664,6 +675,9 @@ fn apply_control(
                     gateway,
                     "store=active",
                 ])?;
+                if let (Some(cache), Some(key)) = (cache.as_mut(), key) {
+                    cache.insert(key);
+                }
                 let entry = format!("bypass:{cidr}|{alias}|{gateway}");
                 added.push(entry.clone());
                 if let Some(state) = &options.state {
@@ -906,10 +920,26 @@ fn powershell(script: &str) -> Result<String, String> {
     Ok(stdout.to_string())
 }
 
+fn existing_route_prefixes(ipv6: bool) -> HashSet<String> {
+    let family = if ipv6 { "IPv6" } else { "IPv4" };
+    let script = format!(
+        "Get-NetRoute -AddressFamily {family} -ErrorAction SilentlyContinue | ForEach-Object {{ $_.DestinationPrefix }}"
+    );
+    let Ok(output) = powershell(&script) else {
+        return HashSet::new();
+    };
+    output
+        .lines()
+        .filter_map(|line| crate::cidr::prefix_key(line.trim()))
+        .collect()
+}
+
 /// Installs one address family's bypass routes with a single `netsh -f`
 /// script. Country lists carry thousands of prefixes; one process per prefix
 /// would exceed the app's connect timeout. A failed script falls back to
-/// individual calls so the first real error is still visible.
+/// individual calls so the first real error is still visible. Prefixes that
+/// already have an exact route are left untouched and never recorded as
+/// helper-added, so teardown cannot delete an existing LAN/static route.
 fn add_bypass_routes(
     bypass: &[&String],
     family: &str,
@@ -918,10 +948,16 @@ fn add_bypass_routes(
     added: &mut Vec<String>,
 ) -> Result<(), String> {
     let ipv6 = family == "ipv6";
+    let existing = existing_route_prefixes(ipv6);
+    let mut keys = HashSet::new();
     let matching: Vec<&String> = bypass
         .iter()
         .copied()
         .filter(|cidr| is_ipv6(cidr) == ipv6)
+        .filter(|cidr| {
+            let key = crate::cidr::prefix_key(cidr).unwrap_or_else(|| (*cidr).clone());
+            !existing.contains(&key) && keys.insert(key)
+        })
         .collect();
     if matching.is_empty() {
         return Ok(());
