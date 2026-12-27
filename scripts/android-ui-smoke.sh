@@ -109,10 +109,16 @@ relaunch() {
     sleep 5
 }
 
+broadcast_validate_split() {
+    # adb shell re-parses the command string remotely, so the JSON payload
+    # needs its own shell quoting on top of local argument quoting.
+    adb shell "am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+        --es validateSplit '$1'" >/dev/null
+}
+
 echo '--- split-tunnel option validation ---'
 adb logcat -c
-adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --es validateSplit '{"split_mode":"allow","split_apps":["com.mehrnet.bamdad"]}' >/dev/null
+broadcast_validate_split '{"split_mode":"allow","split_apps":["com.mehrnet.bamdad"]}'
 for _ in $(seq 1 30); do
     adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-rejected' && break
     sleep 0.2
@@ -123,8 +129,7 @@ if ! adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-rejecte
     exit 1
 fi
 adb logcat -c
-adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --es validateSplit '{"split_mode":"allow","split_apps":["com.example.app"]}' >/dev/null
+broadcast_validate_split '{"split_mode":"allow","split_apps":["com.example.app"]}'
 for _ in $(seq 1 30); do
     adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-ok' && break
     sleep 0.2
@@ -134,11 +139,9 @@ if ! adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'split-options-ok'; th
     adb logcat -d -s BamdadNativeProbe:I '*:S' || true
     exit 1
 fi
-adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --es validateSplit '{"split_mode":"off"}' >/dev/null
+broadcast_validate_split '{"split_mode":"off"}'
 adb logcat -c
-adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --ez validateCapture true >/dev/null
+adb shell "am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver --ez validateCapture true" >/dev/null
 for _ in $(seq 1 30); do
     adb logcat -d -s BamdadNativeProbe:I '*:S' | grep -q 'capture-default-ok' && break
     sleep 0.2
