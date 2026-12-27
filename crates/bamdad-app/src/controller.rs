@@ -7568,7 +7568,7 @@ fn apply_selection_update(
                     if let Some(mut row) = model.row_data(row_index) {
                         if !row.selected {
                             row.selected = true;
-                            model.set_row_data(row_index, row);
+                            model.set_row_data(row_index, row.clone());
                         }
                         selected_row = Some(row);
                         touched_groups.push(group);
