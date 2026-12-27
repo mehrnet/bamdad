@@ -461,10 +461,16 @@ fn up(options: Options) -> Result<(), String> {
         let mut payload_exited = None;
         if let Some(running) = child.as_mut() {
             if let Ok(Some(status)) = running.try_wait() {
-                payload_exited = Some(status);
+                payload_exited = Some((running.id(), status));
             }
         }
-        if let Some(status) = payload_exited {
+        if let Some((pid, status)) = payload_exited {
+            // A crashed sidecar may have left its protocol core running in
+            // the same process group; kill the group before respawning.
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+            }
             child = None;
             eprintln!(
                 "bamdad-tun-helper: payload exited while holding tunnel ({status}); restarting"
@@ -910,20 +916,34 @@ fn read_restart_argv(path: &std::path::Path) -> Result<Vec<String>, String> {
 /// Ask the payload to exit cleanly first so the OpenVPN sidecar can terminate
 /// its core child before the helper replaces it with the new connection.
 fn stop_payload(child: &mut std::process::Child) {
+    let pid = child.id() as libc::pid_t;
     #[cfg(unix)]
     unsafe {
-        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+        libc::kill(pid, libc::SIGTERM);
     }
     let deadline = Instant::now() + Duration::from_secs(3);
+    let mut exited = false;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) | Err(_) => return,
+            Ok(Some(_)) | Err(_) => {
+                exited = true;
+                break;
+            }
             Ok(None) if Instant::now() >= deadline => break,
             Ok(None) => std::thread::sleep(Duration::from_millis(25)),
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    if !exited {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // The payload may have spawned a protocol core in our process group
+    // (desktop OpenVPN); make sure a crashed or killed sidecar cannot leave
+    // that child holding the TUN descriptor or packet bridge.
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-pid, libc::SIGKILL);
+    }
 }
 
 fn spawn_payload(
@@ -943,6 +963,9 @@ fn spawn_payload(
             .env("BAMDAD_TUN_FD", "3")
             .env("BAMDAD_TUN_NAME", tun_name)
             .pre_exec(move || {
+                if libc::setpgid(0, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 if libc::dup2(tun_fd, 3) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }

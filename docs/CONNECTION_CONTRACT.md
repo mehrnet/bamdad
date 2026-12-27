@@ -72,7 +72,10 @@ The UI may show `Connected` only while all applicable conditions hold:
    file (including through the Windows launcher handoff) before reporting
    success or failure. Through-tunnel
    health failures preserve an active desktop helper TUN across reconnect when
-   the kill switch is enabled, just like core-process errors.
+   the kill switch is enabled, just like core-process errors. On Linux/macOS
+   the helper places each payload in its own process group and kills that group
+   on stop, restart, or unexpected payload exit so a crashed sidecar cannot
+   leave a protocol core holding the TUN descriptor or packet bridge.
 8. **Connectivity/background policy is explicit.** Background Android sessions
    must not paint stale `Connected` state after a failure detected while no
    activity was attached.
