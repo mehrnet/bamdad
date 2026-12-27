@@ -4945,61 +4945,60 @@ fn profile_endpoint_dns_hosts(profile: &config::Profile) -> Vec<(String, u16)> {
     if let Some((host, port)) = profile.probe_endpoint() {
         push_endpoint_host(&mut out, &mut seen, &host, port);
     }
-    let Some(raw) = profile.raw_config.as_deref() else {
-        return out;
-    };
-    match profile.transport {
-        bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg => {
-            let mut in_peer = false;
-            for line in raw.lines() {
-                let trimmed = line.trim();
-                if trimmed.eq_ignore_ascii_case("[Peer]") {
-                    in_peer = true;
-                    continue;
-                }
-                if trimmed.starts_with('[') && trimmed.ends_with(']') {
-                    in_peer = false;
-                    continue;
-                }
-                if !in_peer {
-                    continue;
-                }
-                let Some((key, value)) = trimmed.split_once('=') else {
-                    continue;
-                };
-                if !key.trim().eq_ignore_ascii_case("Endpoint") {
-                    continue;
-                }
-                let value = value.split_whitespace().next().unwrap_or("");
-                if let Some((host, port)) = parse_endpoint_host_port(value) {
-                    push_endpoint_host(&mut out, &mut seen, &host, port);
+    if let Some(raw) = profile.raw_config.as_deref() {
+        match profile.transport {
+            bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg => {
+                let mut in_peer = false;
+                for line in raw.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.eq_ignore_ascii_case("[Peer]") {
+                        in_peer = true;
+                        continue;
+                    }
+                    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                        in_peer = false;
+                        continue;
+                    }
+                    if !in_peer {
+                        continue;
+                    }
+                    let Some((key, value)) = trimmed.split_once('=') else {
+                        continue;
+                    };
+                    if !key.trim().eq_ignore_ascii_case("Endpoint") {
+                        continue;
+                    }
+                    let value = value.split_whitespace().next().unwrap_or("");
+                    if let Some((host, port)) = parse_endpoint_host_port(value) {
+                        push_endpoint_host(&mut out, &mut seen, &host, port);
+                    }
                 }
             }
-        }
-        bamdad_core::Transport::OpenVpn => {
-            for line in raw.lines() {
-                let trimmed = line.trim_start();
-                if trimmed.starts_with('#') || trimmed.starts_with(';') {
-                    continue;
+            bamdad_core::Transport::OpenVpn => {
+                for line in raw.lines() {
+                    let trimmed = line.trim_start();
+                    if trimmed.starts_with('#') || trimmed.starts_with(';') {
+                        continue;
+                    }
+                    let mut parts = trimmed.split_whitespace();
+                    if !parts
+                        .next()
+                        .is_some_and(|part| part.eq_ignore_ascii_case("remote"))
+                    {
+                        continue;
+                    }
+                    let Some(host) = parts.next() else {
+                        continue;
+                    };
+                    let port = parts
+                        .next()
+                        .and_then(|value| value.parse::<u16>().ok())
+                        .unwrap_or(1194);
+                    push_endpoint_host(&mut out, &mut seen, host, port);
                 }
-                let mut parts = trimmed.split_whitespace();
-                if !parts
-                    .next()
-                    .is_some_and(|part| part.eq_ignore_ascii_case("remote"))
-                {
-                    continue;
-                }
-                let Some(host) = parts.next() else {
-                    continue;
-                };
-                let port = parts
-                    .next()
-                    .and_then(|value| value.parse::<u16>().ok())
-                    .unwrap_or(1194);
-                push_endpoint_host(&mut out, &mut seen, host, port);
             }
+            _ => {}
         }
-        _ => {}
     }
     for (host, port) in proxy_config_endpoints(&profile.config) {
         push_endpoint_host(&mut out, &mut seen, &host, port);
