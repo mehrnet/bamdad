@@ -1230,6 +1230,10 @@ fn apply_control(
                 }
             }
             "dns" => {
+                // Split tunnels leave system DNS untouched.
+                if split {
+                    continue;
+                }
                 let server = argument.split_whitespace().next().unwrap_or("");
                 if !server.is_empty() {
                     control_dns.push(server.to_string());

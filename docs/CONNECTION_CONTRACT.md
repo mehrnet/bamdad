@@ -34,10 +34,17 @@ The UI may show `Connected` only while all applicable conditions hold:
      system DNS resolves through the selected resolver and the core's hijacked
      DNS path. Core DNS upstreams point at the helper relay, whose sockets bind
      to the physical interface so the core cannot loop its own DNS through the
-     TUN. Split tunnels verify the helper's installed effective routes (after
-     bypass subtraction and including pushed routes) through the TUN source
-     address, and fail if bypass subtraction leaves no effective route to
-     verify.
+     TUN. Core `freedom`/`direct` outbounds are bound to the physical interface
+     in desktop tunnel mode (and sing-box dynamic interface detection is
+     disabled) so direct rules cannot loop through the TUN; native OpenVPN
+     hostname remotes are resolved before the helper takes over routes/DNS.
+     Configured split routes or the full-tunnel default plus physical bypass
+     routes are authoritative: sidecar control routes cannot widen capture or
+     replace a bypass, and split tunnels keep their untouched system DNS
+     instead of accepting sidecar control DNS. Split tunnels verify the
+     helper's installed effective routes (after bypass subtraction) through the
+     TUN source address, and fail if bypass subtraction leaves no effective
+     route to verify.
 4. **Split routing and bypasses are installed.** Route installation failures
    are fatal rather than silently partially configured.
 5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels

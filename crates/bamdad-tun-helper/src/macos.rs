@@ -847,6 +847,10 @@ fn apply_control(
                 }
             }
             "dns" => {
+                // Split tunnels leave system DNS untouched.
+                if !options.default {
+                    continue;
+                }
                 if !first.is_empty() {
                     control_dns.push(first.to_string());
                 }

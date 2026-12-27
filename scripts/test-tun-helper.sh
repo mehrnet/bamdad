@@ -342,7 +342,7 @@ sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
 echo 'helper-split-bypass-ok'
 
 echo '--- live bypass update subtracts from a split route ---'
-printf 'bypass 198.51.100.10/32\nroute 0.0.0.0/0\nroute 203.0.113.77/32\n' \
+printf 'bypass 198.51.100.10/32\nroute 0.0.0.0/0\nroute 203.0.113.77/32\ndns 203.0.113.54\n' \
     | sudo tee "$CONTROL" >/dev/null
 sudo rm -f "$ACK"
 for _ in $(seq 1 80); do
@@ -372,6 +372,11 @@ sudo ip -n "$NS" route | grep -q '^default via 192.0.2.1 dev dummy0' || {
 sudo ip -n "$NS" route get 203.0.113.77 | grep -q 'dev dummy0' || {
     echo 'control-route-widened-split-tunnel'
     sudo ip -n "$NS" route get 203.0.113.77 || true
+    exit 1
+}
+grep -q '^nameserver 192.0.2.53$' "$RESOLV" || {
+    echo 'control-dns-changed-split-resolver'
+    cat "$RESOLV" || true
     exit 1
 }
 echo 'helper-split-live-bypass-ok'

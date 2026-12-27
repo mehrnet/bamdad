@@ -17269,7 +17269,7 @@ mod tests {
     #[cfg(not(target_os = "android"))]
     #[test]
     fn desktop_wireguard_sidecar_args_pass_custom_dns() {
-        let mut settings = crate::config::AppSettings::default();
+        let mut settings = bamdad_core::config::AppSettings::default();
         let args = super::desktop_wireguard_sidecar_args(&settings, 9900);
         assert!(!args.iter().any(|arg| arg == "--dns"));
         settings.custom_dns = " 9.9.9.9, 1.1.1.1 ".to_string();
