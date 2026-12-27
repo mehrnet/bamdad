@@ -27,6 +27,12 @@ closed when there is a test or a reproducible CI check for it.
   instead of checking only a literal `/0`, so full-tunnel strongSwan/OpenVPN/
   WireGuard health checks actually run; debug UI smoke validates the union and
   rejects partial routes.
+- **Desktop DNS relay custom ports.** Relay upstream extraction now keeps
+  non-53 DNS ports from profile Xray/sing-box server entries (including IPv6
+  brackets) instead of silently forcing port 53.
+- **Android IPSec transport flags.** `.sswan` IPv6 transport/BYOD flags are
+  parsed and passed to strongSwan's `initializeCharon` in the correct argument
+  positions.
 - **Android native capture and bypass families.** OpenVPN/IPsec/WireGuard
   capture detection now uses pre-bypass, pre-endpoint-exclusion default route
   coverage so full tunnels with normal bypass/endpoint holes still run

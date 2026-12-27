@@ -20,6 +20,7 @@ data class IpSecConfig(
     val ca: String?,
     val cert: String?,
     val key: String?,
+    val ipv6Transport: Boolean,
 ) {
     companion object {
         // No shared cache: parse() runs from the UI thread and from the connect
@@ -40,9 +41,20 @@ data class IpSecConfig(
                 ?: "ikev2-eap"
             val port = value(xml, "port")?.toIntOrNull()?.takeIf { it in 1..65535 } ?: 500
             val mtu = value(xml, "mtu")?.toIntOrNull()?.takeIf { it in 600..1500 } ?: 1400
+            val server = value(xml, "server").orEmpty()
+            val flags = value(xml, "flags")?.trim()?.lowercase()?.let { raw ->
+                if (raw.startsWith("0x")) {
+                    raw.drop(2).toIntOrNull(16)
+                } else {
+                    raw.toIntOrNull()
+                }
+            } ?: 0
+            val ipv6Transport = (flags and (1 shl 5)) != 0 ||
+                value(xml, "ipv6-transport")?.equals("true", ignoreCase = true) == true ||
+                server.contains(':')
             return IpSecConfig(
                 type = type,
-                server = value(xml, "server").orEmpty(),
+                server = server,
                 port = port,
                 username = value(xml, "username"),
                 password = value(xml, "password"),
@@ -54,6 +66,7 @@ data class IpSecConfig(
                 ca = value(xml, "ca"),
                 cert = value(xml, "cert"),
                 key = value(xml, "key"),
+                ipv6Transport = ipv6Transport,
             )
         }
     }

@@ -244,8 +244,8 @@ class CharonVpnService : VpnService() {
                 BuilderAdapter(builder, packageName) { Builder() },
                 File(appDir, "charon.log").absolutePath,
                 appDir.absolutePath,
-                false,
                 config.type.startsWith("ikev2-byod"),
+                config.ipv6Transport,
             )
         }
         if (!started) {

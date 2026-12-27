@@ -61,9 +61,13 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
                 TunnelOptions.configure("""{"split_mode":"off","bypass":["0.0.0.0/0"]}""")
                 WireGuardConfig.applyTunnelOptions("AllowedIPs = 0.0.0.0/0, ::/0\n")
             }.isFailure
+            val ipsecFlags = IpSecConfig.parse(
+                "<vpnprofile><type>ikev2-cert</type><server>2001:db8::1</server><flags>32</flags></vpnprofile>",
+            )
             TunnelOptions.configure("""{"split_mode":"off"}""")
             val ok = allBypass && fullBypassRejected && ordinaryBypassAccepted &&
                 wireguardDefault && wireguardPartialExcluded && wireguardFamilyBypassRejected &&
+                ipsecFlags.type == "ikev2-cert" && ipsecFlags.ipv6Transport &&
                 CidrRoutes.coversDefault(split, ipv6 = false) &&
                 CidrRoutes.coversDefault(split, ipv6 = true) &&
                 !CidrRoutes.coversDefault(partial, ipv6 = false)

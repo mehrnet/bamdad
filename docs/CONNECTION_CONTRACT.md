@@ -18,7 +18,9 @@ The UI may show `Connected` only while all applicable conditions hold:
      tun2socks, and reports ready with the current session token. A forwarder
      exit tears the service down and reconnects; it cannot be reused as live.
    - Android native: the backend reports a real protocol handshake/SA
-     (`UP` for WireGuard/AmneziaWG requires a peer handshake). Periodic
+     (`UP` for WireGuard/AmneziaWG requires a peer handshake), with profile
+     transport flags (such as IPSec IPv6 transport and BYOD mode) passed to the
+     actual protocol engine. Periodic
      captured-path HTTPS health checks run when Bamdad's own traffic is
      captured (union coverage of the profile's full default route, including
      `/1` split-default routes and AllowedIPs, measured before endpoint
@@ -32,10 +34,10 @@ The UI may show `Connected` only while all applicable conditions hold:
      route sends traffic into the TUN (verified against the actual
      helper/interface address, including server-pushed OpenVPN addresses), and
      system DNS resolves through the selected resolver and the core's hijacked
-     DNS path. Core DNS upstreams point at the helper relay, whose sockets bind
-     to the physical interface so the core cannot loop its own DNS through the
-     TUN. Core `freedom`/`direct` outbounds are bound to the physical interface
-     in desktop tunnel mode (with an unbound Xray outbound/rule keeping the
+     DNS path. Core DNS upstreams point at the helper relay (preserving any
+     configured non-53 ports), whose sockets bind to the physical interface so
+     the core cannot loop its own DNS through the TUN. Core `freedom`/`direct`
+     outbounds are bound to the physical interface in desktop tunnel mode (with an unbound Xray outbound/rule keeping the
      loopback relay reachable, and sing-box dynamic interface detection
      disabled) so direct rules cannot loop through the TUN; native OpenVPN
      hostname remotes are resolved before the helper takes over routes/DNS.

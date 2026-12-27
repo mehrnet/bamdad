@@ -1226,23 +1226,37 @@ pub fn desktop_dns_upstreams(
         .and_then(Value::as_array)
     {
         for server in servers {
-            let raw = match core {
+            let (raw, port) = match core {
                 CoreKind::Xray => match server {
-                    Value::String(value) => Some(value.as_str()),
-                    Value::Object(object) => object
-                        .get("address")
-                        .and_then(Value::as_str)
-                        .or_else(|| object.get("server").and_then(Value::as_str)),
-                    _ => None,
+                    Value::String(value) => (Some(value.as_str()), None),
+                    Value::Object(object) => (
+                        object
+                            .get("address")
+                            .and_then(Value::as_str)
+                            .or_else(|| object.get("server").and_then(Value::as_str)),
+                        object
+                            .get("port")
+                            .and_then(Value::as_u64)
+                            .and_then(|value| u16::try_from(value).ok())
+                            .filter(|value| *value != 0),
+                    ),
+                    _ => (None, None),
                 },
-                CoreKind::SingBox => server
-                    .get("server")
-                    .and_then(Value::as_str)
-                    .or_else(|| server.get("address").and_then(Value::as_str)),
+                CoreKind::SingBox => (
+                    server
+                        .get("server")
+                        .and_then(Value::as_str)
+                        .or_else(|| server.get("address").and_then(Value::as_str)),
+                    server
+                        .get("server_port")
+                        .and_then(Value::as_u64)
+                        .and_then(|value| u16::try_from(value).ok())
+                        .filter(|value| *value != 0),
+                ),
             };
-            if let Some(ip) = raw.and_then(dns_server_ip) {
-                if !out.contains(&ip) {
-                    out.push(ip);
+            if let Some(endpoint) = raw.and_then(|raw| dns_server_endpoint(raw, port)) {
+                if !out.contains(&endpoint) {
+                    out.push(endpoint);
                 }
             }
         }
@@ -1253,10 +1267,20 @@ pub fn desktop_dns_upstreams(
     out
 }
 
-fn dns_server_ip(raw: &str) -> Option<String> {
+fn format_dns_endpoint(ip: std::net::IpAddr, port: Option<u16>) -> String {
+    match port {
+        Some(port) if port != 53 => match ip {
+            std::net::IpAddr::V4(v4) => format!("{v4}:{port}"),
+            std::net::IpAddr::V6(v6) => format!("[{v6}]:{port}"),
+        },
+        _ => ip.to_string(),
+    }
+}
+
+fn dns_server_endpoint(raw: &str, port: Option<u16>) -> Option<String> {
     let trimmed = raw.trim();
     if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
-        return Some(ip.to_string());
+        return Some(format_dns_endpoint(ip, port));
     }
     let after_scheme = trimmed
         .split_once("://")
@@ -1268,12 +1292,13 @@ fn dns_server_ip(raw: &str) -> Option<String> {
         .unwrap_or(after_scheme)
         .trim();
     if let Ok(address) = host.parse::<std::net::SocketAddr>() {
-        return Some(address.ip().to_string());
+        let port = port.or(Some(address.port())).filter(|value| *value != 0);
+        return Some(format_dns_endpoint(address.ip(), port));
     }
     host.trim_matches(['[', ']'])
         .parse::<std::net::IpAddr>()
         .ok()
-        .map(|ip| ip.to_string())
+        .map(|ip| format_dns_endpoint(ip, port))
 }
 
 /// Parse the default-route interface from Linux `/proc/net/route`.
@@ -2426,6 +2451,38 @@ mod tests {
         assert_eq!(
             desktop_dns_upstreams(CoreKind::Xray, &xray, &settings),
             vec!["9.9.9.9".to_string(), "1.1.1.1".to_string()]
+        );
+        let custom_ports = json!({
+            "dns": {
+                "servers": [
+                    { "type": "tcp", "tag": "a", "server": "1.1.1.1", "server_port": 5353 },
+                    { "type": "tcp", "tag": "b", "server": "2001:db8::53", "server_port": 5353 }
+                ]
+            }
+        });
+        assert_eq!(
+            desktop_dns_upstreams(CoreKind::SingBox, &custom_ports, &settings),
+            vec![
+                "1.1.1.1:5353".to_string(),
+                "[2001:db8::53]:5353".to_string()
+            ]
+        );
+        let xray_ports = json!({
+            "dns": {
+                "servers": [
+                    "tcp://9.9.9.9:5353",
+                    "tcp://[2001:db8::9]:5353",
+                    { "address": "1.1.1.1", "port": 5354 }
+                ]
+            }
+        });
+        assert_eq!(
+            desktop_dns_upstreams(CoreKind::Xray, &xray_ports, &settings),
+            vec![
+                "9.9.9.9:5353".to_string(),
+                "[2001:db8::9]:5353".to_string(),
+                "1.1.1.1:5354".to_string()
+            ]
         );
     }
 
