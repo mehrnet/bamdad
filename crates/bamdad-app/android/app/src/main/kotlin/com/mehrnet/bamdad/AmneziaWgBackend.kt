@@ -9,6 +9,10 @@ import org.amnezia.awg.backend.Tunnel
 import org.amnezia.awg.config.Config
 import java.io.BufferedReader
 import java.io.StringReader
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
 
 /**
  * WireGuard and AmneziaWG through the userspace Go backend. The backend owns
@@ -118,6 +122,48 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
     }
 
     override fun capturesAppTraffic(): Boolean? = appTrafficCaptured
+
+    /**
+     * GoBackend reports Tunnel.State.UP before any peer handshake. WireGuard
+     * initiates a handshake only when a packet enters the TUN, so an idle
+     * tunnel could sit in CONNECTING until the user happened to open an app.
+     * Send a tiny UDP datagram to a destination covered by AllowedIPs; when
+     * Android captures Bamdad's own traffic that packet enters the TUN and
+     * drives the real protocol handshake we gate Connected on. When the
+     * profile excludes Bamdad the packet simply leaves physically and the
+     * watchdog keeps waiting for selected-app traffic.
+     */
+    override fun kickHandshake() {
+        val active = config ?: return
+        if (state != Tunnel.State.UP) return
+        val targets = LinkedHashSet<InetAddress>()
+        for (peer in active.peers) {
+            for (network in peer.allowedIps) {
+                val address = network.address
+                if (network.mask == 0 || address.isAnyLocalAddress()) {
+                    if (address is Inet4Address) {
+                        runCatching { InetAddress.getByName("1.1.1.1") }
+                            .getOrNull()?.let(targets::add)
+                    } else {
+                        runCatching { InetAddress.getByName("2606:4700:4700::1111") }
+                            .getOrNull()?.let(targets::add)
+                    }
+                } else if (!address.isLoopbackAddress() && !address.isMulticastAddress()) {
+                    targets.add(address)
+                }
+                if (targets.size >= 3) break
+            }
+            if (targets.size >= 3) break
+        }
+        if (targets.isEmpty()) return
+        for (address in targets.take(3)) {
+            runCatching {
+                DatagramSocket().use { socket ->
+                    socket.send(DatagramPacket(ByteArray(1), 0, 1, address, 53))
+                }
+            }.onFailure { Log.d(TAG, "handshake kick failed: ${it.message}") }
+        }
+    }
 
     /**
      * A profile can exclude Bamdad itself or route only selected AllowedIPs.

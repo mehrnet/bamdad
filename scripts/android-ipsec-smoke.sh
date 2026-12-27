@@ -104,6 +104,22 @@ if ! wait_for_state 1 60; then
 fi
 echo 'ipsec-connected'
 
+ui_connected=false
+for _ in $(seq 1 10); do
+    if adb logcat -d -v threadtime 2>/dev/null | grep -q 'to=connected'; then
+        ui_connected=true
+        break
+    fi
+    sleep 1
+done
+if ! $ui_connected; then
+    echo 'ui-stuck-connecting'
+    adb logcat -d -v threadtime 2>/dev/null | grep -Ei 'transition:|BamdadTunnel|BamdadCharon' | tail -100 || true
+    dump_failure
+    exit 1
+fi
+echo 'ui-connected-ok'
+
 check_tunnel_options "$OUT" 10.99.0.2
 adb exec-out screencap -p > "$OUT/connected.png"
 adb shell ip -o addr show > "$OUT/interfaces.txt" 2>&1 || true

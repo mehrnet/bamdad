@@ -100,6 +100,7 @@ run_netcheck() {
 first=true
 for id in "${IDS[@]}"; do
     connected=false
+    connected_before=$(adb logcat -d -v threadtime 2>/dev/null | grep -c 'to=connected' || true)
     for attempt in 1 2 3; do
         adb shell am broadcast -a com.mehrnet.bamdad.E2E_CONNECT \
             --es action connect --es id "$id" >/dev/null
@@ -120,6 +121,21 @@ for id in "${IDS[@]}"; do
     if ! $connected; then
         echo "android-matrix-$id-no-tun" >&2
         adb logcat -d -v threadtime > "$OUT/logcat-$id.txt" || true
+        exit 1
+    fi
+    ui_connected=false
+    for _ in $(seq 1 12); do
+        connected_now=$(adb logcat -d -v threadtime 2>/dev/null | grep -c 'to=connected' || true)
+        if [ "${connected_now:-0}" -gt "${connected_before:-0}" ]; then
+            ui_connected=true
+            break
+        fi
+        sleep 1
+    done
+    if ! $ui_connected; then
+        echo "android-matrix-$id-ui-stuck-connecting" >&2
+        adb logcat -d -v threadtime > "$OUT/logcat-$id.txt" || true
+        grep -Ei 'transition:|BamdadVpn|BamdadTunnel|proxy check' "$OUT/logcat-$id.txt" | tail -120 || true
         exit 1
     fi
     if ! run_netcheck; then

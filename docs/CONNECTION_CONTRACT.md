@@ -20,7 +20,10 @@ The UI may show `Connected` only while all applicable conditions hold:
      tun2socks, and reports ready with the current session token. A forwarder
      exit tears the service down and reconnects; it cannot be reused as live.
    - Android native: the backend reports a real protocol handshake/SA
-     (`UP` for WireGuard/AmneziaWG requires a peer handshake), with profile
+     (`UP` for WireGuard/AmneziaWG requires a peer handshake; while connecting,
+     an app-captured WireGuard/AmneziaWG profile is actively nudged with a
+     tiny in-route UDP packet so an idle interface cannot stay yellow or time
+     out without traffic), with profile
      transport flags (such as IPSec IPv6 transport and BYOD mode) passed to the
      actual protocol engine and every resolved WireGuard/AmneziaWG peer
      endpoint excluded from its tunnel `AllowedIPs`. Periodic
@@ -80,7 +83,11 @@ The UI may show `Connected` only while all applicable conditions hold:
    leave a protocol core holding the TUN descriptor or packet bridge.
 8. **Connectivity/background policy is explicit.** Background Android sessions
    must not paint stale `Connected` state after a failure detected while no
-   activity was attached.
+   activity was attached. Events that cannot be posted while the Android
+   event loop is parked are replayed on resume, the busy bar periodically
+   reconciles against the session snapshot, and Activity resume republishes
+   native status so a tunnel that finished connecting in the background cannot
+   leave the visible bar on `Connecting…`.
 9. **Native callbacks are session-tokenized.** Android and desktop asynchronous
    responses must carry the session/generation that started them; newer
    attempts reject old status, error, consent, and forwarder events.

@@ -21,10 +21,10 @@ export component LoadingSpinner inherits Rectangle {
     background: transparent;
 
     Timer {
-        interval: 16ms;
+        interval: 32ms;
         running: root.visible;
         triggered => {
-            root.angle += 9deg;
+            root.angle += 14deg;
             if root.angle >= 360deg {
                 root.angle = 0deg;
             }
@@ -1204,9 +1204,9 @@ export component ConnectSquare inherits Rectangle {
     background: root.busy ? #F59E0B : (root.connected ? Theme.success : Theme.accent);
     border-width: 2px;
     border-color: root.busy ? Theme.warn : (root.connected ? Theme.success : Theme.border-strong);
-    drop-shadow-blur: 16px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: #00000066;
+    drop-shadow-blur: Theme.mobile ? 0px : 16px;
+    drop-shadow-offset-y: Theme.mobile ? 0px : 4px;
+    drop-shadow-color: Theme.mobile ? transparent : #00000066;
 
     Icon {
         // Keep the stop glyph while connecting so the square reads as a cancel

@@ -710,6 +710,10 @@ mod android {
             controller::system_locale_changed();
         }
 
+        extern "system" fn native_ui_resumed(_env: jni::JNIEnv, _class: JClass) {
+            controller::android_ui_resumed();
+        }
+
         extern "system" fn native_network_changed(
             _env: jni::JNIEnv,
             _class: JClass,
@@ -1116,6 +1120,11 @@ mod android {
                 fn_ptr: native_locale_changed as *mut c_void,
             },
             NativeMethod {
+                name: "nativeUiResumed".into(),
+                sig: "()V".into(),
+                fn_ptr: native_ui_resumed as *mut c_void,
+            },
+            NativeMethod {
                 name: "nativeNetworkChanged".into(),
                 sig: "(Z)V".into(),
                 fn_ptr: native_network_changed as *mut c_void,
@@ -1384,6 +1393,10 @@ mod android {
         android_ping_call("stopNativeTunnel");
     }
 
+    pub(super) fn refresh_tunnel_status() {
+        android_ping_call("refreshTunnelStatus");
+    }
+
     pub(super) fn start_kill_switch(generation: u64) {
         logcat(&format!(
             "kill switch: start requested generation={generation}"
@@ -1639,6 +1652,14 @@ pub fn start_native_tunnel(_json: &str) {}
 pub fn stop_native_tunnel() {
     android::stop_native_tunnel();
 }
+
+#[cfg(target_os = "android")]
+pub(crate) fn refresh_android_tunnel_status() {
+    android::refresh_tunnel_status();
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn refresh_android_tunnel_status() {}
 
 #[cfg(not(target_os = "android"))]
 pub fn stop_native_tunnel() {}

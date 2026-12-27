@@ -141,6 +141,22 @@ sleep 8
 adb exec-out screencap -p > "$OUT/after.png"
 adb logcat -d -v threadtime > "$OUT/full-logcat.txt" || true
 
+ui_connected=false
+for _ in $(seq 1 10); do
+    if grep -q 'to=connected' "$OUT/full-logcat.txt" 2>/dev/null ||
+        adb logcat -d -v threadtime 2>/dev/null | grep -q 'to=connected'; then
+        ui_connected=true
+        break
+    fi
+    sleep 1
+done
+if ! $ui_connected; then
+    echo 'ui-stuck-connecting'
+    grep -Ei 'transition:|BamdadTunnel|BamdadAmnezia|handshake' "$OUT/full-logcat.txt" | tail -100 || true
+    exit 1
+fi
+echo 'ui-connected-ok'
+
 echo '--- interfaces ---'
 adb shell ip addr show tun0 || true
 echo '--- logcat ---'

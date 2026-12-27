@@ -71,6 +71,9 @@ static PROXY_VERIFIED_SESSION: AtomicU64 = AtomicU64::new(0);
 /// proxy configured, or Android VpnService TUN and forwarder started). Only
 /// this session may paint Connected.
 static PROXY_READY_SESSION: AtomicU64 = AtomicU64::new(0);
+/// Proxy session whose platform handoff (VpnService start/desktop setup) was
+/// already launched, so a UI resync cannot spawn duplicate handoffs.
+static PROXY_HANDOFF_SESSION: AtomicU64 = AtomicU64::new(0);
 /// Set when Android's tun2socks process exits unexpectedly so the error
 /// handler tears down the stale VpnService before reconnecting.
 static PROXY_FORWARDER_FAILURE: AtomicBool = AtomicBool::new(false);
@@ -128,6 +131,13 @@ static STATUS_TEXT: Mutex<String> = Mutex::new(String::new());
 /// Live model handles so an OS locale change can rebuild translated row text.
 static CURRENT_STORE: Mutex<Option<Arc<Mutex<Store>>>> = Mutex::new(None);
 static CURRENT_PINGS: Mutex<Option<PingState>> = Mutex::new(None);
+/// Last Android session snapshot attached to a UI. Used to reconcile the
+/// visible bar after Activity resume or a stalled/stale Connecting frame.
+static ACTIVE_SNAPSHOT: Mutex<Option<Arc<Mutex<SessionSnapshot>>>> = Mutex::new(None);
+/// Engine events that arrived while the Android Slint event loop was parked.
+/// They are replayed on resume instead of being lost with the failed
+/// invoke_from_event_loop call.
+static PENDING_UI_EVENTS: Mutex<VecDeque<EngineEvent>> = Mutex::new(VecDeque::new());
 
 #[derive(Default)]
 struct TrafficHistory {
@@ -2562,6 +2572,7 @@ pub(crate) fn background_proxy_failure(generation: u64) {
     PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
     PROXY_VERIFIED_SESSION.store(0, Ordering::SeqCst);
     PROXY_READY_SESSION.store(0, Ordering::SeqCst);
+    PROXY_HANDOFF_SESSION.store(0, Ordering::SeqCst);
     PROXY_FAILURE.store(false, Ordering::SeqCst);
     PROXY_FORWARDER_FAILURE.store(false, Ordering::SeqCst);
     IGNORE_ENGINE_STOP_SESSION.store(current, Ordering::SeqCst);
@@ -3054,6 +3065,9 @@ pub(crate) struct SessionSnapshot {
     /// Android proxy mode: VpnService + forwarder reported ready. Kept in the
     /// snapshot so an activity recreated after readiness still attaches green.
     pub data_path_ready: bool,
+    /// Session that produced this snapshot, so a resumed/new UI never applies
+    /// a stale state from an earlier attempt.
+    pub session: u64,
 }
 
 impl Default for SessionSnapshot {
@@ -3063,8 +3077,155 @@ impl Default for SessionSnapshot {
             total_up: 0,
             total_down: 0,
             data_path_ready: false,
+            session: 0,
         }
     }
+}
+
+fn queue_pending_ui_event(event: EngineEvent) {
+    if let Ok(mut pending) = PENDING_UI_EVENTS.lock() {
+        // Bound memory if the event loop is parked for a long time. State
+        // transitions, readiness and errors are tiny; log/traffic spam is
+        // coalesced with the ordinary bounded buffers.
+        if pending.len() >= 2048 {
+            pending.pop_front();
+        }
+        pending.push_back(event);
+    }
+}
+
+fn current_logs_buffer() -> Option<LogBuffer> {
+    IMPORT_CONTEXT
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|context| context.logs.clone()))
+}
+
+fn current_store_handle() -> Option<Arc<Mutex<Store>>> {
+    CURRENT_STORE.lock().ok().and_then(|slot| slot.clone())
+}
+
+fn current_engine_handle() -> Option<EngineHandle> {
+    ENGINE_HANDLE.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// Reconcile the visible connection bar with the authoritative Android session
+/// snapshot. Running is persisted by the relay even if the Slint event loop was
+/// paused/dropped the callback while the tunnel finished establishing.
+fn resync_attached_ui(ui: &AppWindow) {
+    let Some(snapshot) = ACTIVE_SNAPSHOT.lock().ok().and_then(|slot| slot.clone()) else {
+        return;
+    };
+    let (state, data_path_ready, snapshot_session) = {
+        let guard = snapshot.lock().unwrap();
+        (guard.state.clone(), guard.data_path_ready, guard.session)
+    };
+    let current = session();
+    if current == 0 || snapshot_session != current {
+        return;
+    }
+    if !matches!(state, EngineState::Running) {
+        return;
+    }
+    let Some(store) = current_store_handle() else {
+        return;
+    };
+    let Some(engine) = current_engine_handle() else {
+        return;
+    };
+    let Some(logs) = current_logs_buffer() else {
+        return;
+    };
+    if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
+        if ui.get_connected() {
+            if ui.get_busy() {
+                clear_busy_after_click_floor(ui);
+            }
+            return;
+        }
+        if let Ok(mut machine) = connection_machine().lock() {
+            machine.set_session(current);
+        }
+        let newly_connected = record_connection_transition(
+            ui,
+            &logs,
+            ConnectionPhase::Connected,
+            "ui_resync_running",
+            "",
+        );
+        if newly_connected && RECONNECT.on_connected() {
+            push_log(ui, &logs, "reconnected".to_string());
+        }
+        if newly_connected {
+            spawn_stable_budget_reset(ui);
+        }
+        ui.set_connected(true);
+        set_status(ui, "Connected");
+        if newly_connected {
+            set_traffic_totals(ui, 0, 0);
+            start_spark_animation(ui.as_weak());
+        }
+        clear_busy_after_click_floor(ui);
+        NATIVE_CONNECTED_SESSION.store(current, Ordering::SeqCst);
+        refresh_native_exit_ips(ui);
+        #[cfg(target_os = "android")]
+        spawn_native_health_check(ui, &store, &engine, &logs, current);
+        return;
+    }
+    if ui.get_connected() {
+        if ui.get_busy() {
+            clear_busy_after_click_floor(ui);
+        }
+        return;
+    }
+    if PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) == current {
+        if data_path_ready || PROXY_READY_SESSION.load(Ordering::SeqCst) == current {
+            mark_proxy_connected(ui, &store, &engine, &logs, current);
+        } else if PROXY_HANDOFF_SESSION.load(Ordering::SeqCst) != current {
+            let port = VPN_SOCKS_PORT.load(Ordering::Relaxed);
+            spawn_proxy_post_connect(ui, &store, &engine, &logs, port, current, None);
+        }
+        return;
+    }
+    if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) != current
+        && !matches!(
+            connection_phase(),
+            ConnectionPhase::Disconnected | ConnectionPhase::Failed
+        )
+    {
+        spawn_proxy_verification(ui, &store, &engine, &logs);
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_ui_resumed() {
+    crate::reset_native_event_state();
+    let weak = CURRENT_UI.lock().ok().and_then(|slot| slot.clone());
+    let Some(weak) = weak else { return };
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let pending: Vec<EngineEvent> = PENDING_UI_EVENTS
+            .lock()
+            .map(|mut queue| queue.drain(..).collect())
+            .unwrap_or_default();
+        if !pending.is_empty() {
+            if let (Some(engine), Some(store), Some(logs)) = (
+                current_engine_handle(),
+                current_store_handle(),
+                current_logs_buffer(),
+            ) {
+                for event in pending {
+                    apply_event(&ui, &engine, &logs, &store, event);
+                }
+            }
+        }
+        resync_attached_ui(&ui);
+        if (ui.get_page() == 3 || ui.get_logs_full()) && current_logs_buffer().is_some() {
+            if let Some(logs) = current_logs_buffer() {
+                publish_logs(&ui, &logs);
+            }
+        }
+    });
 }
 
 /// Attach a (new) UI to an already running Android engine session.
@@ -3078,6 +3239,7 @@ pub(crate) fn init_attached(
 ) {
     NETWORK_ONLINE.store(crate::network_available(), Ordering::SeqCst);
     *NATIVE_RUNTIME.lock().unwrap() = Some(runtime.clone());
+    *ACTIVE_SNAPSHOT.lock().unwrap() = Some(snapshot.clone());
     let store = Arc::new(Mutex::new(load_store()));
     apply_font_scale(ui, &store.lock().unwrap().settings.text_scale);
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
@@ -3101,7 +3263,7 @@ pub(crate) fn init_attached(
             .lock()
             .unwrap()
             .iter()
-            .map(|line| SharedString::from(line.as_str()))
+            .map(|line| SharedString::from(redact_log_line(line)))
             .collect();
         ui.set_logs(ModelRc::new(VecModel::from(items)));
     }
@@ -3123,7 +3285,23 @@ pub(crate) fn init_attached(
         let mut attach_native_health = false;
         let mut attach_error_cleanup = false;
         let current_session = session();
-        match &snapshot.state {
+        let snapshot_matches = snapshot.session == current_session
+            || (snapshot.session == 0 && current_session == 0);
+        let snapshot_state = if snapshot_matches {
+            snapshot.state.clone()
+        } else if connection_is_starting()
+            || matches!(
+                connection_phase(),
+                ConnectionPhase::Starting
+                    | ConnectionPhase::Reconnecting
+                    | ConnectionPhase::Switching
+            )
+        {
+            EngineState::Starting
+        } else {
+            snapshot.state.clone()
+        };
+        match &snapshot_state {
             EngineState::Running => {
                 if NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst) {
                     record_connection_transition(
@@ -3344,6 +3522,7 @@ pub(crate) fn init_attached(
         PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
         PROXY_VERIFIED_SESSION.store(0, Ordering::SeqCst);
         PROXY_READY_SESSION.store(0, Ordering::SeqCst);
+        PROXY_HANDOFF_SESSION.store(0, Ordering::SeqCst);
         crate::stop_native_tunnel();
         crate::stop_android_vpn();
         IGNORE_ENGINE_STOP_SESSION.store(session(), Ordering::SeqCst);
@@ -6754,21 +6933,15 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
     ui.set_active_profile(active_profile.clone().into());
     set_active_profile_name(&active_profile);
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-    // Query each core once: every call starts a console process, and four of
-    // them made Windows flash several terminal windows at launch.
-    let xray_version = core_version_name(CoreKind::Xray);
-    let singbox_version = core_version_name(CoreKind::SingBox);
-    ui.set_xray_version(xray_version.clone().into());
-    ui.set_singbox_version(singbox_version.clone().into());
-    ui.set_licenses(ModelRc::new(VecModel::from(crate::licenses::rows(
-        env!("CARGO_PKG_VERSION"),
-        &xray_version,
-        &singbox_version,
-    ))));
+    // Version probes spawn helper executables / load native libraries. They
+    // are only needed on the About/Settings screens, so keep them off the
+    // startup UI thread instead of stalling the first frame.
+    ui.set_xray_version("checking…".into());
+    ui.set_singbox_version("checking…".into());
     #[cfg(target_os = "android")]
     {
-        ui.set_wireguard_version(crate::android_wireguard_version().into());
-        ui.set_openvpn_version(crate::android_openvpn_version().into());
+        ui.set_wireguard_version("checking…".into());
+        ui.set_openvpn_version("checking…".into());
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -6789,6 +6962,37 @@ fn seed(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingState) {
             .into(),
         );
     }
+    spawn_version_metadata(ui.as_weak());
+}
+
+fn spawn_version_metadata(weak: Weak<AppWindow>) {
+    std::thread::spawn(move || {
+        // Query each core once: every call starts a console process, and four
+        // of them made Windows flash several terminal windows at launch.
+        let xray_version = core_version_name(CoreKind::Xray);
+        let singbox_version = core_version_name(CoreKind::SingBox);
+        #[cfg(target_os = "android")]
+        let (wireguard_version, openvpn_version) = (
+            crate::android_wireguard_version(),
+            crate::android_openvpn_version(),
+        );
+        let licenses = crate::licenses::rows(
+            env!("CARGO_PKG_VERSION"),
+            &xray_version,
+            &singbox_version,
+        );
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.set_xray_version(xray_version.into());
+            ui.set_singbox_version(singbox_version.into());
+            #[cfg(target_os = "android")]
+            {
+                ui.set_wireguard_version(wireguard_version.into());
+                ui.set_openvpn_version(openvpn_version.into());
+            }
+            ui.set_licenses(ModelRc::new(VecModel::from(licenses)));
+        });
+    });
 }
 
 fn short_version(text: &str) -> String {
@@ -8100,6 +8304,34 @@ fn setup_callbacks(
     logs: LogBuffer,
     pings: PingState,
 ) {
+    {
+        let weak = ui.as_weak();
+        ui.on_resync_connection(move || {
+            if let Some(ui) = weak.upgrade() {
+                resync_attached_ui(&ui);
+                // Nudge a native backend whose status event was missed while
+                // the Activity/event loop was paused: reset dedupe state and
+                // ask TunnelService to republish the current status.
+                #[cfg(target_os = "android")]
+                if ui.get_busy()
+                    && !ui.get_connected()
+                    && NATIVE_TUNNEL_ACTIVE.load(Ordering::SeqCst)
+                {
+                    crate::reset_native_event_state();
+                    crate::refresh_android_tunnel_status();
+                }
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let logs = logs.clone();
+        ui.on_sync_logs(move || {
+            if let Some(ui) = weak.upgrade() {
+                publish_logs(&ui, &logs);
+            }
+        });
+    }
     {
         let weak = ui.as_weak();
         let engine = engine.clone();
@@ -12098,6 +12330,7 @@ fn spawn_proxy_post_connect(
     probe_session: u64,
     prepared_tunnel: Option<DesktopTunnelSetup>,
 ) {
+    PROXY_HANDOFF_SESSION.store(probe_session, Ordering::SeqCst);
     #[cfg(target_os = "android")]
     {
         let _ = (ui, store, engine, logs, prepared_tunnel);
@@ -13153,6 +13386,7 @@ fn new_session() -> u64 {
     PROXY_VERIFY_SESSION.store(0, Ordering::SeqCst);
     PROXY_VERIFIED_SESSION.store(0, Ordering::SeqCst);
     PROXY_READY_SESSION.store(0, Ordering::SeqCst);
+    PROXY_HANDOFF_SESSION.store(0, Ordering::SeqCst);
     if let Ok(mut machine) = connection_machine().lock() {
         machine.set_session(session);
     }
@@ -14070,11 +14304,15 @@ fn start_bridge(
             let engine = engine.clone();
             let logs = logs.clone();
             let store = store.clone();
-            let _ = slint::invoke_from_event_loop(move || {
+            let fallback = event.clone();
+            let delivered = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     apply_event(&ui, &engine, &logs, &store, event);
                 }
             });
+            if delivered.is_err() {
+                queue_pending_ui_event(fallback);
+            }
         }
     });
 }
@@ -14645,7 +14883,12 @@ fn apply_event(
                             "Connecting…"
                         },
                     );
-                    spawn_proxy_verification(ui, store, engine, logs);
+                    let current = session();
+                    if PROXY_VERIFY_SESSION.load(Ordering::SeqCst) != current
+                        && PROXY_VERIFIED_SESSION.load(Ordering::SeqCst) != current
+                    {
+                        spawn_proxy_verification(ui, store, engine, logs);
+                    }
                 }
             }
             EngineState::Stopping => {
@@ -15297,7 +15540,18 @@ fn share_raw_logs(ui: &AppWindow, logs: &LogBuffer) {
     push_log(ui, logs, "raw logs ready to share".to_string());
 }
 
+fn logs_view_visible(ui: &AppWindow) -> bool {
+    ui.get_page() == 3 || ui.get_logs_full()
+}
+
 fn publish_logs(ui: &AppWindow, logs: &LogBuffer) {
+    // The Logs page is only one of six pages. Rebuilding/redacting up to 600
+    // rows every 200 ms while the user is looking at Profiles caused
+    // connection-time jank on Android. Mark dirty while hidden and publish
+    // when the page/dialog is opened.
+    if !logs_view_visible(ui) {
+        return;
+    }
     let buffer = logs.lock().unwrap();
     let items: Vec<SharedString> = buffer
         .iter()
@@ -15401,7 +15655,8 @@ fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
     persistent_log(&line);
     // Caged runs cannot scroll the log view, so mirror every line to a file
     // when the preview flag is set.
-    if std::env::var("BAMDAD_PREVIEW_LOG_FILE").is_ok() {
+    static PREVIEW_LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *PREVIEW_LOG.get_or_init(|| std::env::var("BAMDAD_PREVIEW_LOG_FILE").is_ok()) {
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -15423,7 +15678,7 @@ fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
     let now = Instant::now();
     let due = {
         let mut last = LOG_LAST_PUBLISH.lock().unwrap();
-        let due = last.is_none_or(|at| now.duration_since(at) >= Duration::from_millis(200));
+        let due = last.is_none_or(|at| now.duration_since(at) >= Duration::from_millis(250));
         if due {
             *last = Some(now);
         }
@@ -15440,7 +15695,7 @@ fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
     let weak = ui.as_weak();
     let logs = logs.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(220));
+        std::thread::sleep(Duration::from_millis(270));
         LOG_FLUSH_PENDING.store(false, Ordering::SeqCst);
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
@@ -15485,7 +15740,17 @@ fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
 /// Redraw the traffic graph with a sub-sample scroll offset. The 1 s traffic
 /// events append a sample; this runs at 20 fps so the newest point enters from
 /// the right and the line moves left instead of jumping one slot per update.
+fn sparklines_visible(ui: &AppWindow) -> bool {
+    if ui.get_page() != 0 {
+        return false;
+    }
+    ui.get_inspector_sheet() || (!ui.get_mobile() && ui.window().size().width >= 1024)
+}
+
 fn animate_sparklines(ui: &AppWindow) {
+    if !sparklines_visible(ui) {
+        return;
+    }
     let guard = TRAFFIC_HISTORY.lock().unwrap();
     let Some(history) = guard.as_ref() else {
         return;
@@ -15512,8 +15777,13 @@ fn start_spark_animation(weak: Weak<AppWindow>) {
         return;
     }
     std::thread::spawn(move || {
+        // 10 fps is enough for the one-second sub-sample scroll, and the
+        // update is skipped entirely while the sparkline surface is hidden
+        // (phone Profiles screen / other settings pages). The old 20 fps
+        // unconditional repaint made every connected Android screen feel
+        // sluggish.
         while SPARK_ANIM_RUNNING.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(100));
             if !SPARK_ANIM_RUNNING.load(Ordering::SeqCst) {
                 break;
             }
@@ -15526,7 +15796,9 @@ fn start_spark_animation(weak: Weak<AppWindow>) {
                     SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);
                     return;
                 }
-                animate_sparklines(&ui);
+                if sparklines_visible(&ui) {
+                    animate_sparklines(&ui);
+                }
             });
         }
         SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);

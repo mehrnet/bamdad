@@ -422,6 +422,13 @@ can block, and only the current attempt may change it.
 - Recreating the Android activity resets the native event dedupe, so a running
   WireGuard/AmneziaWG/OpenVPN/IPSec tunnel repaints as Connected instead of
   leaving the fresh window on Disconnected.
+- Android foreground state is reconciled on Activity resume and once per
+  second while connecting; events posted while Slint was paused are replayed.
+  WireGuard/AmneziaWG kick their first real handshake with a tiny in-route UDP
+  packet instead of waiting for user traffic, while dead peers still time out.
+- Android rendering avoids hidden log-model rebuilds/redaction, stops hidden
+  sparkline repaints, disables mobile blur shadows, and keeps version probes
+  and launcher-icon updates off the startup UI thread.
 - OpenVPN 3's mbedTLS backend cannot export TLS keying material. The pinned
   library is patched at build time to stop advertising `aead-epoch` and
   `dyn-tls-crypt`, which otherwise make the first rekey fail with

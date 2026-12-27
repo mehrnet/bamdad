@@ -11,6 +11,9 @@ export global Theme {
     // Android fontScale (or a future desktop text-size hint). Text sizes are
     // multiplied by this; layout containers can grow with their content.
     in-out property <float> font-scale: 1.0;
+    // True on Android where large GPU drop-shadow blurs are expensive to
+    // rasterize on every frame; mobile keeps the flat design without blur.
+    in-out property <bool> mobile: false;
 
     property <bool> deep: palette-dark || palette-black;
     property <bool> light: !palette-dark && !palette-black;

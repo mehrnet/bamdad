@@ -120,6 +120,14 @@ interface TunnelBackend {
     fun status(): TunnelStatus
 
     /**
+     * Ask a protocol backend to trigger its first authenticated exchange when
+     * no user traffic has entered the tunnel yet. WireGuard/AmneziaWG only
+     * initiate a handshake in response to an outbound packet, so a freshly
+     * established but idle interface otherwise looks like CONNECTING forever.
+     */
+    fun kickHandshake() {}
+
+    /**
      * Whether the backend's VpnService has released the single Android VPN
      * slot: true when gone, false while still holding it, null when the
      * backend cannot tell (the caller then waits a fixed settle time).

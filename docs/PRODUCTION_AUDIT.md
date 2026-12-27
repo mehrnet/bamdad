@@ -92,6 +92,14 @@ closed when there is a test or a reproducible CI check for it.
   report `tun.payload-failure`; the supervisor reconnects while retaining the
   TUN under kill switch instead of leaking to the physical route. Helper-crash
   itself remains the accepted AUD-009 residual.
+- **Android Connecting-state and render responsiveness.** WireGuard/AmneziaWG
+  connect now actively triggers the first real handshake so idle established
+  tunnels do not sit in Connecting until traffic arrives; paused Slint event
+  callbacks are queued and replayed on Activity resume, with snapshot/backend
+  reconciliation while busy. Hidden logs no longer rebuild/redact every
+  200 ms, hidden sparklines stop repainting at 20 fps, mobile blur shadows are
+  disabled, timers are slower, version probes run off the UI thread, and
+  launcher-accent binder updates run once per change off the UI thread.
 
 ## Fixed in v1.3.7
 

@@ -29,6 +29,19 @@ class TunnelService : Service() {
         const val ACTION_START = "com.mehrnet.bamdad.tunnel.START"
         const val ACTION_STOP = "com.mehrnet.bamdad.tunnel.STOP"
         const val EXTRA_PROFILE = "profile"
+
+        @Volatile
+        private var instance: TunnelService? = null
+
+        /**
+         * Re-emit the live native status after the Activity resumes. The
+         * tunnel can finish connecting while Android has paused the Slint
+         * event loop, leaving the repainted UI on its last Connecting frame
+         * even though the backend reached UP.
+         */
+        fun republishCurrent() {
+            instance?.republish()
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -65,6 +78,7 @@ class TunnelService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         BamdadNotification.ensureChannel(this)
         commandJob = scope.launch {
             for (command in commands) {
@@ -124,6 +138,7 @@ class TunnelService : Service() {
                 connectJob?.cancel()
                 connectJob = null
                 lastStatus = null
+                lastLoggedState = null
                 val raw = command.raw ?: run {
                     log("native tunnel start without a profile")
                     val placeholder = TunnelProfile(
@@ -217,6 +232,15 @@ class TunnelService : Service() {
     }
 
     @Synchronized
+    private fun republish() {
+        if (shuttingDown) return
+        val currentProfile = profile ?: return
+        val status = lastStatus ?: TunnelController.status() ?: return
+        if (generation.get() <= 0L) return
+        publish(currentProfile, status)
+    }
+
+    @Synchronized
     private fun publish(profile: TunnelProfile, status: TunnelStatus) {
         lastStatus = status
         if (status.state != lastLoggedState) {
@@ -261,7 +285,19 @@ class TunnelService : Service() {
             while (isActive) {
                 delay(1_000)
                 if (generation.get() != attemptGeneration) return@launch
-                val status = TunnelController.status()
+                val status = try {
+                    TunnelController.status()
+                } catch (error: Throwable) {
+                    log("status poll failed: ${error.message}")
+                    publish(
+                        profile,
+                        TunnelStatus(
+                            state = TunnelState.ERROR,
+                            error = "Could not read tunnel status: ${error.message ?: "backend failed"}",
+                        ),
+                    )
+                    break
+                }
                 if (status == null) {
                     log("native backend disappeared while tunnel was active")
                     publish(
@@ -295,6 +331,14 @@ class TunnelService : Service() {
                     ) {
                         publish(profile, status)
                         break
+                    }
+                    // A quiet WireGuard/AmneziaWG interface needs a packet
+                    // entering the TUN before GoBackend initiates its
+                    // handshake. Nudge it periodically while connecting so a
+                    // healthy idle tunnel cannot stay yellow or trip the
+                    // no-handshake timeout.
+                    if (upPolls == 0 || upPolls % 5 == 0) {
+                        runCatching { TunnelController.current()?.kickHandshake() }
                     }
                     publish(profile, status)
                     upPolls++
@@ -399,6 +443,9 @@ class TunnelService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+        }
         generation.incrementAndGet()
         commands.close()
         commandJob?.cancel()

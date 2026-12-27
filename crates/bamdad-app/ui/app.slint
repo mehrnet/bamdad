@@ -44,9 +44,9 @@ component TopBar inherits Rectangle {
 
     height: 56px;
     background: Theme.bg-raised;
-    drop-shadow-blur: 14px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: #00000055;
+    drop-shadow-blur: Theme.mobile ? 0px : 14px;
+    drop-shadow-offset-y: Theme.mobile ? 0px : 4px;
+    drop-shadow-color: Theme.mobile ? transparent : #00000055;
 
     // Keep the title strip draggable without swallowing the header buttons.
     if root.draggable : WindowMoveArea {
@@ -138,10 +138,10 @@ component ConnectionBar inherits Rectangle {
     init => { root.status-current = root.status; }
 
     status-timer := Timer {
-        interval: 16ms;
+        interval: 24ms;
         running: false;
         triggered => {
-            root.status-slide = Math.min(1.0, root.status-slide + 0.08);
+            root.status-slide = Math.min(1.0, root.status-slide + 0.12);
             if root.status-slide >= 1.0 {
                 status-timer.running = false;
             }
@@ -162,9 +162,9 @@ component ConnectionBar inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.bg-raised;
-    drop-shadow-blur: root.phone ? 30px : 18px;
-    drop-shadow-offset-y: root.phone ? 6px : 0px;
-    drop-shadow-color: root.phone ? #00000066 : #00000033;
+    drop-shadow-blur: Theme.mobile ? 0px : (root.phone ? 30px : 18px);
+    drop-shadow-offset-y: Theme.mobile ? 0px : (root.phone ? 6px : 0px);
+    drop-shadow-color: Theme.mobile ? transparent : (root.phone ? #00000066 : #00000033);
 
     HorizontalLayout {
         padding-left: 14px;
@@ -278,9 +278,9 @@ component ImportMenu inherits Rectangle {
         ModalBlocker {}
         width: 100%;
         height: 100%;
-        drop-shadow-blur: 18px;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-color: #00000066;
+        drop-shadow-blur: Theme.mobile ? 0px : 18px;
+        drop-shadow-offset-y: Theme.mobile ? 0px : 6px;
+        drop-shadow-color: Theme.mobile ? transparent : #00000066;
 
         VerticalLayout {
             padding: 6px;
@@ -1034,9 +1034,9 @@ component GroupActionsMenu inherits Rectangle {
         ModalBlocker {}
         width: 100%;
         height: 100%;
-        drop-shadow-blur: 18px;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-color: #00000066;
+        drop-shadow-blur: Theme.mobile ? 0px : 18px;
+        drop-shadow-offset-y: Theme.mobile ? 0px : 6px;
+        drop-shadow-color: Theme.mobile ? transparent : #00000066;
 
         VerticalLayout {
             padding: 6px;
@@ -1093,9 +1093,9 @@ component ConfigActionsMenu inherits Rectangle {
         ModalBlocker {}
         width: 100%;
         height: 100%;
-        drop-shadow-blur: 18px;
-        drop-shadow-offset-y: 6px;
-        drop-shadow-color: #00000066;
+        drop-shadow-blur: Theme.mobile ? 0px : 18px;
+        drop-shadow-offset-y: Theme.mobile ? 0px : 6px;
+        drop-shadow-color: Theme.mobile ? transparent : #00000066;
 
         VerticalLayout {
             padding: 6px;
@@ -2198,9 +2198,9 @@ component HopGroup inherits Rectangle {
     background: Theme.bg-raised;
     border-width: 1px;
     border-color: Theme.border-strong;
-    drop-shadow-blur: 14px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: #00000099;
+    drop-shadow-blur: Theme.mobile ? 0px : 14px;
+    drop-shadow-offset-y: Theme.mobile ? 0px : 4px;
+    drop-shadow-color: Theme.mobile ? transparent : #00000099;
 
     VerticalLayout {
         width: 100%;
@@ -2233,9 +2233,9 @@ component HopCallout inherits Rectangle {
     background: Theme.bg-raised;
     border-width: 1px;
     border-color: Theme.border-strong;
-    drop-shadow-blur: 14px;
-    drop-shadow-offset-y: 4px;
-    drop-shadow-color: #00000099;
+    drop-shadow-blur: Theme.mobile ? 0px : 14px;
+    drop-shadow-offset-y: Theme.mobile ? 0px : 4px;
+    drop-shadow-color: Theme.mobile ? transparent : #00000099;
 
     TouchArea {
         mouse-cursor: pointer;
@@ -3321,9 +3321,11 @@ export component AppWindow inherits Window {
         Theme.palette-black = root.palette-black;
         Theme.accent-name = root.accent-mode;
         Theme.font-scale = root.font-scale;
+        Theme.mobile = root.mobile;
     }
     changed theme-mode => { Theme.mode = root.theme-mode; }
     changed font-scale => { Theme.font-scale = root.font-scale; }
+    changed mobile => { Theme.mobile = root.mobile; }
     changed palette-dark => { Theme.palette-dark = root.palette-dark; }
     changed palette-black => { Theme.palette-black = root.palette-black; }
     changed accent-mode => { Theme.accent-name = root.accent-mode; }
@@ -3518,6 +3520,8 @@ export component AppWindow inherits Window {
     }
 
     callback toggle-connect();
+    callback resync-connection();
+    callback sync-logs();
     callback request-close();
     callback confirm-close();
     callback copy-text(string);
@@ -3638,7 +3642,23 @@ export component AppWindow inherits Window {
             root.uptime-s = 0;
         }
     }
-    changed page => { root.settings-scroll-y = 0px; }
+    changed page => {
+        root.settings-scroll-y = 0px;
+        if (root.page == 3) { root.sync-logs(); }
+    }
+    changed logs-full => {
+        if (root.logs-full) { root.sync-logs(); }
+    }
+
+    // While the bar is busy/not-connected, periodically reconcile against the
+    // shared session snapshot and native backend. This recovers a resume or a
+    // paused event loop that missed the final Connected event without waiting
+    // for a user action.
+    resync-timer := Timer {
+        interval: 1000ms;
+        running: root.mobile && root.busy && !root.connected;
+        triggered => { root.resync-connection(); }
+    }
 
     Timer {
         interval: 1000ms;
@@ -4546,9 +4566,9 @@ export component AppWindow inherits Window {
             border-radius: 12px;
             border-width: 1px;
             border-color: root.toast-accent;
-            drop-shadow-blur: 18px;
-            drop-shadow-offset-y: 6px;
-            drop-shadow-color: #00000066;
+            drop-shadow-blur: Theme.mobile ? 0px : 18px;
+            drop-shadow-offset-y: Theme.mobile ? 0px : 6px;
+            drop-shadow-color: Theme.mobile ? transparent : #00000066;
             clip: true;
 
             Text {

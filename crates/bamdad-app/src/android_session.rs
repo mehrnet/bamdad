@@ -117,6 +117,7 @@ fn spawn_relay(
                 && controller::ignore_engine_stop_pending(current);
             if !ignored_stop {
                 let mut snap = snapshot.lock().unwrap();
+                snap.session = current;
                 match &event {
                     EngineEvent::State(next) => {
                         snap.state = next.clone();

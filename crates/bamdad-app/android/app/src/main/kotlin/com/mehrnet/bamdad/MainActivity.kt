@@ -82,6 +82,17 @@ class MainActivity : NativeActivity() {
         runCatching { nativeLocaleChanged() }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Android pauses/parks the native activity while the user is away.
+        // A tunnel or proxy handoff that finished in the background may have
+        // posted its UI event while the Slint event loop was paused, leaving
+        // the repainted window on Connecting. Force a fresh backend status and
+        // reconcile the UI from the shared session snapshot on every resume.
+        runCatching { nativeUiResumed() }
+        runCatching { TunnelService.republishCurrent() }
+    }
+
     override fun onDestroy() {
         stopNetworkMonitor()
         e2eReceiver?.let { runCatching { unregisterReceiver(it) } }
@@ -387,6 +398,10 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         external fun nativeSplitAppsSelected(csv: String, details: String)
 
+        /** Registered by Rust; resyncs the attached UI after Activity resume. */
+        @JvmStatic
+        external fun nativeUiResumed()
+
         /** Registered by Rust; true while a kill-switch request is still current. */
         @JvmStatic
         external fun nativeIsCurrentKillSwitchGeneration(generation: Long): Boolean
@@ -571,25 +586,39 @@ class MainActivity : NativeActivity() {
             }
         }
 
+        @Volatile
+        private var cachedWireGuardVersion: String? = null
+        @Volatile
+        private var cachedOpenVpnVersion: String? = null
+
         /** Version of the bundled WireGuard/AmneziaWG userspace backend. */
         @JvmStatic
-        fun wireGuardVersion(): String =
-            try {
-                instance?.let { org.amnezia.awg.backend.GoBackend(it).version } ?: "unavailable"
+        fun wireGuardVersion(): String {
+            cachedWireGuardVersion?.let { return it }
+            val value = try {
+                val context = instance ?: appContext
+                context?.let { org.amnezia.awg.backend.GoBackend(it).version } ?: "unavailable"
             } catch (error: Throwable) {
                 Log.w(TAG, "could not read the WireGuard version", error)
                 "unavailable"
             }
+            cachedWireGuardVersion = value
+            return value
+        }
 
         /** Version of the bundled OpenVPN 3 core library. */
         @JvmStatic
-        fun openVpnVersion(): String =
-            try {
+        fun openVpnVersion(): String {
+            cachedOpenVpnVersion?.let { return it }
+            val value = try {
                 OpenVpnNative.nativeVersion()
             } catch (error: Throwable) {
                 Log.w(TAG, "could not read the OpenVPN version", error)
                 "unavailable"
             }
+            cachedOpenVpnVersion = value
+            return value
+        }
 
         @JvmStatic
         fun contentReady() {
@@ -938,6 +967,12 @@ class MainActivity : NativeActivity() {
             }
         }
 
+        /** Re-emits the live native backend status (debug/UI resync helper). */
+        @JvmStatic
+        fun refreshTunnelStatus() {
+            TunnelService.republishCurrent()
+        }
+
         @JvmStatic
         fun stopNativeTunnel() {
             pendingNativeTunnel = null
@@ -970,35 +1005,52 @@ class MainActivity : NativeActivity() {
          * NativeActivity. */
         @JvmStatic
         fun applyLauncherAccent(accent: String) {
-            val activity = instance ?: return
-            val pkg = activity.packageName
-            val aliases = mapOf(
-                "cyan" to "$pkg.LauncherCyan",
-                "blue" to "$pkg.LauncherBlue",
-                "red" to "$pkg.LauncherRed",
-                "green" to "$pkg.LauncherGreen",
-                "purple" to "$pkg.LauncherPurple",
-                "orange" to "$pkg.LauncherOrange",
-                "pink" to "$pkg.LauncherPink",
-                "gray" to "$pkg.LauncherGray",
-            )
-            val chosen = aliases[accent] ?: aliases["cyan"]!!
-            for ((_, component) in aliases) {
-                val state = if (component == chosen) {
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                } else {
-                    android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                }
-                try {
-                    activity.packageManager.setComponentEnabledSetting(
-                        android.content.ComponentName(activity.packageName, component),
-                        state,
-                        android.content.pm.PackageManager.DONT_KILL_APP,
-                    )
-                } catch (error: Throwable) {
-                    Log.w(TAG, "launcher icon update failed: ${error.message}")
-                }
+            val context = instance?.applicationContext ?: appContext ?: return
+            val prefs = context.getSharedPreferences("bamdad_launcher", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("applied", false) && prefs.getString("accent", null) == accent) {
+                return
             }
+            // Nine PackageManager binder writes on the main thread slowed every
+            // cold start. Apply the alias change once per accent change on a
+            // background thread instead.
+            Thread({
+                val pkg = context.packageName
+                val aliases = mapOf(
+                    "cyan" to "$pkg.LauncherCyan",
+                    "blue" to "$pkg.LauncherBlue",
+                    "red" to "$pkg.LauncherRed",
+                    "green" to "$pkg.LauncherGreen",
+                    "purple" to "$pkg.LauncherPurple",
+                    "orange" to "$pkg.LauncherOrange",
+                    "pink" to "$pkg.LauncherPink",
+                    "gray" to "$pkg.LauncherGray",
+                )
+                val chosen = aliases[accent] ?: aliases["cyan"]!!
+                var ok = true
+                for ((_, component) in aliases) {
+                    val state = if (component == chosen) {
+                        android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                    } else {
+                        android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    }
+                    try {
+                        val name = android.content.ComponentName(pkg, component)
+                        if (context.packageManager.getComponentEnabledSetting(name) != state) {
+                            context.packageManager.setComponentEnabledSetting(
+                                name,
+                                state,
+                                android.content.pm.PackageManager.DONT_KILL_APP,
+                            )
+                        }
+                    } catch (error: Throwable) {
+                        ok = false
+                        Log.w(TAG, "launcher icon update failed: ${error.message}")
+                    }
+                }
+                if (ok) {
+                    prefs.edit().putString("accent", accent).putBoolean("applied", true).apply()
+                }
+            }, "bamdad-launcher-accent").start()
         }
 
         /** Updates the foreground VPN notification with the active config and totals. */
