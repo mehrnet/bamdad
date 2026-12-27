@@ -16213,6 +16213,9 @@ mod tests {
         second.group_id = Some("sub".into());
         second.group_name = Some("Subscription".into());
         store.profiles = vec![first, second];
+        super::GROUP_STATE.with(|state| {
+            state.borrow_mut().insert("sub".to_string(), true);
+        });
 
         let pings: super::PingState = Arc::new(Mutex::new(HashMap::from([
             ("first".to_string(), ("120 ms".to_string(), 2)),
