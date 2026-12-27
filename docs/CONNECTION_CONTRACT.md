@@ -35,7 +35,8 @@ The UI may show `Connected` only while all applicable conditions hold:
      DNS path. Core DNS upstreams point at the helper relay, whose sockets bind
      to the physical interface so the core cannot loop its own DNS through the
      TUN. Core `freedom`/`direct` outbounds are bound to the physical interface
-     in desktop tunnel mode (and sing-box dynamic interface detection is
+     in desktop tunnel mode (with an unbound Xray outbound/rule keeping the
+     loopback relay reachable, and sing-box dynamic interface detection
      disabled) so direct rules cannot loop through the TUN; native OpenVPN
      hostname remotes are resolved before the helper takes over routes/DNS.
      Configured split routes or the full-tunnel default plus physical bypass

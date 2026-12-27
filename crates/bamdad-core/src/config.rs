@@ -1413,10 +1413,11 @@ fn bind_direct_outbounds(
     core: CoreKind,
     object: &mut serde_json::Map<String, Value>,
     interface: &str,
-) {
+) -> bool {
     let Some(outbounds) = object.get_mut("outbounds").and_then(Value::as_array_mut) else {
-        return;
+        return false;
     };
+    let mut bound_direct = false;
     for outbound in outbounds {
         let Some(map) = outbound.as_object_mut() else {
             continue;
@@ -1453,6 +1454,7 @@ fn bind_direct_outbounds(
                 if !has_interface {
                     sockopt.insert("interface".into(), json!(interface));
                 }
+                bound_direct = true;
             }
             CoreKind::SingBox => {
                 let kind = map
@@ -1470,8 +1472,69 @@ fn bind_direct_outbounds(
                 if !has_interface {
                     map.insert("bind_interface".into(), json!(interface));
                 }
+                bound_direct = true;
             }
         }
+    }
+    bound_direct
+}
+
+/// A bound Xray direct outbound cannot reach the helper's loopback DNS relay.
+/// Add an unbound freedom outbound and route the relay endpoint to it ahead of
+/// the profile's private-IP direct rule.
+fn ensure_xray_loopback_relay_route(object: &mut serde_json::Map<String, Value>) {
+    let existing_tags: Vec<String> = object
+        .get("outbounds")
+        .and_then(Value::as_array)
+        .map(|outbounds| {
+            outbounds
+                .iter()
+                .filter_map(|outbound| {
+                    outbound
+                        .get("tag")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut tag = "bamdad-dns-relay".to_string();
+    let mut suffix = 1u32;
+    while existing_tags.iter().any(|existing| existing == &tag) {
+        tag = format!("bamdad-dns-relay-{suffix}");
+        suffix += 1;
+    }
+    if let Some(outbounds) = object.get_mut("outbounds").and_then(Value::as_array_mut) {
+        outbounds.push(json!({
+            "tag": tag,
+            "protocol": "freedom",
+            "settings": {}
+        }));
+    }
+    let routing = object
+        .entry("routing".to_string())
+        .or_insert_with(|| json!({ "rules": [] }));
+    if !routing.is_object() {
+        *routing = json!({ "rules": [] });
+    }
+    let rules = routing
+        .as_object_mut()
+        .unwrap()
+        .entry("rules".to_string())
+        .or_insert_with(|| json!([]));
+    if !rules.is_array() {
+        *rules = json!([]);
+    }
+    if let Some(rules) = rules.as_array_mut() {
+        rules.insert(
+            0,
+            json!({
+                "type": "field",
+                "ip": ["127.0.0.1/32"],
+                "port": DESKTOP_DNS_RELAY_PORT,
+                "outboundTag": tag
+            }),
+        );
     }
 }
 
@@ -1495,7 +1558,10 @@ fn prepare_desktop_tunnel_outbounds(
     let Some(interface) = desktop_physical_interface() else {
         return;
     };
-    bind_direct_outbounds(core, object, &interface);
+    let bound_direct = bind_direct_outbounds(core, object, &interface);
+    if core == CoreKind::Xray && bound_direct {
+        ensure_xray_loopback_relay_route(object);
+    }
 }
 
 pub(crate) fn ensure_dns_route(
@@ -2391,13 +2457,29 @@ mod tests {
                 { "tag": "block", "protocol": "blackhole" }
             ]
         });
-        bind_direct_outbounds(CoreKind::Xray, xray.as_object_mut().unwrap(), "eth0");
+        assert!(bind_direct_outbounds(
+            CoreKind::Xray,
+            xray.as_object_mut().unwrap(),
+            "eth0",
+        ));
         assert_eq!(
             xray["outbounds"][1]["streamSettings"]["sockopt"]["interface"],
             json!("eth0")
         );
         assert!(xray["outbounds"][0].get("streamSettings").is_none());
         assert!(xray["outbounds"][2].get("streamSettings").is_none());
+        ensure_xray_loopback_relay_route(xray.as_object_mut().unwrap());
+        assert_eq!(xray["outbounds"].as_array().unwrap().len(), 4);
+        assert_eq!(xray["outbounds"][3]["tag"], json!("bamdad-dns-relay"));
+        assert!(xray["outbounds"][3].get("streamSettings").is_none());
+        assert_eq!(
+            xray["routing"]["rules"][0]["outboundTag"],
+            json!("bamdad-dns-relay")
+        );
+        assert_eq!(
+            xray["routing"]["rules"][0]["port"],
+            json!(DESKTOP_DNS_RELAY_PORT)
+        );
 
         let mut singbox = json!({
             "outbounds": [
@@ -2406,7 +2488,11 @@ mod tests {
                 { "type": "block", "tag": "block" }
             ]
         });
-        bind_direct_outbounds(CoreKind::SingBox, singbox.as_object_mut().unwrap(), "en0");
+        assert!(bind_direct_outbounds(
+            CoreKind::SingBox,
+            singbox.as_object_mut().unwrap(),
+            "en0",
+        ));
         assert_eq!(singbox["outbounds"][1]["bind_interface"], json!("en0"));
         assert!(singbox["outbounds"][0].get("bind_interface").is_none());
         assert!(singbox["outbounds"][2].get("bind_interface").is_none());
