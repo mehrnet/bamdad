@@ -34,9 +34,9 @@ The UI may show `Connected` only while all applicable conditions hold:
      Connected. If OS proxy setup fails, apps are not routed and the attempt
      fails visibly.
    - Desktop TUN: the helper TUN and its loopback DNS relay are ready, every
-     native profile endpoint (all WireGuard peers and OpenVPN remotes, not
-     only the primary display endpoint) is kept outside the tunnel capture as
-     a physical bypass, the OS
+     profile endpoint (all WireGuard peers, OpenVPN remotes, and proxy config
+     outbound servers, not only the primary display endpoint) is kept outside
+     the tunnel capture as a physical bypass, the OS
      route sends traffic into the TUN (verified against the actual
      helper/interface address, including server-pushed OpenVPN addresses), and
      system DNS resolves through the selected resolver and the core's hijacked
@@ -67,7 +67,10 @@ The UI may show `Connected` only while all applicable conditions hold:
    kill-switch state without requiring an attached Slint window.
 7. **Cleanup is complete on every failure.** Core/helper/forwarder/VpnService
    processes, VPN slots, OS proxy, routes, DNS, and kill switches are restored
-   or deliberately held according to the kill-switch setting. Through-tunnel
+   or deliberately held according to the kill-switch setting. Stale desktop
+   helper recovery waits for the elevated recovery helper to remove its state
+   file (including through the Windows launcher handoff) before reporting
+   success or failure. Through-tunnel
    health failures preserve an active desktop helper TUN across reconnect when
    the kill switch is enabled, just like core-process errors.
 8. **Connectivity/background policy is explicit.** Background Android sessions

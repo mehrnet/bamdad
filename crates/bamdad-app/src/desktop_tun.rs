@@ -1121,9 +1121,20 @@ fn recover_stale_state(state: &Path) -> Result<(), String> {
         if !state.is_file() {
             break;
         }
-        match child.try_wait() {
-            Ok(Some(_)) | Err(_) => break,
-            Ok(None) => {}
+        if let Some(result) = match child.try_wait() {
+            Ok(Some(status)) => Some(Ok(status)),
+            Ok(None) => None,
+            Err(error) => Some(Err(error)),
+        } {
+            // On Windows the launch command only starts the elevated helper
+            // and exits successfully; keep waiting for the state file to be
+            // removed by the helper instead of treating the launcher exit as
+            // recovery completion.
+            let launcher_handoff =
+                cfg!(target_os = "windows") && result.as_ref().is_ok_and(|status| status.success());
+            if !launcher_handoff {
+                break;
+            }
         }
         if Instant::now() >= deadline {
             let _ = child.kill();

@@ -45,6 +45,13 @@ closed when there is a test or a reproducible CI check for it.
   OpenVPN probe helpers keep reading sidecar stdout until exit after `READY`,
   preventing `STATS`/log writes from killing the Go sidecar with SIGPIPE while
   the probe request is in flight.
+- **Proxy config outbound endpoints stay physical in tunnel mode.** Endpoint
+  bypass discovery now collects every proxy server from custom Xray/sing-box
+  configs, so balancers, fallbacks, and multi-outbound configs cannot route a
+  secondary server connection through the TUN.
+- **Windows stale helper recovery waits for the elevated helper.** Recovery no
+  longer treats the PowerShell elevation launcher's immediate exit as route/DNS
+  restoration completion; it waits for the helper to remove its state file.
 - **Desktop split route state refresh.** Linux/macOS/Windows helpers atomically
   rewrite their state `route=` entries when live bypass updates change the
   effective split routes, keeping controller verification, crash recovery, and

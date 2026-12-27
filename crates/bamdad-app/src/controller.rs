@@ -4808,6 +4808,112 @@ fn parse_endpoint_host_port(value: &str) -> Option<(String, u16)> {
     Some((host.to_string(), port))
 }
 
+fn json_port(value: Option<&serde_json::Value>) -> Option<u16> {
+    let value = value?;
+    let port = value
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .or_else(|| value.as_str()?.trim().parse::<u16>().ok())?;
+    (port != 0).then_some(port)
+}
+
+fn collect_peer_endpoints(peers: &[serde_json::Value], out: &mut Vec<(String, u16)>) {
+    for peer in peers {
+        let address = peer
+            .get("address")
+            .or_else(|| peer.get("server"))
+            .and_then(serde_json::Value::as_str);
+        let port = json_port(peer.get("port").or_else(|| peer.get("server_port")));
+        if let (Some(host), Some(port)) = (address, port) {
+            out.push((host.trim().to_string(), port));
+            continue;
+        }
+        if let Some(endpoint) = peer.get("endpoint") {
+            if let Some(endpoint) = endpoint.as_str() {
+                if let Some(host_port) = parse_endpoint_host_port(endpoint) {
+                    out.push(host_port);
+                }
+            } else if let Some(host) = endpoint
+                .get("address")
+                .or_else(|| endpoint.get("server"))
+                .and_then(serde_json::Value::as_str)
+            {
+                if let Some(port) = json_port(endpoint.get("port")) {
+                    out.push((host.trim().to_string(), port));
+                }
+            }
+        }
+    }
+}
+
+/// Extract every proxy server endpoint from an Xray or sing-box JSON config.
+/// Custom configs can define multiple outbounds (balancers, fallbacks, routing
+/// rules); all of them must stay on the physical route in desktop tunnel mode.
+fn proxy_config_endpoints(config: &serde_json::Value) -> Vec<(String, u16)> {
+    let mut out = Vec::new();
+    for key in ["outbounds", "endpoints"] {
+        let Some(entries) = config.get(key).and_then(serde_json::Value::as_array) else {
+            continue;
+        };
+        for entry in entries {
+            if !entry.is_object() {
+                continue;
+            }
+            if let Some(server) = entry
+                .get("server")
+                .or_else(|| entry.get("address"))
+                .and_then(serde_json::Value::as_str)
+            {
+                if let Some(port) =
+                    json_port(entry.get("server_port").or_else(|| entry.get("port")))
+                {
+                    out.push((server.trim().to_string(), port));
+                }
+            }
+            if let Some(settings) = entry.get("settings") {
+                if let Some(server) = settings
+                    .get("address")
+                    .or_else(|| settings.get("server"))
+                    .and_then(serde_json::Value::as_str)
+                {
+                    if let Some(port) = json_port(settings.get("port")) {
+                        out.push((server.trim().to_string(), port));
+                    }
+                }
+                for list in ["vnext", "servers"] {
+                    let Some(items) = settings.get(list).and_then(serde_json::Value::as_array)
+                    else {
+                        continue;
+                    };
+                    for item in items {
+                        let server = item
+                            .get("address")
+                            .or_else(|| item.get("server"))
+                            .and_then(serde_json::Value::as_str);
+                        let port = json_port(item.get("port").or_else(|| item.get("server_port")));
+                        if let (Some(server), Some(port)) = (server, port) {
+                            out.push((server.trim().to_string(), port));
+                        }
+                    }
+                }
+                if let Some(peers) = settings.get("peers").and_then(serde_json::Value::as_array) {
+                    collect_peer_endpoints(peers, &mut out);
+                }
+                if let Some(endpoint) = settings.get("endpoint").and_then(serde_json::Value::as_str)
+                {
+                    if let Some(host_port) = parse_endpoint_host_port(endpoint) {
+                        out.push(host_port);
+                    }
+                }
+            }
+            if let Some(peers) = entry.get("peers").and_then(serde_json::Value::as_array) {
+                collect_peer_endpoints(peers, &mut out);
+            }
+        }
+    }
+    out
+}
+
 fn push_endpoint_host(
     out: &mut Vec<(String, u16)>,
     seen: &mut HashSet<String>,
@@ -4894,6 +5000,9 @@ fn profile_endpoint_dns_hosts(profile: &config::Profile) -> Vec<(String, u16)> {
             }
         }
         _ => {}
+    }
+    for (host, port) in proxy_config_endpoints(&profile.config) {
+        push_endpoint_host(&mut out, &mut seen, &host, port);
     }
     out
 }
@@ -5151,9 +5260,11 @@ fn profile_endpoint_bypasses_numeric(profiles: &[config::Profile]) -> Vec<String
 /// still needs DNS resolution before its bypass route can be configured.
 fn profiles_need_dns_endpoint_bypass(profiles: &[config::Profile]) -> bool {
     profiles.iter().any(|profile| {
-        profile_endpoint_dns_hosts(profile).into_iter().any(|(host, _)| {
-            host.parse::<IpAddr>().is_err() && cached_endpoint_addresses(&host).is_none()
-        })
+        profile_endpoint_dns_hosts(profile)
+            .into_iter()
+            .any(|(host, _)| {
+                host.parse::<IpAddr>().is_err() && cached_endpoint_addresses(&host).is_none()
+            })
     })
 }
 
@@ -16799,10 +16910,7 @@ mod tests {
         );
         assert_eq!(
             super::profile_endpoint_bypasses_numeric(&[wireguard]),
-            vec![
-                "2001:db8::7/128".to_string(),
-                "203.0.113.10/32".to_string()
-            ]
+            vec!["2001:db8::7/128".to_string(), "203.0.113.10/32".to_string()]
         );
         let mut openvpn = openvpn_profile(
             "client\ndev tun\nremote 203.0.113.30 1194\nremote 198.51.100.40 443 udp\n",
@@ -16815,6 +16923,69 @@ mod tests {
             super::profile_endpoint_bypasses_numeric(&[openvpn]),
             vec![
                 "198.51.100.40/32".to_string(),
+                "203.0.113.30/32".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn multi_outbound_proxy_configs_bypass_all_servers() {
+        let mut xray = config::default_profile();
+        xray.address.clear();
+        xray.port = 0;
+        xray.protocol = "custom".into();
+        xray.config = serde_json::json!({
+            "outbounds": [
+                { "protocol": "freedom", "tag": "direct" },
+                {
+                    "protocol": "shadowsocks",
+                    "tag": "primary",
+                    "settings": {
+                        "servers": [{ "address": "203.0.113.10", "port": 443 }]
+                    }
+                },
+                {
+                    "protocol": "vless",
+                    "tag": "backup",
+                    "settings": {
+                        "vnext": [{ "address": "198.51.100.20", "port": 8443 }]
+                    }
+                }
+            ]
+        });
+        assert_eq!(
+            super::profile_endpoint_bypasses_numeric(&[xray]),
+            vec![
+                "198.51.100.20/32".to_string(),
+                "203.0.113.10/32".to_string()
+            ]
+        );
+
+        let mut singbox = config::default_profile();
+        singbox.core = CoreKind::SingBox;
+        singbox.address.clear();
+        singbox.port = 0;
+        singbox.protocol = "custom".into();
+        singbox.config = serde_json::json!({
+            "outbounds": [
+                { "type": "direct", "tag": "direct" },
+                {
+                    "type": "shadowsocks",
+                    "tag": "primary",
+                    "server": "203.0.113.30",
+                    "server_port": 8388
+                },
+                {
+                    "type": "wireguard",
+                    "tag": "backup",
+                    "peers": [{ "address": "2001:db8::40", "port": 51820 }]
+                }
+            ]
+        });
+        assert_eq!(
+            super::profile_endpoint_bypasses_numeric(&[singbox]),
+            vec![
+                "2001:db8::40/128".to_string(),
                 "203.0.113.30/32".to_string()
             ]
         );
