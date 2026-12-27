@@ -112,6 +112,38 @@ ifconfig "$DEVICE" inet6 | grep -q 'fd00::2' || {
 }
 echo 'macos-helper-dual-stack-ok'
 
+echo '--- live split bypass update refreshes state ---'
+printf 'bypass 203.0.113.9/32\n' | sudo tee "$CONTROL" >/dev/null
+sudo rm -f "$ACK"
+for _ in $(seq 1 80); do
+    [ "$(sudo cat "$ACK" 2>/dev/null || true)" = "ok" ] && break
+    sleep 0.1
+done
+if [ "$(sudo cat "$ACK" 2>/dev/null || true)" != "ok" ]; then
+    echo 'macos-split-bypass-ack-missing'
+    sudo cat "$LOG" || true
+    exit 1
+fi
+python3 - "$STATE" <<'PY'
+import ipaddress
+import sys
+routes = []
+with open(sys.argv[1]) as handle:
+    for line in handle:
+        line = line.strip()
+        if line.startswith("route="):
+            routes.append(ipaddress.ip_network(line[len("route="):], strict=False))
+if not routes:
+    raise SystemExit("macos split state has no routes")
+if any(ipaddress.ip_address("203.0.113.9") in route for route in routes):
+    raise SystemExit(f"macos split state still covers bypass: {routes}")
+if not any(ipaddress.ip_address("203.0.113.20") in route for route in routes):
+    raise SystemExit(f"macos split state lost remaining route: {routes}")
+if not any(ipaddress.ip_address("2001:db8::5") in route for route in routes):
+    raise SystemExit(f"macos split state lost IPv6 route: {routes}")
+PY
+echo 'macos-helper-split-bypass-ok'
+
 echo '--- hot payload restart preserves tunnel state ---'
 printf '/bin/sh\n-c\necho macos-payload-restarted; exec sleep 300\n' \
     | sudo tee "$RESTART" >/dev/null

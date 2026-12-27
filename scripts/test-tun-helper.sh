@@ -25,6 +25,37 @@ cleanup() {
     sudo ip netns del "$NS" 2>/dev/null || true
     sudo rm -f "$STATE" "$STOPFILE" "$PIDFILE" "$RESOLV" "${RESOLV}.bamdad-backup" "$CONTROL" "$ACK" "$RESTART" "$PAYLOAD_FAILURE"
 }
+
+check_split_state() {
+    local must_cover=$1
+    local must_not_cover=$2
+    sudo python3 - "$STATE" "$must_cover" "$must_not_cover" <<'PY'
+import ipaddress
+import sys
+
+state_path, must_cover, must_not_cover = sys.argv[1:4]
+routes = []
+with open(state_path) as handle:
+    for line in handle:
+        line = line.strip()
+        if line.startswith("route="):
+            routes.append(ipaddress.ip_network(line[len("route="):], strict=False))
+if not routes:
+    raise SystemExit("state has no split routes")
+for value in must_not_cover.split(","):
+    if not value:
+        continue
+    address = ipaddress.ip_address(value)
+    if any(address in route for route in routes):
+        raise SystemExit(f"stale split state still covers bypass {address}: {routes}")
+for value in must_cover.split(","):
+    if not value:
+        continue
+    address = ipaddress.ip_address(value)
+    if not any(address in route for route in routes):
+        raise SystemExit(f"split state lost coverage for {address}: {routes}")
+PY
+}
 trap cleanup EXIT
 
 sudo ip netns del "$NS" 2>/dev/null || true
@@ -339,6 +370,11 @@ sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
     sudo ip -n "$NS" route get 198.51.100.20 || true
     exit 1
 }
+check_split_state 198.51.100.20 198.51.100.9 || {
+    echo 'split-state-route-mismatch'
+    sudo cat "$STATE" || true
+    exit 1
+}
 echo 'helper-split-bypass-ok'
 
 echo '--- live bypass update subtracts from a split route ---'
@@ -377,6 +413,11 @@ sudo ip -n "$NS" route get 203.0.113.77 | grep -q 'dev dummy0' || {
 grep -q '^nameserver 192.0.2.53$' "$RESOLV" || {
     echo 'control-dns-changed-split-resolver'
     cat "$RESOLV" || true
+    exit 1
+}
+check_split_state 198.51.100.20 198.51.100.9,198.51.100.10 || {
+    echo 'live-split-state-stale-after-bypass'
+    sudo cat "$STATE" || true
     exit 1
 }
 echo 'helper-split-live-bypass-ok'
@@ -432,6 +473,11 @@ fi
 sudo ip -n "$NS" route get 198.51.100.20 | grep -q 'dev bamdad0' || {
     echo 'split-rewrite-lost-route'
     sudo ip -n "$NS" route get 198.51.100.20 || true
+    exit 1
+}
+check_split_state 198.51.100.20 198.51.100.9,198.51.100.10 || {
+    echo 'split-rewrite-lost-state-bypass'
+    sudo cat "$STATE" || true
     exit 1
 }
 echo 'helper-split-hot-restart-ok'

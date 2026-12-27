@@ -20,7 +20,8 @@ The UI may show `Connected` only while all applicable conditions hold:
    - Android native: the backend reports a real protocol handshake/SA
      (`UP` for WireGuard/AmneziaWG requires a peer handshake), with profile
      transport flags (such as IPSec IPv6 transport and BYOD mode) passed to the
-     actual protocol engine. Periodic
+     actual protocol engine and every resolved WireGuard/AmneziaWG peer
+     endpoint excluded from its tunnel `AllowedIPs`. Periodic
      captured-path HTTPS health checks run when Bamdad's own traffic is
      captured (union coverage of the profile's full default route, including
      `/1` split-default routes and AllowedIPs, measured before endpoint
@@ -45,9 +46,11 @@ The UI may show `Connected` only while all applicable conditions hold:
      routes are authoritative: sidecar control routes cannot widen capture or
      replace a bypass, and split tunnels keep their untouched system DNS
      instead of accepting sidecar control DNS. Split tunnels verify the
-     helper's installed effective routes (after bypass subtraction) through the
-     TUN source address, and fail if bypass subtraction leaves no effective
-     route to verify.
+     helper's installed effective routes (after bypass subtraction, including
+     live bypass updates) through the TUN source address, and fail if bypass
+     subtraction leaves no effective route to verify. The helper atomically
+     refreshes its state `route=` entries whenever dynamic bypass reconciliation
+     changes the installed split routes.
 4. **Split routing and bypasses are installed.** Route installation failures
    are fatal rather than silently partially configured.
 5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels

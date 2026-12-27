@@ -5,6 +5,7 @@
 
 mod cidr;
 mod dns_relay;
+mod state;
 
 #[cfg(target_os = "linux")]
 mod linux;

@@ -179,8 +179,8 @@ object WireGuardConfig {
 
     fun prepare(raw: String): String {
         val lines = raw.lines().toMutableList()
-        var excludedIpv4: Int? = null
-        var excludedIpv6: String? = null
+        val excludedIpv4 = mutableSetOf<Int>()
+        val excludedIpv6 = mutableSetOf<String>()
         for ((index, line) in lines.withIndex()) {
             val trimmed = line.trim()
             if (!trimmed.startsWith("Endpoint", ignoreCase = true) || !trimmed.contains('=')) {
@@ -196,17 +196,15 @@ object WireGuardConfig {
             }
             val formatted = if (address is Inet6Address) "[${address.hostAddress}]" else address.hostAddress
             if (address is Inet4Address) {
-                excludedIpv4 = ipv4ToInt(address.hostAddress)
+                ipv4ToInt(address.hostAddress)?.let { excludedIpv4.add(it) }
             } else if (address is Inet6Address) {
-                excludedIpv6 = address.hostAddress
+                excludedIpv6.add(address.hostAddress)
             }
             lines[index] = line.substringBefore('=') + "= $formatted:$port"
             MainActivity.nativeLog("BamdadAmnezia: resolved $host -> $formatted:$port")
         }
 
-        val excludedV4 = excludedIpv4
-        val excludedV6 = excludedIpv6
-        if (excludedV4 != null || excludedV6 != null) {
+        if (excludedIpv4.isNotEmpty() || excludedIpv6.isNotEmpty()) {
             var index = 0
             while (index < lines.size) {
                 val line = lines[index]
@@ -216,25 +214,25 @@ object WireGuardConfig {
                     continue
                 }
                 val value = trimmed.substringAfter('=').trim()
-                val normalized = value.split(',')
+                val original = value.split(',')
                     .map { it.trim() }
                     .filter { it.isNotEmpty() }
-                    .flatMap { cidr ->
-                        when {
-                            cidr.contains(':') && excludedV6 != null ->
-                                excludeIpv6FromCidr(cidr, excludedV6)
-                            !cidr.contains(':') && excludedV4 != null ->
-                                excludeIpv4FromCidr(cidr, excludedV4)
-                            else -> listOf(cidr)
-                        }
+                val normalized = original.flatMap { cidr ->
+                    when {
+                        cidr.contains(':') && excludedIpv6.isNotEmpty() ->
+                            excludeIpv6FromCidr(cidr, excludedIpv6)
+                        !cidr.contains(':') && excludedIpv4.isNotEmpty() ->
+                            excludeIpv4FromCidr(cidr, excludedIpv4)
+                        else -> listOf(cidr)
                     }
+                }
                 if (normalized.isEmpty()) {
                     lines.removeAt(index)
                     continue
                 }
                 lines[index] = line.substringBefore('=') + "= " + normalized.joinToString(", ")
-                if (normalized.size != value.split(',').size) {
-                    MainActivity.nativeLog("BamdadAmnezia: excluded endpoint from AllowedIPs")
+                if (normalized != original) {
+                    MainActivity.nativeLog("BamdadAmnezia: excluded peer endpoints from AllowedIPs")
                 }
                 index++
             }
@@ -271,38 +269,26 @@ object WireGuardConfig {
         "${(value ushr 24) and 0xff}.${(value ushr 16) and 0xff}." +
             "${(value ushr 8) and 0xff}.${value and 0xff}"
 
-    /** Return CIDRs covering [cidr] minus the single IPv4 [excluded] address. */
-    private fun excludeIpv4FromCidr(cidr: String, excluded: Int): List<String> {
-        val parts = cidr.split('/')
-        if (parts.size != 2) return listOf(cidr)
-        val address = ipv4ToInt(parts[0]) ?: return listOf(cidr)
-        val prefix = parts[1].toIntOrNull() ?: return listOf(cidr)
-        if (prefix !in 0..32) return listOf(cidr)
-        val mask = if (prefix == 0) 0 else -1 shl (32 - prefix)
-        if ((excluded and mask) != (address and mask)) return listOf(cidr)
-        val result = mutableListOf<String>()
-        var current = address
-        var currentPrefix = prefix
-        while (currentPrefix < 32) {
-            val bit = 31 - currentPrefix
-            val excludedBit = (excluded ushr bit) and 1
-            val sibling = current xor (1 shl bit)
-            val other = if (excludedBit == 1) current else sibling
-            result.add("${intToIpv4(other)}/${currentPrefix + 1}")
-            current = if (excludedBit == 1) sibling else current
-            currentPrefix++
+    /** Return CIDRs covering [cidr] minus every [excluded] IPv4 address. */
+    private fun excludeIpv4FromCidr(cidr: String, excluded: Set<Int>): List<String> {
+        val base = CidrRoutes.parse(cidr) ?: return listOf(cidr)
+        if (base.ipv6) return listOf(cidr)
+        val points = excluded.map { Cidr(intToIpv4(it), 32, false) }
+        return CidrRoutes.subtract(base, points).map {
+            "${it.address}/${it.prefix}"
         }
-        return result
     }
 
-    /** Return CIDRs covering IPv6 [cidr] minus the single endpoint address. */
-    private fun excludeIpv6FromCidr(cidr: String, excluded: String): List<String> {
+    /** Return CIDRs covering IPv6 [cidr] minus every [excluded] endpoint address. */
+    private fun excludeIpv6FromCidr(cidr: String, excluded: Set<String>): List<String> {
         val base = CidrRoutes.parse(cidr) ?: return listOf(cidr)
         if (!base.ipv6) return listOf(cidr)
-        val address = CidrRoutes.parse(excluded) ?: return listOf(cidr)
-        if (address.ipv6 != true) return listOf(cidr)
-        val point = Cidr(address.address, 128, true)
-        return CidrRoutes.subtract(base, listOf(point)).map {
+        val points = excluded.mapNotNull { value ->
+            val address = CidrRoutes.parse(value) ?: return@mapNotNull null
+            if (address.ipv6 != true) null else Cidr(address.address, 128, true)
+        }
+        if (points.isEmpty()) return listOf(cidr)
+        return CidrRoutes.subtract(base, points).map {
             "${it.address}/${it.prefix}"
         }
     }

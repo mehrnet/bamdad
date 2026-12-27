@@ -592,6 +592,9 @@ fn apply_control(
             }
         }
         added.retain(|route| desired.contains(route));
+        if let Some(state) = &options.state {
+            crate::state::replace_lines(state, "route", &desired);
+        }
     }
     for line in text.lines() {
         let line = line.trim();

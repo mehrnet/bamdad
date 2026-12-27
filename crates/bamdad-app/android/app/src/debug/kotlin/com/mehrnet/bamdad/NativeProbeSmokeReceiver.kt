@@ -61,12 +61,41 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
                 TunnelOptions.configure("""{"split_mode":"off","bypass":["0.0.0.0/0"]}""")
                 WireGuardConfig.applyTunnelOptions("AllowedIPs = 0.0.0.0/0, ::/0\n")
             }.isFailure
+            val multiPeerPrepared = WireGuardConfig.prepare(
+                """
+                [Interface]
+                Address = 10.0.0.2/32
+                [Peer]
+                PublicKey = first
+                Endpoint = 203.0.113.5:51820
+                AllowedIPs = 0.0.0.0/0
+                [Peer]
+                PublicKey = second
+                Endpoint = 198.51.100.7:51820
+                AllowedIPs = 0.0.0.0/0
+                """.trimIndent(),
+            )
+            val multiPeerAllowed = multiPeerPrepared.lines()
+                .filter { it.trim().startsWith("AllowedIPs", ignoreCase = true) }
+                .flatMap { line ->
+                    line.substringAfter('=').split(',').mapNotNull { value ->
+                        CidrRoutes.parse(value.trim())
+                    }
+                }
+            val multiPeerEndpointsExcluded = multiPeerAllowed.isNotEmpty() &&
+                CidrRoutes.parse("203.0.113.5")?.let { point ->
+                    CidrRoutes.subtract(point, multiPeerAllowed).isNotEmpty()
+                } == true &&
+                CidrRoutes.parse("198.51.100.7")?.let { point ->
+                    CidrRoutes.subtract(point, multiPeerAllowed).isNotEmpty()
+                } == true
             val ipsecFlags = IpSecConfig.parse(
                 "<vpnprofile><type>ikev2-cert</type><server>2001:db8::1</server><flags>32</flags></vpnprofile>",
             )
             TunnelOptions.configure("""{"split_mode":"off"}""")
             val ok = allBypass && fullBypassRejected && ordinaryBypassAccepted &&
                 wireguardDefault && wireguardPartialExcluded && wireguardFamilyBypassRejected &&
+                multiPeerEndpointsExcluded &&
                 ipsecFlags.type == "ikev2-cert" && ipsecFlags.ipv6Transport &&
                 CidrRoutes.coversDefault(split, ipv6 = false) &&
                 CidrRoutes.coversDefault(split, ipv6 = true) &&

@@ -33,6 +33,14 @@ closed when there is a test or a reproducible CI check for it.
 - **Android IPSec transport flags.** `.sswan` IPv6 transport/BYOD flags are
   parsed and passed to strongSwan's `initializeCharon` in the correct argument
   positions.
+- **WireGuard multi-peer endpoint exclusion.** Android WireGuard/AmneziaWG
+  config preparation now subtracts every resolved peer endpoint (not only the
+  last one per family) from `AllowedIPs`, so multi-peer profiles cannot route a
+  peer handshake into the tunnel.
+- **Desktop split route state refresh.** Linux/macOS/Windows helpers atomically
+  rewrite their state `route=` entries when live bypass updates change the
+  effective split routes, keeping controller verification, crash recovery, and
+  `down --state` aligned with the installed routes.
 - **Android native capture and bypass families.** OpenVPN/IPsec/WireGuard
   capture detection now uses pre-bypass, pre-endpoint-exclusion default route
   coverage so full tunnels with normal bypass/endpoint holes still run

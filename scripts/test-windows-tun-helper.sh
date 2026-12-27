@@ -22,6 +22,10 @@ TUN2SOCKS="$(winpath "${BAMDAD_TUN2SOCKS:-$PWD/target/debug/bamdad-tun2socks.exe
 WORK=${TEMP:-/tmp}/bamdad-tun-win
 STATE_POSIX="$WORK/state.txt"
 STOP_POSIX="$WORK/stop"
+CONTROL_POSIX="$WORK/control"
+ACK_POSIX="$WORK/ack"
+CONTROL="$(winpath "$CONTROL_POSIX")"
+ACK="$(winpath "$ACK_POSIX")"
 STATE="$(winpath "$STATE_POSIX")"
 STOP="$(winpath "$STOP_POSIX")"
 LOG="$WORK/helper.log"
@@ -54,6 +58,7 @@ echo '--- starting the helper with tun2socks ---'
 "$HELPER" up --name "$IFACE" --address 10.255.0.1/24 --mtu 1400 \
     --address6 fd00::1/64 --route "$TEST_NET" --route6 2001:db8::/32 \
     --dns 1.1.1.1 --state "$STATE" \
+    --control-file "$CONTROL" --control-ack "$ACK" \
     --exec "$TUN2SOCKS" --device "tun://$IFACE" \
     --proxy socks5://127.0.0.1:11080 --loglevel warn \
     >"$LOG" 2>&1 &
@@ -109,6 +114,35 @@ grep -q 'route=2001:db8::/32' "$STATE_POSIX" || {
 echo 'windows-helper-up-ok'
 echo 'windows-helper-ipv6-ok'
 
+echo '--- live split bypass update refreshes state ---'
+printf 'bypass 203.0.113.9/32\n' >"$CONTROL_POSIX"
+rm -f "$ACK_POSIX"
+for _ in $(seq 1 80); do
+    [ "$(cat "$ACK_POSIX" 2>/dev/null || true)" = "ok" ] && break
+    sleep 0.1
+done
+if [ "$(cat "$ACK_POSIX" 2>/dev/null || true)" != "ok" ]; then
+    echo 'windows-split-bypass-ack-missing'
+    cat "$LOG" || true
+    exit 1
+fi
+if grep -q '^route=203\.0\.113\.0/24$' "$STATE_POSIX"; then
+    echo 'windows-split-state-stale-after-bypass'
+    cat "$STATE_POSIX" || true
+    exit 1
+fi
+if ! grep -q '^route=2001:db8::/32$' "$STATE_POSIX"; then
+    echo 'windows-split-state-lost-ipv6-route'
+    cat "$STATE_POSIX" || true
+    exit 1
+fi
+if [ "$(grep -c '^route=' "$STATE_POSIX")" -lt 3 ]; then
+    echo 'windows-split-state-missing-subtracted-routes'
+    cat "$STATE_POSIX" || true
+    exit 1
+fi
+echo 'windows-helper-split-bypass-ok'
+
 echo '--- stopping via down --state ---'
 "$HELPER" down --state "$STATE"
 
@@ -116,7 +150,7 @@ for _ in $(seq 1 100); do
     kill -0 "$HELPER_PID" 2>/dev/null || break
     sleep 0.1
 done
-if netsh interface ipv4 show route | grep -q '203.0.113.0/24'; then
+if netsh interface ipv4 show route | grep -q '203.0.113'; then
     echo 'route-not-removed'
     netsh interface ipv4 show route | head -30 || true
     exit 1

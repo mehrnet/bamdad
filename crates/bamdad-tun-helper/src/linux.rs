@@ -1262,6 +1262,9 @@ fn apply_control(
             }
         }
         *routed = desired;
+        if let Some(state) = &options.state {
+            crate::state::replace_lines(state, "route", routed);
+        }
     }
     if !control_dns.is_empty() {
         // Native OpenVPN can push its own DNS servers after connect. Restore
