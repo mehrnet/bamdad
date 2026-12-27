@@ -27,21 +27,43 @@ object BamdadNotification {
 
     private const val TAG = "BamdadNotify"
 
+    @Volatile
+    private var channelInitialized = false
+    @Volatile
+    private var lastUpdateKey: String? = null
+    @Volatile
+    private var cachedIconSize: Int = 0
+    @Volatile
+    private var cachedIcon: Bitmap? = null
+
     fun ensureChannel(context: Context) {
-        val manager = manager(context)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            NativeLocale.string(context, R.string.notification_channel_name),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = NativeLocale.string(context, R.string.notification_channel_description)
-            setShowBadge(false)
+        if (channelInitialized) return
+        synchronized(this) {
+            if (channelInitialized) return
+            val manager = manager(context)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                NativeLocale.string(context, R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = NativeLocale.string(context, R.string.notification_channel_description)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+            // Channels used by earlier builds; one channel replaces them all.
+            runCatching { manager.deleteNotificationChannel("bamdad_tunnel") }
+            runCatching { manager.deleteNotificationChannel("bamdad_killswitch") }
+            channelInitialized = true
         }
-        manager.createNotificationChannel(channel)
-        // Channels used by earlier builds; one channel replaces them all.
-        runCatching { manager.deleteNotificationChannel("bamdad_tunnel") }
-        runCatching { manager.deleteNotificationChannel("bamdad_killswitch") }
     }
+
+    private fun updateKey(
+        id: Int,
+        title: String,
+        text: String,
+        transport: String,
+        accent: String,
+    ): String = "$id\u0000$title\u0000$text\u0000$transport\u0000$accent"
 
     fun update(
         context: Context,
@@ -51,9 +73,14 @@ object BamdadNotification {
         transport: String,
         accent: String,
     ) {
+        // Traffic polls call this every second. Skip identical rebuilds and
+        // binder writes; the cached small icon and channel are reused too.
+        val key = updateKey(id, title, text, transport, accent)
+        if (key == lastUpdateKey) return
         ensureChannel(context)
         try {
             manager(context).notify(id, build(context, title, text, transport, accent))
+            lastUpdateKey = key
         } catch (error: Throwable) {
             Log.w(TAG, "notification update failed: ${error.message}")
         }
@@ -78,9 +105,13 @@ object BamdadNotification {
         } else {
             service.startForeground(id, notification)
         }
+        lastUpdateKey = updateKey(id, title, text, transport, accent)
     }
 
     fun cancel(context: Context, id: Int) {
+        if (id == TUNNEL_ID) {
+            lastUpdateKey = null
+        }
         runCatching { manager(context).cancel(id) }
     }
 
@@ -128,15 +159,21 @@ object BamdadNotification {
     private fun notificationIcon(context: Context): Bitmap {
         val density = context.resources.displayMetrics.density
         val size = (24 * density).toInt().coerceAtLeast(24)
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val drawable = context.getDrawable(R.drawable.ic_moon)
-        if (drawable != null) {
-            drawable.setBounds(0, 0, size, size)
-            drawable.setColorFilter(android.graphics.Color.WHITE, PorterDuff.Mode.SRC_IN)
-            drawable.draw(canvas)
-            drawable.setColorFilter(null)
+        cachedIcon?.takeIf { cachedIconSize == size }?.let { return it }
+        synchronized(this) {
+            cachedIcon?.takeIf { cachedIconSize == size }?.let { return it }
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val drawable = context.getDrawable(R.drawable.ic_moon)
+            if (drawable != null) {
+                drawable.setBounds(0, 0, size, size)
+                drawable.setColorFilter(android.graphics.Color.WHITE, PorterDuff.Mode.SRC_IN)
+                drawable.draw(canvas)
+                drawable.setColorFilter(null)
+            }
+            cachedIconSize = size
+            cachedIcon = bitmap
+            return bitmap
         }
-        return bitmap
     }
 }

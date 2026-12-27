@@ -40,6 +40,8 @@ import java.util.Locale
 class MainActivity : NativeActivity() {
     private var e2eReceiver: BroadcastReceiver? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var lastNetworkOnline: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         instance = this
@@ -145,7 +147,10 @@ class MainActivity : NativeActivity() {
     }
 
     private fun notifyNetworkState() {
-        runCatching { nativeNetworkChanged(networkAvailable()) }
+        val online = networkAvailable()
+        if (lastNetworkOnline == online) return
+        lastNetworkOnline = online
+        runCatching { nativeNetworkChanged(online) }
     }
 
     /** Xray reads geodata from <data>/assets. The APK ships the files under

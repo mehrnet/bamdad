@@ -429,6 +429,10 @@ can block, and only the current attempt may change it.
 - Android rendering avoids hidden log-model rebuilds/redaction, stops hidden
   sparkline repaints, disables mobile blur shadows, and keeps version probes
   and launcher-icon updates off the startup UI thread.
+- Selecting a profile updates only the affected list rows instead of
+  rebuilding every profile row; collapsed groups skip node-row models, hidden
+  traffic ticks skip sparkline formatting, and the VPN notification caches
+  its channel/icon and skips unchanged updates.
 - OpenVPN 3's mbedTLS backend cannot export TLS keying material. The pinned
   library is patched at build time to stop advertising `aead-epoch` and
   `dyn-tls-crypt`, which otherwise make the first rekey fail with

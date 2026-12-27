@@ -100,6 +100,12 @@ closed when there is a test or a reproducible CI check for it.
   200 ms, hidden sparklines stop repainting at 20 fps, mobile blur shadows are
   disabled, timers are slower, version probes run off the UI thread, and
   launcher-accent binder updates run once per change off the UI thread.
+- **Android profile-selection and notification hot paths.** Tapping a profile
+  updates only the changed rows (not the whole Unicode/flag/country model),
+  collapsed groups stop instantiating node rows and still refresh their ping
+  header, hidden traffic ticks skip sparkline path formatting, and the VPN
+  notification caches its channel/bitmap icon and skips identical updates.
+  Network capability callbacks are deduplicated before crossing JNI.
 
 ## Fixed in v1.3.7
 

@@ -7507,6 +7507,129 @@ fn publish_groups(ui: &AppWindow, store: &Store, pings: &PingState) {
     GROUP_MODEL.with(|slot| *slot.borrow_mut() = Some(built));
 }
 
+/// Updates just the previous/newly selected rows instead of rebuilding every
+/// profile row (Unicode display normalization, flag splitting, country
+/// lookup, and model allocation) on every list tap.
+fn apply_selection_update(
+    ui: &AppWindow,
+    store: &Store,
+    pings: &PingState,
+    previous_selected: Option<&str>,
+) {
+    let Some(new_profile) = store.selected_profile().cloned() else {
+        publish_groups(ui, store, pings);
+        return;
+    };
+    let cached = GROUP_MODEL.with(|slot| slot.borrow().is_some());
+    if !cached {
+        publish_groups(ui, store, pings);
+        return;
+    }
+    let selected_id = store.selected_id.as_deref().unwrap_or("");
+    let pings_guard = pings.lock().unwrap();
+    let mut selected_row = None;
+    let mut needs_fallback = false;
+    GROUP_MODEL.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(cache) = slot.as_mut() else {
+            needs_fallback = true;
+            return;
+        };
+        let mut touched_groups: Vec<usize> = Vec::new();
+        if let Some(old_id) = previous_selected {
+            if old_id != selected_id {
+                if let Some(&(group, row_index)) = cache.positions.get(old_id) {
+                    if let Some(model) = cache.rows.get(group) {
+                        if let Some(mut row) = model.row_data(row_index) {
+                            if row.selected {
+                                row.selected = false;
+                                model.set_row_data(row_index, row);
+                                touched_groups.push(group);
+                            }
+                        }
+                    }
+                } else if let Some(profile) = store.profile_by_id(old_id) {
+                    // Collapsed group: only the header highlight changed.
+                    let key = profile.group_key();
+                    if let Some(index) = (0..cache.model.row_count()).find(|&index| {
+                        cache
+                            .model
+                            .row_data(index)
+                            .is_some_and(|group| group.id.as_str() == key.as_str())
+                    }) {
+                        touched_groups.push(index);
+                    }
+                }
+            }
+        }
+        match cache.positions.get(selected_id).copied() {
+            Some((group, row_index)) => {
+                if let Some(model) = cache.rows.get(group) {
+                    if let Some(mut row) = model.row_data(row_index) {
+                        if !row.selected {
+                            row.selected = true;
+                            model.set_row_data(row_index, row);
+                        }
+                        selected_row = Some(row);
+                        touched_groups.push(group);
+                    }
+                }
+            }
+            None => {
+                // Collapsed groups intentionally do not instantiate node rows;
+                // keep the inspector's selected profile up to date directly.
+                let row = node_row(&new_profile, &pings_guard, store.selected_id.as_deref());
+                selected_row = Some(row);
+                for (index, group_row) in (0..cache.model.row_count()).filter_map(|index| {
+                    cache.model.row_data(index).map(|row| (index, row))
+                }) {
+                    if store
+                        .profiles
+                        .iter()
+                        .any(|profile| {
+                            profile.group_key() == group_row.id.as_str()
+                                && profile.id == new_profile.id
+                        })
+                    {
+                        touched_groups.push(index);
+                    }
+                }
+            }
+        }
+        touched_groups.sort_unstable();
+        touched_groups.dedup();
+        for group in touched_groups {
+            let Some(mut group_row) = cache.model.row_data(group) else {
+                continue;
+            };
+            let key = group_row.id.to_string();
+            let contains_selected = store.profiles.iter().any(|profile| {
+                profile.group_key() == key
+                    && store.selected_id.as_deref() == Some(profile.id.as_str())
+            });
+            if group_row.contains_selected != contains_selected {
+                group_row.contains_selected = contains_selected;
+                cache.model.set_row_data(group, group_row);
+            }
+        }
+        if let Some(row) = selected_row.take() {
+            cache.selected = Some(row.clone());
+            selected_row = Some(row);
+        } else {
+            needs_fallback = true;
+        }
+    });
+    drop(pings_guard);
+    if needs_fallback {
+        publish_groups(ui, store, pings);
+        return;
+    }
+    if let Some(row) = selected_row {
+        ui.set_selected_profile(row);
+    }
+    resolve_endpoint_async(ui, &new_profile);
+}
+
 /// Shows the provider metadata of the selected profile's subscription
 /// (`Subscription-Userinfo`, `Profile-Title`, web/support links, update
 /// interval) in the Inspector.
@@ -7818,18 +7941,32 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
                     .unwrap_or(usize::MAX)
             });
         }
-        let node_rows: Vec<ProfileRow> = nodes
+        let contains_selected = nodes.iter().any(|profile| {
+            store.selected_id.as_deref() == Some(profile.id.as_str())
+        });
+        let mut node_rows: Vec<ProfileRow> = Vec::new();
+        if expanded {
+            node_rows = nodes
+                .iter()
+                .enumerate()
+                .map(|(row_index, profile)| {
+                    positions.insert(profile.id.clone(), (group_index, row_index));
+                    let row = node_row(profile, &pings, store.selected_id.as_deref());
+                    if row.selected {
+                        selected_row = Some(row.clone());
+                    }
+                    row
+                })
+                .collect();
+        } else if let Some(profile) = nodes
             .iter()
-            .enumerate()
-            .map(|(row_index, profile)| {
-                positions.insert(profile.id.clone(), (group_index, row_index));
-                let row = node_row(profile, &pings, store.selected_id.as_deref());
-                if row.selected {
-                    selected_row = Some(row.clone());
-                }
-                row
-            })
-            .collect();
+            .find(|profile| store.selected_id.as_deref() == Some(profile.id.as_str()))
+        {
+            let row = node_row(profile, &pings, store.selected_id.as_deref());
+            if row.selected {
+                selected_row = Some(row);
+            }
+        }
         let loading = nodes.iter().any(|profile| profile.subscription_loading());
         let failed = nodes.iter().any(|profile| profile.subscription_failed());
         let (ping, ping_state) = if loading || failed {
@@ -7860,7 +7997,6 @@ fn group_model(store: &Store, pings: &PingState) -> GroupsModel {
             .ok()
             .and_then(|updates| updates.get(&key).map(|update| update.state))
             .unwrap_or(0);
-        let contains_selected = node_rows.iter().any(|row| row.selected);
         let meta = nodes
             .iter()
             .find_map(|profile| profile.group_url.as_deref())
@@ -8369,22 +8505,22 @@ fn setup_callbacks(
         let engine = engine.clone();
         ui.on_select_profile(move |id| {
             let Some(ui) = weak.upgrade() else { return };
-            let selected = {
+            let (selected, previous_selected) = {
                 let mut guard = store.lock().unwrap();
                 let Some(profile) = guard.profile_by_id(id.as_str()).cloned() else {
                     return;
                 };
+                let previous = guard.selected_id.clone();
                 guard.selected_id = Some(profile.id.clone());
                 guard.selected = Some(profile.name.clone());
                 crate::persist::save(&guard);
-                profile
+                (profile, previous)
             };
 
-            let guard = store.lock().unwrap();
-            publish_groups(&ui, &guard, &pings);
-            drop(guard);
-
             ui.set_selected_id(selected.id.as_str().into());
+            let guard = store.lock().unwrap();
+            apply_selection_update(&ui, &guard, &pings, previous_selected.as_deref());
+            drop(guard);
 
             if ui.get_connected() {
                 let message = format!(
@@ -11856,9 +11992,23 @@ fn apply_ping_updates(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingSta
         };
 
         let mut by_group: HashMap<usize, Vec<(usize, String)>> = HashMap::new();
+        let mut dirty_groups: HashSet<usize> = HashSet::new();
         for id in dirty {
             if let Some(&(group, row)) = cache.positions.get(&id) {
                 by_group.entry(group).or_default().push((row, id));
+                dirty_groups.insert(group);
+            } else if let Some(profile) = guard.profile_by_id(&id) {
+                // Collapsed groups skip node row models but their header ping
+                // still needs refreshing.
+                let key = profile.group_key();
+                if let Some(index) = (0..cache.model.row_count()).find(|&index| {
+                    cache
+                        .model
+                        .row_data(index)
+                        .is_some_and(|group| group.id.as_str() == key.as_str())
+                }) {
+                    dirty_groups.insert(index);
+                }
             }
         }
 
@@ -11872,7 +12022,9 @@ fn apply_ping_updates(ui: &AppWindow, store: &Arc<Mutex<Store>>, pings: &PingSta
                     model.set_row_data(*row_index, row);
                 }
             }
+        }
 
+        for group_index in dirty_groups {
             let Some(mut group_row) = cache.model.row_data(group_index) else {
                 continue;
             };
@@ -15730,11 +15882,16 @@ fn prefetch_dns(store: &Arc<Mutex<Store>>, runtime: &tokio::runtime::Handle) {
 fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
     ui.set_total_down_text(format_bytes(down).into());
     ui.set_total_up_text(format_bytes(up).into());
-    let (down_path, up_path, down_fill, up_fill) = traffic_sparklines(up, down);
-    ui.set_sparkline_down_path(down_path.into());
-    ui.set_sparkline_up_path(up_path.into());
-    ui.set_sparkline_down_fill(down_fill.into());
-    ui.set_sparkline_up_fill(up_fill.into());
+    let reset = up == 0 && down == 0;
+    let build_paths = reset || sparklines_visible(ui);
+    if let Some((down_path, up_path, down_fill, up_fill)) =
+        traffic_sparklines(up, down, build_paths)
+    {
+        ui.set_sparkline_down_path(down_path.into());
+        ui.set_sparkline_up_path(up_path.into());
+        ui.set_sparkline_down_fill(down_fill.into());
+        ui.set_sparkline_up_fill(up_fill.into());
+    }
 }
 
 /// Redraw the traffic graph with a sub-sample scroll offset. The 1 s traffic
@@ -15867,16 +16024,20 @@ fn sparkline_fill_path(samples: &VecDeque<f64>, max: f64, capacity: usize, shift
 
 /// Keep short upload/download rate histories and turn them into two 300x40
 /// paths on a shared scale.
-fn traffic_sparklines(up: u64, down: u64) -> (String, String, String, String) {
+fn traffic_sparklines(
+    up: u64,
+    down: u64,
+    build_paths: bool,
+) -> Option<(String, String, String, String)> {
     let mut guard = TRAFFIC_HISTORY.lock().unwrap();
     if up == 0 && down == 0 {
         *guard = None;
-        return (
+        return Some((
             "M 0 20 L 300 20".to_string(),
             "M 0 20 L 300 20".to_string(),
             String::new(),
             String::new(),
-        );
+        ));
     }
     let now = Instant::now();
     let history = guard.get_or_insert_with(TrafficHistory::default);
@@ -15923,12 +16084,15 @@ fn traffic_sparklines(up: u64, down: u64) -> (String, String, String, String) {
         .fold(0.0_f64, f64::max)
         .max(1.0);
     history.max = max;
-    (
+    if !build_paths {
+        return None;
+    }
+    Some((
         sparkline_path(&history.down_samples, max, 90, 0.0),
         sparkline_path(&history.up_samples, max, 90, 0.0),
         sparkline_fill_path(&history.down_samples, max, 90, 0.0),
         sparkline_fill_path(&history.up_samples, max, 90, 0.0),
-    )
+    ))
 }
 
 pub(crate) fn format_bytes(bytes: u64) -> String {
