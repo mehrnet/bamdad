@@ -31,7 +31,10 @@ The UI may show `Connected` only while all applicable conditions hold:
    - Desktop system proxy (not tunnel mode): OS proxy enable succeeds before
      Connected. If OS proxy setup fails, apps are not routed and the attempt
      fails visibly.
-   - Desktop TUN: the helper TUN and its loopback DNS relay are ready, the OS
+   - Desktop TUN: the helper TUN and its loopback DNS relay are ready, every
+     native profile endpoint (all WireGuard peers and OpenVPN remotes, not
+     only the primary display endpoint) is kept outside the tunnel capture as
+     a physical bypass, the OS
      route sends traffic into the TUN (verified against the actual
      helper/interface address, including server-pushed OpenVPN addresses), and
      system DNS resolves through the selected resolver and the core's hijacked

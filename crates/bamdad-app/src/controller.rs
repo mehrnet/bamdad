@@ -4787,19 +4787,115 @@ fn endpoint_bypass_cidr(ip: IpAddr) -> Option<String> {
     })
 }
 
-/// Host CIDRs for every saved profile endpoint. Keeping these on the physical
-/// route lets the isolated probe cores/sidecars reach each profile server while
-/// another tunnel is active, without routing normal traffic around the VPN.
-fn profile_endpoint_dns_host(profile: &config::Profile) -> Option<(String, u16)> {
-    if profile.subscription_placeholder() {
-        return None;
+/// Parses a `host:port` or `[ipv6]:port` endpoint string.
+fn parse_endpoint_host_port(value: &str) -> Option<(String, u16)> {
+    let value = value.trim();
+    if let Some(rest) = value.strip_prefix('[') {
+        let end = rest.find(']')?;
+        let host = rest[..end].trim();
+        let port = rest[end + 1..].strip_prefix(':')?.trim().parse().ok()?;
+        if host.is_empty() {
+            return None;
+        }
+        return Some((host.to_string(), port));
     }
-    let (host, port) = profile.probe_endpoint()?;
+    let (host, port) = value.rsplit_once(':')?;
     let host = host.trim();
-    if host.is_empty() || host.eq_ignore_ascii_case("local") {
+    let port = port.trim().parse().ok()?;
+    if host.is_empty() {
         return None;
     }
     Some((host.to_string(), port))
+}
+
+fn push_endpoint_host(
+    out: &mut Vec<(String, u16)>,
+    seen: &mut HashSet<String>,
+    raw_host: &str,
+    port: u16,
+) {
+    let host = raw_host
+        .trim()
+        .trim_matches('"')
+        .trim_matches(['[', ']'])
+        .trim();
+    if host.is_empty() || host.eq_ignore_ascii_case("local") || port == 0 {
+        return;
+    }
+    if seen.insert(endpoint_dns_cache_key(host)) {
+        out.push((host.to_string(), port));
+    }
+}
+
+/// Every server endpoint a native profile may contact. Multi-peer WireGuard
+/// configs and multi-remote OpenVPN configs need every server kept outside the
+/// tunnel, not just the primary one shown in the profile row.
+fn profile_endpoint_dns_hosts(profile: &config::Profile) -> Vec<(String, u16)> {
+    if profile.subscription_placeholder() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some((host, port)) = profile.probe_endpoint() {
+        push_endpoint_host(&mut out, &mut seen, &host, port);
+    }
+    let Some(raw) = profile.raw_config.as_deref() else {
+        return out;
+    };
+    match profile.transport {
+        bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg => {
+            let mut in_peer = false;
+            for line in raw.lines() {
+                let trimmed = line.trim();
+                if trimmed.eq_ignore_ascii_case("[Peer]") {
+                    in_peer = true;
+                    continue;
+                }
+                if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                    in_peer = false;
+                    continue;
+                }
+                if !in_peer {
+                    continue;
+                }
+                let Some((key, value)) = trimmed.split_once('=') else {
+                    continue;
+                };
+                if !key.trim().eq_ignore_ascii_case("Endpoint") {
+                    continue;
+                }
+                let value = value.split_whitespace().next().unwrap_or("");
+                if let Some((host, port)) = parse_endpoint_host_port(value) {
+                    push_endpoint_host(&mut out, &mut seen, &host, port);
+                }
+            }
+        }
+        bamdad_core::Transport::OpenVpn => {
+            for line in raw.lines() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with('#') || trimmed.starts_with(';') {
+                    continue;
+                }
+                let mut parts = trimmed.split_whitespace();
+                if !parts
+                    .next()
+                    .is_some_and(|part| part.eq_ignore_ascii_case("remote"))
+                {
+                    continue;
+                }
+                let Some(host) = parts.next() else {
+                    continue;
+                };
+                let port = parts
+                    .next()
+                    .and_then(|value| value.parse::<u16>().ok())
+                    .unwrap_or(1194);
+                push_endpoint_host(&mut out, &mut seen, host, port);
+            }
+        }
+        _ => {}
+    }
+    out
 }
 
 /// Host CIDRs for every saved profile endpoint. Keeping these on the physical
@@ -4814,17 +4910,16 @@ fn profile_endpoint_bypasses(profiles: &[config::Profile], timeout: Duration) ->
     let mut seen_names: HashSet<String> = HashSet::new();
 
     for profile in profiles {
-        let Some((host, port)) = profile_endpoint_dns_host(profile) else {
-            continue;
-        };
-        if host.parse::<IpAddr>().is_ok() {
-            continue;
-        }
-        if cached_endpoint_addresses(&host).is_some() {
-            continue;
-        }
-        if seen_names.insert(endpoint_dns_cache_key(&host)) {
-            names.push((host, port));
+        for (host, port) in profile_endpoint_dns_hosts(profile) {
+            if host.parse::<IpAddr>().is_ok() {
+                continue;
+            }
+            if cached_endpoint_addresses(&host).is_some() {
+                continue;
+            }
+            if seen_names.insert(endpoint_dns_cache_key(&host)) {
+                names.push((host, port));
+            }
         }
     }
     if names.is_empty() {
@@ -5010,19 +5105,18 @@ fn profile_endpoint_bypasses_cached(profiles: &[config::Profile]) -> Vec<String>
     let mut out = profile_endpoint_bypasses_numeric(profiles);
     let mut seen: HashSet<String> = out.iter().cloned().collect();
     for profile in profiles {
-        let Some((host, _port)) = profile_endpoint_dns_host(profile) else {
-            continue;
-        };
-        if host.parse::<IpAddr>().is_ok() {
-            continue;
-        }
-        let Some(addresses) = cached_endpoint_addresses(&host) else {
-            continue;
-        };
-        for address in addresses {
-            if let Some(cidr) = endpoint_bypass_cidr(address) {
-                if seen.insert(cidr.clone()) {
-                    out.push(cidr);
+        for (host, _port) in profile_endpoint_dns_hosts(profile) {
+            if host.parse::<IpAddr>().is_ok() {
+                continue;
+            }
+            let Some(addresses) = cached_endpoint_addresses(&host) else {
+                continue;
+            };
+            for address in addresses {
+                if let Some(cidr) = endpoint_bypass_cidr(address) {
+                    if seen.insert(cidr.clone()) {
+                        out.push(cidr);
+                    }
                 }
             }
         }
@@ -5038,15 +5132,14 @@ fn profile_endpoint_bypasses_numeric(profiles: &[config::Profile]) -> Vec<String
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for profile in profiles {
-        let Some((host, _port)) = profile_endpoint_dns_host(profile) else {
-            continue;
-        };
-        let Ok(ip) = host.parse::<IpAddr>() else {
-            continue;
-        };
-        if let Some(cidr) = endpoint_bypass_cidr(ip) {
-            if seen.insert(cidr.clone()) {
-                out.push(cidr);
+        for (host, _port) in profile_endpoint_dns_hosts(profile) {
+            let Ok(ip) = host.parse::<IpAddr>() else {
+                continue;
+            };
+            if let Some(cidr) = endpoint_bypass_cidr(ip) {
+                if seen.insert(cidr.clone()) {
+                    out.push(cidr);
+                }
             }
         }
     }
@@ -5058,10 +5151,9 @@ fn profile_endpoint_bypasses_numeric(profiles: &[config::Profile]) -> Vec<String
 /// still needs DNS resolution before its bypass route can be configured.
 fn profiles_need_dns_endpoint_bypass(profiles: &[config::Profile]) -> bool {
     profiles.iter().any(|profile| {
-        let Some((host, _port)) = profile_endpoint_dns_host(profile) else {
-            return false;
-        };
-        host.parse::<IpAddr>().is_err() && cached_endpoint_addresses(&host).is_none()
+        profile_endpoint_dns_hosts(profile).into_iter().any(|(host, _)| {
+            host.parse::<IpAddr>().is_err() && cached_endpoint_addresses(&host).is_none()
+        })
     })
 }
 
@@ -16676,6 +16768,44 @@ mod tests {
         hostname.address = "vpn.example.com".into();
         hostname.port = 443;
         assert!(super::profiles_need_dns_endpoint_bypass(&[hostname]));
+    }
+
+    #[test]
+    fn multi_endpoint_native_profiles_bypass_all_servers() {
+        let mut wireguard = config::default_profile();
+        wireguard.transport = bamdad_core::Transport::WireGuard;
+        wireguard.protocol = "WireGuard".into();
+        wireguard.address = "203.0.113.10".into();
+        wireguard.port = 51820;
+        wireguard.raw_config = Some(
+            "[Interface]\nPrivateKey = key\nAddress = 10.0.0.2/32\n\n\
+             [Peer]\nPublicKey = first\nEndpoint = 203.0.113.10:51820\n\
+             AllowedIPs = 0.0.0.0/0\n\n\
+             [Peer]\nPublicKey = second\nEndpoint = [2001:db8::7]:51821\n\
+             AllowedIPs = ::/0\n"
+                .to_string(),
+        );
+        assert_eq!(
+            super::profile_endpoint_bypasses_numeric(&[wireguard]),
+            vec![
+                "2001:db8::7/128".to_string(),
+                "203.0.113.10/32".to_string()
+            ]
+        );
+        let mut openvpn = openvpn_profile(
+            "client\ndev tun\nremote 203.0.113.30 1194\nremote 198.51.100.40 443 udp\n",
+            None,
+            None,
+        );
+        openvpn.address.clear();
+        openvpn.port = 0;
+        assert_eq!(
+            super::profile_endpoint_bypasses_numeric(&[openvpn]),
+            vec![
+                "198.51.100.40/32".to_string(),
+                "203.0.113.30/32".to_string()
+            ]
+        );
     }
 
     #[test]

@@ -37,6 +37,10 @@ closed when there is a test or a reproducible CI check for it.
   config preparation now subtracts every resolved peer endpoint (not only the
   last one per family) from `AllowedIPs`, so multi-peer profiles cannot route a
   peer handshake into the tunnel.
+- **Multi-endpoint profile bypasses.** Endpoint bypass discovery now collects
+  every WireGuard `[Peer] Endpoint` and OpenVPN `remote` server from a native
+  profile, so secondary servers are also kept outside desktop full-tunnel
+  capture and Android VpnService bypass lists.
 - **Desktop split route state refresh.** Linux/macOS/Windows helpers atomically
   rewrite their state `route=` entries when live bypass updates change the
   effective split routes, keeping controller verification, crash recovery, and
