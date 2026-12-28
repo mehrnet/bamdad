@@ -11,6 +11,10 @@ on:
         description: "Android API level for the native OpenVPN/AmneziaWG smoke emulator"
         type: string
         default: "30"
+      user_like:
+        description: "Seed real-device-like native settings (default DNS, split exclude, large endpoint bypass set)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -527,6 +531,8 @@ jobs:
         run: bash scripts/openvpn-test-server.sh
       - name: Run native OpenVPN tunnel
         uses: reactivecircus/android-emulator-runner@v2.38.0
+        env:
+          BAMDAD_SMOKE_USER_LIKE: ${{ inputs.user_like && '1' || '0' }}
         with:
           api-level: ${{ inputs.api_level }}
           target: default
@@ -704,6 +710,8 @@ jobs:
         run: bash scripts/amneziawg-test-server.sh
       - name: Run native AmneziaWG tunnel
         uses: reactivecircus/android-emulator-runner@v2.38.0
+        env:
+          BAMDAD_SMOKE_USER_LIKE: ${{ inputs.user_like && '1' || '0' }}
         with:
           api-level: ${{ inputs.api_level }}
           target: default

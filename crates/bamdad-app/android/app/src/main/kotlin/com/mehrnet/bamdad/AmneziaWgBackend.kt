@@ -80,10 +80,16 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             publish()
             val clean = profile.config.trimStart { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
             val capturesDefaultRoute = WireGuardConfig.coversDefaultIpv4(clean)
+            val capturesDefaultIpv6 = WireGuardConfig.coversDefaultIpv6(clean)
+            val profileHasIpv6Route = WireGuardConfig.hasIpv6AllowedIps(clean)
+            val profileHasIpv6Address = WireGuardConfig.hasIpv6Address(clean)
             val options = WireGuardConfig.applyTunnelOptions(clean, context.packageName)
             val resolved = WireGuardConfig.prepare(options)
             val parsed = Config.parse(BufferedReader(StringReader(resolved)))
             config = parsed
+            backend.setFullTunnelSinglePeer(
+                (capturesDefaultRoute || capturesDefaultIpv6) && parsed.peers.size == 1,
+            )
             appTrafficCaptured = capturesProfileApp(
                 parsed,
                 context.packageName,
@@ -98,6 +104,7 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
                     " routes=$routeCount dns=${dns.ifEmpty { "-" }}" +
                     " bypass=${TunnelOptions.bypass.size} split=${TunnelOptions.splitMode}/" +
                     TunnelOptions.splitAppsFor(context.packageName).size +
+                    " ipv6Address=$profileHasIpv6Address ipv6Route=$profileHasIpv6Route" +
                     " selfCaptured=$appTrafficCaptured",
             )
             try {

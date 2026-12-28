@@ -40,8 +40,17 @@ test -f "$AWG_CLIENT"
 test -f "$AWG_DUAL"
 test -f "$AWG_PROFILE"
 python3 - "$AWG_PROFILE" > "$OUT/profiles.json" <<'PY'
-import json, sys
+import json, os, sys
 conf = open(sys.argv[1]).read()
+user_like = os.environ.get("BAMDAD_SMOKE_USER_LIKE") == "1"
+custom_dns = ""
+split_mode = "exclude"
+bypass_cidrs = ",".join(
+    f"198.18.{i % 16}.{i // 16 + 1}.1/32" for i in range(128)
+) if user_like else "192.168.0.0/16, 203.0.113.0/24"
+if not user_like:
+    custom_dns = "9.9.9.9"
+    split_mode = "off"
 store = {
     "settings": {
         "socks_port": 10808,
@@ -50,8 +59,9 @@ store = {
         "api_addr": "127.0.0.1",
         "accent": "pink",
         "theme": "dark",
-        "custom_dns": "9.9.9.9",
-        "bypass_cidrs": "192.168.0.0/16, 203.0.113.0/24",
+        "custom_dns": custom_dns,
+        "bypass_cidrs": bypass_cidrs,
+        "split_mode": split_mode,
     },
     "profiles": [{
         "id": "awg-test",
@@ -188,7 +198,15 @@ if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
 fi
 echo 'native-tun-up'
 
-check_tunnel_options "$OUT"
+if [ "${BAMDAD_SMOKE_USER_LIKE:-0}" = "1" ]; then
+    check_user_like_tunnel_options "$OUT"
+else
+    check_tunnel_options "$OUT"
+fi
+if grep -q '::/0 -> :: tun0' "$OUT/connectivity.txt"; then
+    echo 'ipv6-route-blackholes-tunnel'
+    exit 1
+fi
 
 # Probe a stored AmneziaWG config while the live tunnel owns the VpnService.
 # Its endpoint must stay on the physical route and the Go netstack's UDP
@@ -260,6 +278,14 @@ if [ -z "$BYPASS_LINE" ]; then
     exit 1
 fi
 echo "$BYPASS_LINE"
+if [ "${BAMDAD_SMOKE_USER_LIKE:-0}" = "1" ]; then
+    if echo "$BYPASS_LINE" | grep -q '^BamdadAmnezia: bypass .* -> .* prefixes$'; then
+        echo 'bypass-routes-ok'
+    else
+        echo 'bypass-routes-malformed'
+        exit 1
+    fi
+else
 python3 - "$BYPASS_LINE" <<'PYCHECK'
 import ipaddress
 import sys
@@ -292,6 +318,7 @@ else:
         sys.exit(1)
 print('bypass-routes-ok')
 PYCHECK
+fi
 
 # The obfuscated handshake is what actually proves the AmneziaWG path; ask the
 # server side whether it ever saw the client. PersistentKeepalive in the client
@@ -335,6 +362,11 @@ done
 echo "$APP_HTTP" | grep -E 'native-http-' | tail -2 || true
 if ! echo "$APP_HTTP" | grep -q 'native-http-ok'; then
     echo 'native-app-http-failed'
+    exit 1
+fi
+HTTP_MS=$(echo "$APP_HTTP" | sed -n 's/.*native-http-ok .*ms=\([0-9][0-9]*\).*/\1/p' | tail -1)
+if [ -n "$HTTP_MS" ] && [ "$HTTP_MS" -gt 6000 ]; then
+    echo "native-app-http-too-slow ms=$HTTP_MS"
     exit 1
 fi
 echo 'native-app-http-ok'

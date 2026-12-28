@@ -47,8 +47,17 @@ adb shell run-as com.mehrnet.bamdad mkdir -p "$DATA_DIR"
 CLIENT=${BAMDAD_OVPN_CLIENT:-/tmp/bamdad-ovpn/client-tcp.ovpn}
 test -f "$CLIENT"
 python3 - "$CLIENT" > "$OUT/profiles.json" <<'PY'
-import json, sys
+import json, os, sys
 config = open(sys.argv[1]).read()
+user_like = os.environ.get("BAMDAD_SMOKE_USER_LIKE") == "1"
+custom_dns = ""
+split_mode = "exclude"
+bypass_cidrs = ",".join(
+    f"198.18.{i % 16}.{i // 16 + 1}.1/32" for i in range(128)
+) if user_like else "203.0.113.0/24"
+if not user_like:
+    custom_dns = "9.9.9.9"
+    split_mode = "off"
 store = {
     "settings": {
         "socks_port": 10808,
@@ -57,8 +66,9 @@ store = {
         "api_addr": "127.0.0.1",
         "accent": "cyan",
         "theme": "dark",
-        "custom_dns": "9.9.9.9",
-        "bypass_cidrs": "203.0.113.0/24",
+        "custom_dns": custom_dns,
+        "bypass_cidrs": bypass_cidrs,
+        "split_mode": split_mode,
     },
     "profiles": [{
         "id": "ovpn-test",
@@ -205,7 +215,11 @@ if ! adb shell ip addr show tun0 2>/dev/null | grep -q 'inet '; then
 fi
 echo 'openvpn-tun-up'
 
-check_tunnel_options "$OUT"
+if [ "${BAMDAD_SMOKE_USER_LIKE:-0}" = "1" ]; then
+    check_user_like_tunnel_options "$OUT"
+else
+    check_tunnel_options "$OUT"
+fi
 
 # The app's own UID must also be captured by the live tunnel (no proxy is
 # used): this is the path used by the health probe and exit lookup.

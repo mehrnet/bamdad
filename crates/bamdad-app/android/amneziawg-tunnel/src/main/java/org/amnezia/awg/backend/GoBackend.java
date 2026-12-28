@@ -24,6 +24,7 @@ import org.amnezia.awg.crypto.Key;
 import org.amnezia.awg.crypto.KeyFormatException;
 import org.amnezia.awg.util.NonNullForAll;
 
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.util.Collections;
 import java.util.Set;
@@ -61,6 +62,12 @@ public final class GoBackend implements Backend {
     private int currentTunnelHandle = -1;
     @Nullable private Thread statusThread;
     @Nullable private StatusCallback statusCallback;
+    /** Mirrors the official single-peer full-tunnel kill switch for unconfigured families. */
+    private volatile boolean fullTunnelSinglePeer = false;
+
+    public void setFullTunnelSinglePeer(final boolean value) {
+        fullTunnelSinglePeer = value;
+    }
 
     /**
      * Public constructor for GoBackend.
@@ -390,20 +397,46 @@ public final class GoBackend implements Backend {
             for (final String includedApplication : config.getInterface().getIncludedApplications())
                 builder.addAllowedApplication(includedApplication);
 
-            for (final InetNetwork addr : config.getInterface().getAddresses())
+            boolean hasIpv4Address = false;
+            boolean hasIpv6Address = false;
+            for (final InetNetwork addr : config.getInterface().getAddresses()) {
                 builder.addAddress(addr.getAddress(), addr.getMask());
+                if (addr.getAddress() instanceof Inet6Address) hasIpv6Address = true;
+                else hasIpv4Address = true;
+            }
 
-            for (final InetAddress addr : config.getInterface().getDnsServers())
+            boolean hasIpv6Dns = false;
+            for (final InetAddress addr : config.getInterface().getDnsServers()) {
+                final boolean ipv6 = addr instanceof Inet6Address;
+                if (ipv6 && !hasIpv6Address) {
+                    Log.d(TAG, "Skipping IPv6 DNS " + addr.getHostAddress() + " without an IPv6 interface address");
+                    continue;
+                }
                 builder.addDnsServer(addr.getHostAddress());
+                if (ipv6) hasIpv6Dns = true;
+            }
 
             for (final String dnsSearchDomain : config.getInterface().getDnsSearchDomains())
                 builder.addSearchDomain(dnsSearchDomain);
 
-            boolean sawDefaultRoute = false;
+            boolean hasIpv4Route = false;
+            boolean hasIpv6Route = false;
             for (final Peer peer : config.getPeers()) {
                 for (final InetNetwork addr : peer.getAllowedIps()) {
-                    if (addr.getMask() == 0)
-                        sawDefaultRoute = true;
+                    final boolean ipv6 = addr.getAddress() instanceof Inet6Address;
+                    if (ipv6) {
+                        hasIpv6Route = true;
+                        // A route into a tunnel with no IPv6 address advertises
+                        // IPv6 connectivity but silently blackholes packets.
+                        // Leave the family unconfigured so Android rejects it
+                        // cleanly and apps fall back to IPv4 immediately.
+                        if (!hasIpv6Address) {
+                            Log.d(TAG, "Skipping IPv6 route " + addr + " without an IPv6 interface address");
+                            continue;
+                        }
+                    } else {
+                        hasIpv4Route = true;
+                    }
                     builder.addRoute(addr.getAddress(), addr.getMask());
                 }
             }
@@ -420,7 +453,9 @@ public final class GoBackend implements Backend {
                     if (ep == null) continue;
                     try {
                         final InetAddress address = InetAddress.getByName(ep.getHost());
-                        final int prefix = address.getAddress().length == 16 ? 128 : 32;
+                        final boolean ipv6 = address instanceof Inet6Address;
+                        if (ipv6 && !hasIpv6Address) continue;
+                        final int prefix = ipv6 ? 128 : 32;
                         builder.excludeRoute(new IpPrefix(address, prefix));
                         Log.d(TAG, "Excluded endpoint route " + ep);
                     } catch (final Exception error) {
@@ -429,10 +464,15 @@ public final class GoBackend implements Backend {
                 }
             }
 
-            // "Kill-switch" semantics
-            if (!(sawDefaultRoute && config.getPeers().size() == 1)) {
-                builder.allowFamily(OsConstants.AF_INET);
-                builder.allowFamily(OsConstants.AF_INET6);
+            // "Kill-switch" semantics: only allow an unconfigured family to
+            // fall through to the physical network when this is not a
+            // single-peer full tunnel. Otherwise leave it missing so Android
+            // blocks the family instead of leaking it or blackholing it.
+            if (!fullTunnelSinglePeer) {
+                if (!hasIpv4Address && !hasIpv4Route)
+                    builder.allowFamily(OsConstants.AF_INET);
+                if (!hasIpv6Address && !hasIpv6Route && !hasIpv6Dns)
+                    builder.allowFamily(OsConstants.AF_INET6);
             }
 
             builder.setMtu(config.getInterface().getMtu().orElse(1280));

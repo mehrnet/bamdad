@@ -18,7 +18,40 @@ object WireGuardConfig {
      * detection must use this before prepare() temporarily removes the peer
      * endpoint from AllowedIPs to keep the handshake from looping.
      */
-    fun coversDefaultIpv4(text: String): Boolean {
+    fun coversDefaultIpv4(text: String): Boolean =
+        CidrRoutes.coversDefault(allowedIps(text), ipv6 = false)
+
+    fun coversDefaultIpv6(text: String): Boolean =
+        CidrRoutes.coversDefault(allowedIps(text), ipv6 = true)
+
+    /** Whether the profile routes any IPv6 destination through the tunnel. */
+    fun hasIpv6AllowedIps(text: String): Boolean =
+        allowedIps(text).any { it.ipv6 }
+
+    /** Whether the profile itself carries an IPv6 tunnel address. */
+    fun hasIpv6Address(text: String): Boolean {
+        var inInterface = false
+        for (line in text.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.equals("[Interface]", ignoreCase = true)) {
+                inInterface = true
+                continue
+            }
+            if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+                inInterface = false
+                continue
+            }
+            if (!inInterface || !trimmed.startsWith("Address", ignoreCase = true) || !trimmed.contains('=')) {
+                continue
+            }
+            if (trimmed.substringAfter('=').split(',').any { it.contains(':') }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun allowedIps(text: String): List<Cidr> {
         val routes = mutableListOf<Cidr>()
         for (line in text.lines()) {
             val trimmed = line.trim()
@@ -29,7 +62,7 @@ object WireGuardConfig {
                 CidrRoutes.parse(value.trim())?.let { routes.add(it) }
             }
         }
-        return CidrRoutes.coversDefault(routes, ipv6 = false)
+        return routes
     }
 
     /** Apply the app-wide DNS override, per-app split tunneling, and bypass routes. */
@@ -103,7 +136,7 @@ object WireGuardConfig {
                 break
             }
         }
-        if (hasIpv6Route) return
+        if (hasIpv6Route && hasIpv6Address(lines.joinToString("\n"))) return
         for ((index, line) in lines.withIndex()) {
             val trimmed = line.trim()
             if (!trimmed.startsWith("DNS", ignoreCase = true) || !trimmed.contains('=')) continue

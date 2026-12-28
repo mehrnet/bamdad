@@ -343,6 +343,9 @@ class OpenVpnService : VpnService() {
                     }
                 }
             }
+            if (TunnelOptions.dns.isNotEmpty()) {
+                configuredDns.addAll(TunnelOptions.dns)
+            }
             TunnelOptions.apply(builder, packageName, sawIpv6)?.let {
                 setupFailed("VPN options $it")
             }
@@ -350,6 +353,8 @@ class OpenVpnService : VpnService() {
                 TunnelOptions.addFallbackDns(builder, sawIpv6)?.let {
                     setupFailed("DNS options $it")
                 }
+                configuredDns.addAll(listOf("1.1.1.1", "8.8.8.8"))
+                if (sawIpv6) configuredDns.add("2606:4700:4700::1111")
             }
             if (setupError != null) {
                 MainActivity.nativeLog("BamdadOpenVpn: setup failed: $setupError")
