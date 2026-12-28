@@ -17,7 +17,7 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = (System.getenv("BAMDAD_VERSION_CODE") ?: "4").toInt()
-        versionName = System.getenv("BAMDAD_VERSION_NAME") ?: "2.3.4"
+        versionName = System.getenv("BAMDAD_VERSION_NAME") ?: "2.3.5"
     }
 
     compileOptions {
