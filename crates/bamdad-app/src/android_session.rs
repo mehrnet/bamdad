@@ -12,7 +12,7 @@ use slint::ComponentHandle;
 
 use bamdad_core::engine::{self, EngineEvent, EngineHandle};
 
-use crate::controller::{self, LogBuffer, SessionSnapshot};
+use crate::controller::{self, LogBuffer, LogState, SessionSnapshot};
 use crate::AppWindow;
 
 struct Session {
@@ -74,7 +74,7 @@ fn ensure_session() -> anyhow::Result<SessionHandles> {
     let engine = engine::spawn(event_tx);
     drop(_guard);
 
-    let logs: LogBuffer = Arc::new(Mutex::new(Vec::new()));
+    let logs: LogBuffer = Arc::new(Mutex::new(LogState::default()));
     let snapshot = Arc::new(Mutex::new(SessionSnapshot::default()));
     let ui_tx: Arc<Mutex<Option<Sender<EngineEvent>>>> = Arc::new(Mutex::new(None));
 

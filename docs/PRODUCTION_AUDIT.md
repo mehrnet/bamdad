@@ -126,12 +126,17 @@ closed when there is a test or a reproducible CI check for it.
   phone and desktop About layouts.
 - **Slint UI/background hot-path trimming.** Log publishing no longer schedules
   throttle timers or event-loop wakeups while the logs surface is hidden
-  (opening Logs or phone Settings syncs once), Android resume uses the same
-  visibility property, and the traffic sparkline animation now sleeps on a
-  condition variable when the Inspector graph is hidden instead of posting
-  10 no-op event-loop callbacks per second. A single Slint `spark-visible`
-  binding drives both path building and animation, and each sparkline frame
-  computes stroke and fill paths from one sample projection instead of two.
+  (opening Logs or phone Settings syncs once); a `LogState` ring keeps a
+  per-line redacted cache in lockstep with the raw buffer, revisits only new
+  lines, and skips rebuilding the Slint model when the revision is unchanged.
+  Android resume uses the same visibility property, and the traffic sparkline
+  animation now sleeps on a condition variable when the Inspector graph is
+  hidden instead of posting 10 no-op event-loop callbacks per second. A single
+  Slint `spark-visible` binding drives both path building and animation, each
+  sparkline frame computes stroke and fill paths from one sample projection,
+  toast countdown repaints at 30 fps instead of 60 fps, and the native probe
+  conflict identity uses the WireGuard public key rather than extracting
+  private key material.
 - **Android AmneziaWG IPv6 and route handling.** IPv4-only AmneziaWG profiles
   with `::/0` in `AllowedIPs` no longer install a blackholing `::/0 -> tun0`
   route or leak IPv6 via `allowFamily`; the single-peer full-tunnel kill switch

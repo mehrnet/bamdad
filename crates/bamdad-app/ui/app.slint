@@ -4556,11 +4556,12 @@ export component AppWindow inherits Window {
             confirm => { root.warn-open = false; root.warn-confirm(); }
         }
 
+        // 30 fps is plenty for a countdown bar and halves the toast repaint rate.
         Timer {
-            interval: 16ms;
+            interval: 33ms;
             running: root.toast-open;
             triggered => {
-                root.toast-progress = Math.max(0.0, root.toast-progress - 0.008);
+                root.toast-progress = Math.max(0.0, root.toast-progress - 0.017);
             }
         }
 

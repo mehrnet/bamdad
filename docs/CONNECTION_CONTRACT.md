@@ -106,8 +106,9 @@ The UI may show `Connected` only while all applicable conditions hold:
    update downloads enter a visible starting state immediately while serializing
    duplicate clicks and honoring pause/resume/cancel during preparation.
    Hidden surfaces do no background UI work: hidden log lines only update the
-   buffer until the logs surface is shown, and the sparkline animation thread
-   sleeps until the Inspector graph is actually visible.
+   buffer (with a cached per-line redaction) until the logs surface is shown,
+   unchanged log revisions skip model rebuilds, and the sparkline animation
+   thread sleeps until the Inspector graph is actually visible.
 9. **Native callbacks are session-tokenized.** Android and desktop asynchronous
    responses must carry the session/generation that started them; newer
    attempts reject old status, error, consent, and forwarder events.

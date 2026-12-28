@@ -25,7 +25,65 @@ use crate::{
     ProfileRow,
 };
 
-pub(crate) type LogBuffer = Arc<Mutex<Vec<String>>>;
+/// Bounded raw log ring plus a redacted cache maintained in lockstep with it.
+/// Redaction parses URLs, so only the new line is redacted instead of all 600
+/// rows on every visible refresh. Revisions also let repeated syncs skip
+/// rebuilding an unchanged Slint model.
+#[derive(Default)]
+pub(crate) struct LogState {
+    lines: Vec<String>,
+    redacted: Vec<String>,
+    revision: u64,
+    published_revision: u64,
+}
+
+impl std::ops::Deref for LogState {
+    type Target = Vec<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.lines
+    }
+}
+
+impl LogState {
+    fn push_line(&mut self, line: String) {
+        let cache_valid = self.redacted.len() == self.lines.len();
+        if cache_valid {
+            self.redacted.push(redact_log_line(&line));
+        }
+        self.lines.push(line);
+        if self.lines.len() > 600 {
+            let excess = self.lines.len() - 600;
+            self.lines.drain(0..excess);
+            if cache_valid {
+                self.redacted.drain(0..excess);
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn clear_lines(&mut self) {
+        self.lines.clear();
+        self.redacted.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn ensure_redacted(&mut self) {
+        if self.redacted.len() != self.lines.len() {
+            self.redacted = self.lines.iter().map(|line| redact_log_line(line)).collect();
+        }
+    }
+
+    fn redacted_items(&mut self) -> Vec<SharedString> {
+        self.ensure_redacted();
+        self.redacted
+            .iter()
+            .map(|line| SharedString::from(line.as_str()))
+            .collect()
+    }
+}
+
+pub(crate) type LogBuffer = Arc<Mutex<LogState>>;
 type PingState = Arc<Mutex<HashMap<String, (String, i32)>>>;
 
 static VPN_SOCKS_PORT: AtomicU16 = AtomicU16::new(10808);
@@ -2665,7 +2723,7 @@ pub fn init(
     SESSION_START.get_or_init(Instant::now);
     let store = Arc::new(Mutex::new(load_store()));
     apply_font_scale(ui, &store.lock().unwrap().settings.text_scale);
-    let logs: LogBuffer = Arc::new(Mutex::new(Vec::new()));
+    let logs: LogBuffer = Arc::new(Mutex::new(LogState::default()));
     let pings: PingState = Arc::new(Mutex::new(HashMap::new()));
     *CURRENT_UI.lock().unwrap() = Some(ui.as_weak());
     *CURRENT_STORE.lock().unwrap() = Some(store.clone());
@@ -3281,12 +3339,10 @@ pub(crate) fn init_attached(
     seed_last_user_ip(ui);
     prefetch_dns(&store, &runtime);
     {
-        let items: Vec<SharedString> = logs
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|line| SharedString::from(redact_log_line(line)))
-            .collect();
+        let mut state = logs.lock().unwrap();
+        let items = state.redacted_items();
+        state.published_revision = state.revision;
+        drop(state);
         ui.set_logs(ModelRc::new(VecModel::from(items)));
     }
     let (
@@ -9343,8 +9399,8 @@ fn setup_callbacks(
         let logs = logs.clone();
         ui.on_clear_logs(move || {
             let Some(ui) = weak.upgrade() else { return };
-            logs.lock().unwrap().clear();
-            ui.set_logs(ModelRc::new(VecModel::from(Vec::<SharedString>::new())));
+            logs.lock().unwrap().clear_lines();
+            publish_logs(&ui, &logs);
         });
     }
 
@@ -15426,12 +15482,9 @@ fn redact_log_line(line: &str) -> String {
 }
 
 fn redacted_log_text(logs: &LogBuffer) -> String {
-    logs.lock()
-        .unwrap()
-        .iter()
-        .map(|line| redact_log_line(line))
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut state = logs.lock().unwrap();
+    state.ensure_redacted();
+    state.redacted.join("\n")
 }
 
 fn session_minutes() -> u64 {
@@ -15784,18 +15837,22 @@ fn logs_view_visible(ui: &AppWindow) -> bool {
 }
 
 fn publish_logs(ui: &AppWindow, logs: &LogBuffer) {
-    // The Logs page is only one of six pages. Rebuilding/redacting up to 600
-    // rows every 200 ms while the user is looking at Profiles caused
-    // connection-time jank on Android. Mark dirty while hidden and publish
-    // when the page/dialog is opened.
+    // The Logs page is only one of six pages. Publishing up to 600 rows every
+    // 200 ms while the user is looking at Profiles caused connection-time jank
+    // on Android. Keep hidden updates in the buffer, cache redaction per line,
+    // and skip rebuilding the Slint model when nothing changed.
     if !logs_view_visible(ui) {
         return;
     }
-    let buffer = logs.lock().unwrap();
-    let items: Vec<SharedString> = buffer
-        .iter()
-        .map(|line| SharedString::from(redact_log_line(line)))
-        .collect();
+    let mut state = logs.lock().unwrap();
+    if state.revision == state.published_revision
+        && state.redacted.len() == state.lines.len()
+    {
+        return;
+    }
+    let items = state.redacted_items();
+    state.published_revision = state.revision;
+    drop(state);
     ui.set_logs(ModelRc::new(VecModel::from(items)));
 }
 
@@ -15905,14 +15962,7 @@ fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
             let _ = writeln!(file, "{line}");
         }
     }
-    {
-        let mut buffer = logs.lock().unwrap();
-        buffer.push(line);
-        if buffer.len() > 600 {
-            let excess = buffer.len() - 600;
-            buffer.drain(0..excess);
-        }
-    }
+    logs.lock().unwrap().push_line(line);
 
     // Nothing to publish while the logs surface is hidden. Opening the Logs
     // page/dialog syncs the whole buffer once, so skipping the throttle timer

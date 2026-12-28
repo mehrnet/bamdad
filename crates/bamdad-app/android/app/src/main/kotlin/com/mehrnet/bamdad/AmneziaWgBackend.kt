@@ -28,8 +28,10 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
         private var activePeerIdentity: String? = null
 
         private fun peerIdentity(config: Config): String? {
+            // Public key, not private key material: the server maps peers by
+            // public key, so this is sufficient to detect a conflicting probe.
             val key = runCatching {
-                config.`interface`.keyPair.privateKey.toHex()
+                config.`interface`.keyPair.publicKey.toHex()
             }.getOrNull() ?: return null
             val endpoints = config.peers.mapNotNull { peer ->
                 peer.endpoint.orElse(null)?.resolved?.orElse(null)?.toString()
