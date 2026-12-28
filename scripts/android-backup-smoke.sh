@@ -146,21 +146,23 @@ if not path.exists() or path.stat().st_size == 0:
     raise SystemExit(1)
 root = ET.parse(path).getroot()
 texts = []
-coords = None
+coords = []
 for node in root.iter("node"):
     text = (node.get("text") or "").strip()
+    resource = (node.get("resource-id") or "").strip()
     if text:
         texts.append(text)
-    if "bamdad-backup-smoke.json" in text and coords is None:
+    if "bamdad-backup-smoke.json" in text or resource.endswith(("icon_thumb", "item_root")):
         match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
         if match:
             x1, y1, x2, y2 = map(int, match.groups())
-            coords = ((x1 + x2) // 2, (y1 + y2) // 2)
+            coords.append(((x1 + x2) // 2, (y1 + y2) // 2))
 print("picker-texts:", " | ".join(texts[:40]))
-if coords is None:
+if not any("bamdad-backup-smoke.json" in text for text in texts) or not coords:
     print("backup-file-not-visible-in-picker")
     raise SystemExit(1)
-print(f"coords {coords[0]} {coords[1]}")
+for x, y in coords:
+    print("coord", x, y)
 PY
 then
     cat "$OUT/backup-picker.txt" || true
@@ -168,12 +170,31 @@ then
     exit 1
 fi
 cat "$OUT/backup-picker.txt"
-PICKER_COORDS=$(awk '$1 == "coords" { print $2 " " $3 }' "$OUT/backup-picker.txt")
-test -n "$PICKER_COORDS"
+grep '^coord ' "$OUT/backup-picker.txt" | awk '{print $2 " " $3}' > "$OUT/picker-coords.txt"
+test -s "$OUT/picker-coords.txt"
 echo 'backup-picker-file-visible-ok'
 
 adb logcat -c
-adb shell input tap $PICKER_COORDS
+picker_opened=false
+while read -r x y; do
+    adb shell input tap "$x" "$y"
+    for _ in $(seq 1 12); do
+        if adb logcat -d -v brief | grep -q 'backup import picker result'; then
+            picker_opened=true
+            break
+        fi
+        sleep 0.3
+    done
+    if $picker_opened; then
+        break
+    fi
+done < "$OUT/picker-coords.txt"
+if ! $picker_opened; then
+    echo 'backup-picker-tap-did-not-return'
+    adb logcat -d -v time > "$OUT/picker-import-logcat.txt" || true
+    cat "$OUT/picker-import-logcat.txt" || true
+    exit 1
+fi
 for _ in $(seq 1 150); do
     if adb logcat -d -v brief | grep -q 'backup import: opening confirmation'; then
         break
