@@ -194,15 +194,31 @@ if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
     adb shell input tap $ROOTS
     sleep 1
     dump_ui backup-roots
-    INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Internal storage")
-    test -n "$INTERNAL"
+    INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Android SDK built for x86_64")
+    if [ -z "$INTERNAL" ]; then
+        INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Internal storage")
+    fi
+    if [ -z "$INTERNAL" ]; then
+        echo 'backup-picker-storage-root-missing'
+        cat "$OUT/backup-roots.xml" || true
+        exit 1
+    fi
     adb shell input tap $INTERNAL
-    sleep 1
-    dump_ui backup-storage
-    DOWNLOAD=$(ui_center "$OUT/backup-storage.xml" "Download")
-    test -n "$DOWNLOAD"
+    for _ in $(seq 1 8); do
+        sleep 1
+        dump_ui backup-storage
+        if DOWNLOAD=$(ui_center "$OUT/backup-storage.xml" "Download") && [ -n "$DOWNLOAD" ]; then
+            break
+        fi
+        DOWNLOAD=""
+    done
+    if [ -z "$DOWNLOAD" ]; then
+        echo 'backup-picker-download-folder-missing'
+        cat "$OUT/backup-storage.xml" || true
+        exit 1
+    fi
     adb shell input tap $DOWNLOAD
-    sleep 1
+    sleep 2
     dump_ui backup-picker
     if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
         cat "$OUT/backup-picker.txt" || true
