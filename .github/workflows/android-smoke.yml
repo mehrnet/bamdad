@@ -7,6 +7,10 @@ on:
         description: "Which smoke to run: all, emulator, ui, wireguard, wireguard16k, openvpn, openvpn-fail, openvpn-reconnect, amneziawg, killswitch, ipsec, api-matrix, protocols"
         type: string
         default: all
+      api_level:
+        description: "Android API level for the native OpenVPN/AmneziaWG smoke emulator"
+        type: string
+        default: "30"
 
 permissions:
   contents: read
@@ -524,7 +528,7 @@ jobs:
       - name: Run native OpenVPN tunnel
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
-          api-level: 30
+          api-level: ${{ inputs.api_level }}
           target: default
           arch: x86_64
           profile: pixel_2
@@ -701,7 +705,7 @@ jobs:
       - name: Run native AmneziaWG tunnel
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
-          api-level: 30
+          api-level: ${{ inputs.api_level }}
           target: default
           arch: x86_64
           profile: pixel_2
