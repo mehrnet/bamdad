@@ -3331,7 +3331,7 @@ export component AppWindow inherits Window {
     changed accent-mode => { Theme.accent-name = root.accent-mode; }
 
     in-out property <bool> connected: false;
-    out property <bool> spark-visible: root.connected && root.page == 0 && (root.inspector-sheet || (!root.mobile && root.width >= 1024));
+    out property <bool> spark-visible: root.connected && root.page == 0 && (root.inspector-sheet || (!root.mobile && root.width >= 1024px));
     in-out property <bool> busy: false;
     in-out property <string> status-text: "Disconnected";
     in-out property <string> total-down-text: "0 B";
