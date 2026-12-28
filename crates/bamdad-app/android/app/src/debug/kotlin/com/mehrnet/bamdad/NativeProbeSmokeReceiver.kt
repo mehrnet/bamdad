@@ -23,6 +23,38 @@ import javax.net.ssl.HttpsURLConnection
  */
 class NativeProbeSmokeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val backupPath = intent.getStringExtra("importBackupPath")
+        if (backupPath != null) {
+            val pending = goAsync()
+            Thread {
+                try {
+                    val text = File(backupPath).readText()
+                    Log.i(TAG, "backup-import-begin chars=${text.length}")
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            MainActivity.nativeImportBackup(text)
+                            Log.i(TAG, "backup-import-dispatched")
+                        } finally {
+                            pending.finish()
+                        }
+                    }
+                } catch (error: Throwable) {
+                    Log.e(TAG, "backup-import-read-failed ${error.javaClass.simpleName}: ${error.message}")
+                    pending.finish()
+                }
+            }.start()
+            return
+        }
+        if (intent.getBooleanExtra("openBackupPicker", false)) {
+            Log.i(TAG, "backup-picker-open-requested")
+            MainActivity.openBackupFile()
+            return
+        }
+        if (intent.getBooleanExtra("confirmBackupWarning", false)) {
+            Log.i(TAG, "backup-confirm-requested")
+            MainActivity.nativeDebugConfirmWarning()
+            return
+        }
         val splitJson = intent.getStringExtra("validateSplit")
         if (splitJson != null) {
             val result = MainActivity.debugValidateSplitOptions(splitJson)

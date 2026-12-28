@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Android emulator smoke for full-store backup import. It exercises the real
+# Rust/JNI import path with a sanitized 457-profile ~1.5 MB backup, confirms
+# the Slint warning, checks the persisted store, and inspects the native
+# document picker for the same file.
+set -euo pipefail
+
+OUT=/tmp/bamdad-backup-smoke
+rm -rf "$OUT"
+mkdir -p "$OUT"
+
+APK=$(find /home/runner/work -type f -name 'app-debug.apk' -print -quit)
+test -f "$APK"
+
+launcher_component() {
+    adb shell cmd package resolve-activity --brief \
+        -a android.intent.action.MAIN \
+        -c android.intent.category.LAUNCHER com.mehrnet.bamdad 2>/dev/null \
+        | tr -d '\r' | tail -1
+}
+
+dump_ui() {
+    adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+    adb pull /sdcard/window.xml "$OUT/$1.xml" >/dev/null 2>&1 || true
+}
+
+adb install -r "$APK"
+adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
+adb shell settings put global hide_error_dialogs 1 || true
+adb shell settings put global anr_show_background 0 || true
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
+
+FIXTURE="$OUT/bamdad-backup-smoke.json"
+python3 scripts/write-backup-smoke-fixture.py "$FIXTURE"
+adb shell mkdir -p /sdcard/Android/data/com.mehrnet.bamdad/files
+adb push "$FIXTURE" /sdcard/Android/data/com.mehrnet.bamdad/files/bamdad-backup-smoke.json >/dev/null
+adb push "$FIXTURE" /sdcard/Download/bamdad-backup-smoke.json >/dev/null
+adb shell am broadcast \
+    -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+    -d file:///sdcard/Download/bamdad-backup-smoke.json >/dev/null 2>&1 || true
+
+COMPONENT=$(launcher_component)
+test -n "$COMPONENT"
+adb logcat -c
+adb shell am start -W -n "$COMPONENT" >/dev/null
+for _ in $(seq 1 40); do
+    if adb logcat -d -v brief | grep -q 'content ready'; then
+        break
+    fi
+    sleep 0.5
+done
+
+echo '--- direct backup import (read + JNI + parse + confirm + save) ---'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es importBackupPath /sdcard/Android/data/com.mehrnet.bamdad/files/bamdad-backup-smoke.json >/dev/null
+for _ in $(seq 1 150); do
+    if adb logcat -d -v brief | grep -q 'backup import: opening confirmation'; then
+        break
+    fi
+    sleep 0.2
+done
+adb logcat -d -v time > "$OUT/direct-import-logcat.txt"
+adb exec-out screencap -p > "$OUT/backup-warning.png"
+if ! grep -q 'backup import: parsed 457 profiles, 4 subscriptions' "$OUT/direct-import-logcat.txt"; then
+    echo 'backup-direct-parse-failed'
+    cat "$OUT/direct-import-logcat.txt" || true
+    exit 1
+fi
+
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --ez confirmBackupWarning true >/dev/null
+for _ in $(seq 1 100); do
+    if adb logcat -d -v brief | grep -q 'backup import: applied'; then
+        break
+    fi
+    sleep 0.2
+done
+adb logcat -d -v time > "$OUT/confirm-import-logcat.txt"
+if ! grep -q 'backup import: applied and queued save' "$OUT/confirm-import-logcat.txt"; then
+    echo 'backup-direct-apply-failed'
+    cat "$OUT/confirm-import-logcat.txt" || true
+    exit 1
+fi
+
+sleep 2
+STORE=$(adb shell run-as com.mehrnet.bamdad sh -c \
+    'for f in files/profiles.json profiles.json; do [ -f "$f" ] && echo "$f" && exit 0; done; find . -name profiles.json -print -quit' \
+    | tr -d '\r')
+if [ -z "$STORE" ]; then
+    echo 'backup-store-file-missing'
+    adb shell run-as com.mehrnet.bamdad ls -la . files 2>&1 || true
+    exit 1
+fi
+adb exec-out run-as com.mehrnet.bamdad cat "$STORE" > "$OUT/profiles.json"
+python3 - "$OUT/profiles.json" <<'PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+store = json.loads(path.read_text())
+assert len(store["profiles"]) == 457, len(store["profiles"])
+assert len(store["subscriptions"]) == 4, len(store["subscriptions"])
+assert store["selected_id"] == "p-ovpn-0", store.get("selected_id")
+assert store["settings"]["theme"] == "black", store["settings"].get("theme")
+print("backup-direct-import-ok")
+PY
+
+echo '--- document picker sees the JSON backup ---'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --ez openBackupPicker true >/dev/null
+sleep 3
+dump_ui backup-picker
+adb exec-out screencap -p > "$OUT/backup-picker.png"
+adb shell dumpsys activity activities 2>/dev/null \
+    | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
+python3 - "$OUT/backup-picker.xml" <<'PY'
+import pathlib
+import sys
+import xml.etree.ElementTree as ET
+
+path = pathlib.Path(sys.argv[1])
+if not path.exists() or path.stat().st_size == 0:
+    print("backup-picker-ui-missing")
+    raise SystemExit(1)
+root = ET.parse(path).getroot()
+texts = []
+for node in root.iter("node"):
+    text = (node.get("text") or "").strip()
+    if text:
+        texts.append(text)
+print("picker-texts:", " | ".join(texts[:40]))
+if not any("bamdad-backup-smoke.json" in text for text in texts):
+    if any("Download" in text for text in texts) or any("Internal storage" in text for text in texts):
+        print("backup-file-not-visible-in-picker")
+    else:
+        print("backup-picker-root-not-expanded")
+    raise SystemExit(1)
+print("backup-picker-file-visible-ok")
+PY
+
+echo 'backup-smoke-ok'

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: "Which smoke to run: all, emulator, ui, wireguard, wireguard16k, openvpn, openvpn-fail, openvpn-reconnect, amneziawg, killswitch, ipsec, api-matrix, protocols"
+        description: "Which smoke to run: all, emulator, ui, backup, wireguard, wireguard16k, openvpn, openvpn-fail, openvpn-reconnect, amneziawg, killswitch, ipsec, api-matrix, protocols"
         type: string
         default: all
       api_level:
@@ -288,6 +288,60 @@ jobs:
           name: android-ui-smoke
           path: |
             /tmp/bamdad-ui-smoke/*
+          if-no-files-found: warn
+
+  backup:
+    name: Backup import smoke on emulator
+    runs-on: ubuntu-latest
+    if: inputs.job == 'all' || inputs.job == 'backup'
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download the x86_64 debug APK
+        uses: dawidd6/action-download-artifact@v28
+        with:
+          workflow: native.yml
+          name: bamdad-android-debug
+          path: apk
+          search_artifacts: true
+          workflow_conclusion: success
+          branch: ${{ github.ref_name }}
+
+      - name: Locate APK
+        run: |
+          APK=$(find apk -type f -name '*.apk' -print -quit)
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/app-debug.apk"
+          ls -lh "$GITHUB_WORKSPACE/app-debug.apk"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Backup import
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 30
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -camera-back none -camera-front none
+          script: bash scripts/android-backup-smoke.sh
+
+      - name: Upload backup smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-backup-smoke
+          path: |
+            /tmp/bamdad-backup-smoke/*
           if-no-files-found: warn
 
   wireguard:

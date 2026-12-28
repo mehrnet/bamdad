@@ -15519,6 +15519,13 @@ fn open_warning_with(
     ui.set_warn_open(true);
 }
 
+fn log_backup_event(line: &str) {
+    #[cfg(target_os = "android")]
+    crate::logcat(line);
+    #[cfg(not(target_os = "android"))]
+    let _ = line;
+}
+
 fn request_backup_import(
     ui: &AppWindow,
     store: &Arc<Mutex<Store>>,
@@ -15526,15 +15533,25 @@ fn request_backup_import(
     logs: &LogBuffer,
     text: String,
 ) {
+    log_backup_event(&format!("backup import: received {} bytes", text.len()));
     let mut imported = match crate::backup::parse(&text) {
-        Ok(store) => store,
+        Ok(store) => {
+            log_backup_event(&format!(
+                "backup import: parsed {} profiles, {} subscriptions",
+                store.profiles.len(),
+                store.subscriptions.len()
+            ));
+            store
+        }
         Err(error) => {
+            log_backup_event(&format!("backup import: parse failed: {error}"));
             push_log(ui, logs, format!("backup import: {error}"));
             set_status(&ui, "Invalid backup");
             return;
         }
     };
     if ui.get_connected() {
+        log_backup_event("backup import: blocked while connected");
         push_log(ui, logs, "disconnect before importing a backup".to_string());
         set_status(&ui, "Disconnect first");
         return;
@@ -15543,6 +15560,7 @@ fn request_backup_import(
         crate::backup::keep_device_local(&mut imported, &current);
     }
     let _ = pings;
+    log_backup_event("backup import: opening confirmation");
     open_warning_with(
         ui,
         PendingWarning::BackupImport(imported),
@@ -15560,7 +15578,12 @@ fn apply_backup(
     logs: &LogBuffer,
     imported: Store,
 ) {
+    log_backup_event(&format!(
+        "backup import: confirming {} profiles",
+        imported.profiles.len()
+    ));
     if ui.get_connected() {
+        log_backup_event("backup import: blocked while connected at confirm");
         push_log(ui, logs, "disconnect before importing a backup".to_string());
         set_status(&ui, "Disconnect first");
         return;
@@ -15589,6 +15612,7 @@ fn apply_backup(
     ui.set_settings_scroll_y(0.0);
     set_status(&ui, "Backup imported");
     push_log(ui, logs, "backup imported".to_string());
+    log_backup_event("backup import: applied and queued save");
 }
 
 /// Opt-in local diagnostics: versions, boolean state, and the redacted log.
@@ -18313,6 +18337,23 @@ pub fn e2e_disconnect() {
                 if ui.get_connected() || ui.get_busy() {
                     ui.invoke_toggle_connect();
                 }
+            }
+        });
+    }
+}
+
+/// Debug-only Android smoke hook: confirm whichever warning dialog is open
+/// through the same Slint callback the primary button invokes.
+pub fn debug_confirm_warning() {
+    let weak = CURRENT_UI.lock().unwrap().clone();
+    if let Some(weak) = weak {
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                log_backup_event(&format!(
+                    "backup import: debug confirm warn_open={}",
+                    ui.get_warn_open()
+                ));
+                ui.invoke_warn_confirm();
             }
         });
     }

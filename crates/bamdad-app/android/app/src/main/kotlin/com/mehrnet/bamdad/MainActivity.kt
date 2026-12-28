@@ -203,17 +203,25 @@ class MainActivity : NativeActivity() {
             return
         }
         if (requestCode == BACKUP_OPEN_REQUEST) {
+            Log.i(TAG, "backup import picker result=$resultCode hasData=${data?.data != null}")
             if (resultCode == RESULT_OK) {
-                data?.data?.let { uri ->
+                val uri = data?.data
+                if (uri == null) {
+                    Log.w(TAG, "backup import: picker returned no URI")
+                    Toast.makeText(this, NativeLocale.string(this, R.string.backup_import_failed), Toast.LENGTH_SHORT).show()
+                } else {
                     runCatching {
                         contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                     }.onSuccess { text ->
+                        Log.i(TAG, "backup import: read ${text?.length ?: -1} chars")
                         if (text != null) nativeImportBackup(text)
                     }.onFailure { error ->
                         Log.e(TAG, "backup import failed", error)
                         Toast.makeText(this, NativeLocale.string(this, R.string.backup_import_failed), Toast.LENGTH_SHORT).show()
                     }
                 }
+            } else {
+                Log.i(TAG, "backup import: picker cancelled")
             }
             return
         }
@@ -474,6 +482,10 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; validates and applies the native editor's body. */
         @JvmStatic
         external fun nativeConfigEdited(id: String, text: String): Boolean
+
+        /** Debug-only smoke hook: confirm the currently open Slint warning. */
+        @JvmStatic
+        external fun nativeDebugConfirmWarning()
 
         /** Debug-only e2e hooks used by the protocol matrix smoke. */
         @JvmStatic

@@ -706,6 +706,10 @@ mod android {
             controller::e2e_disconnect();
         }
 
+        extern "system" fn debug_confirm_warning(_env: jni::JNIEnv, _class: JClass) {
+            controller::debug_confirm_warning();
+        }
+
         extern "system" fn native_locale_changed(_env: jni::JNIEnv, _class: JClass) {
             controller::system_locale_changed();
         }
@@ -792,10 +796,13 @@ mod android {
             _class: JClass,
             text: JString,
         ) {
-            let text: String = env
-                .get_string(&text)
-                .map(|value| value.into())
-                .unwrap_or_default();
+            let text: String = match env.get_string(&text) {
+                Ok(value) => value.into(),
+                Err(error) => {
+                    crate::logcat(&format!("backup import: JNI string read failed: {error}"));
+                    return;
+                }
+            };
             controller::import_backup_text(text);
         }
 
@@ -1098,6 +1105,11 @@ mod android {
                 name: "nativeConfigEdited".into(),
                 sig: "(Ljava/lang/String;Ljava/lang/String;)Z".into(),
                 fn_ptr: native_config_edited as *mut c_void,
+            },
+            NativeMethod {
+                name: "nativeDebugConfirmWarning".into(),
+                sig: "()V".into(),
+                fn_ptr: debug_confirm_warning as *mut c_void,
             },
             NativeMethod {
                 name: "nativeE2EConnect".into(),
