@@ -130,12 +130,17 @@ the last slot becoming a "+N" tile. If only one app would overflow, that icon is
 shown instead of a useless "+1". Short listener fields follow the Appearance →
 Layout choice (Comfortable or Compact); custom DNS and bypass routes always
 remain full-width. Kill switch lives in the Network card next to Allow LAN, the
-proxy/tunnel switches, and the IR/CN/RU country bypass switches.
+proxy/tunnel switches, and the IR/CN/RU country bypass switches. On desktop and
+tablet the floating settings panel sizes to its content up to the available
+workspace height and scrolls only when the page is taller; phones keep the
+full-height scrolling list.
 
 The default screen is **Profiles**. On phones and tablets the connect control
 and session totals live in the connection bar at the bottom; on desktop they
 live in the Inspector. Logs are
-part of Settings; **Share logs** writes
+part of Settings and sync whenever the visible settings surface contains them
+(including the all-cards phone Settings scroll), with a centered empty-state
+hint when there are no entries yet; **Share logs** writes
 `bamdad-log-<timestamp>.txt` and shares it as a document through Android's
 FileProvider, rather than sending the log body as plain text. **Export
 diagnostics** is the opt-in local support bundle: app and core versions,
@@ -155,10 +160,14 @@ mark so leading flags stay on the right; long names wrap to two lines with
 `...`.
 
 When a new release is available, a blue **New update** pill appears beside the
-Profiles title on desktop/tablet and in the phone top bar. It starts the
-resumable download, shows progress with pause/resume/retry in place, and
-changes to **Install update** after SHA-256 verification. The Settings ->
-About card keeps the full download controls and release-page link.
+Profiles title on desktop/tablet and in the phone top bar; on phones it also
+appears beside the Settings title with compact labels. Clicking download gives
+immediate starting feedback (spinner/text) while release metadata and checksums
+load, serializes repeated clicks, and honors pause/resume/cancel during
+preparation. In-progress downloads show progress with pause/resume/retry in
+place and switch to **Install update** after SHA-256 verification. The centered,
+width-capped Settings → About banner keeps the full download controls and
+release-page link, and the **Open-source licenses** control is centered below.
 
 On desktop, **Install update** now verifies the staged binary, gracefully stops
 the active core/sidecar and privileged tunnel, restores the OS proxy, flushes

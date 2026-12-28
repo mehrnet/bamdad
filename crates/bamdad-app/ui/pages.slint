@@ -1123,7 +1123,9 @@ export component SettingsPage inherits Rectangle {
                                     alignment: center;
                                     spacing: 8px;
                                     SecondaryButton {
-                                        text: @tr("Download and install");
+                                        text: root.phone
+                                            ? @tr("Download")
+                                            : @tr("Download and install");
                                         width: root.phone ? 160px : 190px;
                                         horizontal-stretch: root.phone ? 1 : 0;
                                         clicked => { root.start-update-download(); }

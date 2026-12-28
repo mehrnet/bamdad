@@ -106,6 +106,24 @@ closed when there is a test or a reproducible CI check for it.
   header, hidden traffic ticks skip sparkline path formatting, and the VPN
   notification caches its channel/bitmap icon and skips identical updates.
   Network capability callbacks are deduplicated before crossing JNI.
+- **Android logs visibility regression and empty state.** Log publishing now
+  follows the actual rendered surface (`logs-visible`) instead of assuming only
+  the rail Logs page; phone Settings renders all categories in one scroll, so
+  entering Settings or resizing to the phone breakpoint syncs the log model,
+  and an empty list shows a centered "No log entries yet" hint instead of a
+  blank black box.
+- **Update download feedback and phone header.** Clicking download/update now
+  immediately enters a visible starting state with a spinner, serializes
+  preparation with a generation guard, and honors pause/resume/cancel while
+  release metadata is loading. The phone top bar shows the update pill beside
+  the Settings title too, with compact labels on narrow widths.
+- **Settings layout and centered update surfaces.** Desktop/tablet settings
+  panels now hug their content height (up to the available workspace height,
+  scrolling only when taller) instead of stretching to the bottom of the
+  window. The About update banner is a centered, width-capped card with
+  centered actions/progress and centered "Open-source licenses" control;
+  preview screenshots cover starting/progress/paused/ready states and both
+  phone and desktop About layouts.
 - **Android AmneziaWG IPv6 and route handling.** IPv4-only AmneziaWG profiles
   with `::/0` in `AllowedIPs` no longer install a blackholing `::/0 -> tun0`
   route or leak IPv6 via `allowFamily`; the single-peer full-tunnel kill switch

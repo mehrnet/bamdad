@@ -100,7 +100,11 @@ The UI may show `Connected` only while all applicable conditions hold:
    event loop is parked are replayed on resume, the busy bar periodically
    reconciles against the session snapshot, and Activity resume republishes
    native status so a tunnel that finished connecting in the background cannot
-   leave the visible bar on `Connecting…`.
+   leave the visible bar on `Connecting…`. UI visibility is derived from the
+   actual layout: Android phone Settings stacks all categories in one scroll,
+   so log models sync whenever the visible Settings surface contains Logs, and
+   update downloads enter a visible starting state immediately while serializing
+   duplicate clicks and honoring pause/resume/cancel during preparation.
 9. **Native callbacks are session-tokenized.** Android and desktop asynchronous
    responses must carry the session/generation that started them; newer
    attempts reject old status, error, consent, and forwarder events.
