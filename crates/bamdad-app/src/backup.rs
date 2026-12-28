@@ -124,4 +124,101 @@ mod tests {
     fn rejects_other_json() {
         assert!(parse(r#"{"hello":"world"}"#).is_err());
     }
+
+    #[test]
+    fn parses_native_profiles_flags_and_subscription_metadata() {
+        let text = r#"{
+            "format": "bamdad-backup",
+            "version": 1,
+            "app_version": "2.3.8",
+            "exported_at": 1798493740,
+            "store": {
+                "settings": {
+                    "socks_port": 10808,
+                    "http_port": 10809,
+                    "theme": "black",
+                    "accent": "cyan",
+                    "language": "en",
+                    "split_mode": "exclude",
+                    "split_apps": ["com.example.app"],
+                    "bypass_countries": ["IR"],
+                    "compact_layout": true
+                },
+                "profiles": [
+                    {
+                        "id": "p-ovpn-0",
+                        "name": "🇩🇪 [DE] OpenVPN 0",
+                        "name_customized": false,
+                        "core": "sing-box",
+                        "transport": "openvpn",
+                        "protocol": "openvpn",
+                        "address": "vpn.example.invalid",
+                        "port": 443,
+                        "config": null,
+                        "raw_config": "client\nremote vpn.example.invalid 443 tcp\n",
+                        "source": "openvpn://vpn.example.invalid:443#0",
+                        "group_id": "g-selected",
+                        "group_name": "Selected",
+                        "group_url": "https://sub.example.invalid/sub/3",
+                        "config_customized": false,
+                        "auth_user": "tester"
+                    },
+                    {
+                        "id": "p-proxy-0",
+                        "name": "🇫🇮 [FI] Proxy 0",
+                        "name_customized": true,
+                        "core": "xray",
+                        "transport": "proxy",
+                        "protocol": "vless",
+                        "address": "203.0.113.10",
+                        "port": 443,
+                        "config": {"inbounds": [], "outbounds": [{"protocol": "vless"}]},
+                        "source": "vless://example@203.0.113.10:443",
+                        "group_id": "g-selected",
+                        "group_name": "Selected",
+                        "group_url": "https://sub.example.invalid/sub/3",
+                        "config_customized": true
+                    }
+                ],
+                "selected": "🇩🇪 [DE] OpenVPN 0",
+                "selected_id": "p-ovpn-0",
+                "default_group_name": "Default",
+                "group_order": {"g-selected": ["p-ovpn-0", "p-proxy-0"]},
+                "group_name_customized": ["g-selected"],
+                "subscriptions": {
+                    "https://sub.example.invalid/sub/3": {
+                        "title": "Provider",
+                        "web_page": "https://provider.example.invalid/",
+                        "support": "https://support.example.invalid/",
+                        "update_interval_hours": 12,
+                        "download": 35896151722,
+                        "total": 10737418240,
+                        "expire": 1799323655,
+                        "announce": "hello",
+                        "updated_at": 1798016156
+                    }
+                }
+            }
+        }"#;
+        let store = parse(text).unwrap();
+        assert_eq!(store.profiles.len(), 2);
+        assert_eq!(store.settings.theme, "black");
+        assert_eq!(store.settings.split_apps, vec!["com.example.app".to_string()]);
+        let native = &store.profiles[0];
+        assert_eq!(native.transport, bamdad_core::Transport::OpenVpn);
+        assert!(native.config.is_null());
+        assert_eq!(
+            native.raw_config.as_deref(),
+            Some("client\nremote vpn.example.invalid 443 tcp\n")
+        );
+        assert_eq!(native.name, "🇩🇪 [DE] OpenVPN 0");
+        assert_eq!(native.auth_user.as_deref(), Some("tester"));
+        assert!(!store.profiles[1].config.is_null());
+        assert_eq!(store.group_order.get("g-selected").unwrap().len(), 2);
+        let meta = store
+            .subscription_meta("https://sub.example.invalid/sub/3")
+            .unwrap();
+        assert_eq!(meta.download, Some(35_896_151_722));
+        assert_eq!(meta.expire, Some(1_799_323_655));
+    }
 }

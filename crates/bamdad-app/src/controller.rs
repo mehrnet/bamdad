@@ -15564,7 +15564,7 @@ fn request_backup_import(
             log_backup_event(&format!("backup import: parse failed: {error}"));
             push_log(ui, logs, format!("backup import: {error}"));
             set_status(&ui, "Invalid backup");
-            show_toast(ui, "Invalid backup", 3);
+            show_toast(ui, "Invalid backup".to_string(), 3);
             return;
         }
     };
@@ -15572,7 +15572,7 @@ fn request_backup_import(
         log_backup_event("backup import: blocked while connected");
         push_log(ui, logs, "disconnect before importing a backup".to_string());
         set_status(&ui, "Disconnect first");
-        show_toast(ui, "Disconnect first", 3);
+        show_toast(ui, "Disconnect first".to_string(), 3);
         return;
     }
     if let Ok(current) = store.lock() {
@@ -15605,7 +15605,7 @@ fn apply_backup(
         log_backup_event("backup import: blocked while connected at confirm");
         push_log(ui, logs, "disconnect before importing a backup".to_string());
         set_status(&ui, "Disconnect first");
-        show_toast(ui, "Disconnect first", 3);
+        show_toast(ui, "Disconnect first".to_string(), 3);
         return;
     }
     let (theme, accent, language, compact) = {
@@ -15895,7 +15895,7 @@ pub(crate) fn backup_import_read_failed(error: String) {
     };
     push_log(&ui, &context.logs, format!("backup import: {error}"));
     set_status(&ui, "Invalid backup");
-    show_toast(&ui, "Invalid backup", 3);
+    show_toast(&ui, "Invalid backup".to_string(), 3);
 }
 
 fn share_raw_logs(ui: &AppWindow, logs: &LogBuffer) {
