@@ -275,7 +275,7 @@ export component SettingsPage inherits Rectangle {
     // a page is taller than the available workspace height. Phones keep the
     // full-height scrolling settings list.
     height: root.rail
-        ? Math.min(root.max-panel-height, settings-content.height)
+        ? Math.min(root.max-panel-height, settings-content.preferred-height)
         : root.max-panel-height;
     background: root.floating ? Theme.bg-raised : transparent;
     border-radius: root.floating ? 14px : 0px;
