@@ -188,7 +188,7 @@ adb shell dumpsys activity activities 2>/dev/null \
     | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
 ROOTS=$(ui_center "$OUT/backup-picker-initial.xml" "Show roots")
 test -n "$ROOTS"
-adb shell input tap $ROOTS
+adb shell input touchscreen tap $ROOTS
 sleep 1
 dump_ui backup-roots
 INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Android SDK built for x86_64")
@@ -200,7 +200,7 @@ if [ -z "$INTERNAL" ]; then
     cat "$OUT/backup-roots.xml" || true
     exit 1
 fi
-adb shell input tap $INTERNAL
+adb shell input touchscreen tap $INTERNAL
 for _ in $(seq 1 8); do
     sleep 1
     dump_ui backup-storage
@@ -214,7 +214,7 @@ if [ -z "$DOWNLOAD" ]; then
     cat "$OUT/backup-storage.xml" || true
     exit 1
 fi
-adb shell input tap $DOWNLOAD
+adb shell input touchscreen tap $DOWNLOAD
 sleep 2
 dump_ui backup-picker
 adb exec-out screencap -p > "$OUT/backup-picker.png"
@@ -234,7 +234,7 @@ while read -r x y; do
     # A press with a short duration is more reliable than a zero-length tap
     # for DocumentsUI's RecyclerView rows. Keep adb from consuming the
     # coordinate file on stdin.
-    adb shell input swipe "$x" "$y" "$x" "$y" 120 < /dev/null
+    adb shell input touchscreen tap "$x" "$y" < /dev/null
     for _ in $(seq 1 12); do
         if adb logcat -d -v brief | grep -q 'backup import picker result'; then
             picker_opened=true
