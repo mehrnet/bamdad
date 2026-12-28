@@ -28,7 +28,8 @@ launch_app() {
 }
 
 HTTP_PORT=18080
-sudo python3 -m http.server "$HTTP_PORT" --bind 10.8.0.1 \
+TUN_GATEWAY=${BAMDAD_OVPN_GATEWAY:-10.9.0.1}
+sudo python3 -m http.server "$HTTP_PORT" --bind "$TUN_GATEWAY" \
     > "$OUT/host-http.log" 2>&1 &
 HTTP_PID=$!
 cleanup_http() {
@@ -43,7 +44,7 @@ sleep 3
 adb shell am force-stop com.mehrnet.bamdad || true
 DATA_DIR=/data/user/0/com.mehrnet.bamdad/files
 adb shell run-as com.mehrnet.bamdad mkdir -p "$DATA_DIR"
-CLIENT=${BAMDAD_OVPN_CLIENT:-/tmp/bamdad-ovpn/client.ovpn}
+CLIENT=${BAMDAD_OVPN_CLIENT:-/tmp/bamdad-ovpn/client-tcp.ovpn}
 test -f "$CLIENT"
 python3 - "$CLIENT" > "$OUT/profiles.json" <<'PY'
 import json, sys
@@ -234,7 +235,7 @@ NETCHECK=$(find "${NETCHECK_DIR:-netcheck}" -type f -name 'bamdad-netcheck' -pri
 if [ -n "$NETCHECK" ]; then
     adb push "$NETCHECK" /data/local/tmp/bamdad-netcheck >/dev/null
     adb shell chmod 755 /data/local/tmp/bamdad-netcheck
-    if adb shell /data/local/tmp/bamdad-netcheck 10.8.0.1 "$HTTP_PORT" 2>&1 \
+    if adb shell /data/local/tmp/bamdad-netcheck "$TUN_GATEWAY" "$HTTP_PORT" 2>&1 \
         | tee "$OUT/netcheck-gateway.txt" | grep -q 'HTTP/1'; then
         echo 'openvpn-gateway-traffic-ok'
     else
