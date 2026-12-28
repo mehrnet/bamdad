@@ -2770,6 +2770,10 @@ pub fn init(
             ui.set_page(page);
         }
     }
+    if std::env::var("BAMDAD_PREVIEW_SEED_LOGS").is_ok() {
+        push_log(&ui, &logs, "preview: connection event".to_string());
+        push_log(&ui, &logs, "preview: tunnel traffic started".to_string());
+    }
     if let Ok(apps) = std::env::var("BAMDAD_PREVIEW_SPLIT_APPS") {
         split_apps_selected(apps, String::new());
     }
@@ -2875,13 +2879,19 @@ pub fn init(
             ui.set_update_version("2.3.0".into());
             ui.set_update_url("https://github.com/mehrnet/bamdad/releases/tag/v2.3.0".into());
             ui.set_update_download_state(state);
-            ui.set_update_download_progress(if state == 0 {
+            let mut progress = if state == 0 {
                 0.0
             } else if state == 4 {
                 1.0
             } else {
                 0.4
-            });
+            };
+            if let Ok(value) = std::env::var("BAMDAD_PREVIEW_UPDATE_PROGRESS") {
+                if let Ok(value) = value.trim().parse::<f32>() {
+                    progress = value.clamp(0.0, 1.0);
+                }
+            }
+            ui.set_update_download_progress(progress);
             ui.set_update_download_text(
                 match state {
                     1 => "32.0 MB / 80.0 MB · 40%",
