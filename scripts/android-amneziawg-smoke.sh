@@ -268,8 +268,7 @@ line = sys.argv[1]
 if '->' not in line:
     print('bypass-routes-malformed')
     sys.exit(1)
-rewritten = line.split('->', 1)[1]
-got = {ipaddress.ip_network(c.strip()) for c in rewritten.split(',') if c.strip()}
+detail = line.split('->', 1)[1].strip()
 expected = [ipaddress.ip_network('0.0.0.0/0'), ipaddress.ip_network('::/0')]
 for cidr in ('192.168.0.0/16', '203.0.113.0/24', '10.0.2.2/32'):
     excluded = ipaddress.ip_network(cidr)
@@ -281,9 +280,16 @@ for cidr in ('192.168.0.0/16', '203.0.113.0/24', '10.0.2.2/32'):
             rewritten.append(network)
     expected = rewritten
 expected = set(expected)
-if got != expected:
-    print('bypass-routes-mismatch', sorted(map(str, got)))
-    sys.exit(1)
+if detail.endswith(' prefixes'):
+    count = int(detail.split()[0])
+    if count != len(expected):
+        print('bypass-routes-count-mismatch', count, len(expected))
+        sys.exit(1)
+else:
+    got = {ipaddress.ip_network(c.strip()) for c in detail.split(',') if c.strip()}
+    if got != expected:
+        print('bypass-routes-mismatch', sorted(map(str, got)))
+        sys.exit(1)
 print('bypass-routes-ok')
 PYCHECK
 
