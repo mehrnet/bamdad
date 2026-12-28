@@ -46,7 +46,7 @@ user_like = os.environ.get("BAMDAD_SMOKE_USER_LIKE") == "1"
 custom_dns = ""
 split_mode = "exclude"
 bypass_cidrs = ("1.1.1.1/32," + ",".join(
-    f"198.18.{i % 16}.{i // 16 + 1}.1/32" for i in range(128)
+    f"198.18.{i % 16}.{i // 16 + 1}/32" for i in range(128)
 )) if user_like else "192.168.0.0/16, 203.0.113.0/24"
 if not user_like:
     custom_dns = "9.9.9.9"
