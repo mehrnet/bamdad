@@ -2894,7 +2894,9 @@ pub fn init(
             ui.set_update_download_progress(progress);
             ui.set_update_download_text(
                 match state {
+                    1 if progress <= 0.0 => "Starting download…",
                     1 => "32.0 MB / 80.0 MB · 40%",
+                    2 if progress <= 0.0 => "Paused",
                     2 => "Paused · 32.0 MB / 80.0 MB · 40%",
                     3 => "Verifying update…",
                     4 => "Ready to install",
