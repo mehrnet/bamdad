@@ -24,6 +24,29 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
         private const val TAG = "BamdadAmnezia"
         private const val TUNNEL_NAME = "bamdad0"
 
+        @Volatile
+        private var activePeerIdentity: String? = null
+
+        private fun peerIdentity(config: Config): String? {
+            val key = runCatching {
+                config.`interface`.keyPair.privateKey.toHex()
+            }.getOrNull() ?: return null
+            val endpoints = config.peers.mapNotNull { peer ->
+                peer.endpoint.orElse(null)?.resolved?.orElse(null)?.toString()
+            }.sorted().joinToString(",")
+            return if (endpoints.isEmpty()) null else "$key@$endpoints"
+        }
+
+        /**
+         * True when a userspace probe uses the same private key and server
+         * endpoint as the live tunnel. Two WireGuard peers sharing that
+         * identity would fight over the server's endpoint mapping.
+         */
+        fun probeConflictsWithActive(candidate: Config): Boolean {
+            val active = activePeerIdentity ?: return false
+            return active == peerIdentity(candidate)
+        }
+
         /**
          * GoBackend keeps its VpnService instance in a static future and
          * resets it in `VpnService.onDestroy`, so observing `isDone()` gives
@@ -69,6 +92,7 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             }
             if (newState != Tunnel.State.UP) {
                 lastHandshake = 0L
+                activePeerIdentity = null
             }
             publish()
         }
@@ -120,6 +144,9 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             )
             try {
                 backend.setState(tunnel, Tunnel.State.UP, parsed)
+                if (state == Tunnel.State.UP) {
+                    activePeerIdentity = peerIdentity(parsed)
+                }
             } finally {
                 connecting = false
             }
@@ -140,6 +167,7 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             connectedSince = 0L
             lastHandshake = 0L
             appTrafficCaptured = false
+            activePeerIdentity = null
             // No status event: Rust owns the bar during a stop/switch, and a
             // late DOWN would close the next attempt's event gate.
         }

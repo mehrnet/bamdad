@@ -33,11 +33,11 @@ sleep 3
 adb shell am force-stop com.mehrnet.bamdad || true
 DATA_DIR=/data/user/0/com.mehrnet.bamdad/files
 adb shell run-as com.mehrnet.bamdad mkdir -p "$DATA_DIR"
-AWG_CLIENT=${BAMDAD_AWG_CLIENT_CONF:-/tmp/bamdad-awg/client.conf}
-AWG_DUAL=${BAMDAD_AWG_DUAL_CONF:-/tmp/bamdad-awg/client-dual.conf}
+AWG_PROBE=${BAMDAD_AWG_PROBE_CONF:-/tmp/bamdad-awg/probe.conf}
+AWG_PROBE_DUAL=${BAMDAD_AWG_PROBE_DUAL_CONF:-/tmp/bamdad-awg/probe-dual.conf}
 AWG_PROFILE=${BAMDAD_AWG_PROFILE_CONF:-/tmp/bamdad-awg/client-user.conf}
-test -f "$AWG_CLIENT"
-test -f "$AWG_DUAL"
+test -f "$AWG_PROBE"
+test -f "$AWG_PROBE_DUAL"
 test -f "$AWG_PROFILE"
 python3 - "$AWG_PROFILE" > "$OUT/profiles.json" <<'PY'
 import json, os, sys
@@ -83,9 +83,9 @@ print(json.dumps(store))
 PY
 adb shell "run-as com.mehrnet.bamdad sh -c 'cat > $DATA_DIR/profiles.json'" \
     < "$OUT/profiles.json"
-adb push "$AWG_CLIENT" /data/local/tmp/bamdad-probe.conf >/dev/null
+adb push "$AWG_PROBE" /data/local/tmp/bamdad-probe.conf >/dev/null
 adb shell run-as com.mehrnet.bamdad cp /data/local/tmp/bamdad-probe.conf "$DATA_DIR/probe.conf"
-adb push "$AWG_DUAL" /data/local/tmp/bamdad-probe-dual.conf >/dev/null
+adb push "$AWG_PROBE_DUAL" /data/local/tmp/bamdad-probe-dual.conf >/dev/null
 adb shell run-as com.mehrnet.bamdad cp /data/local/tmp/bamdad-probe-dual.conf "$DATA_DIR/probe-dual.conf"
 adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
 adb shell settings put global hide_error_dialogs 1 || true

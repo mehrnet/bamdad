@@ -691,6 +691,10 @@ class MainActivity : NativeActivity() {
                 )
                 val resolved = WireGuardConfig.prepare(options)
                 val parsed = Config.parse(BufferedReader(StringReader(resolved)))
+                if (AmneziaWgBackend.probeConflictsWithActive(parsed)) {
+                    Log.w(TAG, "native probe skipped: same WireGuard peer identity as the live tunnel")
+                    return ""
+                }
                 val addresses = parsed.`interface`.addresses
                     .joinToString(",") { it.address.hostAddress }
                 val dns = parsed.`interface`.dnsServers

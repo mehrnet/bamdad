@@ -34,6 +34,7 @@ export PATH="$WORK/bin:$PATH"
 
 awg genkey | tee "$WORK/server.key" | awg pubkey > "$WORK/server.pub"
 awg genkey | tee "$WORK/client.key" | awg pubkey > "$WORK/client.pub"
+awg genkey | tee "$WORK/probe.key" | awg pubkey > "$WORK/probe.pub"
 chmod 600 "$WORK"/*.key
 
 iface=$(ip route get 1.1.1.1 | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
@@ -73,6 +74,10 @@ PARAMS
   echo "[Peer]"
   echo "PublicKey = $(cat "$WORK/client.pub")"
   echo "AllowedIPs = 10.77.77.2/32"
+  echo
+  echo "[Peer]"
+  echo "PublicKey = $(cat "$WORK/probe.pub")"
+  echo "AllowedIPs = 10.77.77.3/32"
 } > "$WORK/awg0.conf"
 chmod 600 "$WORK/awg0.conf"
 
@@ -106,6 +111,29 @@ sed -e 's#^Address = .*#Address = 10.77.77.2/32, fd77::2/128#' \
     -e 's#^AllowedIPs = .*#AllowedIPs = 0.0.0.0/0, ::/0#' \
     "$WORK/client.conf" > "$WORK/client-dual.conf"
 chmod 600 "$WORK/client-dual.conf"
+
+# Probe configs use a distinct WireGuard peer identity so probing another
+# profile while a live tunnel is up cannot move the server's endpoint for the
+# live peer and blackhole it.
+{
+  echo "[Interface]"
+  echo "Address = 10.77.77.3/32"
+  echo "PrivateKey = $(cat "$WORK/probe.key")"
+  echo "DNS = 1.1.1.1"
+  echo "MTU = 1280"
+  params
+  echo
+  echo "[Peer]"
+  echo "PublicKey = $(cat "$WORK/server.pub")"
+  echo "AllowedIPs = 0.0.0.0/0"
+  echo "Endpoint = 10.0.2.2:$PORT"
+  echo "PersistentKeepalive = 11"
+} > "$WORK/probe.conf"
+chmod 600 "$WORK/probe.conf"
+sed -e 's#^Address = .*#Address = 10.77.77.3/32, fd77::3/128#' \
+    -e 's#^AllowedIPs = .*#AllowedIPs = 0.0.0.0/0, ::/0#' \
+    "$WORK/probe.conf" > "$WORK/probe-dual.conf"
+chmod 600 "$WORK/probe-dual.conf"
 
 sudo env PATH="$WORK/bin:$PATH" WG_QUICK_USERSPACE_IMPLEMENTATION=amneziawg-go \
   awg-quick up "$WORK/awg0.conf"

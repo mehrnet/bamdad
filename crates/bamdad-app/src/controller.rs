@@ -11333,6 +11333,13 @@ fn ping_mode(
         bamdad_core::Transport::WireGuard | bamdad_core::Transport::AmneziaWg
     ) && profile.raw_config.is_some();
     if native {
+        // A userspace WG/AmneziaWG probe uses the same peer identity as the
+        // profile. Running it for the live selected profile moves the server's
+        // endpoint mapping to the probe and blackholes the real tunnel until
+        // roaming recovers, so leave the active row unprobed.
+        if connected && selected_id == Some(profile.id.as_str()) {
+            return PingMode::Skip;
+        }
         return if native_supported {
             PingMode::Native
         } else {
@@ -16956,12 +16963,26 @@ mod tests {
             super::ping_mode(&wireguard, false, None, false, false),
             super::PingMode::Skip
         );
+        // The active selected native profile must not be probed with its own
+        // peer identity while its live tunnel is up.
+        assert_eq!(
+            super::ping_mode(&wireguard, true, Some(wireguard.id.as_str()), true, true),
+            super::PingMode::Skip
+        );
+        assert_eq!(
+            super::ping_mode(&wireguard, true, Some("other-profile"), true, true),
+            super::PingMode::Native
+        );
 
         let mut amnezia = wireguard.clone();
         amnezia.transport = bamdad_core::Transport::AmneziaWg;
         assert_eq!(
             super::ping_mode(&amnezia, false, None, true, true),
             super::PingMode::Native
+        );
+        assert_eq!(
+            super::ping_mode(&amnezia, true, Some(amnezia.id.as_str()), true, true),
+            super::PingMode::Skip
         );
 
         // OpenVPN 3 can use a packet socketpair instead of the VpnService tun.
