@@ -275,7 +275,7 @@ export component SettingsPage inherits Rectangle {
     // a page is taller than the available workspace height. Phones keep the
     // full-height scrolling settings list.
     height: root.rail
-        ? Math.min(root.max-panel-height, content-scroll.content-height)
+        ? Math.min(root.max-panel-height, settings-content.height)
         : root.max-panel-height;
     background: root.floating ? Theme.bg-raised : transparent;
     border-radius: root.floating ? 14px : 0px;
@@ -308,7 +308,7 @@ export component SettingsPage inherits Rectangle {
         content-width: self.visible-width;
         horizontal-scrollbar-policy: always-off;
         mouse-drag-pan-enabled: false;
-        VerticalLayout {
+        settings-content := VerticalLayout {
             padding-left: root.phone ? 16px : 28px;
             padding-right: root.phone ? 16px : 28px;
             padding-top: root.phone ? 16px : 28px;
@@ -1087,7 +1087,8 @@ export component SettingsPage inherits Rectangle {
                     if root.update-available : HorizontalLayout {
                         alignment: center;
                         Rectangle {
-                            width: Math.min(parent.width, 520px);
+                            width: 100%;
+                            max-width: 520px;
                             border-radius: 12px;
                             background: Theme.accent-soft;
                             border-width: 1px;
