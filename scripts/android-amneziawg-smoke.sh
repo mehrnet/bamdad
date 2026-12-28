@@ -35,9 +35,11 @@ DATA_DIR=/data/user/0/com.mehrnet.bamdad/files
 adb shell run-as com.mehrnet.bamdad mkdir -p "$DATA_DIR"
 AWG_CLIENT=${BAMDAD_AWG_CLIENT_CONF:-/tmp/bamdad-awg/client.conf}
 AWG_DUAL=${BAMDAD_AWG_DUAL_CONF:-/tmp/bamdad-awg/client-dual.conf}
+AWG_PROFILE=${BAMDAD_AWG_PROFILE_CONF:-/tmp/bamdad-awg/client-user.conf}
 test -f "$AWG_CLIENT"
 test -f "$AWG_DUAL"
-python3 - "$AWG_CLIENT" > "$OUT/profiles.json" <<'PY'
+test -f "$AWG_PROFILE"
+python3 - "$AWG_PROFILE" > "$OUT/profiles.json" <<'PY'
 import json, sys
 conf = open(sys.argv[1]).read()
 store = {
@@ -112,6 +114,15 @@ if ! echo "$PROBE_LOG" | grep -q 'native-probe-ok'; then
     exit 1
 fi
 
+HTTP_PORT=18080
+sudo python3 -m http.server "$HTTP_PORT" --bind 10.77.77.1 \
+    > "$OUT/host-http.log" 2>&1 &
+HTTP_PID=$!
+cleanup_http() {
+    sudo kill "$HTTP_PID" 2>/dev/null || true
+}
+trap cleanup_http EXIT
+
 SIZE=$(adb shell wm size | tr -d '\r' | awk -F' ' '{print $NF}')
 W=$(echo "$SIZE" | cut -dx -f1)
 H=$(echo "$SIZE" | cut -dx -f2)
@@ -159,6 +170,13 @@ echo 'ui-connected-ok'
 
 echo '--- interfaces ---'
 adb shell ip addr show tun0 || true
+echo '--- connectivity ---'
+adb shell dumpsys connectivity > "$OUT/connectivity.txt" 2>&1 || true
+grep -E 'NetworkAgentInfo.*VPN|InterfaceName: tun' "$OUT/connectivity.txt" | head -10 || true
+echo '--- host network ---'
+curl -m 8 -sS -o /dev/null -w 'host-https-example=%{http_code}\n' https://example.com/ || true
+curl -m 8 -sS -o /dev/null -w 'host-https-1111=%{http_code}\n' https://1.1.1.1/cdn-cgi/trace || true
+sudo iptables -t nat -L POSTROUTING -v -n 2>&1 | head -20 || true
 echo '--- logcat ---'
 grep -Ei 'BamdadTunnel|BamdadAmnezia|GoBackend|AmneziaWG|Amnezia|FATAL EXCEPTION|AndroidRuntime' "$OUT/full-logcat.txt" | tail -80 || true
 
@@ -252,12 +270,12 @@ if '->' not in line:
     sys.exit(1)
 rewritten = line.split('->', 1)[1]
 got = {ipaddress.ip_network(c.strip()) for c in rewritten.split(',') if c.strip()}
-expected = [ipaddress.ip_network('0.0.0.0/0')]
+expected = [ipaddress.ip_network('0.0.0.0/0'), ipaddress.ip_network('::/0')]
 for cidr in ('192.168.0.0/16', '203.0.113.0/24', '10.0.2.2/32'):
     excluded = ipaddress.ip_network(cidr)
     rewritten = []
     for network in expected:
-        if excluded.subnet_of(network):
+        if excluded.version == network.version and excluded.subnet_of(network):
             rewritten.extend(network.address_exclude(excluded))
         else:
             rewritten.append(network)
@@ -294,11 +312,41 @@ else
     echo 'awg CLI not found; skipping handshake assertion'
 fi
 
+# The app's own UID must also be captured by the live tunnel (no proxy is
+# used): this is the path used by the health probe and exit lookup.
+echo 'native-app-http: requesting example.com from the app UID'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es httpUrl 'https://example.com/' >/dev/null
+APP_HTTP=""
+for _ in $(seq 1 20); do
+    APP_HTTP=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
+    if echo "$APP_HTTP" | grep -qE 'native-http-ok|native-http-failed'; then
+        break
+    fi
+    sleep 1
+done
+echo "$APP_HTTP" | grep -E 'native-http-' | tail -2 || true
+if ! echo "$APP_HTTP" | grep -q 'native-http-ok'; then
+    echo 'native-app-http-failed'
+    exit 1
+fi
+echo 'native-app-http-ok'
+
 NETCHECK=$(find "${NETCHECK_DIR:-netcheck}" -type f -name 'bamdad-netcheck' -print -quit 2>/dev/null || true)
 if [ -n "$NETCHECK" ]; then
     adb push "$NETCHECK" /data/local/tmp/bamdad-netcheck >/dev/null
     adb shell chmod 755 /data/local/tmp/bamdad-netcheck
-    if adb shell /data/local/tmp/bamdad-netcheck example.com 80 2>&1 | tee "$OUT/netcheck.txt" | grep -q 'HTTP/1'; then
+    if adb shell /data/local/tmp/bamdad-netcheck 10.77.77.1 "$HTTP_PORT" 2>&1 \
+        | tee "$OUT/netcheck-gateway.txt" | grep -q 'HTTP/1'; then
+        echo 'native-gateway-traffic-ok'
+    else
+        echo 'native-gateway-traffic-failed'
+        cat "$OUT/host-http.log" 2>/dev/null || true
+        exit 1
+    fi
+    if adb shell /data/local/tmp/bamdad-netcheck example.com 80 2>&1 \
+        | tee "$OUT/netcheck.txt" | grep -q 'HTTP/1'; then
         echo 'native-traffic-ok'
     else
         echo 'native-traffic-failed'

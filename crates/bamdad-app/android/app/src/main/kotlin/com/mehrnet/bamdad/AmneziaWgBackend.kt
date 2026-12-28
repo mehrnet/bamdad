@@ -91,8 +91,14 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             )
             val endpoint = parsed.peers.firstOrNull()?.endpoint?.orElse(null)
             val address = parsed.`interface`.addresses.joinToString(", ")
+            val routeCount = parsed.peers.sumOf { it.allowedIps.size }
+            val dns = parsed.`interface`.dnsServers.joinToString(",") { it.hostAddress.orEmpty() }
             MainActivity.nativeLog(
-                "BamdadAmnezia: parsed ${profile.name} endpoint=$endpoint address=$address",
+                "BamdadAmnezia: parsed ${profile.name} endpoint=$endpoint address=${address.ifEmpty { "-" }}" +
+                    " routes=$routeCount dns=${dns.ifEmpty { "-" }}" +
+                    " bypass=${TunnelOptions.bypass.size} split=${TunnelOptions.splitMode}/" +
+                    TunnelOptions.splitAppsFor(context.packageName).size +
+                    " selfCaptured=$appTrafficCaptured",
             )
             try {
                 backend.setState(tunnel, Tunnel.State.UP, parsed)

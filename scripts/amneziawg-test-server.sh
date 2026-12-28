@@ -92,6 +92,13 @@ chmod 600 "$WORK/awg0.conf"
 } > "$WORK/client.conf"
 chmod 600 "$WORK/client.conf"
 
+# Provider-style profile matching real mobile configs: a single IPv4 tunnel
+# address with both default routes in AllowedIPs, so IPv6 is captured and
+# blackholed rather than leaked. The live smoke uses this profile.
+sed -e 's#^AllowedIPs = .*#AllowedIPs = 0.0.0.0/0, ::/0#' \
+    "$WORK/client.conf" > "$WORK/client-user.conf"
+chmod 600 "$WORK/client-user.conf"
+
 # A common provider profile shape: both IPv4 and IPv6 tunnel addresses are
 # configured, while the server only carries IPv4. Normal Android dialing falls
 # back quickly; the gVisor netstack probe must not stall on AAAA targets.

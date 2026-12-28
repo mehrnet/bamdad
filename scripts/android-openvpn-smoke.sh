@@ -27,6 +27,16 @@ launch_app() {
     adb shell am start -W -n "$component"
 }
 
+HTTP_PORT=18080
+sudo python3 -m http.server "$HTTP_PORT" --bind 10.8.0.1 \
+    > "$OUT/host-http.log" 2>&1 &
+HTTP_PID=$!
+cleanup_http() {
+    sudo kill "$HTTP_PID" 2>/dev/null || true
+}
+trap cleanup_http EXIT
+sleep 1
+
 # Create the data dir first, then seed an OpenVPN profile.
 launch_app >/dev/null 2>&1 || true
 sleep 3
@@ -166,13 +176,15 @@ echo 'ui-connected-ok'
 echo '--- interfaces ---'
 adb shell ip addr show tun0 || true
 echo '--- routes ---'
-adb shell ip route show table all | head -40 || true
-echo '--- ping gateway ---'
-adb shell ping -c 2 -W 2 10.8.0.1 || true
-echo '--- ping internet ---'
-adb shell ping -c 2 -W 2 1.1.1.1 || true
-echo '--- dns ---'
-adb shell ping -c 1 -W 2 api.ipify.org || true
+adb shell ip route show table all | head -60 || true
+echo '--- connectivity ---'
+adb shell dumpsys connectivity > "$OUT/connectivity.txt" 2>&1 || true
+grep -E 'NetworkAgentInfo.*VPN|InterfaceName: tun' "$OUT/connectivity.txt" | head -10 || true
+echo '--- host network ---'
+curl -m 8 -sS -o /dev/null -w 'host-https-example=%{http_code}\n' https://example.com/ || true
+curl -m 8 -sS -o /dev/null -w 'host-https-1111=%{http_code}\n' https://1.1.1.1/cdn-cgi/trace || true
+sudo iptables -t nat -L POSTROUTING -v -n 2>&1 | head -20 || true
+sudo iptables -L FORWARD -v -n 2>&1 | head -20 || true
 echo '--- logcat ---'
 grep -Ei 'BamdadOpenVpn|BamdadTunnel|public exit|FATAL EXCEPTION|AndroidRuntime|OpenVPN' \
     "$OUT/full-logcat.txt" | tail -120 || true
@@ -193,6 +205,53 @@ fi
 echo 'openvpn-tun-up'
 
 check_tunnel_options "$OUT"
+
+# The app's own UID must also be captured by the live tunnel (no proxy is
+# used): this is the path used by the health probe and exit lookup.
+echo 'openvpn-app-http: requesting example.com from the app UID'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es httpUrl 'https://example.com/' >/dev/null
+APP_HTTP=""
+for _ in $(seq 1 20); do
+    APP_HTTP=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
+    if echo "$APP_HTTP" | grep -qE 'native-http-ok|native-http-failed'; then
+        break
+    fi
+    sleep 1
+done
+echo "$APP_HTTP" | grep -E 'native-http-' | tail -2 || true
+if ! echo "$APP_HTTP" | grep -q 'native-http-ok'; then
+    echo 'openvpn-app-http-failed'
+    exit 1
+fi
+echo 'openvpn-app-http-ok'
+
+# Real HTTP from another UID (adb shell) through the tunnel: first to the
+# OpenVPN gateway's local HTTP server (proves TCP over the tunnel), then to
+# the internet (proves server forwarding/NAT).
+NETCHECK=$(find "${NETCHECK_DIR:-netcheck}" -type f -name 'bamdad-netcheck' -print -quit 2>/dev/null || true)
+if [ -n "$NETCHECK" ]; then
+    adb push "$NETCHECK" /data/local/tmp/bamdad-netcheck >/dev/null
+    adb shell chmod 755 /data/local/tmp/bamdad-netcheck
+    if adb shell /data/local/tmp/bamdad-netcheck 10.8.0.1 "$HTTP_PORT" 2>&1 \
+        | tee "$OUT/netcheck-gateway.txt" | grep -q 'HTTP/1'; then
+        echo 'openvpn-gateway-traffic-ok'
+    else
+        echo 'openvpn-gateway-traffic-failed'
+        cat "$OUT/host-http.log" 2>/dev/null || true
+        exit 1
+    fi
+    if adb shell /data/local/tmp/bamdad-netcheck example.com 80 2>&1 \
+        | tee "$OUT/netcheck.txt" | grep -q 'HTTP/1'; then
+        echo 'openvpn-traffic-ok'
+    else
+        echo 'openvpn-traffic-failed'
+        exit 1
+    fi
+else
+    echo 'bamdad-netcheck not found; skipping native traffic assertion'
+fi
 
 # The userspace OpenVPN probe shares the process-global native core with the
 # live VpnService. While an OpenVPN tunnel is live the probe must be refused,

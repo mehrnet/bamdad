@@ -251,6 +251,9 @@ class OpenVpnService : VpnService() {
 
             var localAddress = ""
             var sawIpv6 = false
+            val configuredAddresses = mutableListOf<String>()
+            val configuredDns = mutableListOf<String>()
+            var coreExcludeCount = 0
             val pushedRoutes = mutableListOf<Cidr>()
             val addresses = json.optJSONArray("addresses") ?: JSONArray()
             for (index in 0 until addresses.length()) {
@@ -261,6 +264,7 @@ class OpenVpnService : VpnService() {
                 val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
                 try {
                     builder.addAddress(InetAddress.getByName(address), prefix)
+                    configuredAddresses.add("$address/$prefix")
                     if (localAddress.isEmpty()) localAddress = "$address/$prefix"
                 } catch (error: Throwable) {
                     setupFailed("addAddress $address/$prefix failed", error)
@@ -305,6 +309,7 @@ class OpenVpnService : VpnService() {
             }
 
             val excluded = json.optJSONArray("exclude_routes") ?: JSONArray()
+            coreExcludeCount = excluded.length()
             if (modernExclude) {
                 for (index in 0 until excluded.length()) {
                     val entry = excluded.optJSONObject(index) ?: continue
@@ -331,6 +336,7 @@ class OpenVpnService : VpnService() {
                     }
                     try {
                         builder.addDnsServer(InetAddress.getByName(address))
+                        configuredDns.add(address)
                         dnsConfigured = true
                     } catch (error: Throwable) {
                         setupFailed("addDnsServer $address failed", error)
@@ -346,6 +352,7 @@ class OpenVpnService : VpnService() {
                 }
             }
             if (setupError != null) {
+                MainActivity.nativeLog("BamdadOpenVpn: setup failed: $setupError")
                 update(
                     TunnelStatus(
                         TunnelState.ERROR,
@@ -377,8 +384,20 @@ class OpenVpnService : VpnService() {
             appTrafficCaptured =
                 CidrRoutes.coversDefault(pushedRoutes, ipv6 = false) &&
                     TunnelOptions.appIsCaptured(packageName)
+            val summary = buildString {
+                append("addr=").append(configuredAddresses.joinToString(",").ifEmpty { "-" })
+                append(" routes=").append(pushedRoutes.size)
+                append(" routeDefault=").append(CidrRoutes.coversDefault(pushedRoutes, ipv6 = false))
+                append(" excludes=").append(coreExcludeCount)
+                append(" bypass=").append(TunnelOptions.bypass.size)
+                append(" dns=").append(configuredDns.joinToString(",").ifEmpty { "-" })
+                append(" split=").append(TunnelOptions.splitMode)
+                append('/').append(TunnelOptions.splitAppsFor(packageName).size)
+                append(" selfCaptured=").append(appTrafficCaptured)
+            }
+            MainActivity.nativeLog("BamdadOpenVpn: tun $summary")
             update(status.copy(localAddress = localAddress))
-            Log.i(TAG, "tun established local=$localAddress mtu=$mtu")
+            Log.i(TAG, "tun established local=$localAddress mtu=$mtu $summary")
             return fd.detachFd()
         }
     }

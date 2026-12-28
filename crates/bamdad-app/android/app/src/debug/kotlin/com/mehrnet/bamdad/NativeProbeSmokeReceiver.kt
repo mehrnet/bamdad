@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
@@ -105,6 +106,34 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
             } else {
                 Log.e(TAG, "capture-default-failed")
             }
+            return
+        }
+        val httpUrl = intent.getStringExtra("httpUrl")
+        if (httpUrl != null) {
+            // Direct request from this app's UID. While a native tunnel owns
+            // the default route the VPN must capture it; no SOCKS proxy is
+            // involved, so this exercises the same path as ordinary apps.
+            val pending = goAsync()
+            Thread {
+                try {
+                    val connection = URL(httpUrl).openConnection() as HttpURLConnection
+                    connection.connectTimeout = 15_000
+                    connection.readTimeout = 15_000
+                    connection.instanceFollowRedirects = false
+                    val started = System.nanoTime()
+                    val code = connection.responseCode
+                    val elapsed = (System.nanoTime() - started) / 1_000_000
+                    Log.i(TAG, "native-http-ok code=$code ms=$elapsed url=$httpUrl")
+                    connection.disconnect()
+                } catch (error: Throwable) {
+                    Log.e(
+                        TAG,
+                        "native-http-failed ${error.javaClass.simpleName}: ${error.message} url=$httpUrl",
+                    )
+                } finally {
+                    pending.finish()
+                }
+            }.start()
             return
         }
         if (intent.getBooleanExtra("logBurst", false)) {
