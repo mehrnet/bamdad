@@ -34,6 +34,8 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
                         try {
                             MainActivity.nativeImportBackup(text)
                             Log.i(TAG, "backup-import-dispatched")
+                        } catch (error: Throwable) {
+                            Log.e(TAG, "backup-import-call-failed", error)
                         } finally {
                             pending.finish()
                         }

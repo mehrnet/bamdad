@@ -44,12 +44,19 @@ COMPONENT=$(launcher_component)
 test -n "$COMPONENT"
 adb logcat -c
 adb shell am start -W -n "$COMPONENT" >/dev/null
-for _ in $(seq 1 40); do
-    if adb logcat -d -v brief | grep -q 'content ready'; then
+ready=false
+for _ in $(seq 1 180); do
+    if adb logcat -d -v brief | grep -q 'UI attached (Bamdad'; then
+        ready=true
         break
     fi
     sleep 0.5
 done
+if ! $ready; then
+    # Older debug artifacts predate the UI-attached marker; cold starts on the
+    # software emulator can still take a while.
+    sleep 30
+fi
 
 echo '--- direct backup import (read + JNI + parse + confirm + save) ---'
 adb logcat -c

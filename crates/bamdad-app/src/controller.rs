@@ -3632,6 +3632,11 @@ pub(crate) fn init_attached(
         pings.clone(),
     );
     start_bridge(ui.as_weak(), engine, events, logs, store);
+    #[cfg(target_os = "android")]
+    crate::logcat(&format!(
+        "UI attached (Bamdad {})",
+        env!("CARGO_PKG_VERSION")
+    ));
 }
 
 fn set_last_network(ipv4: Option<&str>, ipv6: Option<&str>, country: Option<&str>) {
@@ -15842,9 +15847,11 @@ pub(crate) fn import_backup_text(text: String) {
             logs: context.logs.clone(),
         })
     }) else {
+        log_backup_event("backup import: ignored; UI import context is not ready");
         return;
     };
     let Some(ui) = context.ui.upgrade() else {
+        log_backup_event("backup import: ignored; UI is gone");
         return;
     };
     request_backup_import(&ui, &context.store, &context.pings, &context.logs, text);
