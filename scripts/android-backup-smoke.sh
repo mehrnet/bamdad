@@ -94,9 +94,17 @@ if ! grep -q 'backup import: applied and queued save' "$OUT/confirm-import-logca
 fi
 
 sleep 2
-STORE=$(adb shell run-as com.mehrnet.bamdad sh -c \
-    'for f in files/profiles.json profiles.json; do [ -f "$f" ] && echo "$f" && exit 0; done; find . -name profiles.json -print -quit' \
-    | tr -d '\r')
+STORE=""
+for candidate in files/profiles.json profiles.json; do
+    if adb shell run-as com.mehrnet.bamdad test -f "$candidate"; then
+        STORE=$candidate
+        break
+    fi
+done
+if [ -z "$STORE" ]; then
+    STORE=$(adb shell run-as com.mehrnet.bamdad find . -name profiles.json -print \
+        | tr -d '\r' | head -1)
+fi
 if [ -z "$STORE" ]; then
     echo 'backup-store-file-missing'
     adb shell run-as com.mehrnet.bamdad ls -la . files 2>&1 || true
