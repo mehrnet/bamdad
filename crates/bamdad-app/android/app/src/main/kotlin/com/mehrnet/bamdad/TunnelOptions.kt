@@ -111,7 +111,9 @@ object TunnelOptions {
             dnsCidrs.any { address -> CidrRoutes.contains(prefix, address) }
         }
         if (kept.size != bypass.size) {
-            Log.i(TAG, "keeping ${bypass.size - kept.size} bypass prefix(es) inside tunnel for DNS")
+            MainActivity.nativeLog(
+                "TunnelOptions: keeping ${bypass.size - kept.size} bypass prefix(es) inside tunnel for DNS",
+            )
         }
         return kept
     }

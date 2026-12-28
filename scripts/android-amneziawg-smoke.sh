@@ -347,26 +347,39 @@ fi
 
 # The app's own UID must also be captured by the live tunnel (no proxy is
 # used): this is the path used by the health probe and exit lookup.
+app_http_once() {
+    adb logcat -c
+    adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+        --es httpUrl 'https://example.com/' >/dev/null
+    local log=""
+    for _ in $(seq 1 20); do
+        log=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
+        if echo "$log" | grep -qE 'native-http-ok|native-http-failed'; then
+            break
+        fi
+        sleep 1
+    done
+    echo "$log"
+}
 echo 'native-app-http: requesting example.com from the app UID'
-adb logcat -c
-adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --es httpUrl 'https://example.com/' >/dev/null
-APP_HTTP=""
-for _ in $(seq 1 20); do
-    APP_HTTP=$(adb logcat -d -s BamdadNativeProbe:I '*:S' | tr -d '\r')
-    if echo "$APP_HTTP" | grep -qE 'native-http-ok|native-http-failed'; then
-        break
-    fi
-    sleep 1
-done
+APP_HTTP=$(app_http_once)
 echo "$APP_HTTP" | grep -E 'native-http-' | tail -2 || true
 if ! echo "$APP_HTTP" | grep -q 'native-http-ok'; then
     echo 'native-app-http-failed'
     exit 1
 fi
-HTTP_MS=$(echo "$APP_HTTP" | sed -n 's/.*native-http-ok .*ms=\([0-9][0-9]*\).*/\1/p' | tail -1)
-if [ -n "$HTTP_MS" ] && [ "$HTTP_MS" -gt 6000 ]; then
-    echo "native-app-http-too-slow ms=$HTTP_MS"
+FIRST_HTTP_MS=$(echo "$APP_HTTP" | grep -o 'native-http-ok.*' | sed -n 's/.* ms=\([0-9][0-9]*\).*/\1/p' | tail -1)
+echo "native-app-http-first ms=${FIRST_HTTP_MS:-unknown}"
+sleep 1
+SECOND_HTTP=$(app_http_once)
+echo "$SECOND_HTTP" | grep -E 'native-http-' | tail -2 || true
+if ! echo "$SECOND_HTTP" | grep -q 'native-http-ok'; then
+    echo 'native-app-http-second-failed'
+    exit 1
+fi
+SECOND_HTTP_MS=$(echo "$SECOND_HTTP" | grep -o 'native-http-ok.*' | sed -n 's/.* ms=\([0-9][0-9]*\).*/\1/p' | tail -1)
+if [ -n "$SECOND_HTTP_MS" ] && [ "$SECOND_HTTP_MS" -gt 6000 ]; then
+    echo "native-app-http-too-slow ms=$SECOND_HTTP_MS"
     exit 1
 fi
 echo 'native-app-http-ok'

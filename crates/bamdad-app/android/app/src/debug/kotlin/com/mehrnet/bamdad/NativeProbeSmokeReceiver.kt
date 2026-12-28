@@ -7,6 +7,7 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
@@ -115,20 +116,37 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
             // involved, so this exercises the same path as ordinary apps.
             val pending = goAsync()
             Thread {
+                val started = System.nanoTime()
+                var dnsMs = 0L
                 try {
-                    val connection = URL(httpUrl).openConnection() as HttpURLConnection
+                    val target = URL(httpUrl)
+                    val dnsStarted = System.nanoTime()
+                    val addresses = runCatching { InetAddress.getAllByName(target.host) }.getOrNull()
+                    dnsMs = (System.nanoTime() - dnsStarted) / 1_000_000
+                    Log.i(
+                        TAG,
+                        "native-http-dns ${target.host} ms=$dnsMs addresses=" +
+                            addresses?.joinToString(",") { it.hostAddress.orEmpty() }.orEmpty(),
+                    )
+                    val connection = target.openConnection() as HttpURLConnection
                     connection.connectTimeout = 15_000
                     connection.readTimeout = 15_000
                     connection.instanceFollowRedirects = false
-                    val started = System.nanoTime()
+                    val connectStarted = System.nanoTime()
                     val code = connection.responseCode
+                    val connectMs = (System.nanoTime() - connectStarted) / 1_000_000
                     val elapsed = (System.nanoTime() - started) / 1_000_000
-                    Log.i(TAG, "native-http-ok code=$code ms=$elapsed url=$httpUrl")
+                    Log.i(
+                        TAG,
+                        "native-http-ok code=$code ms=$elapsed dns_ms=$dnsMs connect_ms=$connectMs url=$httpUrl",
+                    )
                     connection.disconnect()
                 } catch (error: Throwable) {
+                    val elapsed = (System.nanoTime() - started) / 1_000_000
                     Log.e(
                         TAG,
-                        "native-http-failed ${error.javaClass.simpleName}: ${error.message} url=$httpUrl",
+                        "native-http-failed ${error.javaClass.simpleName}: ${error.message}" +
+                            " ms=$elapsed dns_ms=$dnsMs url=$httpUrl",
                     )
                 } finally {
                     pending.finish()

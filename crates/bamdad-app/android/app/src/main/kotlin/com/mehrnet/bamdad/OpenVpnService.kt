@@ -424,6 +424,7 @@ class OpenVpnService : VpnService() {
                 append(" routeDefault=").append(CidrRoutes.coversDefault(pushedRoutes, ipv6 = false))
                 append(" excludes=").append(coreExcludeCount)
                 append(" bypass=").append(TunnelOptions.bypass.size)
+                append(" bypassActive=").append(bypass.size)
                 append(" dns=").append(configuredDns.joinToString(",").ifEmpty { "-" })
                 append(" split=").append(TunnelOptions.splitMode)
                 append('/').append(TunnelOptions.splitAppsFor(packageName).size)
