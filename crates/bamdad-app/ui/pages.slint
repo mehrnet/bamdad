@@ -1122,13 +1122,7 @@ export component SettingsPage inherits Rectangle {
                                 if root.update-download-state == 0 : HorizontalLayout {
                                     alignment: center;
                                     spacing: 8px;
-                                    if root.mobile : SecondaryButton {
-                                        text: @tr("Open release page");
-                                        width: root.phone ? 200px : 220px;
-                                        horizontal-stretch: root.phone ? 1 : 0;
-                                        clicked => { root.open-update(); }
-                                    }
-                                    if !root.mobile : SecondaryButton {
+                                    SecondaryButton {
                                         text: root.phone
                                             ? @tr("Download")
                                             : @tr("Download and install");
@@ -1136,7 +1130,7 @@ export component SettingsPage inherits Rectangle {
                                         horizontal-stretch: root.phone ? 1 : 0;
                                         clicked => { root.start-update-download(); }
                                     }
-                                    if !root.mobile : SecondaryButton {
+                                    SecondaryButton {
                                         text: @tr("Release page");
                                         width: root.phone ? 124px : 150px;
                                         horizontal-stretch: root.phone ? 1 : 0;

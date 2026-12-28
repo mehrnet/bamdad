@@ -161,16 +161,13 @@ mark so leading flags stay on the right; long names wrap to two lines with
 
 When a new release is available, a blue **New update** pill appears beside the
 Profiles title on desktop/tablet and in the phone top bar; on phones it also
-appears beside the Settings title with compact labels. On desktop, clicking
-download gives immediate starting feedback (spinner/text) while release
-metadata and checksums load, serializes repeated clicks, and honors
-pause/resume/cancel during preparation; in-progress downloads show progress
-with pause/resume/retry in place and switch to **Install update** after SHA-256
-verification. On Android the update pill and centered, width-capped Settings →
-About banner open the GitHub release page in the browser instead; the Android
-APK does not request `REQUEST_INSTALL_PACKAGES` or contain an in-app APK
-installer, avoiding Google Play Protect's self-updating-dropper warning. The
-**Open-source licenses** control is centered below the About note.
+appears beside the Settings title with compact labels. Clicking download gives
+immediate starting feedback (spinner/text) while release metadata and checksums
+load, serializes repeated clicks, and honors pause/resume/cancel during
+preparation. In-progress downloads show progress with pause/resume/retry in
+place and switch to **Install update** after SHA-256 verification. The centered,
+width-capped Settings → About banner keeps the full download controls and
+release-page link, and the **Open-source licenses** control is centered below.
 
 On desktop, **Install update** now verifies the staged binary, gracefully stops
 the active core/sidecar and privileged tunnel, restores the OS proxy, flushes

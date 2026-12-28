@@ -6014,24 +6014,6 @@ fn download_progress_text(downloaded: u64, total: u64, prefix: &str) -> String {
     }
 }
 
-/// Android releases open the GitHub release page in the system browser.
-/// Downloading and launching an APK installer from inside the app requires
-/// `REQUEST_INSTALL_PACKAGES`, which Google Play Protect flags as a dropper.
-#[cfg(target_os = "android")]
-fn start_update_download_async() {
-    let _ = slint::invoke_from_event_loop(move || {
-        let weak = CURRENT_UI.lock().unwrap().clone();
-        let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
-            return;
-        };
-        let url = ui.get_update_url().to_string();
-        if url.starts_with("https://") || url.starts_with("http://") {
-            crate::open_external_url(&url);
-        }
-    });
-}
-
-#[cfg(not(target_os = "android"))]
 fn start_update_download_async() {
     if UPDATE_DOWNLOAD_STARTING.swap(true, Ordering::SeqCst) {
         return;
@@ -6502,8 +6484,7 @@ fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<
                     );
                     #[cfg(target_os = "android")]
                     {
-                        let _ = path;
-                        Err(crate::i18n::tr("Open the release page to update"))
+                        open_installer(&path, &record.version)
                     }
                     #[cfg(not(target_os = "android"))]
                     {
@@ -6599,20 +6580,6 @@ fn report_update_result(ui: &AppWindow, logs: &LogBuffer) {
     let _ = (ui, logs);
 }
 
-#[cfg(target_os = "android")]
-fn restore_update_download(_ui: &AppWindow, _logs: LogBuffer) {
-    // Old builds could leave a downloaded APK or install-ready record. Android
-    // updates now go through the browser release page, so clean those files and
-    // never restore an installable state that needs package-install permission.
-    if let Some(record) = load_download_record() {
-        let _ = std::fs::remove_file(update_download_part_path(&record.asset));
-        let _ = std::fs::remove_file(update_download_final_path(&record.asset));
-    }
-    let _ = std::fs::remove_dir_all(paths::data_dir().join("updates"));
-    save_download_record(&None);
-}
-
-#[cfg(not(target_os = "android"))]
 fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
     let Some(record) = load_download_record() else {
         return;
@@ -6666,7 +6633,6 @@ fn update_notice(text: String, tone: i32) {
 }
 
 #[cfg(target_os = "android")]
-#[allow(dead_code)]
 fn update_asset_name(version: &str) -> Option<String> {
     let arch = std::env::consts::ARCH;
     let suffix = format!(
@@ -6703,6 +6669,14 @@ fn checksum_for(checksums: &str, name: &str) -> Option<String> {
         let file = fields.next()?.trim_start_matches('*');
         (file == name).then(|| hash.to_string())
     })
+}
+
+#[cfg(target_os = "android")]
+fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
+    crate::android::install_update(path)?;
+    Ok(format!(
+        "Bamdad {version} downloaded; confirm the Android package installer."
+    ))
 }
 
 fn sha256_file(path: &std::path::Path) -> Result<String, String> {

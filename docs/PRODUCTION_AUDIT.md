@@ -124,16 +124,6 @@ closed when there is a test or a reproducible CI check for it.
   centered actions/progress and centered "Open-source licenses" control;
   preview screenshots cover starting/progress/paused/ready states and both
   phone and desktop About layouts.
-- **Play Protect-safe Android updates.** Removed the
-  `REQUEST_INSTALL_PACKAGES` permission, the FileProvider `updates` update
-  path, the Kotlin package-installer intent, and Rust installer bridge that
-  returned in 2.1.2 and caused Google Play Protect to flag 2.3.4/2.3.5 as a
-  self-updating APK dropper. Android update pills and the About banner now
-  open the release page in the system browser; desktop keeps resumable
-  in-app downloads and checksum-verified installation. `native.yml` and
-  `release.yml` run `scripts/check-android-play-protect.sh` against merged
-  manifests/source to prevent reintroducing the permission or APK-installer
-  intent.
 - **Slint UI/background hot-path trimming.** Log publishing no longer schedules
   throttle timers or event-loop wakeups while the logs surface is hidden
   (opening Logs or phone Settings syncs once), Android resume uses the same

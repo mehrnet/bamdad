@@ -1078,6 +1078,31 @@ class MainActivity : NativeActivity() {
         fun preferredLocales(): String =
             LocaleList.getDefault().toLanguageTags()
 
+        /** Opens the downloaded APK in the system package installer. */
+        @JvmStatic
+        fun installUpdate(path: String): String {
+            val activity = instance ?: return "the app window is gone"
+            return try {
+                val file = File(path)
+                if (!file.isFile) return NativeLocale.string(activity, R.string.downloaded_apk_missing)
+                val uri = FileProvider.getUriForFile(
+                    activity,
+                    "${activity.packageName}.fileprovider",
+                    file,
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                activity.startActivity(intent)
+                ""
+            } catch (error: Throwable) {
+                Log.e(TAG, "could not open the package installer", error)
+                NativeLocale.string(activity, R.string.package_installer_could_not_open, error.message)
+            }
+        }
+
         /** Resolves the current Android system theme for the appearance setting. */
         @JvmStatic
         fun systemTheme(): String {
