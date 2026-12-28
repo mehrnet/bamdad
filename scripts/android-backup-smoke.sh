@@ -32,12 +32,13 @@ adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
 
 FIXTURE="$OUT/bamdad-backup-smoke.json"
 python3 scripts/write-backup-smoke-fixture.py "$FIXTURE"
-adb shell mkdir -p /sdcard/Android/data/com.mehrnet.bamdad/files
-adb push "$FIXTURE" /sdcard/Android/data/com.mehrnet.bamdad/files/bamdad-backup-smoke.json >/dev/null
+adb shell "run-as com.mehrnet.bamdad sh -c 'mkdir -p files && cat > files/bamdad-backup-smoke.json'" < "$FIXTURE"
 adb push "$FIXTURE" /sdcard/Download/bamdad-backup-smoke.json >/dev/null
 adb shell am broadcast \
     -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
     -d file:///sdcard/Download/bamdad-backup-smoke.json >/dev/null 2>&1 || true
+adb shell content call --uri content://media --method scan_file \
+    --arg /sdcard/Download/bamdad-backup-smoke.json >/dev/null 2>&1 || true
 
 COMPONENT=$(launcher_component)
 test -n "$COMPONENT"
@@ -53,7 +54,7 @@ done
 echo '--- direct backup import (read + JNI + parse + confirm + save) ---'
 adb logcat -c
 adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --es importBackupPath /sdcard/Android/data/com.mehrnet.bamdad/files/bamdad-backup-smoke.json >/dev/null
+    --es importBackupPath /data/user/0/com.mehrnet.bamdad/files/bamdad-backup-smoke.json >/dev/null
 for _ in $(seq 1 150); do
     if adb logcat -d -v brief | grep -q 'backup import: opening confirmation'; then
         break
