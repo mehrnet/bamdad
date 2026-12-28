@@ -183,48 +183,45 @@ adb logcat -c
 adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
     --ez openBackupPicker true >/dev/null
 sleep 3
-dump_ui backup-picker
-adb exec-out screencap -p > "$OUT/backup-picker.png"
+dump_ui backup-picker-initial
 adb shell dumpsys activity activities 2>/dev/null \
     | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
-if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
-    echo 'picker-recent-missing-file; navigating to Download'
-    ROOTS=$(ui_center "$OUT/backup-picker.xml" "Show roots")
-    test -n "$ROOTS"
-    adb shell input tap $ROOTS
+ROOTS=$(ui_center "$OUT/backup-picker-initial.xml" "Show roots")
+test -n "$ROOTS"
+adb shell input tap $ROOTS
+sleep 1
+dump_ui backup-roots
+INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Android SDK built for x86_64")
+if [ -z "$INTERNAL" ]; then
+    INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Internal storage")
+fi
+if [ -z "$INTERNAL" ]; then
+    echo 'backup-picker-storage-root-missing'
+    cat "$OUT/backup-roots.xml" || true
+    exit 1
+fi
+adb shell input tap $INTERNAL
+for _ in $(seq 1 8); do
     sleep 1
-    dump_ui backup-roots
-    INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Android SDK built for x86_64")
-    if [ -z "$INTERNAL" ]; then
-        INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Internal storage")
+    dump_ui backup-storage
+    if DOWNLOAD=$(ui_center "$OUT/backup-storage.xml" "Download") && [ -n "$DOWNLOAD" ]; then
+        break
     fi
-    if [ -z "$INTERNAL" ]; then
-        echo 'backup-picker-storage-root-missing'
-        cat "$OUT/backup-roots.xml" || true
-        exit 1
-    fi
-    adb shell input tap $INTERNAL
-    for _ in $(seq 1 8); do
-        sleep 1
-        dump_ui backup-storage
-        if DOWNLOAD=$(ui_center "$OUT/backup-storage.xml" "Download") && [ -n "$DOWNLOAD" ]; then
-            break
-        fi
-        DOWNLOAD=""
-    done
-    if [ -z "$DOWNLOAD" ]; then
-        echo 'backup-picker-download-folder-missing'
-        cat "$OUT/backup-storage.xml" || true
-        exit 1
-    fi
-    adb shell input tap $DOWNLOAD
-    sleep 2
-    dump_ui backup-picker
-    if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
-        cat "$OUT/backup-picker.txt" || true
-        echo 'backup-picker-file-not-visible'
-        exit 1
-    fi
+    DOWNLOAD=""
+done
+if [ -z "$DOWNLOAD" ]; then
+    echo 'backup-picker-download-folder-missing'
+    cat "$OUT/backup-storage.xml" || true
+    exit 1
+fi
+adb shell input tap $DOWNLOAD
+sleep 2
+dump_ui backup-picker
+adb exec-out screencap -p > "$OUT/backup-picker.png"
+if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
+    cat "$OUT/backup-picker.txt" || true
+    echo 'backup-picker-file-not-visible'
+    exit 1
 fi
 cat "$OUT/backup-picker.txt"
 grep '^coord ' "$OUT/backup-picker.txt" | awk '{print $2 " " $3}' > "$OUT/picker-coords.txt"
