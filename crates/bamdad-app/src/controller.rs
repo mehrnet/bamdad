@@ -3635,7 +3635,7 @@ pub(crate) fn init_attached(
         logs.clone(),
         pings.clone(),
     );
-    start_bridge(ui.as_weak(), engine, events, logs, store);
+    start_bridge(ui.as_weak(), engine, events, logs.clone(), store.clone());
     #[cfg(target_os = "android")]
     crate::logcat(&format!(
         "UI attached (Bamdad {})",
