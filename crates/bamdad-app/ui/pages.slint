@@ -1124,13 +1124,13 @@ export component SettingsPage inherits Rectangle {
                                     spacing: 8px;
                                     SecondaryButton {
                                         text: @tr("Download and install");
-                                        width: root.phone ? 0px : 190px;
+                                        width: root.phone ? 160px : 190px;
                                         horizontal-stretch: root.phone ? 1 : 0;
                                         clicked => { root.start-update-download(); }
                                     }
                                     SecondaryButton {
                                         text: @tr("Release page");
-                                        width: root.phone ? 0px : 150px;
+                                        width: root.phone ? 124px : 150px;
                                         horizontal-stretch: root.phone ? 1 : 0;
                                         clicked => { root.open-update(); }
                                     }
@@ -1169,25 +1169,25 @@ export component SettingsPage inherits Rectangle {
                                         spacing: 8px;
                                         if root.update-download-state == 1 : SecondaryButton {
                                             text: @tr("Pause");
-                                            width: root.phone ? 0px : 136px;
+                                            width: 136px;
                                             horizontal-stretch: root.phone ? 1 : 0;
                                             clicked => { root.pause-update-download(); }
                                         }
                                         if root.update-download-state == 2 : SecondaryButton {
                                             text: @tr("Resume");
-                                            width: root.phone ? 0px : 136px;
+                                            width: 136px;
                                             horizontal-stretch: root.phone ? 1 : 0;
                                             clicked => { root.resume-update-download(); }
                                         }
                                         if root.update-download-state == 4 : SecondaryButton {
                                             text: @tr("Install now");
-                                            width: root.phone ? 0px : 136px;
+                                            width: 136px;
                                             horizontal-stretch: root.phone ? 1 : 0;
                                             clicked => { root.install-update(); }
                                         }
                                         if root.update-download-state == 5 : SecondaryButton {
                                             text: @tr("Retry");
-                                            width: root.phone ? 0px : 136px;
+                                            width: 136px;
                                             horizontal-stretch: root.phone ? 1 : 0;
                                             clicked => { root.start-update-download(); }
                                         }
@@ -1216,7 +1216,7 @@ export component SettingsPage inherits Rectangle {
                         alignment: center;
                         SecondaryButton {
                             text: @tr("Open-source licenses");
-                            width: root.phone ? 0px : 220px;
+                            width: root.phone ? 200px : 220px;
                             horizontal-stretch: root.phone ? 1 : 0;
                             clicked => { root.open-licenses(); }
                         }

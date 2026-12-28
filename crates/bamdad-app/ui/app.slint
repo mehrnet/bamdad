@@ -75,7 +75,7 @@ component TopBar inherits Rectangle {
                 overflow: elide;
             }
             if root.update-available : UpdatePill {
-                compact: root.width < 390px || Theme.font-scale > 1.15;
+                compact: root.width < 430px || Theme.font-scale > 1.15;
                 version: root.update-version;
                 state: root.update-download-state;
                 progress: root.update-download-progress;
