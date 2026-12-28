@@ -3629,7 +3629,7 @@ export component AppWindow inherits Window {
     private property <length> workspace-max: 1440px;
     private property <length> workspace-pad: root.phone ? 0px : 10px;
     private property <length> workspace-gap: root.phone ? 0px : 10px;
-    private property <length> workspace-height: root.height - root.inset-top - root.inset-bottom - root.workspace-pad * 2;
+    private property <length> workspace-height: root.height - root.inset-top - root.inset-bottom - root.workspace-pad * 2 - (root.phone ? 56px : 0px);
     private property <length> workspace-width: Math.min(root.usable-width, root.workspace-max);
     private property <length> workspace-x: root.inset-left + (root.usable-width - root.workspace-width) / 2;
     private property <length> rail-width: root.tablet ? 184px : 202px;
