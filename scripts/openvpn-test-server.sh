@@ -137,7 +137,10 @@ if [[ -n "${BAMDAD_OVPN_TCP_IDLE_TIMEOUT:-}" ]]; then
 fi
 tcp_proxy_ready=true
 if [[ "${BAMDAD_OVPN_TCP:-1}" == "1" ]]; then
-  sed -e "s/^port .*/port $tcp_server_port/" -e 's/^proto .*/proto tcp/' \
+  # Bind only the host loopback alias the emulator maps 10.0.2.2 to. GitHub
+  # runners can have an outbound-proxy listener on 127.0.0.2:443, which makes
+  # a wildcard 0.0.0.0:443 bind fail with EADDRINUSE.
+  sed -e "s/^port .*/port $tcp_server_port\nlocal 127.0.0.1/" -e 's/^proto .*/proto tcp/' \
       -e 's/^dev tun.*/dev tun1/' \
       -e 's#^server .*#server 10.9.0.0 255.255.255.0#' \
       "$WORK/server.conf" > "$WORK/server-tcp.conf"

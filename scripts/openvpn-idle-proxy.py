@@ -84,6 +84,7 @@ def handle(client, target_host, target_port, idle_timeout):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--listen-host", default="127.0.0.1")
     parser.add_argument("--listen-port", type=int, default=443)
     parser.add_argument("--target-host", default="127.0.0.1")
     parser.add_argument("--target-port", type=int, default=4443)
@@ -92,10 +93,10 @@ def main():
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("0.0.0.0", args.listen_port))
+    listener.bind((args.listen_host, args.listen_port))
     listener.listen(16)
     print(
-        f"idle proxy 0.0.0.0:{args.listen_port} -> "
+        f"idle proxy {args.listen_host}:{args.listen_port} -> "
         f"{args.target_host}:{args.target_port} idle={args.idle_timeout}s",
         flush=True,
     )
