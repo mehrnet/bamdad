@@ -361,6 +361,9 @@ app_http_once() {
     done
     echo "$log"
 }
+if command -v tcpdump >/dev/null 2>&1; then
+    sudo timeout 25 tcpdump -i awg0 -n -l > "$OUT/awg0-tcpdump.txt" 2>&1 &
+fi
 echo 'native-app-http: requesting example.com from the app UID'
 APP_HTTP=$(app_http_once)
 echo "$APP_HTTP" | grep -E 'native-http-' | tail -2 || true
@@ -396,6 +399,15 @@ if [ -n "$NETCHECK" ]; then
         cat "$OUT/host-http.log" 2>/dev/null || true
         exit 1
     fi
+    FRESH_START=$(date +%s%3N)
+    if adb shell /data/local/tmp/bamdad-netcheck www.gstatic.com 80 2>&1 \
+        | tee "$OUT/netcheck-fresh.txt" | grep -q 'HTTP/1'; then
+        FRESH_END=$(date +%s%3N)
+        echo "native-fresh-dns-traffic-ok ms=$((FRESH_END - FRESH_START))"
+    else
+        echo 'native-fresh-dns-traffic-failed'
+        exit 1
+    fi
     if adb shell /data/local/tmp/bamdad-netcheck example.com 80 2>&1 \
         | tee "$OUT/netcheck.txt" | grep -q 'HTTP/1'; then
         echo 'native-traffic-ok'
@@ -405,6 +417,10 @@ if [ -n "$NETCHECK" ]; then
     fi
 else
     echo 'bamdad-netcheck not found; skipping native traffic assertion'
+fi
+if [ -f "$OUT/awg0-tcpdump.txt" ]; then
+    echo '--- awg0 tcpdump ---'
+    tail -120 "$OUT/awg0-tcpdump.txt" || true
 fi
 
 # Disconnect and verify the TUN is gone.

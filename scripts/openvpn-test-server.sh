@@ -208,6 +208,11 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 
-echo "OpenVPN server failed to start" >&2
+echo "OpenVPN server failed to start (udp=$udp_ready tcp=$tcp_ready tcp_proxy=$tcp_proxy_ready native=$native_ready)" >&2
 sudo cat "$WORK/server.log" >&2 || true
+if [[ -f "$WORK/server-tcp.log" ]]; then
+  echo "--- server-tcp.log ---" >&2
+  sudo cat "$WORK/server-tcp.log" >&2 || true
+fi
+sudo ss -ltnup 2>&1 | head -40 >&2 || true
 exit 1
