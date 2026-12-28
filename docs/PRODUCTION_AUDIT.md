@@ -106,6 +106,24 @@ closed when there is a test or a reproducible CI check for it.
   header, hidden traffic ticks skip sparkline path formatting, and the VPN
   notification caches its channel/bitmap icon and skips identical updates.
   Network capability callbacks are deduplicated before crossing JNI.
+- **Android AmneziaWG IPv6 and route handling.** IPv4-only AmneziaWG profiles
+  with `::/0` in `AllowedIPs` no longer install a blackholing `::/0 -> tun0`
+  route or leak IPv6 via `allowFamily`; the single-peer full-tunnel kill switch
+  is preserved from the original profile config. API 33+ tunnels use an
+  explicit `0.0.0.0/0` route plus `excludeRoute` bypass entries instead of
+  large complement route tables. Native smokes verify `::/0` is unreachable and
+  traffic flows with user-like settings.
+- **Android native tunnel DNS stays in the tunnel.** Endpoint bypass discovery
+  includes all profile endpoints and can collide with a tunnel DNS resolver
+  (`1.1.1.1`); both OpenVPN (bypass/core excludes) and WireGuard/AmneziaWG now
+  drop any bypass prefix that would exclude a configured tunnel DNS server.
+  User-like smokes seed `1.1.1.1/32` bypass plus default DNS and assert DNS and
+  HTTP work through the tunnel.
+- **Active native WireGuard/AmneziaWG probe identity.** Periodic pings no
+  longer probe the active selected native profile with its own peer key (which
+  moved the server endpoint to the probe and stalled the live tunnel); Kotlin
+  also rejects conflicting probe identities, and the AmneziaWG smoke server
+  gives probes a distinct peer identity (`10.77.77.3`).
 
 ## Fixed in v1.3.7
 

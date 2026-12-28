@@ -790,7 +790,11 @@ name, package, system/user apps or current selection. Emulator smoke tests
 verify the VPN lifecycle (sinkhole → tunnel → sinkhole), and the native
 WireGuard, AmneziaWG, OpenVPN, and IPSec smokes seed custom DNS and a bypass
 CIDR, then assert the VPN carries the DNS and leaves the bypass prefix on the
-physical link.
+physical link. User-like native smokes also cover default DNS (`1.1.1.1`) with
+an endpoint bypass collision, split-exclude mode, IPv4-only AmneziaWG profiles
+whose `AllowedIPs` include `::/0` (no IPv6 route/leak), API 33+
+`excludeRoute` handling, and fast app-UID HTTP while a userspace probe runs
+with a distinct peer identity.
 
 `KillSwitchService` is the only service advertising `android.net.VpnService`,
 so Android always-on starts the sinkhole deterministically instead of a

@@ -26,13 +26,24 @@ The UI may show `Connected` only while all applicable conditions hold:
      out without traffic), with profile
      transport flags (such as IPSec IPv6 transport and BYOD mode) passed to the
      actual protocol engine and every resolved WireGuard/AmneziaWG peer
-     endpoint excluded from its tunnel `AllowedIPs`. Periodic
-     captured-path HTTPS health checks run when Bamdad's own traffic is
-     captured (union coverage of the profile's full default route, including
-     `/1` split-default routes and AllowedIPs, measured before endpoint
-     exclusion or bypass subtraction while family-covering bypasses fail
-     closed); when split tunneling excludes Bamdad, protocol/freshness checks
-     cover the transport.
+     endpoint excluded from its tunnel `AllowedIPs`. WireGuard/AmneziaWG
+     routes, DNS servers, and the single-peer full-tunnel kill switch are
+     family-aware: a profile with no IPv6 interface address installs no IPv6
+     route or DNS (leaving IPv6 unconfigured so Android rejects it instead of
+     blackholing packets), and a single-peer full tunnel does not fall back to
+     `allowFamily` for an unconfigured family. Bypass routes never exclude a
+     configured tunnel DNS server, so DNS resolution always stays inside the
+     tunnel. On API 33+ full-tunnel AmneziaWG uses an explicit `0.0.0.0/0`
+     route plus `excludeRoute` entries. Periodic captured-path HTTPS health
+     checks run when Bamdad's own traffic is captured (union coverage of the
+     profile's full default route, including `/1` split-default routes and
+     AllowedIPs, measured before endpoint exclusion or bypass subtraction while
+     family-covering bypasses fail closed); when split tunneling excludes
+     Bamdad, protocol/freshness checks cover the transport. The active selected
+     native WireGuard/AmneziaWG profile is not probed with its own peer
+     identity while connected, and conflicting userspace probes are rejected,
+     because sharing that identity moves the server endpoint and blackholes the
+     live tunnel.
    - Desktop system proxy (not tunnel mode): OS proxy enable succeeds before
      Connected. If OS proxy setup fails, apps are not routed and the attempt
      fails visibly.
@@ -66,7 +77,9 @@ The UI may show `Connected` only while all applicable conditions hold:
 5. **IPv6 fails closed when the host has IPv6 connectivity.** Full tunnels
    must capture IPv6 or fail startup; health checks detect IPv6 leaving the
    physical interface. Split tunnels leave IPv6 on the physical path by
-   policy.
+   policy. Android native tunnels that have no IPv6 interface address install
+   no IPv6 route or DNS, so Android blocks IPv6 cleanly instead of capturing it
+   into a blackhole or leaking it through `allowFamily`.
 6. **Health monitoring is independent of UI attachment.** Android VPNs outlive
    the activity/UI; health failures stop the core/service and preserve the
    kill-switch state without requiring an attached Slint window.
