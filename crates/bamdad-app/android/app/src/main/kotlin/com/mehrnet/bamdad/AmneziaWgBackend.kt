@@ -1,6 +1,7 @@
 package com.mehrnet.bamdad
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -90,6 +91,16 @@ class AmneziaWgBackend(private val context: Context) : TunnelBackend {
             backend.setFullTunnelSinglePeer(
                 (capturesDefaultRoute || capturesDefaultIpv6) && parsed.peers.size == 1,
             )
+            val effectiveDns = parsed.`interface`.dnsServers
+                .mapNotNull { it.hostAddress }
+                .filter { it.isNotEmpty() }
+            val routeExcludes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                TunnelOptions.bypassKeepingDns(TunnelOptions.bypass, effectiveDns)
+                    .map { it.toString() }
+            } else {
+                emptyList()
+            }
+            backend.setRouteEmulation(capturesDefaultRoute, routeExcludes)
             appTrafficCaptured = capturesProfileApp(
                 parsed,
                 context.packageName,

@@ -105,6 +105,7 @@ object WireGuardConfig {
             val index = kept.indexOfFirst { it.trim().equals("[Interface]", ignoreCase = true) }
             if (index >= 0) kept.addAll(index + 1, options)
         }
+        filterUnavailableIpv6Dns(kept)
         val beforeBypass = allowedFamilies(kept)
         applyBypass(kept, TunnelOptions.bypassKeepingDns(bypass, configuredDns(kept)))
         val afterBypass = allowedFamilies(kept)
@@ -114,7 +115,6 @@ object WireGuardConfig {
         if (beforeBypass.second && !afterBypass.second) {
             throw IllegalArgumentException("bypass routes leave no IPv6 AllowedIPs for the tunnel")
         }
-        filterUnavailableIpv6Dns(kept)
         return kept.joinToString("\n")
     }
 

@@ -26,7 +26,9 @@ import org.amnezia.awg.util.NonNullForAll;
 
 import java.net.Inet6Address;
 import java.net.InetAddress;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -64,9 +66,18 @@ public final class GoBackend implements Backend {
     @Nullable private StatusCallback statusCallback;
     /** Mirrors the official single-peer full-tunnel kill switch for unconfigured families. */
     private volatile boolean fullTunnelSinglePeer = false;
+    /** Use an explicit IPv4 default route plus API 33 excludeRoute entries. */
+    private volatile boolean fullTunnelIpv4 = false;
+    @Nullable private volatile List<String> excludedRouteCidrs = Collections.emptyList();
 
     public void setFullTunnelSinglePeer(final boolean value) {
         fullTunnelSinglePeer = value;
+    }
+
+    public void setRouteEmulation(final boolean fullTunnelIpv4, @Nullable final List<String> excludedCidrs) {
+        this.fullTunnelIpv4 = fullTunnelIpv4;
+        this.excludedRouteCidrs =
+            excludedCidrs == null ? Collections.emptyList() : new ArrayList<>(excludedCidrs);
     }
 
     /**
@@ -421,6 +432,9 @@ public final class GoBackend implements Backend {
 
             boolean hasIpv4Route = false;
             boolean hasIpv6Route = false;
+            boolean addedIpv4Default = false;
+            final boolean useExcludeRoutes =
+                fullTunnelIpv4 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
             for (final Peer peer : config.getPeers()) {
                 for (final InetNetwork addr : peer.getAllowedIps()) {
                     final boolean ipv6 = addr.getAddress() instanceof Inet6Address;
@@ -434,10 +448,33 @@ public final class GoBackend implements Backend {
                             Log.d(TAG, "Skipping IPv6 route " + addr + " without an IPv6 interface address");
                             continue;
                         }
+                        builder.addRoute(addr.getAddress(), addr.getMask());
                     } else {
                         hasIpv4Route = true;
+                        if (useExcludeRoutes) {
+                            if (!addedIpv4Default) {
+                                builder.addRoute("0.0.0.0", 0);
+                                addedIpv4Default = true;
+                            }
+                        } else {
+                            builder.addRoute(addr.getAddress(), addr.getMask());
+                        }
                     }
-                    builder.addRoute(addr.getAddress(), addr.getMask());
+                }
+            }
+
+            if (useExcludeRoutes) {
+                for (final String cidr : excludedRouteCidrs) {
+                    final int slash = cidr.indexOf('/');
+                    if (slash <= 0) continue;
+                    try {
+                        final InetAddress address = InetAddress.getByName(cidr.substring(0, slash));
+                        if (address instanceof Inet6Address && !hasIpv6Address) continue;
+                        final int prefix = Integer.parseInt(cidr.substring(slash + 1));
+                        builder.excludeRoute(new IpPrefix(address, prefix));
+                    } catch (final Exception error) {
+                        Log.w(TAG, "Could not exclude bypass route " + cidr + ": " + error);
+                    }
                 }
             }
 
