@@ -207,6 +207,20 @@ if grep -q '::/0 -> :: tun0' "$OUT/connectivity.txt"; then
     echo 'ipv6-route-blackholes-tunnel'
     exit 1
 fi
+NETCHECK=$(find "${NETCHECK_DIR:-netcheck}" -type f -name 'bamdad-netcheck' -print -quit 2>/dev/null || true)
+if [ -n "$NETCHECK" ]; then
+    adb push "$NETCHECK" /data/local/tmp/bamdad-netcheck >/dev/null
+    adb shell chmod 755 /data/local/tmp/bamdad-netcheck
+    WARM_START=$(date +%s%3N)
+    if adb shell /data/local/tmp/bamdad-netcheck www.gstatic.com 80 2>&1 \
+        | tee "$OUT/netcheck-warmup.txt" | grep -q 'HTTP/1'; then
+        WARM_END=$(date +%s%3N)
+        echo "native-dns-warmup-ok ms=$((WARM_END - WARM_START))"
+    else
+        echo 'native-dns-warmup-failed'
+        exit 1
+    fi
+fi
 
 # Probe a stored AmneziaWG config while the live tunnel owns the VpnService.
 # Its endpoint must stay on the physical route and the Go netstack's UDP
@@ -387,10 +401,7 @@ if [ -n "$SECOND_HTTP_MS" ] && [ "$SECOND_HTTP_MS" -gt 6000 ]; then
 fi
 echo 'native-app-http-ok'
 
-NETCHECK=$(find "${NETCHECK_DIR:-netcheck}" -type f -name 'bamdad-netcheck' -print -quit 2>/dev/null || true)
 if [ -n "$NETCHECK" ]; then
-    adb push "$NETCHECK" /data/local/tmp/bamdad-netcheck >/dev/null
-    adb shell chmod 755 /data/local/tmp/bamdad-netcheck
     if adb shell /data/local/tmp/bamdad-netcheck 10.77.77.1 "$HTTP_PORT" 2>&1 \
         | tee "$OUT/netcheck-gateway.txt" | grep -q 'HTTP/1'; then
         echo 'native-gateway-traffic-ok'
