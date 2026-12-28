@@ -105,6 +105,11 @@ The UI may show `Connected` only while all applicable conditions hold:
    so log models sync whenever the visible Settings surface contains Logs, and
    update downloads enter a visible starting state immediately while serializing
    duplicate clicks and honoring pause/resume/cancel during preparation.
+   Hidden surfaces do no background UI work: hidden log lines only update the
+   buffer until the logs surface is shown, and the sparkline animation thread
+   sleeps until the Inspector graph is actually visible. Android update flows
+   never request package-install permission; they open the browser release
+   page, while desktop keeps the checksum-verified in-app updater.
 9. **Native callbacks are session-tokenized.** Android and desktop asynchronous
    responses must carry the session/generation that started them; newer
    attempts reject old status, error, consent, and forwarder events.

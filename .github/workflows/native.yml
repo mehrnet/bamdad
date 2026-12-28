@@ -311,6 +311,7 @@ jobs:
           echo "$MERGED"
           test -n "$MERGED"
           ./scripts/check-android-vpn-service.sh "$MERGED"
+          ./scripts/check-android-play-protect.sh "$MERGED"
       - name: Audit 16 KiB page alignment
         run: ./scripts/verify-android-16k.sh crates/bamdad-app/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk
       - uses: actions/upload-artifact@v7
