@@ -31,7 +31,9 @@ import org.amnezia.awg.config.Config
 import org.json.JSONObject
 import org.strongswan.android.logic.CharonVpnService
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.StringReader
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -114,6 +116,26 @@ class MainActivity : NativeActivity() {
             instance = null
         }
         super.onDestroy()
+    }
+
+    private fun readBackupText(uri: Uri): String {
+        val stream = contentResolver.openInputStream(uri)
+            ?: throw IOException("could not open backup file")
+        stream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_BACKUP_BYTES) {
+                    throw IOException("backup file is larger than 16 MB")
+                }
+                output.write(buffer, 0, read)
+            }
+            return output.toByteArray().toString(Charsets.UTF_8)
+        }
     }
 
     private fun startNetworkMonitor() {
@@ -204,25 +226,43 @@ class MainActivity : NativeActivity() {
         }
         if (requestCode == BACKUP_OPEN_REQUEST) {
             Log.i(TAG, "backup import picker result=$resultCode hasData=${data?.data != null}")
-            if (resultCode == RESULT_OK) {
-                val uri = data?.data
-                if (uri == null) {
-                    Log.w(TAG, "backup import: picker returned no URI")
-                    Toast.makeText(this, NativeLocale.string(this, R.string.backup_import_failed), Toast.LENGTH_SHORT).show()
-                } else {
-                    runCatching {
-                        contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.onSuccess { text ->
-                        Log.i(TAG, "backup import: read ${text?.length ?: -1} chars")
-                        if (text != null) nativeImportBackup(text)
+            if (resultCode != RESULT_OK) {
+                Log.i(TAG, "backup import: picker cancelled")
+                return
+            }
+            val uri = data?.data
+            if (uri == null) {
+                Log.w(TAG, "backup import: picker returned no URI")
+                Toast.makeText(this, NativeLocale.string(this, R.string.backup_import_failed), Toast.LENGTH_SHORT).show()
+                return
+            }
+            // Content providers can block on a cloud download; read off the UI
+            // thread and only enter Slint/JNI on the main looper.
+            Thread({
+                val result = runCatching { readBackupText(uri) }
+                Handler(Looper.getMainLooper()).post {
+                    result.onSuccess { text ->
+                        Log.i(TAG, "backup import: read ${text.length} chars")
+                        if (text.isBlank()) {
+                            Log.w(TAG, "backup import: selected file is empty")
+                            Toast.makeText(
+                                this,
+                                NativeLocale.string(this, R.string.backup_import_failed),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        } else {
+                            nativeImportBackup(text)
+                        }
                     }.onFailure { error ->
-                        Log.e(TAG, "backup import failed", error)
-                        Toast.makeText(this, NativeLocale.string(this, R.string.backup_import_failed), Toast.LENGTH_SHORT).show()
+                        Log.e(TAG, "backup import read failed", error)
+                        Toast.makeText(
+                            this,
+                            NativeLocale.string(this, R.string.backup_import_failed),
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }
-            } else {
-                Log.i(TAG, "backup import: picker cancelled")
-            }
+            }, "bamdad-backup-read").start()
             return
         }
         val qr = runCatching { IntentIntegrator.parseActivityResult(requestCode, resultCode, data) }
@@ -312,6 +352,7 @@ class MainActivity : NativeActivity() {
         private const val VPN_REQUEST_KILL = 1005
         private const val BACKUP_CREATE_REQUEST = 1006
         private const val BACKUP_OPEN_REQUEST = 1007
+        private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
         const val IMPORT_FILE_REQUEST = 1004
 
         @Volatile
@@ -835,7 +876,12 @@ class MainActivity : NativeActivity() {
             Handler(Looper.getMainLooper()).post {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
+                    // Chat/download providers often report `.json` files as
+                    // text/plain or application/octet-stream. Filtering by
+                    // application/json hid the backup completely on some
+                    // devices, so show all openable documents and validate the
+                    // contents in Rust.
+                    type = "*/*"
                 }
                 activity.startActivityForResult(intent, BACKUP_OPEN_REQUEST)
             }

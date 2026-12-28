@@ -25,7 +25,7 @@ dump_ui() {
 }
 
 adb install -r "$APK"
-adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS || true
+adb shell pm grant com.mehrnet.bamdad android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell settings put global anr_show_background 0 || true
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
@@ -45,17 +45,18 @@ test -n "$COMPONENT"
 adb logcat -c
 adb shell am start -W -n "$COMPONENT" >/dev/null
 ready=false
-for _ in $(seq 1 180); do
+for _ in $(seq 1 240); do
     if adb logcat -d -v brief | grep -q 'UI attached (Bamdad'; then
         ready=true
         break
     fi
     sleep 0.5
 done
+adb logcat -d -v time > "$OUT/startup-logcat.txt" || true
 if ! $ready; then
-    # Older debug artifacts predate the UI-attached marker; cold starts on the
-    # software emulator can still take a while.
-    sleep 30
+    echo 'app-ui-not-ready'
+    cat "$OUT/startup-logcat.txt" || true
+    exit 1
 fi
 
 echo '--- direct backup import (read + JNI + parse + confirm + save) ---'

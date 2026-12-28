@@ -519,6 +519,10 @@ struct ImportContext {
 }
 
 static IMPORT_CONTEXT: Mutex<Option<ImportContext>> = Mutex::new(None);
+/// A backup can arrive from Android's picker while the Slint UI is still
+/// starting (or while an activity is being recreated). Keep it until the next
+/// UI attaches instead of silently dropping the result.
+static PENDING_BACKUP_IMPORT: Mutex<Option<String>> = Mutex::new(None);
 
 fn set_import_context(
     ui: Weak<AppWindow>,
@@ -3637,6 +3641,14 @@ pub(crate) fn init_attached(
         "UI attached (Bamdad {})",
         env!("CARGO_PKG_VERSION")
     ));
+    let queued_backup = PENDING_BACKUP_IMPORT
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.take());
+    if let Some(text) = queued_backup {
+        log_backup_event("backup import: applying queued picker result");
+        import_backup_text(text);
+    }
 }
 
 fn set_last_network(ipv4: Option<&str>, ipv6: Option<&str>, country: Option<&str>) {
@@ -15552,6 +15564,7 @@ fn request_backup_import(
             log_backup_event(&format!("backup import: parse failed: {error}"));
             push_log(ui, logs, format!("backup import: {error}"));
             set_status(&ui, "Invalid backup");
+            show_toast(ui, "Invalid backup", 3);
             return;
         }
     };
@@ -15559,6 +15572,7 @@ fn request_backup_import(
         log_backup_event("backup import: blocked while connected");
         push_log(ui, logs, "disconnect before importing a backup".to_string());
         set_status(&ui, "Disconnect first");
+        show_toast(ui, "Disconnect first", 3);
         return;
     }
     if let Ok(current) = store.lock() {
@@ -15591,6 +15605,7 @@ fn apply_backup(
         log_backup_event("backup import: blocked while connected at confirm");
         push_log(ui, logs, "disconnect before importing a backup".to_string());
         set_status(&ui, "Disconnect first");
+        show_toast(ui, "Disconnect first", 3);
         return;
     }
     let (theme, accent, language, compact) = {
@@ -15847,14 +15862,40 @@ pub(crate) fn import_backup_text(text: String) {
             logs: context.logs.clone(),
         })
     }) else {
-        log_backup_event("backup import: ignored; UI import context is not ready");
+        log_backup_event("backup import: queued; UI import context is not ready");
+        if let Ok(mut pending) = PENDING_BACKUP_IMPORT.lock() {
+            *pending = Some(text);
+        }
         return;
     };
     let Some(ui) = context.ui.upgrade() else {
-        log_backup_event("backup import: ignored; UI is gone");
+        log_backup_event("backup import: queued; UI is gone");
+        if let Ok(mut pending) = PENDING_BACKUP_IMPORT.lock() {
+            *pending = Some(text);
+        }
         return;
     };
     request_backup_import(&ui, &context.store, &context.pings, &context.logs, text);
+}
+
+pub(crate) fn backup_import_read_failed(error: String) {
+    log_backup_event(&format!("backup import: {error}"));
+    let Some(context) = IMPORT_CONTEXT.lock().ok().and_then(|slot| {
+        slot.as_ref().map(|context| ImportContext {
+            ui: context.ui.clone(),
+            store: context.store.clone(),
+            pings: context.pings.clone(),
+            logs: context.logs.clone(),
+        })
+    }) else {
+        return;
+    };
+    let Some(ui) = context.ui.upgrade() else {
+        return;
+    };
+    push_log(&ui, &context.logs, format!("backup import: {error}"));
+    set_status(&ui, "Invalid backup");
+    show_toast(&ui, "Invalid backup", 3);
 }
 
 fn share_raw_logs(ui: &AppWindow, logs: &LogBuffer) {

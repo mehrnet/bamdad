@@ -799,7 +799,9 @@ mod android {
             let text: String = match env.get_string(&text) {
                 Ok(value) => value.into(),
                 Err(error) => {
-                    crate::logcat(&format!("backup import: JNI string read failed: {error}"));
+                    controller::backup_import_read_failed(format!(
+                        "could not read backup text from Android: {error}"
+                    ));
                     return;
                 }
             };
