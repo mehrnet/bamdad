@@ -125,16 +125,8 @@ assert store["settings"]["theme"] == "black", store["settings"].get("theme")
 print("backup-direct-import-ok")
 PY
 
-echo '--- document picker selects and imports the JSON backup ---'
-adb logcat -c
-adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
-    --ez openBackupPicker true >/dev/null
-sleep 3
-dump_ui backup-picker
-adb exec-out screencap -p > "$OUT/backup-picker.png"
-adb shell dumpsys activity activities 2>/dev/null \
-    | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
-if ! python3 - "$OUT/backup-picker.xml" > "$OUT/backup-picker.txt" <<'PY'
+parse_picker_candidates() {
+    python3 - "$1" > "$OUT/backup-picker.txt" <<'PY'
 import pathlib
 import re
 import sys
@@ -164,10 +156,59 @@ if not any("bamdad-backup-smoke.json" in text for text in texts) or not coords:
 for x, y in coords:
     print("coord", x, y)
 PY
-then
-    cat "$OUT/backup-picker.txt" || true
-    echo 'backup-picker-file-not-visible'
-    exit 1
+}
+
+ui_center() {
+    python3 - "$1" "$2" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+path, needle = sys.argv[1], sys.argv[2]
+root = ET.parse(path).getroot()
+for node in root.iter("node"):
+    values = [(node.get("text") or "").strip(), (node.get("content-desc") or "").strip()]
+    if needle not in values:
+        continue
+    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+    if match:
+        x1, y1, x2, y2 = map(int, match.groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+}
+
+echo '--- document picker selects and imports the JSON backup ---'
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --ez openBackupPicker true >/dev/null
+sleep 3
+dump_ui backup-picker
+adb exec-out screencap -p > "$OUT/backup-picker.png"
+adb shell dumpsys activity activities 2>/dev/null \
+    | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
+if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
+    echo 'picker-recent-missing-file; navigating to Download'
+    ROOTS=$(ui_center "$OUT/backup-picker.xml" "Show roots")
+    test -n "$ROOTS"
+    adb shell input tap $ROOTS
+    sleep 1
+    dump_ui backup-roots
+    INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Internal storage")
+    test -n "$INTERNAL"
+    adb shell input tap $INTERNAL
+    sleep 1
+    dump_ui backup-storage
+    DOWNLOAD=$(ui_center "$OUT/backup-storage.xml" "Download")
+    test -n "$DOWNLOAD"
+    adb shell input tap $DOWNLOAD
+    sleep 1
+    dump_ui backup-picker
+    if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
+        cat "$OUT/backup-picker.txt" || true
+        echo 'backup-picker-file-not-visible'
+        exit 1
+    fi
 fi
 cat "$OUT/backup-picker.txt"
 grep '^coord ' "$OUT/backup-picker.txt" | awk '{print $2 " " $3}' > "$OUT/picker-coords.txt"
