@@ -3641,13 +3641,9 @@ pub(crate) fn init_attached(
         "UI attached (Bamdad {})",
         env!("CARGO_PKG_VERSION")
     ));
-    let queued_backup = PENDING_BACKUP_IMPORT
-        .lock()
-        .ok()
-        .and_then(|mut pending| pending.take());
-    if let Some(text) = queued_backup {
+    if let Some(text) = take_pending_backup_import() {
         log_backup_event("backup import: applying queued picker result");
-        import_backup_text(text);
+        request_backup_import(ui, &store, &pings, &logs, text);
     }
 }
 
@@ -15853,6 +15849,19 @@ fn pick_backup_file() {
     crate::open_backup_file();
 }
 
+fn queue_pending_backup_import(text: String) {
+    if let Ok(mut pending) = PENDING_BACKUP_IMPORT.lock() {
+        *pending = Some(text);
+    }
+}
+
+fn take_pending_backup_import() -> Option<String> {
+    PENDING_BACKUP_IMPORT
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.take())
+}
+
 pub(crate) fn import_backup_text(text: String) {
     let Some(context) = IMPORT_CONTEXT.lock().ok().and_then(|slot| {
         slot.as_ref().map(|context| ImportContext {
@@ -15863,19 +15872,34 @@ pub(crate) fn import_backup_text(text: String) {
         })
     }) else {
         log_backup_event("backup import: queued; UI import context is not ready");
-        if let Ok(mut pending) = PENDING_BACKUP_IMPORT.lock() {
-            *pending = Some(text);
-        }
+        queue_pending_backup_import(text);
         return;
     };
-    let Some(ui) = context.ui.upgrade() else {
-        log_backup_event("backup import: queued; UI is gone");
-        if let Ok(mut pending) = PENDING_BACKUP_IMPORT.lock() {
-            *pending = Some(text);
+    // Android calls this from the Java main thread while Slint's UI lives on
+    // its own event-loop thread. Upgrading the UI weak directly here fails
+    // there (and used to drop the import silently), so always dispatch through
+    // the Slint event loop just like QR/native-config results do.
+    let slot = Arc::new(Mutex::new(Some(text)));
+    let slot_for_ui = slot.clone();
+    let result = slint::invoke_from_event_loop(move || {
+        let text = slot_for_ui
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        let Some(text) = text else { return };
+        let Some(ui) = context.ui.upgrade() else {
+            log_backup_event("backup import: queued; UI is gone");
+            queue_pending_backup_import(text);
+            return;
+        };
+        request_backup_import(&ui, &context.store, &context.pings, &context.logs, text);
+    });
+    if result.is_err() {
+        log_backup_event("backup import: queued; Slint event loop is not ready");
+        if let Some(text) = slot.lock().ok().and_then(|mut slot| slot.take()) {
+            queue_pending_backup_import(text);
         }
-        return;
-    };
-    request_backup_import(&ui, &context.store, &context.pings, &context.logs, text);
+    }
 }
 
 pub(crate) fn backup_import_read_failed(error: String) {
@@ -15890,12 +15914,12 @@ pub(crate) fn backup_import_read_failed(error: String) {
     }) else {
         return;
     };
-    let Some(ui) = context.ui.upgrade() else {
-        return;
-    };
-    push_log(&ui, &context.logs, format!("backup import: {error}"));
-    set_status(&ui, "Invalid backup");
-    show_toast(&ui, "Invalid backup".to_string(), 3);
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(ui) = context.ui.upgrade() else { return };
+        push_log(&ui, &context.logs, format!("backup import: {error}"));
+        set_status(&ui, "Invalid backup");
+        show_toast(&ui, "Invalid backup".to_string(), 3);
+    });
 }
 
 fn share_raw_logs(ui: &AppWindow, logs: &LogBuffer) {
