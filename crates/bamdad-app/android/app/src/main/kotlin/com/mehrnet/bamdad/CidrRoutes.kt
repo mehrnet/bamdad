@@ -42,6 +42,15 @@ object CidrRoutes {
         }
     }
 
+    /** True when [outer] covers the entire [inner] prefix. */
+    fun contains(outer: Cidr, inner: Cidr): Boolean {
+        if (outer.ipv6 != inner.ipv6) return false
+        val bits = if (outer.ipv6) 128 else 32
+        val outerRange = range(outer, bits) ?: return false
+        val innerRange = range(inner, bits) ?: return false
+        return innerRange.first >= outerRange.first && innerRange.second <= outerRange.second
+    }
+
     /** [base] minus every [excludes] prefix that overlaps it. */
     fun subtract(base: Cidr, excludes: List<Cidr>): List<Cidr> {
         val bits = if (base.ipv6) 128 else 32

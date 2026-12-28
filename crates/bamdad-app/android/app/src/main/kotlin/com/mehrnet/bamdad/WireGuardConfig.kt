@@ -106,7 +106,7 @@ object WireGuardConfig {
             if (index >= 0) kept.addAll(index + 1, options)
         }
         val beforeBypass = allowedFamilies(kept)
-        applyBypass(kept, bypass)
+        applyBypass(kept, TunnelOptions.bypassKeepingDns(bypass, configuredDns(kept)))
         val afterBypass = allowedFamilies(kept)
         if (beforeBypass.first && !afterBypass.first) {
             throw IllegalArgumentException("bypass routes leave no IPv4 AllowedIPs for the tunnel")
@@ -146,9 +146,23 @@ object WireGuardConfig {
             val replacement = if (ipv4.isEmpty()) "1.1.1.1" else ipv4.joinToString(", ")
             lines[index] = line.substringBefore('=') + "= $replacement"
             MainActivity.nativeLog(
-                "BamdadAmnezia: filtered IPv6 DNS without IPv6 AllowedIPs -> $replacement",
+                "BamdadAmnezia: filtered IPv6 DNS without IPv6 interface/route -> $replacement",
             )
         }
+    }
+
+    /** DNS server literals configured in [Interface], including overrides. */
+    private fun configuredDns(lines: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("DNS", ignoreCase = true) || !trimmed.contains('=')) continue
+            for (value in trimmed.substringAfter('=').split(',')) {
+                val address = value.trim()
+                if (address.isNotEmpty()) out.add(address)
+            }
+        }
+        return out
     }
 
     /** Whether the config has any parsed IPv4/IPv6 AllowedIPs entries. */

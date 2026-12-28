@@ -272,6 +272,7 @@ class OpenVpnService : VpnService() {
             }
 
             val modernExclude = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            val routeEntries = mutableListOf<Triple<String, Int, Boolean>>()
             val routes = json.optJSONArray("routes") ?: JSONArray()
             for (index in 0 until routes.length()) {
                 val entry = routes.optJSONObject(index) ?: continue
@@ -280,15 +281,45 @@ class OpenVpnService : VpnService() {
                 if (ipv6) sawIpv6 = true
                 val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
                 CidrRoutes.parse("$address/$prefix")?.let { pushedRoutes.add(it) }
+                routeEntries.add(Triple(address, prefix, ipv6))
+            }
+
+            val pushedDns = mutableListOf<String>()
+            if (TunnelOptions.dns.isEmpty()) {
+                val dns = json.optJSONArray("dns") ?: JSONArray()
+                for (index in 0 until dns.length()) {
+                    val address = dns.optString(index)
+                    if (address.isBlank()) continue
+                    if (!sawIpv6 && address.contains(':')) {
+                        Log.w(TAG, "skipping pushed IPv6 DNS $address without an IPv6 route")
+                        continue
+                    }
+                    pushedDns.add(address)
+                }
+            }
+            val effectiveDns = when {
+                TunnelOptions.dns.isNotEmpty() -> TunnelOptions.dns
+                pushedDns.isNotEmpty() -> pushedDns
+                else -> buildList {
+                    add("1.1.1.1")
+                    add("8.8.8.8")
+                    if (sawIpv6) add("2606:4700:4700::1111")
+                }
+            }
+            val dnsCidrs = effectiveDns.mapNotNull { CidrRoutes.parse(it.trim()) }
+            fun coversDns(cidr: Cidr): Boolean =
+                dnsCidrs.any { address -> CidrRoutes.contains(cidr, address) }
+            val bypass = TunnelOptions.bypassKeepingDns(TunnelOptions.bypass, effectiveDns)
+            for ((address, prefix, _) in routeEntries) {
                 // API 33 subtracts bypass ranges directly. Older releases have
                 // no excludeRoute, so every pushed route is cut into its
                 // complement prefixes first. Country lists are large, so the
                 // exclude path matters for connect time and the route table.
                 try {
-                    if (modernExclude || TunnelOptions.bypass.isEmpty()) {
+                    if (modernExclude || bypass.isEmpty()) {
                         builder.addRoute(InetAddress.getByName(address), prefix)
                     } else {
-                        for (route in TunnelOptions.bypassRoutes("$address/$prefix")) {
+                        for (route in TunnelOptions.bypassRoutes("$address/$prefix", bypass)) {
                             builder.addRoute(InetAddress.getByName(route.address), route.prefix)
                         }
                     }
@@ -298,7 +329,7 @@ class OpenVpnService : VpnService() {
             }
 
             if (modernExclude) {
-                for (cidr in TunnelOptions.bypass) {
+                for (cidr in bypass) {
                     if (cidr.ipv6 && !sawIpv6) continue
                     try {
                         builder.excludeRoute(IpPrefix(InetAddress.getByName(cidr.address), cidr.prefix))
@@ -316,6 +347,11 @@ class OpenVpnService : VpnService() {
                     val address = entry.optString("addr")
                     val ipv6 = entry.optBoolean("ipv6")
                     val prefix = entry.optInt("prefix", if (ipv6) 128 else 32)
+                    val cidr = CidrRoutes.parse("$address/$prefix")
+                    if (cidr != null && coversDns(cidr)) {
+                        Log.i(TAG, "keeping core exclude $cidr inside tunnel for DNS")
+                        continue
+                    }
                     try {
                         builder.excludeRoute(IpPrefix(InetAddress.getByName(address), prefix))
                     } catch (error: Throwable) {
@@ -326,14 +362,7 @@ class OpenVpnService : VpnService() {
 
             var dnsConfigured = false
             if (TunnelOptions.dns.isEmpty()) {
-                val dns = json.optJSONArray("dns") ?: JSONArray()
-                for (index in 0 until dns.length()) {
-                    val address = dns.optString(index)
-                    if (address.isBlank()) continue
-                    if (!sawIpv6 && address.contains(':')) {
-                        Log.w(TAG, "skipping pushed IPv6 DNS $address without an IPv6 route")
-                        continue
-                    }
+                for (address in pushedDns) {
                     try {
                         builder.addDnsServer(InetAddress.getByName(address))
                         configuredDns.add(address)

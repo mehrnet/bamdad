@@ -88,10 +88,32 @@ object TunnelOptions {
     }
 
     /** [base] with every bypassed range cut out of it. */
-    fun bypassRoutes(base: String): List<Cidr> {
+    fun bypassRoutes(base: String): List<Cidr> = bypassRoutes(base, bypass)
+
+    fun bypassRoutes(base: String, bypass: List<Cidr>): List<Cidr> {
         val parsed = CidrRoutes.parse(base) ?: return emptyList()
         if (bypass.isEmpty()) return listOf(parsed)
         return CidrRoutes.subtractKeeping(parsed, bypass)
+    }
+
+    /**
+     * [bypass] without any prefix that would exclude one of the tunnel's own
+     * DNS servers. Profile endpoints are kept outside the tunnel so probes can
+     * reach them physically, but if a subscription endpoint happens to equal a
+     * resolver (for example 1.1.1.1) bypassing it breaks DNS for the whole
+     * device. Tunnel DNS always stays inside the tunnel.
+     */
+    fun bypassKeepingDns(bypass: List<Cidr>, dns: List<String>): List<Cidr> {
+        if (bypass.isEmpty() || dns.isEmpty()) return bypass
+        val dnsCidrs = dns.mapNotNull { CidrRoutes.parse(it.trim()) }
+        if (dnsCidrs.isEmpty()) return bypass
+        val kept = bypass.filterNot { prefix ->
+            dnsCidrs.any { address -> CidrRoutes.contains(prefix, address) }
+        }
+        if (kept.size != bypass.size) {
+            Log.i(TAG, "keeping ${bypass.size - kept.size} bypass prefix(es) inside tunnel for DNS")
+        }
+        return kept
     }
 
     /** Selected packages with blanks and Bamdad's own package removed. */
