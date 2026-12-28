@@ -218,7 +218,8 @@ echo 'backup-picker-file-visible-ok'
 adb logcat -c
 picker_opened=false
 while read -r x y; do
-    adb shell input tap "$x" "$y"
+    # Keep adb from consuming the coordinate file on stdin.
+    adb shell input tap "$x" "$y" < /dev/null
     for _ in $(seq 1 12); do
         if adb logcat -d -v brief | grep -q 'backup import picker result'; then
             picker_opened=true
