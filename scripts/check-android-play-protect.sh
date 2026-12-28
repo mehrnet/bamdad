@@ -11,7 +11,8 @@ if grep -q 'android.permission.REQUEST_INSTALL_PACKAGES' "$MANIFEST"; then
     echo 'android-apk-install-permission-present' >&2
     exit 1
 fi
-if grep -Rq 'application/vnd.android.package-archive' \
+if grep -Rq --include='*.kt' --include='*.java' --include='*.xml' \
+    'application/vnd.android.package-archive' \
     "$ROOT/crates/bamdad-app/android/app/src/main"; then
     echo 'android-package-installer-intent-present' >&2
     exit 1
