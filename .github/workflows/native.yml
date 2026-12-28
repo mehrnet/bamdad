@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: "Build only the Android debug APK and network checker"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +22,7 @@ jobs:
   test:
     name: Core tests
     runs-on: ubuntu-latest
+    if: ${{ !inputs.android_only }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -52,6 +58,7 @@ jobs:
 
   desktop:
     name: Desktop (${{ matrix.artifact }})
+    if: ${{ !inputs.android_only }}
     runs-on: ${{ matrix.os == 'macos-15' && ((github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest') || matrix.os }}
     strategy:
       fail-fast: false
@@ -361,6 +368,7 @@ jobs:
 
   tun-helper:
     name: Desktop TUN helper (linux-x86_64)
+    if: ${{ !inputs.android_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -378,6 +386,7 @@ jobs:
 
   desktop-tunnel:
     name: Desktop tunnel end-to-end (linux-x86_64)
+    if: ${{ !inputs.android_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -404,6 +413,7 @@ jobs:
 
   macos-tun-helper:
     name: Desktop TUN helper (macos-aarch64)
+    if: ${{ !inputs.android_only }}
     runs-on: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 25
     steps:
