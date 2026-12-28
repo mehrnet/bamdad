@@ -184,6 +184,8 @@ export component SettingsPage inherits Rectangle {
     in property <bool> phone;
     in property <bool> mobile;
     in property <bool> rail: false;
+    in property <bool> floating: false;
+    in property <length> max-height: 100%;
     in property <int> category: 1;
     in property <string> app-version;
     in property <bool> update-available: false;
@@ -267,8 +269,19 @@ export component SettingsPage inherits Rectangle {
     callback import-backup();
 
     width: 100%;
-    height: 100%;
-    background: transparent;
+    vertical-stretch: 0;
+    // On desktop/tablet the floating settings panel hugs its content instead
+    // of stretching to the bottom of the window, while still scrolling when
+    // a page is taller than the available workspace height. Phones keep the
+    // full-height scrolling settings list.
+    height: root.rail
+        ? Math.min(root.max-height, content-scroll.content-height)
+        : 100%;
+    background: root.floating ? Theme.bg-raised : transparent;
+    border-radius: root.floating ? 14px : 0px;
+    border-width: root.floating ? 1px : 0px;
+    border-color: Theme.border;
+    clip: root.floating;
 
     function persist() -> bool {
         return root.save-settings(
@@ -287,8 +300,9 @@ export component SettingsPage inherits Rectangle {
         );
     }
 
-    ScrollView {
+    content-scroll := ScrollView {
         width: Math.min(parent.width, 760px);
+        height: parent.height;
         x: (parent.width - self.width) / 2;
         content-y <=> root.scroll-y;
         content-width: self.visible-width;
@@ -990,6 +1004,18 @@ export component SettingsPage inherits Rectangle {
                                 wrap: word-wrap;
                             }
                         }
+                        if root.logs.length == 0 : Text {
+                            text: @tr("No log entries yet. Connection and tunnel activity will appear here.");
+                            color: Theme.muted;
+                            font-size: 12px * Theme.font-scale;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                            x: 16px;
+                            y: 0px;
+                            width: parent.width - 32px;
+                            height: parent.height;
+                        }
                     }
                     HorizontalLayout {
                         spacing: 8px;
@@ -1058,89 +1084,117 @@ export component SettingsPage inherits Rectangle {
                         name: "OpenVPN";
                         version: root.openvpn-version;
                     }
-                    if root.update-available : Rectangle {
-                        height: root.update-download-state == 0 ? 76px : 124px;
-                        border-radius: 8px;
-                        background: Theme.accent-soft;
-                        border-width: 1px;
-                        border-color: Theme.accent;
+                    if root.update-available : HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: Math.min(parent.width, 520px);
+                            border-radius: 12px;
+                            background: Theme.accent-soft;
+                            border-width: 1px;
+                            border-color: Theme.accent;
 
-                        VerticalLayout {
-                            padding: 9px;
-                            spacing: 6px;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                alignment: center;
 
-                            Text {
-                                text: @tr("Bamdad {} is available", root.update-version);
-                                color: Theme.text;
-                                font-size: 12px * Theme.font-scale;
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            if root.update-download-state == 0 : HorizontalLayout {
-                                spacing: 6px;
-                                SecondaryButton {
-                                    text: @tr("Download and install");
-                                    horizontal-stretch: 1;
-                                    clicked => { root.start-update-download(); }
-                                }
-                                SecondaryButton {
-                                    width: 104px;
-                                    text: @tr("Release page");
-                                    clicked => { root.open-update(); }
-                                }
-                            }
-                            if root.update-download-state != 0 : VerticalLayout {
-                                spacing: 4px;
-
-                                Rectangle {
-                                    height: 4px;
-                                    border-radius: 2px;
-                                    background: Theme.surface-3;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-
-                                    Rectangle {
-                                        width: Math.max(0px, Math.min(parent.width - 2px, (parent.width - 2px) * root.update-download-progress));
-                                        height: 2px;
-                                        x: 1px;
-                                        y: 1px;
-                                        border-radius: 1px;
-                                        background: Theme.accent;
-                                    }
-                                }
-                                Text {
-                                    text: root.update-download-text;
-                                    color: Theme.text-2;
-                                    font-size: 10px * Theme.font-scale;
-                                    overflow: elide;
-                                }
                                 HorizontalLayout {
-                                    spacing: 6px;
-                                    if root.update-download-state == 1 : SecondaryButton {
-                                        text: @tr("Pause");
-                                        horizontal-stretch: 1;
-                                        clicked => { root.pause-update-download(); }
+                                    alignment: center;
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+                                    Image {
+                                        width: 16px;
+                                        height: 16px;
+                                        source: @image-url("icons/download.svg");
+                                        colorize: Theme.accent;
                                     }
-                                    if root.update-download-state == 2 : SecondaryButton {
-                                        text: @tr("Resume");
-                                        horizontal-stretch: 1;
-                                        clicked => { root.resume-update-download(); }
+                                    Text {
+                                        text: @tr("Bamdad {} is available", root.update-version);
+                                        color: Theme.text;
+                                        font-size: 13px * Theme.font-scale;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
                                     }
-                                    if root.update-download-state == 4 : SecondaryButton {
-                                        text: @tr("Install now");
-                                        horizontal-stretch: 1;
-                                        clicked => { root.install-update(); }
-                                    }
-                                    if root.update-download-state == 5 : SecondaryButton {
-                                        text: @tr("Retry");
-                                        horizontal-stretch: 1;
+                                }
+                                if root.update-download-state == 0 : HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+                                    SecondaryButton {
+                                        text: @tr("Download and install");
+                                        width: root.phone ? 0px : 190px;
+                                        horizontal-stretch: root.phone ? 1 : 0;
                                         clicked => { root.start-update-download(); }
                                     }
                                     SecondaryButton {
-                                        width: 84px;
-                                        text: @tr("Cancel");
-                                        clicked => { root.cancel-update-download(); }
+                                        text: @tr("Release page");
+                                        width: root.phone ? 0px : 112px;
+                                        horizontal-stretch: root.phone ? 1 : 0;
+                                        clicked => { root.open-update(); }
+                                    }
+                                }
+                                if root.update-download-state != 0 : VerticalLayout {
+                                    spacing: 8px;
+                                    alignment: center;
+
+                                    Rectangle {
+                                        width: 100%;
+                                        height: 4px;
+                                        border-radius: 2px;
+                                        background: Theme.surface-3;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+
+                                        Rectangle {
+                                            width: Math.max(0px, Math.min(parent.width - 2px, (parent.width - 2px) * root.update-download-progress));
+                                            height: 2px;
+                                            x: 1px;
+                                            y: 1px;
+                                            border-radius: 1px;
+                                            background: Theme.accent;
+                                        }
+                                    }
+                                    Text {
+                                        text: root.update-download-text;
+                                        color: Theme.text-2;
+                                        font-size: 11px * Theme.font-scale;
+                                        horizontal-alignment: center;
+                                        width: 100%;
+                                        overflow: elide;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: 8px;
+                                        if root.update-download-state == 1 : SecondaryButton {
+                                            text: @tr("Pause");
+                                            width: root.phone ? 0px : 136px;
+                                            horizontal-stretch: root.phone ? 1 : 0;
+                                            clicked => { root.pause-update-download(); }
+                                        }
+                                        if root.update-download-state == 2 : SecondaryButton {
+                                            text: @tr("Resume");
+                                            width: root.phone ? 0px : 136px;
+                                            horizontal-stretch: root.phone ? 1 : 0;
+                                            clicked => { root.resume-update-download(); }
+                                        }
+                                        if root.update-download-state == 4 : SecondaryButton {
+                                            text: @tr("Install now");
+                                            width: root.phone ? 0px : 136px;
+                                            horizontal-stretch: root.phone ? 1 : 0;
+                                            clicked => { root.install-update(); }
+                                        }
+                                        if root.update-download-state == 5 : SecondaryButton {
+                                            text: @tr("Retry");
+                                            width: root.phone ? 0px : 136px;
+                                            horizontal-stretch: root.phone ? 1 : 0;
+                                            clicked => { root.start-update-download(); }
+                                        }
+                                        SecondaryButton {
+                                            width: 96px;
+                                            text: @tr("Cancel");
+                                            clicked => { root.cancel-update-download(); }
+                                        }
                                     }
                                 }
                             }
@@ -1158,10 +1212,10 @@ export component SettingsPage inherits Rectangle {
                         wrap: word-wrap;
                     }
                     HorizontalLayout {
-                        spacing: 8px;
+                        alignment: center;
                         SecondaryButton {
                             text: @tr("Open-source licenses");
-                            width: 200px;
+                            width: root.phone ? 0px : 220px;
                             horizontal-stretch: root.phone ? 1 : 0;
                             clicked => { root.open-licenses(); }
                         }

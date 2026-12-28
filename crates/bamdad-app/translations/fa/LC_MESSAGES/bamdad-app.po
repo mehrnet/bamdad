@@ -927,3 +927,12 @@ msgstr "مدت ذخیره DNS (ثانیه)"
 
 msgid "Clear DNS cache"
 msgstr "پاک کردن ذخیره DNS"
+
+msgid "Starting download…"
+msgstr "در حال شروع دانلود…"
+
+msgid "Starting..."
+msgstr "در حال شروع..."
+
+msgid "No log entries yet. Connection and tunnel activity will appear here."
+msgstr "هنوز هیچ لاگی ثبت نشده است. فعالیت اتصال و تونل اینجا نمایش داده می‌شود."

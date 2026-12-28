@@ -280,10 +280,15 @@ export component UpdatePill inherits Rectangle {
                             : "";
 
     private property <int> percent: Math.round(root.progress * 100);
+    // The release metadata and checksum lookup run before the first byte, so
+    // show an explicit starting state instead of a 0% pill that looks idle.
+    private property <bool> starting: root.state == 1 && root.percent <= 0;
     private property <string> label: root.state == 0
         ? (root.compact ? @tr("Update") : @tr("New update"))
         : root.state == 1
-            ? (root.compact ? @tr("{}%", root.percent) : @tr("Downloading {}%", root.percent))
+            ? (root.starting
+                ? (root.compact ? "" : @tr("Starting..."))
+                : (root.compact ? @tr("{}%", root.percent) : @tr("Downloading {}%", root.percent)))
             : root.state == 2
                 ? (root.compact ? @tr("Paused") : @tr("Paused {}%", root.percent))
                 : root.state == 3
@@ -346,7 +351,7 @@ export component UpdatePill inherits Rectangle {
         alignment: center;
         cross-axis-alignment: center;
 
-        if root.state == 3 : LoadingSpinner {
+        if root.state == 3 || root.starting : LoadingSpinner {
             spinner-size: 12px;
             tint: Theme.update;
         }

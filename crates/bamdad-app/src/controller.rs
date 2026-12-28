@@ -5914,6 +5914,11 @@ static UPDATE_DOWNLOAD: Mutex<Option<UpdateDownloadRecord>> = Mutex::new(None);
 static UPDATE_DOWNLOAD_PAUSED: AtomicBool = AtomicBool::new(false);
 static UPDATE_DOWNLOAD_CANCELLED: AtomicBool = AtomicBool::new(false);
 static UPDATE_DOWNLOAD_RUNNING: AtomicBool = AtomicBool::new(false);
+/// True while release metadata/checksum preparation runs before the first
+/// byte. Prevents repeated clicks from spawning parallel prepare threads.
+static UPDATE_DOWNLOAD_STARTING: AtomicBool = AtomicBool::new(false);
+/// Invalidates in-flight preparation when the user cancels or restarts.
+static UPDATE_DOWNLOAD_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn update_download_path() -> std::path::PathBuf {
     paths::data_dir().join("update-download.json")
@@ -5988,26 +5993,53 @@ fn download_progress_text(downloaded: u64, total: u64, prefix: &str) -> String {
 }
 
 fn start_update_download_async() {
+    if UPDATE_DOWNLOAD_STARTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let generation = UPDATE_DOWNLOAD_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    UPDATE_DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
+    UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+    // Show progress feedback before the release/checksum fetch: a slow
+    // network must not leave the button looking unclicked.
+    publish_download_ui(1, 0.0, crate::i18n::tr("Starting download…"));
     std::thread::spawn(move || {
         let result = prepare_download();
-        let _ = slint::invoke_from_event_loop(move || match result {
-            Ok(record) => {
-                if let Some(old) = UPDATE_DOWNLOAD.lock().unwrap().as_ref() {
-                    if old.version != record.version {
-                        let _ = std::fs::remove_file(update_download_part_path(&old.asset));
-                        let _ = std::fs::remove_file(update_download_final_path(&old.asset));
+        let _ = slint::invoke_from_event_loop(move || {
+            if UPDATE_DOWNLOAD_GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            UPDATE_DOWNLOAD_STARTING.store(false, Ordering::SeqCst);
+            if UPDATE_DOWNLOAD_CANCELLED.load(Ordering::SeqCst) {
+                return;
+            }
+            match result {
+                Ok(record) => {
+                    if let Some(old) = UPDATE_DOWNLOAD.lock().unwrap().as_ref() {
+                        if old.version != record.version {
+                            let _ = std::fs::remove_file(update_download_part_path(&old.asset));
+                            let _ = std::fs::remove_file(update_download_final_path(&old.asset));
+                        }
+                    }
+                    let paused = UPDATE_DOWNLOAD_PAUSED.load(Ordering::SeqCst);
+                    let mut stored = record.clone();
+                    stored.paused = paused;
+                    *UPDATE_DOWNLOAD.lock().unwrap() = Some(stored.clone());
+                    save_download_record(&Some(stored));
+                    if paused {
+                        publish_download_ui(
+                            2,
+                            0.0,
+                            download_progress_text(0, record.total, "Paused · "),
+                        );
+                    } else {
+                        publish_download_ui(1, 0.0, crate::i18n::tr("Starting download…"));
+                        spawn_update_download_worker(record);
                     }
                 }
-                UPDATE_DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
-                UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
-                *UPDATE_DOWNLOAD.lock().unwrap() = Some(record.clone());
-                save_download_record(&Some(record.clone()));
-                publish_download_ui(1, 0.0, download_progress_text(0, record.total, ""));
-                spawn_update_download_worker(record);
-            }
-            Err(message) => {
-                publish_download_ui(5, 0.0, message.clone());
-                update_notice(crate::i18n::tr_fmt("Update failed: {}", &[&message]), 3);
+                Err(message) => {
+                    publish_download_ui(5, 0.0, message.clone());
+                    update_notice(crate::i18n::tr_fmt("Update failed: {}", &[&message]), 3);
+                }
             }
         });
     });
@@ -6339,6 +6371,8 @@ fn pause_update_download() {
             download_progress(downloaded, record.total),
             download_progress_text(downloaded, record.total, "Paused · "),
         );
+    } else if UPDATE_DOWNLOAD_STARTING.load(Ordering::SeqCst) {
+        publish_download_ui(2, 0.0, crate::i18n::tr("Paused"));
     }
 }
 
@@ -6349,6 +6383,11 @@ fn resume_update_download_async() {
         .clone()
         .or_else(load_download_record);
     let Some(mut record) = record else {
+        if UPDATE_DOWNLOAD_STARTING.load(Ordering::SeqCst) {
+            UPDATE_DOWNLOAD_PAUSED.store(false, Ordering::SeqCst);
+            UPDATE_DOWNLOAD_CANCELLED.store(false, Ordering::SeqCst);
+            publish_download_ui(1, 0.0, crate::i18n::tr("Starting download…"));
+        }
         return;
     };
     if record.completed {
@@ -6371,6 +6410,8 @@ fn resume_update_download_async() {
 }
 
 fn cancel_update_download() {
+    UPDATE_DOWNLOAD_GENERATION.fetch_add(1, Ordering::SeqCst);
+    UPDATE_DOWNLOAD_STARTING.store(false, Ordering::SeqCst);
     UPDATE_DOWNLOAD_CANCELLED.store(true, Ordering::SeqCst);
     UPDATE_DOWNLOAD_PAUSED.store(true, Ordering::SeqCst);
     let record = UPDATE_DOWNLOAD
@@ -15700,7 +15741,7 @@ fn share_raw_logs(ui: &AppWindow, logs: &LogBuffer) {
 }
 
 fn logs_view_visible(ui: &AppWindow) -> bool {
-    ui.get_page() == 3 || ui.get_logs_full()
+    ui.get_logs_visible()
 }
 
 fn publish_logs(ui: &AppWindow, logs: &LogBuffer) {

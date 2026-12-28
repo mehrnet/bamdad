@@ -74,7 +74,7 @@ component TopBar inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if !root.settings && root.update-available : UpdatePill {
+            if root.update-available : UpdatePill {
                 compact: root.width < 390px || Theme.font-scale > 1.15;
                 version: root.update-version;
                 state: root.update-download-state;
@@ -3445,6 +3445,10 @@ export component AppWindow inherits Window {
     in-out property <int> uptime-m: 0;
     in-out property <int> uptime-s: 0;
     in-out property <[string]> logs;
+    // True whenever the logs surface is actually on screen: the full-screen
+    // dialog, the Logs settings category on a rail, or any settings category
+    // on phone where all cards are stacked in one scroll.
+    out property <bool> logs-visible: root.logs-full || (root.page != 0 && (root.phone || root.page == 3));
     in-out property <string> link-input: "";
     in-out property <bool> menu-open: false;
     in-out property <length> menu-x: 0px;
@@ -3625,6 +3629,7 @@ export component AppWindow inherits Window {
     private property <length> workspace-max: 1440px;
     private property <length> workspace-pad: root.phone ? 0px : 10px;
     private property <length> workspace-gap: root.phone ? 0px : 10px;
+    private property <length> workspace-height: root.height - root.inset-top - root.inset-bottom - root.workspace-pad * 2;
     private property <length> workspace-width: Math.min(root.usable-width, root.workspace-max);
     private property <length> workspace-x: root.inset-left + (root.usable-width - root.workspace-width) / 2;
     private property <length> rail-width: root.tablet ? 184px : 202px;
@@ -3644,7 +3649,10 @@ export component AppWindow inherits Window {
     }
     changed page => {
         root.settings-scroll-y = 0px;
-        if (root.page == 3) { root.sync-logs(); }
+        if (root.page == 3 || (root.page != 0 && root.phone)) { root.sync-logs(); }
+    }
+    changed phone => {
+        if (root.page != 0 && root.phone) { root.sync-logs(); }
     }
     changed logs-full => {
         if (root.logs-full) { root.sync-logs(); }
@@ -3829,15 +3837,13 @@ export component AppWindow inherits Window {
                             }
                         }
 
-                        if root.page != 0 : FloatingPane {
-                            vertical-stretch: 1;
+                        if root.page != 0 : SettingsPage {
                             floating: !root.phone;
-
-                            SettingsPage {
-                                phone: root.phone;
-                                mobile: root.mobile;
-                                rail: !root.phone;
-                                category: root.page;
+                            max-height: root.workspace-height;
+                            phone: root.phone;
+                            mobile: root.mobile;
+                            rail: !root.phone;
+                            category: root.page;
                                 kill-switch: root.kill-switch;
                                 tunnel-mode: root.tunnel-mode;
                                 allow-lan: root.allow-lan;
@@ -3917,8 +3923,7 @@ export component AppWindow inherits Window {
                                 test-proxy => { root.test-proxy(); }
                                 copy-logs => { root.copy-logs(); }
                                 share-logs => { root.share-logs(); }
-                                open-licenses => { root.licenses-open = true; }
-                            }
+                            open-licenses => { root.licenses-open = true; }
                         }
 
                         if root.page == 0 && !root.desktop && !root.phone : HorizontalLayout {
