@@ -155,6 +155,16 @@ closed when there is a test or a reproducible CI check for it.
   moved the server endpoint to the probe and stalled the live tunnel); Kotlin
   also rejects conflicting probe identities, and the AmneziaWG smoke server
   gives probes a distinct peer identity (`10.77.77.3`).
+- **Android backup import.** `nativeImportBackup` used to upgrade Slint's UI
+  weak handle directly from Java's main thread, where it returned `None` and
+  silently dropped the selected file before parsing. Imports now dispatch onto
+  the Slint event loop, queue until a UI is attached, and report parse/JNI/
+  picker errors through status, toast, and logcat. The document picker accepts
+  all openable files because providers mislabel `.json` as
+  `text/plain`/`application/octet-stream`; Android reads the file off the UI
+  thread with a 16 MB cap. The Android backup smoke imports and confirms a
+  sanitized 1.5 MB, 457-profile backup both directly and through the real
+  document picker, then verifies the persisted store.
 
 ## Fixed in v1.3.7
 

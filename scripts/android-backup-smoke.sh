@@ -125,7 +125,7 @@ assert store["settings"]["theme"] == "black", store["settings"].get("theme")
 print("backup-direct-import-ok")
 PY
 
-echo '--- document picker sees the JSON backup ---'
+echo '--- document picker selects and imports the JSON backup ---'
 adb logcat -c
 adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
     --ez openBackupPicker true >/dev/null
@@ -134,8 +134,9 @@ dump_ui backup-picker
 adb exec-out screencap -p > "$OUT/backup-picker.png"
 adb shell dumpsys activity activities 2>/dev/null \
     | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
-python3 - "$OUT/backup-picker.xml" <<'PY'
+if ! python3 - "$OUT/backup-picker.xml" > "$OUT/backup-picker.txt" <<'PY'
 import pathlib
+import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -145,18 +146,77 @@ if not path.exists() or path.stat().st_size == 0:
     raise SystemExit(1)
 root = ET.parse(path).getroot()
 texts = []
+coords = None
 for node in root.iter("node"):
     text = (node.get("text") or "").strip()
     if text:
         texts.append(text)
+    if "bamdad-backup-smoke.json" in text and coords is None:
+        match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+        if match:
+            x1, y1, x2, y2 = map(int, match.groups())
+            coords = ((x1 + x2) // 2, (y1 + y2) // 2)
 print("picker-texts:", " | ".join(texts[:40]))
-if not any("bamdad-backup-smoke.json" in text for text in texts):
-    if any("Download" in text for text in texts) or any("Internal storage" in text for text in texts):
-        print("backup-file-not-visible-in-picker")
-    else:
-        print("backup-picker-root-not-expanded")
+if coords is None:
+    print("backup-file-not-visible-in-picker")
     raise SystemExit(1)
-print("backup-picker-file-visible-ok")
+print(f"coords {coords[0]} {coords[1]}")
+PY
+then
+    cat "$OUT/backup-picker.txt" || true
+    echo 'backup-picker-file-not-visible'
+    exit 1
+fi
+cat "$OUT/backup-picker.txt"
+PICKER_COORDS=$(awk '$1 == "coords" { print $2 " " $3 }' "$OUT/backup-picker.txt")
+test -n "$PICKER_COORDS"
+echo 'backup-picker-file-visible-ok'
+
+adb logcat -c
+adb shell input tap $PICKER_COORDS
+for _ in $(seq 1 150); do
+    if adb logcat -d -v brief | grep -q 'backup import: opening confirmation'; then
+        break
+    fi
+    sleep 0.2
+done
+adb logcat -d -v time > "$OUT/picker-import-logcat.txt"
+adb exec-out screencap -p > "$OUT/picker-warning.png"
+if ! grep -q 'backup import picker result=-1 hasData=true' "$OUT/picker-import-logcat.txt" ||
+    ! grep -Eq 'backup import: read [0-9]+ chars' "$OUT/picker-import-logcat.txt" ||
+    ! grep -q 'backup import: parsed 457 profiles, 4 subscriptions' "$OUT/picker-import-logcat.txt"; then
+    echo 'backup-picker-import-failed'
+    cat "$OUT/picker-import-logcat.txt" || true
+    exit 1
+fi
+
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --ez confirmBackupWarning true >/dev/null
+for _ in $(seq 1 100); do
+    if adb logcat -d -v brief | grep -q 'backup import: applied'; then
+        break
+    fi
+    sleep 0.2
+done
+adb logcat -d -v time > "$OUT/picker-confirm-logcat.txt"
+if ! grep -q 'backup import: applied and queued save' "$OUT/picker-confirm-logcat.txt"; then
+    echo 'backup-picker-confirm-failed'
+    cat "$OUT/picker-confirm-logcat.txt" || true
+    exit 1
+fi
+
+sleep 2
+adb exec-out run-as com.mehrnet.bamdad cat "$STORE" > "$OUT/profiles-picker.json"
+python3 - "$OUT/profiles-picker.json" <<'PY'
+import json
+import pathlib
+import sys
+
+store = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert len(store["profiles"]) == 457, len(store["profiles"])
+assert store["selected_id"] == "p-ovpn-0", store.get("selected_id")
+print("backup-picker-import-ok")
 PY
 
 echo 'backup-smoke-ok'

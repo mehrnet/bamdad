@@ -108,7 +108,10 @@ The UI may show `Connected` only while all applicable conditions hold:
    Hidden surfaces do no background UI work: hidden log lines only update the
    buffer (with a cached per-line redaction) until the logs surface is shown,
    unchanged log revisions skip model rebuilds, and the sparkline animation
-   thread sleeps until the Inspector graph is actually visible.
+   thread sleeps until the Inspector graph is actually visible. Platform
+   callbacks that mutate Slint state (including backup imports from Java's
+   main thread) dispatch through the Slint event loop, and results arriving
+   before the UI attaches are queued rather than silently dropped.
 9. **Native callbacks are session-tokenized.** Android and desktop asynchronous
    responses must carry the session/generation that started them; newer
    attempts reject old status, error, consent, and forwarder events.

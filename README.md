@@ -195,7 +195,12 @@ DNS cache policy, and warning acknowledgements are not overwritten by a backup
 from another device. The file
 contains credentials and subscription tokens in plain text, so it should be
 treated like a password vault. The Android picker uses the system document UI;
-desktop uses the native save/open dialog.
+it accepts any openable document because chat/download providers often label
+`.json` files as `text/plain` or `application/octet-stream`. Android reads the
+selected file off the UI thread with a 16 MB limit and dispatches the import
+onto the Slint event loop (including if the UI is still attaching); failures
+show a toast and status instead of doing nothing. Desktop uses the native
+save/open dialog.
 
 The app's own data and runtime directories are owner-only (`0700` on Unix) and
 `profiles.json`, temporary core configs and OpenVPN credential files are
