@@ -939,3 +939,6 @@ msgstr "هنوز هیچ لاگی ثبت نشده است. فعالیت اتصال
 
 msgid "Download"
 msgstr "دانلود"
+
+msgid "Open release page"
+msgstr "باز کردن صفحه انتشار"

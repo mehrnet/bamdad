@@ -3331,6 +3331,7 @@ export component AppWindow inherits Window {
     changed accent-mode => { Theme.accent-name = root.accent-mode; }
 
     in-out property <bool> connected: false;
+    out property <bool> spark-visible: root.connected && root.page == 0 && (root.inspector-sheet || (!root.mobile && root.width >= 1024));
     in-out property <bool> busy: false;
     in-out property <string> status-text: "Disconnected";
     in-out property <string> total-down-text: "0 B";
@@ -3566,6 +3567,7 @@ export component AppWindow inherits Window {
     callback set-allow-lan(bool);
     callback pick-split-apps(string);
     callback reload-profiles();
+    callback spark-visibility(bool);
     callback clear-logs();
     callback test-proxy();
     callback copy-logs();
@@ -3656,6 +3658,9 @@ export component AppWindow inherits Window {
     }
     changed logs-full => {
         if (root.logs-full) { root.sync-logs(); }
+    }
+    changed spark-visible => {
+        root.spark-visibility(root.spark-visible);
     }
 
     // While the bar is busy/not-connected, periodically reconcile against the

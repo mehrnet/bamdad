@@ -11,8 +11,6 @@
     <string name="bamdad_config">پیکربندی بم‌داد</string>
     <string name="could_not_share_config">اشتراک‌گذاری پیکربندی ممکن نشد</string>
     <string name="share_config_chooser">اشتراک‌گذاری پیکربندی</string>
-    <string name="downloaded_apk_missing">فایل APK دانلودشده پیدا نشد</string>
-    <string name="package_installer_could_not_open">باز کردن نصب‌کننده بسته ممکن نشد: %1$s</string>
     <string name="invalid_zip">فایل ZIP نامعتبر است</string>
     <string name="zip_password_protected">این فایل ZIP با گذرواژه محافظت شده است</string>
     <string name="zip_password">گذرواژه ZIP</string>

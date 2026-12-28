@@ -11,8 +11,6 @@
     <string name="bamdad_config">Bamdad config</string>
     <string name="could_not_share_config">Could not share config</string>
     <string name="share_config_chooser">Share config</string>
-    <string name="downloaded_apk_missing">the downloaded APK is missing</string>
-    <string name="package_installer_could_not_open">could not open the package installer: %1$s</string>
     <string name="invalid_zip">Invalid ZIP</string>
     <string name="zip_password_protected">This ZIP is password-protected</string>
     <string name="zip_password">ZIP password</string>

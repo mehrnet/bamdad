@@ -92,7 +92,17 @@ static LAST_USER_IPV4: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_IPV6: Mutex<String> = Mutex::new(String::new());
 static LAST_USER_COUNTRY_CODE: Mutex<String> = Mutex::new(String::new());
 static USER_IP_FETCHING: AtomicBool = AtomicBool::new(false);
-static SPARK_ANIM_RUNNING: AtomicBool = AtomicBool::new(false);
+struct SparkAnimInner {
+    weak: Option<Weak<AppWindow>>,
+    visible: bool,
+    active: bool,
+}
+struct SparkAnimState {
+    inner: Mutex<SparkAnimInner>,
+    wake: std::sync::Condvar,
+}
+static SPARK_ANIM_STATE: std::sync::OnceLock<SparkAnimState> = std::sync::OnceLock::new();
+static SPARK_ANIM_THREAD: AtomicBool = AtomicBool::new(false);
 const DNS_CACHE_VERSION: u32 = 1;
 const MAX_ENDPOINT_DNS_ENTRIES: usize = 256;
 
@@ -3232,7 +3242,7 @@ pub(crate) fn android_ui_resumed() {
             }
         }
         resync_attached_ui(&ui);
-        if (ui.get_page() == 3 || ui.get_logs_full()) && current_logs_buffer().is_some() {
+        if logs_view_visible(&ui) {
             if let Some(logs) = current_logs_buffer() {
                 publish_logs(&ui, &logs);
             }
@@ -6004,6 +6014,24 @@ fn download_progress_text(downloaded: u64, total: u64, prefix: &str) -> String {
     }
 }
 
+/// Android releases open the GitHub release page in the system browser.
+/// Downloading and launching an APK installer from inside the app requires
+/// `REQUEST_INSTALL_PACKAGES`, which Google Play Protect flags as a dropper.
+#[cfg(target_os = "android")]
+fn start_update_download_async() {
+    let _ = slint::invoke_from_event_loop(move || {
+        let weak = CURRENT_UI.lock().unwrap().clone();
+        let Some(ui) = weak.and_then(|weak| weak.upgrade()) else {
+            return;
+        };
+        let url = ui.get_update_url().to_string();
+        if url.starts_with("https://") || url.starts_with("http://") {
+            crate::open_external_url(&url);
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
 fn start_update_download_async() {
     if UPDATE_DOWNLOAD_STARTING.swap(true, Ordering::SeqCst) {
         return;
@@ -6474,7 +6502,8 @@ fn install_update_async(logs: LogBuffer, engine: EngineHandle, store: Arc<Mutex<
                     );
                     #[cfg(target_os = "android")]
                     {
-                        open_installer(&path, &record.version)
+                        let _ = path;
+                        Err(crate::i18n::tr("Open the release page to update"))
                     }
                     #[cfg(not(target_os = "android"))]
                     {
@@ -6570,6 +6599,20 @@ fn report_update_result(ui: &AppWindow, logs: &LogBuffer) {
     let _ = (ui, logs);
 }
 
+#[cfg(target_os = "android")]
+fn restore_update_download(_ui: &AppWindow, _logs: LogBuffer) {
+    // Old builds could leave a downloaded APK or install-ready record. Android
+    // updates now go through the browser release page, so clean those files and
+    // never restore an installable state that needs package-install permission.
+    if let Some(record) = load_download_record() {
+        let _ = std::fs::remove_file(update_download_part_path(&record.asset));
+        let _ = std::fs::remove_file(update_download_final_path(&record.asset));
+    }
+    let _ = std::fs::remove_dir_all(paths::data_dir().join("updates"));
+    save_download_record(&None);
+}
+
+#[cfg(not(target_os = "android"))]
 fn restore_update_download(ui: &AppWindow, logs: LogBuffer) {
     let Some(record) = load_download_record() else {
         return;
@@ -6623,6 +6666,7 @@ fn update_notice(text: String, tone: i32) {
 }
 
 #[cfg(target_os = "android")]
+#[allow(dead_code)]
 fn update_asset_name(version: &str) -> Option<String> {
     let arch = std::env::consts::ARCH;
     let suffix = format!(
@@ -6659,14 +6703,6 @@ fn checksum_for(checksums: &str, name: &str) -> Option<String> {
         let file = fields.next()?.trim_start_matches('*');
         (file == name).then(|| hash.to_string())
     })
-}
-
-#[cfg(target_os = "android")]
-fn open_installer(path: &std::path::Path, version: &str) -> Result<String, String> {
-    crate::android::install_update(path)?;
-    Ok(format!(
-        "Bamdad {version} downloaded; confirm the Android package installer."
-    ))
 }
 
 fn sha256_file(path: &std::path::Path) -> Result<String, String> {
@@ -8520,6 +8556,23 @@ fn setup_callbacks(
                 publish_logs(&ui, &logs);
             }
         });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_spark_visibility(move |visible| {
+            set_spark_animation_visible(visible);
+            if visible {
+                if let Some(ui) = weak.upgrade() {
+                    if ui.get_connected() {
+                        start_spark_animation(ui.as_weak());
+                    }
+                }
+            }
+        });
+        set_spark_animation_visible(ui.get_spark_visible());
+        if ui.get_connected() && ui.get_spark_visible() {
+            start_spark_animation(ui.as_weak());
+        }
     }
     {
         let weak = ui.as_weak();
@@ -15887,6 +15940,13 @@ fn push_log(ui: &AppWindow, logs: &LogBuffer, line: impl Into<String>) {
         }
     }
 
+    // Nothing to publish while the logs surface is hidden. Opening the Logs
+    // page/dialog syncs the whole buffer once, so skipping the throttle timer
+    // and event-loop wakeups here avoids background threads during normal use.
+    if !logs_view_visible(ui) {
+        return;
+    }
+
     let now = Instant::now();
     let due = {
         let mut last = LOG_LAST_PUBLISH.lock().unwrap();
@@ -15943,7 +16003,7 @@ fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
     ui.set_total_down_text(format_bytes(down).into());
     ui.set_total_up_text(format_bytes(up).into());
     let reset = up == 0 && down == 0;
-    let build_paths = reset || sparklines_visible(ui);
+    let build_paths = reset || ui.get_spark_visible();
     if let Some((down_path, up_path, down_fill, up_fill)) =
         traffic_sparklines(up, down, build_paths)
     {
@@ -15957,15 +16017,27 @@ fn set_traffic_totals(ui: &AppWindow, up: u64, down: u64) {
 /// Redraw the traffic graph with a sub-sample scroll offset. The 1 s traffic
 /// events append a sample; this runs at 20 fps so the newest point enters from
 /// the right and the line moves left instead of jumping one slot per update.
-fn sparklines_visible(ui: &AppWindow) -> bool {
-    if ui.get_page() != 0 {
-        return false;
+fn spark_anim_state() -> &'static SparkAnimState {
+    SPARK_ANIM_STATE.get_or_init(|| SparkAnimState {
+        inner: Mutex::new(SparkAnimInner {
+            weak: None,
+            visible: false,
+            active: false,
+        }),
+        wake: std::sync::Condvar::new(),
+    })
+}
+
+fn set_spark_animation_visible(visible: bool) {
+    let state = spark_anim_state();
+    if let Ok(mut inner) = state.inner.lock() {
+        inner.visible = visible;
     }
-    ui.get_inspector_sheet() || (!ui.get_mobile() && ui.window().size().width >= 1024)
+    state.wake.notify_all();
 }
 
 fn animate_sparklines(ui: &AppWindow) {
-    if !sparklines_visible(ui) {
+    if !ui.get_spark_visible() {
         return;
     }
     let guard = TRAFFIC_HISTORY.lock().unwrap();
@@ -15983,52 +16055,89 @@ fn animate_sparklines(ui: &AppWindow) {
     let phase = (elapsed / interval).clamp(0.0, 1.0);
     let shift = phase * 300.0 / 89.0;
     let max = history.max.max(1.0);
-    ui.set_sparkline_down_path(sparkline_path(&history.down_samples, max, 90, shift).into());
-    ui.set_sparkline_up_path(sparkline_path(&history.up_samples, max, 90, shift).into());
-    ui.set_sparkline_down_fill(sparkline_fill_path(&history.down_samples, max, 90, shift).into());
-    ui.set_sparkline_up_fill(sparkline_fill_path(&history.up_samples, max, 90, shift).into());
+    let (down_path, down_fill) = sparkline_paths(&history.down_samples, max, 90, shift);
+    let (up_path, up_fill) = sparkline_paths(&history.up_samples, max, 90, shift);
+    ui.set_sparkline_down_path(down_path.into());
+    ui.set_sparkline_up_path(up_path.into());
+    ui.set_sparkline_down_fill(down_fill.into());
+    ui.set_sparkline_up_fill(up_fill.into());
+}
+
+fn run_spark_animation() {
+    let state = spark_anim_state();
+    loop {
+        let weak = {
+            let mut inner = match state.inner.lock() {
+                Ok(guard) => guard,
+                Err(_) => return,
+            };
+            while (!inner.active || !inner.visible) || inner.weak.is_none() {
+                inner = match state.wake.wait(inner) {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+            }
+            match inner.weak.clone() {
+                Some(weak) => weak,
+                None => continue,
+            }
+        };
+        // 10 fps is enough for the one-second sub-sample scroll. The animation
+        // thread sleeps on the condition variable while no Inspector sparkline
+        // is visible, so phone Profiles and Settings pages do no event-loop
+        // work at all.
+        std::thread::sleep(Duration::from_millis(100));
+        {
+            let Ok(inner) = state.inner.lock() else {
+                return;
+            };
+            if !inner.active || !inner.visible {
+                continue;
+            }
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if ui.get_connected() && ui.get_spark_visible() {
+                animate_sparklines(&ui);
+            }
+        });
+    }
 }
 
 fn start_spark_animation(weak: Weak<AppWindow>) {
-    if SPARK_ANIM_RUNNING.swap(true, Ordering::SeqCst) {
-        return;
+    let state = spark_anim_state();
+    if let Ok(mut inner) = state.inner.lock() {
+        inner.weak = Some(weak);
+        inner.active = true;
     }
-    std::thread::spawn(move || {
-        // 10 fps is enough for the one-second sub-sample scroll, and the
-        // update is skipped entirely while the sparkline surface is hidden
-        // (phone Profiles screen / other settings pages). The old 20 fps
-        // unconditional repaint made every connected Android screen feel
-        // sluggish.
-        while SPARK_ANIM_RUNNING.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(100));
-            if !SPARK_ANIM_RUNNING.load(Ordering::SeqCst) {
-                break;
-            }
-            let weak = weak.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                let Some(ui) = weak.upgrade() else {
-                    return;
-                };
-                if !ui.get_connected() {
-                    SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);
-                    return;
-                }
-                if sparklines_visible(&ui) {
-                    animate_sparklines(&ui);
-                }
-            });
-        }
-        SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);
-    });
+    if !SPARK_ANIM_THREAD.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(run_spark_animation);
+    }
+    state.wake.notify_all();
 }
 
 fn stop_spark_animation() {
-    SPARK_ANIM_RUNNING.store(false, Ordering::SeqCst);
+    let state = spark_anim_state();
+    if let Ok(mut inner) = state.inner.lock() {
+        inner.active = false;
+        inner.visible = false;
+        inner.weak = None;
+    }
+    state.wake.notify_all();
 }
 
-fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize, shift: f64) -> String {
+/// Compute the stroke and fill paths from one sample scan so the animation
+/// does not duplicate point projection for every frame.
+fn sparkline_paths(
+    samples: &VecDeque<f64>,
+    max: f64,
+    capacity: usize,
+    shift: f64,
+) -> (String, String) {
     if samples.is_empty() {
-        return "M 0 20 L 300 20".to_string();
+        return ("M 0 20 L 300 20".to_string(), String::new());
     }
     let count = samples.len();
     let capacity = capacity.max(count).max(2);
@@ -16041,45 +16150,29 @@ fn sparkline_path(samples: &VecDeque<f64>, max: f64, capacity: usize, shift: f64
             (x, y)
         })
         .collect();
-    if points.len() == 1 {
-        return format!("M {:.1} {:.1}", points[0].0, points[0].1);
-    }
-    let mut path = format!("M {:.1} {:.1}", points[0].0, points[0].1);
-    for index in 1..points.len() - 1 {
-        let (x, y) = points[index];
-        let (next_x, next_y) = points[index + 1];
-        let mid_x = (x + next_x) / 2.0;
-        let mid_y = (y + next_y) / 2.0;
-        path.push_str(&format!(" Q {x:.1} {y:.1} {mid_x:.1} {mid_y:.1}"));
-    }
-    let last = points[points.len() - 1];
-    path.push_str(&format!(" L {:.1} {:.1}", last.0, last.1));
-    path
-}
-
-fn sparkline_fill_path(samples: &VecDeque<f64>, max: f64, capacity: usize, shift: f64) -> String {
-    if samples.is_empty() {
-        return String::new();
-    }
-    let count = samples.len();
-    let capacity = capacity.max(count).max(2);
-    let points: Vec<(f64, f64)> = samples
-        .iter()
-        .enumerate()
-        .map(|(index, sample)| {
-            let x = (index + capacity - count) as f64 / (capacity - 1) as f64 * 300.0 - shift;
-            let y = 38.0 - (sample / max).sqrt() * 32.0;
-            (x, y)
-        })
-        .collect();
+    let stroke = if points.len() == 1 {
+        format!("M {:.1} {:.1}", points[0].0, points[0].1)
+    } else {
+        let mut path = format!("M {:.1} {:.1}", points[0].0, points[0].1);
+        for index in 1..points.len() - 1 {
+            let (x, y) = points[index];
+            let (next_x, next_y) = points[index + 1];
+            let mid_x = (x + next_x) / 2.0;
+            let mid_y = (y + next_y) / 2.0;
+            path.push_str(&format!(" Q {x:.1} {y:.1} {mid_x:.1} {mid_y:.1}"));
+        }
+        let last = points[points.len() - 1];
+        path.push_str(&format!(" L {:.1} {:.1}", last.0, last.1));
+        path
+    };
     let first = points[0];
     let last = points[points.len() - 1];
-    let mut path = format!("M {:.1} 40 L {:.1} {:.1}", first.0, first.0, first.1);
+    let mut fill = format!("M {:.1} 40 L {:.1} {:.1}", first.0, first.0, first.1);
     for point in points.iter().skip(1) {
-        path.push_str(&format!(" L {:.1} {:.1}", point.0, point.1));
+        fill.push_str(&format!(" L {:.1} {:.1}", point.0, point.1));
     }
-    path.push_str(&format!(" L {:.1} 40 Z", last.0));
-    path
+    fill.push_str(&format!(" L {:.1} 40 Z", last.0));
+    (stroke, fill)
 }
 
 /// Keep short upload/download rate histories and turn them into two 300x40
@@ -16147,12 +16240,9 @@ fn traffic_sparklines(
     if !build_paths {
         return None;
     }
-    Some((
-        sparkline_path(&history.down_samples, max, 90, 0.0),
-        sparkline_path(&history.up_samples, max, 90, 0.0),
-        sparkline_fill_path(&history.down_samples, max, 90, 0.0),
-        sparkline_fill_path(&history.up_samples, max, 90, 0.0),
-    ))
+    let (down_path, down_fill) = sparkline_paths(&history.down_samples, max, 90, 0.0);
+    let (up_path, up_fill) = sparkline_paths(&history.up_samples, max, 90, 0.0);
+    Some((down_path, up_path, down_fill, up_fill))
 }
 
 pub(crate) fn format_bytes(bytes: u64) -> String {
