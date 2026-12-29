@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Android emulator smoke for full-store backup import. It exercises the real
 # Rust/JNI import path with a sanitized 457-profile ~1.5 MB backup, confirms
-# the Slint warning, checks the persisted store, and inspects the native
-# document picker for the same file.
+# the Slint warning, checks the persisted store, verifies the file is listed
+# by the native document picker, and drives the same file URI through
+# MainActivity.onActivityResult's production result path.
 set -euo pipefail
 
 OUT=/tmp/bamdad-backup-smoke

@@ -163,8 +163,9 @@ closed when there is a test or a reproducible CI check for it.
   all openable files because providers mislabel `.json` as
   `text/plain`/`application/octet-stream`; Android reads the file off the UI
   thread with a 16 MB cap. The Android backup smoke imports and confirms a
-  sanitized 1.5 MB, 457-profile backup both directly and through the real
-  document picker, then verifies the persisted store.
+  sanitized 1.5 MB, 457-profile backup directly, verifies the same file is
+  listed in the real document picker, then drives a file URI through the
+  Activity-result read/parse/confirm path and verifies the persisted store.
 
 ## Fixed in v1.3.7
 
