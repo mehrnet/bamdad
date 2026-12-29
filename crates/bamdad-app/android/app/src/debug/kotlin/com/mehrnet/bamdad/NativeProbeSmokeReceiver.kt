@@ -47,6 +47,12 @@ class NativeProbeSmokeReceiver : BroadcastReceiver() {
             }.start()
             return
         }
+        val backupUri = intent.getStringExtra("importBackupUri")
+        if (backupUri != null) {
+            Log.i(TAG, "backup-uri-requested")
+            MainActivity.debugImportBackupUri(backupUri)
+            return
+        }
         if (intent.getBooleanExtra("openBackupPicker", false)) {
             Log.i(TAG, "backup-picker-open-requested")
             MainActivity.openBackupFile()

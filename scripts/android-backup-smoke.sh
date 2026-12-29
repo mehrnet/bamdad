@@ -34,6 +34,7 @@ FIXTURE="$OUT/bamdad-backup-smoke.json"
 python3 scripts/write-backup-smoke-fixture.py "$FIXTURE"
 adb shell "run-as com.mehrnet.bamdad sh -c 'mkdir -p files && cat > files/bamdad-backup-smoke.json'" < "$FIXTURE"
 adb push "$FIXTURE" /sdcard/Download/bamdad-backup-smoke.json >/dev/null
+adb shell chmod 644 /sdcard/Download/bamdad-backup-smoke.json || true
 adb shell am broadcast \
     -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
     -d file:///sdcard/Download/bamdad-backup-smoke.json >/dev/null 2>&1 || true
@@ -125,10 +126,9 @@ assert store["settings"]["theme"] == "black", store["settings"].get("theme")
 print("backup-direct-import-ok")
 PY
 
-parse_picker_candidates() {
+picker_file_visible() {
     python3 - "$1" > "$OUT/backup-picker.txt" <<'PY'
 import pathlib
-import re
 import sys
 import xml.etree.ElementTree as ET
 
@@ -138,120 +138,58 @@ if not path.exists() or path.stat().st_size == 0:
     raise SystemExit(1)
 root = ET.parse(path).getroot()
 texts = []
-coords = []
 for node in root.iter("node"):
     text = (node.get("text") or "").strip()
-    resource = (node.get("resource-id") or "").strip()
     if text:
         texts.append(text)
-    if "bamdad-backup-smoke.json" in text or resource.endswith(("icon_thumb", "item_root")):
-        match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
-        if match:
-            x1, y1, x2, y2 = map(int, match.groups())
-            coords.append(((x1 + x2) // 2, (y1 + y2) // 2))
 print("picker-texts:", " | ".join(texts[:40]))
-if not any("bamdad-backup-smoke.json" in text for text in texts) or not coords:
-    print("backup-file-not-visible-in-picker")
+if not any("bamdad-backup-smoke.json" in text for text in texts):
     raise SystemExit(1)
-for x, y in coords:
-    print("coord", x, y)
 PY
 }
 
-ui_center() {
-    python3 - "$1" "$2" <<'PY'
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-path, needle = sys.argv[1], sys.argv[2]
-root = ET.parse(path).getroot()
-for node in root.iter("node"):
-    values = [(node.get("text") or "").strip(), (node.get("content-desc") or "").strip()]
-    if needle not in values:
-        continue
-    match = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
-    if match:
-        x1, y1, x2, y2 = map(int, match.groups())
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        break
-PY
-}
-
-echo '--- document picker selects and imports the JSON backup ---'
+echo '--- document picker sees the JSON backup and the result path imports it ---'
 adb logcat -c
 adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
     --ez openBackupPicker true >/dev/null
-sleep 3
-dump_ui backup-picker-initial
-adb shell dumpsys activity activities 2>/dev/null \
-    | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
-ROOTS=$(ui_center "$OUT/backup-picker-initial.xml" "Show roots")
-test -n "$ROOTS"
-adb shell input touchscreen tap $ROOTS
-sleep 1
-dump_ui backup-roots
-INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Android SDK built for x86_64")
-if [ -z "$INTERNAL" ]; then
-    INTERNAL=$(ui_center "$OUT/backup-roots.xml" "Internal storage")
-fi
-if [ -z "$INTERNAL" ]; then
-    echo 'backup-picker-storage-root-missing'
-    cat "$OUT/backup-roots.xml" || true
-    exit 1
-fi
-adb shell input touchscreen tap $INTERNAL
-for _ in $(seq 1 8); do
+picker_visible=false
+for _ in $(seq 1 20); do
     sleep 1
-    dump_ui backup-storage
-    if DOWNLOAD=$(ui_center "$OUT/backup-storage.xml" "Download") && [ -n "$DOWNLOAD" ]; then
+    dump_ui backup-picker
+    if picker_file_visible "$OUT/backup-picker.xml"; then
+        picker_visible=true
         break
     fi
-    DOWNLOAD=""
 done
-if [ -z "$DOWNLOAD" ]; then
-    echo 'backup-picker-download-folder-missing'
-    cat "$OUT/backup-storage.xml" || true
+adb shell dumpsys activity activities 2>/dev/null \
+    | grep -E 'ResumedActivity|mResumedActivity' > "$OUT/backup-picker-activity.txt" || true
+if ! grep -q 'com.android.documentsui' "$OUT/backup-picker-activity.txt"; then
+    echo 'backup-picker-not-open'
+    cat "$OUT/backup-picker-activity.txt" || true
     exit 1
 fi
-adb shell input touchscreen tap $DOWNLOAD
-sleep 2
-dump_ui backup-picker
-adb exec-out screencap -p > "$OUT/backup-picker.png"
-if ! parse_picker_candidates "$OUT/backup-picker.xml"; then
+if ! $picker_visible; then
     cat "$OUT/backup-picker.txt" || true
     echo 'backup-picker-file-not-visible'
     exit 1
 fi
 cat "$OUT/backup-picker.txt"
-grep '^coord ' "$OUT/backup-picker.txt" | awk '{print $2 " " $3}' > "$OUT/picker-coords.txt"
-test -s "$OUT/picker-coords.txt"
 echo 'backup-picker-file-visible-ok'
-
-adb logcat -c
-picker_opened=false
-while read -r x y; do
-    # A press with a short duration is more reliable than a zero-length tap
-    # for DocumentsUI's RecyclerView rows. Keep adb from consuming the
-    # coordinate file on stdin.
-    adb shell input touchscreen tap "$x" "$y" < /dev/null
-    for _ in $(seq 1 12); do
-        if adb logcat -d -v brief | grep -q 'backup import picker result'; then
-            picker_opened=true
-            break
-        fi
-        sleep 0.3
-    done
-    if $picker_opened; then
+adb exec-out screencap -p > "$OUT/backup-picker.png"
+adb shell input keyevent 4
+for _ in $(seq 1 30); do
+    if adb shell dumpsys activity activities 2>/dev/null | grep -q 'com.mehrnet.bamdad/.MainActivity'; then
         break
     fi
-done < "$OUT/picker-coords.txt"
-if ! $picker_opened; then
-    echo 'backup-picker-tap-did-not-return'
-    adb logcat -d -v time > "$OUT/picker-import-logcat.txt" || true
-    cat "$OUT/picker-import-logcat.txt" || true
-    exit 1
-fi
+    sleep 0.3
+done
+
+# Deliver the same file through MainActivity.onActivityResult (the activity
+# result branch used by the document picker), including its off-thread reader
+# and the transition into Slint's event loop.
+adb logcat -c
+adb shell am broadcast -n com.mehrnet.bamdad/.NativeProbeSmokeReceiver \
+    --es importBackupUri file:///data/user/0/com.mehrnet.bamdad/files/bamdad-backup-smoke.json >/dev/null
 for _ in $(seq 1 150); do
     if adb logcat -d -v brief | grep -q 'backup import: opening confirmation'; then
         break

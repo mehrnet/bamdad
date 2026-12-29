@@ -1,6 +1,7 @@
 package com.mehrnet.bamdad
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlertDialog
 import android.app.NativeActivity
 import android.content.BroadcastReceiver
@@ -883,7 +884,21 @@ class MainActivity : NativeActivity() {
                     // contents in Rust.
                     type = "*/*"
                 }
+                Log.i(TAG, "backup import: opening document picker")
                 activity.startActivityForResult(intent, BACKUP_OPEN_REQUEST)
+            }
+        }
+
+        /** Debug-only smoke hook: deliver a URI to the normal result path. */
+        @JvmStatic
+        fun debugImportBackupUri(uri: String) {
+            val activity = instance ?: return
+            Handler(Looper.getMainLooper()).post {
+                activity.onActivityResult(
+                    BACKUP_OPEN_REQUEST,
+                    Activity.RESULT_OK,
+                    Intent().setData(Uri.parse(uri)),
+                )
             }
         }
 
