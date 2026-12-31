@@ -677,9 +677,8 @@ fn xray_stream_settings(spec: &ProxySpec) -> Value {
         Security::Tls => {
             stream["security"] = json!("tls");
             let mut tls = json!({"serverName": spec.sni});
-            if spec.allow_insecure {
-                tls["allowInsecure"] = json!(true);
-            }
+            // Xray 26.12 removed `allowInsecure`; omitting it avoids a hard
+            // startup rejection for links that still carry the legacy flag.
             if !spec.alpn.is_empty() {
                 tls["alpn"] = json!(spec.alpn);
             }
@@ -1182,10 +1181,9 @@ mod tests {
             outbound["streamSettings"]["tlsSettings"]["serverName"],
             json!("cdn.example.com")
         );
-        assert_eq!(
-            outbound["streamSettings"]["tlsSettings"]["allowInsecure"],
-            json!(true)
-        );
+        assert!(outbound["streamSettings"]["tlsSettings"]
+            .get("allowInsecure")
+            .is_none());
 
         let singbox = crate::config::config_from_spec(crate::CoreKind::SingBox, &spec);
         let transport = &singbox["outbounds"][0]["transport"];
