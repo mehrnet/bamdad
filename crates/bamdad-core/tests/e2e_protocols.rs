@@ -72,18 +72,23 @@ fn run_case(core: CoreKind, protocol: &str, url: &str) {
         .as_array()
         .and_then(|outbounds| outbounds.first())
         .unwrap_or_else(|| panic!("{core:?} {protocol}: no outbound"));
+    let protocol_name = if protocol.starts_with("trojan") {
+        "trojan"
+    } else {
+        protocol
+    };
     match core {
         CoreKind::Xray => {
             assert_eq!(
                 outbound["protocol"].as_str(),
-                Some(protocol),
+                Some(protocol_name),
                 "{core:?} {protocol}: wrong Xray protocol"
             );
         }
         CoreKind::SingBox => {
             assert_eq!(
                 outbound["type"].as_str(),
-                Some(protocol),
+                Some(protocol_name),
                 "{core:?} {protocol}: wrong sing-box type"
             );
         }
