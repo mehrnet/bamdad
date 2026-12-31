@@ -21,6 +21,12 @@ fn trojan(port: u16) -> String {
     format!("trojan://{PASSWORD}@127.0.0.1:{port}?security=none#e2e-trojan")
 }
 
+fn trojan_ws(port: u16) -> String {
+    format!(
+        "trojan://{PASSWORD}@127.0.0.1:{port}?security=none&type=ws&host=example.com&path=%2Ftrojan-ws%3Fed%3D2048#e2e-trojan-ws"
+    )
+}
+
 fn shadowsocks(port: u16) -> String {
     let userinfo = base64::engine::general_purpose::STANDARD
         .encode(format!("aes-256-gcm:{PASSWORD}"));
@@ -47,40 +53,61 @@ fn vmess(port: u16) -> String {
     format!("vmess://{encoded}")
 }
 
+fn trojan_wss(port: u16) -> Option<String> {
+    let fingerprint = std::fs::read_to_string("/tmp/bamdad-e2e/trojan-wss.sha256").ok()?;
+    let fingerprint = fingerprint.trim();
+    if fingerprint.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "trojan://{PASSWORD}@127.0.0.1:{port}?security=tls&type=ws&host=example.com&sni=example.com&path=%2Ftrojan-wss%3Fed%3D2048&pcs={fingerprint}#e2e-trojan-wss"
+    ))
+}
+
+fn run_case(core: CoreKind, protocol: &str, url: &str) {
+    let spec = link::parse(Some("e2e"), url)
+        .unwrap_or_else(|error| panic!("{core:?} {protocol}: parse: {error}"));
+    let config = config::config_from_spec(core, &spec);
+    let outbound = config["outbounds"]
+        .as_array()
+        .and_then(|outbounds| outbounds.first())
+        .unwrap_or_else(|| panic!("{core:?} {protocol}: no outbound"));
+    match core {
+        CoreKind::Xray => {
+            assert_eq!(
+                outbound["protocol"].as_str(),
+                Some(protocol),
+                "{core:?} {protocol}: wrong Xray protocol"
+            );
+        }
+        CoreKind::SingBox => {
+            assert_eq!(
+                outbound["type"].as_str(),
+                Some(protocol),
+                "{core:?} {protocol}: wrong sing-box type"
+            );
+        }
+    }
+    let latency = httpprobe::measure_profile(core, &config, Duration::from_secs(20))
+        .unwrap_or_else(|error| panic!("{core:?} {protocol}: data failed: {error}"));
+    println!("{core:?} {protocol}: {latency} ms");
+}
+
 fn matrix(core: CoreKind, base_port: u16) {
     let cases = [
         ("vless", vless(base_port)),
         ("vmess", vmess(base_port + 1000)),
         ("trojan", trojan(base_port + 2000)),
         ("shadowsocks", shadowsocks(base_port + 3000)),
+        ("trojan-ws", trojan_ws(base_port + 8000)),
     ];
     for (protocol, url) in cases {
-        let spec = link::parse(Some("e2e"), &url)
-            .unwrap_or_else(|error| panic!("{core:?} {protocol}: parse: {error}"));
-        let config = config::config_from_spec(core, &spec);
-        let outbound = config["outbounds"]
-            .as_array()
-            .and_then(|outbounds| outbounds.first())
-            .unwrap_or_else(|| panic!("{core:?} {protocol}: no outbound"));
-        match core {
-            CoreKind::Xray => {
-                assert_eq!(
-                    outbound["protocol"].as_str(),
-                    Some(protocol),
-                    "{core:?} {protocol}: wrong Xray protocol"
-                );
-            }
-            CoreKind::SingBox => {
-                assert_eq!(
-                    outbound["type"].as_str(),
-                    Some(protocol),
-                    "{core:?} {protocol}: wrong sing-box type"
-                );
-            }
+        run_case(core, protocol, &url);
+    }
+    if core == CoreKind::Xray {
+        if let Some(url) = trojan_wss(base_port + 10000) {
+            run_case(core, "trojan-wss", &url);
         }
-        let latency = httpprobe::measure_profile(core, &config, Duration::from_secs(20))
-            .unwrap_or_else(|error| panic!("{core:?} {protocol}: data failed: {error}"));
-        println!("{core:?} {protocol}: {latency} ms");
     }
 }
 

@@ -1968,32 +1968,57 @@ fn lint_json_config(text: &str, core: &str) -> Vec<LintLine> {
                                 LINT_ERROR,
                             )),
                             Some(serde_json::Value::Object(settings)) => {
-                                if matches!(kind, "vless" | "vmess") {
-                                    let missing = settings
-                                        .get("vnext")
+                                if matches!(
+                                    kind,
+                                    "vless" | "vmess" | "trojan" | "shadowsocks"
+                                ) {
+                                    let legacy_key = if matches!(kind, "vless" | "vmess") {
+                                        "vnext"
+                                    } else {
+                                        "servers"
+                                    };
+                                    let has_legacy = settings
+                                        .get(legacy_key)
                                         .and_then(serde_json::Value::as_array)
-                                        .map(|vnext| vnext.is_empty())
-                                        .unwrap_or(true);
-                                    if missing {
+                                        .is_some_and(|servers| !servers.is_empty());
+                                    let has_flat_endpoint = settings
+                                        .get("address")
+                                        .and_then(serde_json::Value::as_str)
+                                        .is_some_and(|address| !address.trim().is_empty())
+                                        && settings
+                                            .get("port")
+                                            .and_then(serde_json::Value::as_u64)
+                                            .is_some_and(|port| port > 0);
+                                    let missing_field = match kind {
+                                        "vless" => {
+                                            settings.get("id").and_then(serde_json::Value::as_str).is_none_or(str::is_empty)
+                                                || settings
+                                                    .get("encryption")
+                                                    .and_then(serde_json::Value::as_str)
+                                                    .is_none_or(str::is_empty)
+                                        }
+                                        "vmess" => settings
+                                            .get("id")
+                                            .and_then(serde_json::Value::as_str)
+                                            .is_none_or(str::is_empty),
+                                        "trojan" => settings
+                                            .get("password")
+                                            .and_then(serde_json::Value::as_str)
+                                            .is_none_or(str::is_empty),
+                                        "shadowsocks" => {
+                                            settings.get("method").and_then(serde_json::Value::as_str).is_none_or(str::is_empty)
+                                                || settings
+                                                    .get("password")
+                                                    .and_then(serde_json::Value::as_str)
+                                                    .is_none_or(str::is_empty)
+                                        }
+                                        _ => false,
+                                    };
+                                    if (!has_flat_endpoint || missing_field) && !has_legacy {
                                         out.push(lint_line(
                                             None,
                                             format!(
-                                                "Outbound {number} (`{kind}`) needs a non-empty `settings.vnext` array"
-                                            ),
-                                            LINT_ERROR,
-                                        ));
-                                    }
-                                } else if matches!(kind, "trojan" | "shadowsocks") {
-                                    let missing = settings
-                                        .get("servers")
-                                        .and_then(serde_json::Value::as_array)
-                                        .map(|servers| servers.is_empty())
-                                        .unwrap_or(true);
-                                    if missing {
-                                        out.push(lint_line(
-                                            None,
-                                            format!(
-                                                "Outbound {number} (`{kind}`) needs a non-empty `settings.servers` array"
+                                                "Outbound {number} (`{kind}`) needs flat `settings.address`, `settings.port` and protocol credentials"
                                             ),
                                             LINT_ERROR,
                                         ));

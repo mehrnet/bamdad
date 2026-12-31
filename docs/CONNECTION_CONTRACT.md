@@ -15,6 +15,10 @@ The UI may show `Connected` only while all applicable conditions hold:
    warning. Temporary desktop sidecar probes keep draining the sidecar stdout
    pipe until the process exits after reading `READY`, so probe teardown cannot
    kill the sidecar with SIGPIPE while the measured request is in flight.
+   Generated Xray outbounds use the flat `settings` schema accepted by the
+   bundled core (legacy custom outbounds are migrated before launch), and
+   share-link parsing preserves V2rayNG-compatible WebSocket host/SNI,
+   password, query and early-data handling.
 3. **Platform capture is live.**
    - Android proxy: `BamdadVpnService` established its TUN, spawned
      tun2socks, and reports ready with the current session token. A forwarder

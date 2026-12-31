@@ -16,6 +16,15 @@ PASSWORD="bamdad-e2e-pass"
 rm -rf "$DIR"
 mkdir -p "$DIR"
 
+# Self-signed certificate for the TLS WebSocket test. The Xray client pins the
+# leaf hash via `pcs=` so both old and new Xray TLS verification accept it.
+openssl req -x509 -newkey rsa:2048 -nodes \
+    -keyout "$DIR/trojan-wss.key" -out "$DIR/trojan-wss.crt" \
+    -days 2 -subj "/CN=example.com" >/dev/null 2>&1
+openssl x509 -in "$DIR/trojan-wss.crt" -noout -fingerprint -sha256 \
+    | awk -F= '{gsub(/:/, "", $2); print $2}' > "$DIR/trojan-wss.sha256"
+test -s "$DIR/trojan-wss.sha256"
+
 cat > "$DIR/xray-server.json" <<JSON
 {
   "log": { "loglevel": "warning" },
@@ -50,6 +59,36 @@ cat > "$DIR/xray-server.json" <<JSON
       "port": 14443,
       "protocol": "shadowsocks",
       "settings": { "method": "aes-256-gcm", "password": "$PASSWORD", "network": "tcp,udp" }
+    },
+    {
+      "tag": "trojan-ws",
+      "listen": "0.0.0.0",
+      "port": 19443,
+      "protocol": "trojan",
+      "settings": { "clients": [ { "password": "$PASSWORD" } ] },
+      "streamSettings": {
+        "network": "ws",
+        "security": "none",
+        "wsSettings": { "path": "/trojan-ws?ed=2048" }
+      }
+    },
+    {
+      "tag": "trojan-wss",
+      "listen": "0.0.0.0",
+      "port": 21443,
+      "protocol": "trojan",
+      "settings": { "clients": [ { "password": "$PASSWORD" } ] },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "tlsSettings": {
+          "certificates": [{
+            "certificateFile": "$DIR/trojan-wss.crt",
+            "keyFile": "$DIR/trojan-wss.key"
+          }]
+        },
+        "wsSettings": { "path": "/trojan-wss?ed=2048" }
+      }
     }
   ],
   "outbounds": [ { "tag": "direct", "protocol": "freedom" } ]
@@ -88,6 +127,37 @@ cat > "$DIR/singbox-server.json" <<JSON
       "listen_port": 18443,
       "method": "aes-256-gcm",
       "password": "$PASSWORD"
+    },
+    {
+      "type": "trojan",
+      "tag": "trojan-ws",
+      "listen": "0.0.0.0",
+      "listen_port": 23443,
+      "users": [ { "password": "$PASSWORD" } ],
+      "transport": {
+        "type": "ws",
+        "path": "/trojan-ws",
+        "max_early_data": 2048,
+        "early_data_header_name": "Sec-WebSocket-Protocol"
+      }
+    },
+    {
+      "type": "trojan",
+      "tag": "trojan-wss",
+      "listen": "0.0.0.0",
+      "listen_port": 25443,
+      "users": [ { "password": "$PASSWORD" } ],
+      "tls": {
+        "enabled": true,
+        "certificate_path": "$DIR/trojan-wss.crt",
+        "key_path": "$DIR/trojan-wss.key"
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/trojan-wss",
+        "max_early_data": 2048,
+        "early_data_header_name": "Sec-WebSocket-Protocol"
+      }
     }
   ],
   "outbounds": [ { "type": "direct", "tag": "direct" } ],
@@ -122,17 +192,17 @@ wait_listen() {
 # keep a half-open handshake from such a probe in its accept path, which then
 # stalls every real VMess client for the rest of the job. Inspect the listening
 # sockets instead.
-for port in 11443 12443 13443 14443; do
+for port in 11443 12443 13443 14443 19443 21443; do
     wait_listen "$port" "e2e xray server" || {
         cat "$DIR/xray.log" >&2 || true
         exit 1
     }
 done
-for port in 15443 16443 17443 18443; do
+for port in 15443 16443 17443 18443 23443 25443; do
     wait_listen "$port" "e2e sing-box server" || {
         cat "$DIR/singbox.log" >&2 || true
         exit 1
     }
 done
 
-echo "e2e proxy servers ready (xray 11443-14443, sing-box 15443-18443)"
+echo "e2e proxy servers ready (xray 11443-21443, sing-box 15443-25443)"

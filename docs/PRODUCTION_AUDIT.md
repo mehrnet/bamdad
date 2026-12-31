@@ -155,6 +155,15 @@ closed when there is a test or a reproducible CI check for it.
   moved the server endpoint to the probe and stalled the live tunnel); Kotlin
   also rejects conflicting probe identities, and the AmneziaWG smoke server
   gives probes a distinct peer identity (`10.77.77.3`).
+- **Trojan/WebSocket compatibility.** Bundled Xray-core moved from 26.11.9
+  to 26.12.31 (with the 26.12 WebSocket early-data/dial fixes). Generated
+  Xray outbounds now use the flat `settings` schema required by 26.12 instead
+  of the removed nested `vnext`/`servers` shapes, and older custom configs are
+  migrated in memory before launch. Share-link parsing now matches V2rayNG for
+  full userinfo passwords (including colons), WebSocket `host` to SNI fallback,
+  literal `+` query values, `insecure` aliases, `vcn`/`pcs`/`ech` TLS fields,
+  and WebSocket `?ed=` early data (including sing-box transport fields). The
+  proxy matrix includes a Trojan WebSocket early-data case for both cores.
 - **Android backup import.** `nativeImportBackup` used to upgrade Slint's UI
   weak handle directly from Java's main thread, where it returned `None` and
   silently dropped the selected file before parsing. Imports now dispatch onto

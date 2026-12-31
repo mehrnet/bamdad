@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 env:
-  XRAY_VERSION: "26.11.9"
+  XRAY_VERSION: "26.12.31"
   SINGBOX_VERSION: "1.14.4"
 
 jobs:

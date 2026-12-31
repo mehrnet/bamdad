@@ -1819,6 +1819,111 @@ pub(crate) fn ensure_dns_route(
     }
 }
 
+/// Xray 26.12 removed the legacy nested outbound shapes (`settings.vnext` for
+/// VLESS/VMess and `settings.servers` for Trojan/Shadowsocks) and now rejects
+/// them. Migrate stored/custom configs in memory so older profiles keep
+/// working with the bundled core.
+fn migrate_legacy_xray_outbounds(object: &mut serde_json::Map<String, Value>) {
+    let Some(outbounds) = object.get_mut("outbounds").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for outbound in outbounds {
+        let Some(outbound) = outbound.as_object_mut() else {
+            continue;
+        };
+        let protocol = outbound
+            .get("protocol")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let Some(settings) = outbound.get_mut("settings").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        match protocol.as_str() {
+            "vless" | "vmess" => {
+                let legacy = settings.remove("vnext");
+                if let Some(server) = legacy
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .and_then(|servers| servers.first())
+                    .and_then(Value::as_object)
+                {
+                    if !settings.contains_key("address") {
+                        if let Some(address) = server.get("address") {
+                            settings.insert("address".into(), address.clone());
+                        }
+                    }
+                    if !settings.contains_key("port") {
+                        if let Some(port) = server.get("port") {
+                            settings.insert("port".into(), port.clone());
+                        }
+                    }
+                    if let Some(user) = server
+                        .get("users")
+                        .and_then(Value::as_array)
+                        .and_then(|users| users.first())
+                        .and_then(Value::as_object)
+                    {
+                        let copy = |settings: &mut serde_json::Map<String, Value>,
+                                    key: &str,
+                                    from: &str| {
+                            if !settings.contains_key(key) {
+                                if let Some(value) = user.get(from) {
+                                    settings.insert(key.to_string(), value.clone());
+                                }
+                            }
+                        };
+                        copy(settings, "id", "id");
+                        copy(settings, "flow", "flow");
+                        if protocol == "vless" {
+                            copy(settings, "encryption", "encryption");
+                        } else {
+                            copy(settings, "security", "security");
+                        }
+                    }
+                }
+                if protocol == "vless"
+                    && settings
+                        .get("encryption")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                {
+                    settings.insert("encryption".into(), json!("none"));
+                }
+                if protocol == "vmess"
+                    && settings
+                        .get("security")
+                        .and_then(Value::as_str)
+                        .is_none_or(str::is_empty)
+                {
+                    settings.insert("security".into(), json!("auto"));
+                }
+            }
+            "trojan" | "shadowsocks" => {
+                let legacy = settings.remove("servers");
+                if let Some(server) = legacy
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .and_then(|servers| servers.first())
+                    .and_then(Value::as_object)
+                {
+                    for key in ["address", "port", "password", "method"] {
+                        if !settings.contains_key(key) {
+                            if let Some(value) = server.get(key) {
+                                settings.insert(key.to_string(), value.clone());
+                            }
+                        }
+                    }
+                }
+                if protocol == "trojan" {
+                    settings.remove("flow");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Final preparation before the config is handed to the core:
 /// * align inbound ports with user settings,
 /// * inject the telemetry endpoint in the core's native format.
@@ -1944,6 +2049,7 @@ pub fn prepare_config(
 
     match core {
         CoreKind::Xray => {
+            migrate_legacy_xray_outbounds(object);
             object.insert(
                 "api".into(),
                 json!({
@@ -2298,6 +2404,107 @@ mod tests {
             .unwrap()
             .iter()
             .any(|outbound| outbound["protocol"] == "dns"));
+    }
+
+    #[test]
+    fn migrates_legacy_nested_xray_outbound_settings() {
+        let input = json!({
+            "outbounds": [
+                {
+                    "tag": "vless",
+                    "protocol": "vless",
+                    "settings": {
+                        "vnext": [{
+                            "address": "v.example.com",
+                            "port": 443,
+                            "users": [{
+                                "id": "11111111-2222-3333-4444-555555555555",
+                                "encryption": "none",
+                                "flow": "xtls-rprx-vision"
+                            }]
+                        }]
+                    }
+                },
+                {
+                    "tag": "vmess",
+                    "protocol": "vmess",
+                    "settings": {
+                        "vnext": [{
+                            "address": "m.example.com",
+                            "port": 8443,
+                            "users": [{
+                                "id": "11111111-2222-3333-4444-555555555555",
+                                "security": "aes-128-gcm",
+                                "alterId": 0
+                            }]
+                        }]
+                    }
+                },
+                {
+                    "tag": "trojan",
+                    "protocol": "trojan",
+                    "settings": {
+                        "servers": [{
+                            "address": "t.example.com",
+                            "port": 443,
+                            "password": "p:a:ss"
+                        }]
+                    }
+                },
+                {
+                    "tag": "ss",
+                    "protocol": "shadowsocks",
+                    "settings": {
+                        "servers": [{
+                            "address": "s.example.com",
+                            "port": 8388,
+                            "method": "aes-256-gcm",
+                            "password": "secret"
+                        }]
+                    }
+                },
+                { "tag": "direct", "protocol": "freedom" }
+            ]
+        });
+        let prepared =
+            prepare_config(CoreKind::Xray, &input, &AppSettings::default(), 12345).unwrap();
+        let outbounds = prepared["outbounds"].as_array().unwrap();
+        assert_eq!(
+            outbounds[0]["settings"],
+            json!({
+                "address": "v.example.com",
+                "port": 443,
+                "id": "11111111-2222-3333-4444-555555555555",
+                "encryption": "none",
+                "flow": "xtls-rprx-vision"
+            })
+        );
+        assert!(outbounds[0]["settings"].get("vnext").is_none());
+        assert_eq!(
+            outbounds[1]["settings"],
+            json!({
+                "address": "m.example.com",
+                "port": 8443,
+                "id": "11111111-2222-3333-4444-555555555555",
+                "security": "aes-128-gcm"
+            })
+        );
+        assert_eq!(
+            outbounds[2]["settings"],
+            json!({"address": "t.example.com", "port": 443, "password": "p:a:ss"})
+        );
+        assert_eq!(
+            outbounds[3]["settings"],
+            json!({
+                "address": "s.example.com",
+                "port": 8388,
+                "method": "aes-256-gcm",
+                "password": "secret"
+            })
+        );
+        assert!(outbounds[2]["settings"].get("servers").is_none());
+        assert!(outbounds[3]["settings"].get("servers").is_none());
+        assert_eq!(outbounds[4]["protocol"], "freedom");
     }
 
     #[test]

@@ -79,6 +79,12 @@ pub struct ProxySpec {
     pub spider_x: String,
     pub allow_insecure: bool,
     pub alpn: Vec<String>,
+    /// Xray ECH config list (`ech=`).
+    pub ech_config_list: String,
+    /// Xray certificate-name verification (`vcn=`).
+    pub verify_peer_cert_by_name: String,
+    /// Xray certificate pin (`pcs=`).
+    pub pinned_peer_cert_sha256: String,
     /// `tcp`, `ws`, `grpc`, `h2`/`http`.
     pub network: String,
     pub path: String,
@@ -134,6 +140,24 @@ pub fn parse(name_hint: Option<&str>, link: &str) -> Result<ProxySpec> {
             .unwrap_or_else(|| format!("{} · {}", spec.protocol.as_str(), spec.endpoint()));
     }
     if spec.sni.is_empty() {
+        // Match V2rayNG: a WebSocket/HTTPUpgrade host parameter is also the
+        // TLS SNI candidate; otherwise fall back to the server domain.
+        let host_header = spec
+            .host_header
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if is_domain_name(&host_header) {
+            spec.sni = host_header;
+        } else if is_domain_name(&spec.address) {
+            spec.sni = spec.address.clone();
+        } else if !host_header.is_empty() {
+            spec.sni = host_header;
+        }
+    }
+    if spec.sni.is_empty() {
         spec.sni = spec.address.clone();
     }
     if spec.host_header.is_empty() {
@@ -145,14 +169,83 @@ pub fn parse(name_hint: Option<&str>, link: &str) -> Result<ProxySpec> {
     Ok(spec)
 }
 
+fn is_domain_name(host: &str) -> bool {
+    let host = host.trim().trim_matches(['[', ']']);
+    !host.is_empty()
+        && host.parse::<std::net::IpAddr>().is_err()
+        && !host.contains('/')
+        && !host.contains(',')
+        && !host.contains(':')
+        && !host.chars().any(char::is_whitespace)
+}
+
+fn userinfo_secret(url: &Url) -> String {
+    // Trojan (and V2rayNG's generic URI parser) treats the whole userinfo as
+    // the secret. A literal colon is part of the password, not a user/password
+    // separator.
+    let mut secret = decode_percent(url.username());
+    if let Some(password) = url.password() {
+        secret.push(':');
+        secret.push_str(&decode_percent(password));
+    }
+    secret
+}
+
 fn decode_percent(value: &str) -> String {
     percent_decode_str(value).decode_utf8_lossy().into_owned()
 }
 
 fn query_map(url: &Url) -> HashMap<String, String> {
-    url.query_pairs()
-        .map(|(key, value)| (key.into_owned(), value.into_owned()))
-        .collect()
+    let mut params = HashMap::new();
+    let Some(query) = url.query() else {
+        return params;
+    };
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        // Share links use encodeURIComponent semantics: '+' is a literal plus,
+        // not a space. `Url::query_pairs` would turn it into a space and break
+        // WebSocket paths/hosts that contain base64-style plus characters.
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        params.insert(decode_percent(key), decode_percent(value));
+    }
+    params
+}
+
+fn split_ws_early_data(path: &str) -> (String, u32, String) {
+    let Some((base, query)) = path.split_once('?') else {
+        return (path.to_string(), 0, String::new());
+    };
+    let mut ed = 0u32;
+    let mut eh = String::new();
+    let mut kept = Vec::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_percent(key);
+        let value = decode_percent(value);
+        if key.eq_ignore_ascii_case("ed") {
+            if let Ok(parsed) = value.parse::<u32>() {
+                if parsed > 0 {
+                    ed = parsed;
+                    continue;
+                }
+            }
+        } else if key.eq_ignore_ascii_case("eh") && !value.is_empty() {
+            eh = value;
+            continue;
+        }
+        kept.push(pair.to_string());
+    }
+    let mut clean = base.to_string();
+    if !kept.is_empty() {
+        clean.push('?');
+        clean.push_str(&kept.join("&"));
+    }
+    (clean, ed, eh)
 }
 
 fn security_from(params: &HashMap<String, String>) -> Security {
@@ -168,18 +261,19 @@ fn security_from(params: &HashMap<String, String>) -> Security {
     }
 }
 
-fn fill_common(spec: &mut ProxySpec, params: &HashMap<String, String>, host: &str) {
+fn fill_common(spec: &mut ProxySpec, params: &HashMap<String, String>, _host: &str) {
     spec.security = security_from(params);
     spec.network = params
         .get("type")
         .or_else(|| params.get("net"))
-        .cloned()
+        .map(|value| value.to_ascii_lowercase())
         .unwrap_or_else(|| "tcp".to_string());
     spec.sni = params
         .get("sni")
         .or_else(|| params.get("peer"))
+        .filter(|value| !value.trim().is_empty())
         .cloned()
-        .unwrap_or_else(|| host.to_string());
+        .unwrap_or_default();
     spec.fingerprint = params
         .get("fp")
         .or_else(|| params.get("fingerprint"))
@@ -188,17 +282,22 @@ fn fill_common(spec: &mut ProxySpec, params: &HashMap<String, String>, host: &st
     spec.public_key = params.get("pbk").cloned().unwrap_or_default();
     spec.short_id = params.get("sid").cloned().unwrap_or_default();
     spec.spider_x = params.get("spx").cloned().unwrap_or_default();
-    spec.allow_insecure = params
-        .get("allowInsecure")
+    spec.allow_insecure = ["insecure", "allowInsecure", "allow_insecure"]
+        .iter()
+        .find_map(|key| params.get(*key))
         .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
-    spec.path = params
+    let raw_path = params
         .get("path")
+        .filter(|value| !value.is_empty())
         .cloned()
         .unwrap_or_else(|| "/".to_string());
+    let (clean_path, path_early_data, path_early_header) = split_ws_early_data(&raw_path);
+    spec.path = clean_path;
     spec.host_header = params
         .get("host")
+        .filter(|value| !value.trim().is_empty())
         .cloned()
-        .unwrap_or_else(|| spec.sni.clone());
+        .unwrap_or_default();
     spec.service_name = params
         .get("serviceName")
         .or_else(|| params.get("service_name"))
@@ -221,11 +320,23 @@ fn fill_common(spec: &mut ProxySpec, params: &HashMap<String, String>, host: &st
             spec.xhttp_mode = mode.to_string();
         }
     }
-    spec.ws_max_early_data = params
+    let flat_early_data = params
         .get("ed")
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
-    spec.ws_early_data_header = params.get("eh").cloned().unwrap_or_default();
+    spec.ws_max_early_data = if path_early_data > 0 {
+        path_early_data
+    } else {
+        flat_early_data
+    };
+    spec.ws_early_data_header = if !path_early_header.is_empty() {
+        path_early_header
+    } else {
+        params.get("eh").cloned().unwrap_or_default()
+    };
+    spec.ech_config_list = params.get("ech").cloned().unwrap_or_default();
+    spec.verify_peer_cert_by_name = params.get("vcn").cloned().unwrap_or_default();
+    spec.pinned_peer_cert_sha256 = params.get("pcs").cloned().unwrap_or_default();
     spec.grpc_multi_mode = params.get("mode").map(String::as_str) == Some("multi");
     spec.grpc_authority = params.get("authority").cloned().unwrap_or_default();
     if spec.network == "raw" {
@@ -268,7 +379,7 @@ fn parse_vless(rest: &str) -> Result<ProxySpec> {
         protocol: Protocol::Vless,
         address: host.clone(),
         port,
-        secret: decode_percent(url.username()),
+        secret: userinfo_secret(&url),
         encryption: params
             .get("encryption")
             .cloned()
@@ -294,7 +405,7 @@ fn parse_trojan(rest: &str) -> Result<ProxySpec> {
         protocol: Protocol::Trojan,
         address: host.clone(),
         port: url.port().unwrap_or(443),
-        secret: decode_percent(url.username()),
+        secret: userinfo_secret(&url),
         ..Default::default()
     };
     fill_common(&mut spec, &params, &host);
@@ -506,57 +617,54 @@ pub fn xray_outbound(spec: &ProxySpec) -> Value {
     let stream = xray_stream_settings(spec);
     let outbound = match spec.protocol {
         Protocol::Vless => {
-            let mut user = json!({
+            // Xray 26.12 removed the nested `settings.vnext` shape in favour
+            // of flat fields; keep using the shape current Xray accepts.
+            let mut settings = json!({
+                "address": spec.address,
+                "port": spec.port,
                 "id": spec.secret,
                 "encryption": if spec.encryption.is_empty() { "none" } else { &spec.encryption },
             });
             if !spec.flow.is_empty() {
-                user["flow"] = json!(spec.flow);
+                settings["flow"] = json!(spec.flow);
             }
             json!({
                 "tag": "proxy",
                 "protocol": "vless",
-                "settings": { "vnext": [{
-                    "address": spec.address,
-                    "port": spec.port,
-                    "users": [user]
-                }] },
+                "settings": settings,
                 "streamSettings": stream
             })
         }
         Protocol::Vmess => json!({
             "tag": "proxy",
             "protocol": "vmess",
-            "settings": { "vnext": [{
+            "settings": {
                 "address": spec.address,
                 "port": spec.port,
-                "users": [{
-                    "id": spec.secret,
-                    "alterId": spec.alter_id,
-                    "security": if spec.encryption.is_empty() { "auto" } else { &spec.encryption }
-                }]
-            }] },
+                "id": spec.secret,
+                "security": if spec.encryption.is_empty() { "auto" } else { &spec.encryption }
+            },
             "streamSettings": stream
         }),
         Protocol::Trojan => json!({
             "tag": "proxy",
             "protocol": "trojan",
-            "settings": { "servers": [{
+            "settings": {
                 "address": spec.address,
                 "port": spec.port,
                 "password": spec.secret
-            }] },
+            },
             "streamSettings": stream
         }),
         Protocol::Shadowsocks => json!({
             "tag": "proxy",
             "protocol": "shadowsocks",
-            "settings": { "servers": [{
+            "settings": {
                 "address": spec.address,
                 "port": spec.port,
                 "method": spec.method,
                 "password": spec.secret
-            }] }
+            }
         }),
     };
     prune_nulls(outbound)
@@ -568,15 +676,24 @@ fn xray_stream_settings(spec: &ProxySpec) -> Value {
     match spec.security {
         Security::Tls => {
             stream["security"] = json!("tls");
-            let mut tls = json!({
-                "serverName": spec.sni,
-                "allowInsecure": spec.allow_insecure,
-            });
+            let mut tls = json!({"serverName": spec.sni});
+            if spec.allow_insecure {
+                tls["allowInsecure"] = json!(true);
+            }
             if !spec.alpn.is_empty() {
                 tls["alpn"] = json!(spec.alpn);
             }
             if !spec.fingerprint.is_empty() {
                 tls["fingerprint"] = json!(spec.fingerprint);
+            }
+            if !spec.ech_config_list.is_empty() {
+                tls["echConfigList"] = json!(spec.ech_config_list);
+            }
+            if !spec.verify_peer_cert_by_name.is_empty() {
+                tls["verifyPeerCertByName"] = json!(spec.verify_peer_cert_by_name);
+            }
+            if !spec.pinned_peer_cert_sha256.is_empty() {
+                tls["pinnedPeerCertSha256"] = json!(spec.pinned_peer_cert_sha256);
             }
             stream["tlsSettings"] = tls;
         }
@@ -601,17 +718,16 @@ fn xray_stream_settings(spec: &ProxySpec) -> Value {
 
     match spec.network.as_str() {
         "ws" => {
-            let mut settings = json!({
-                "path": spec.path,
-                "headers": { "Host": spec.host_header }
+            let path = if spec.ws_max_early_data > 0 {
+                let separator = if spec.path.contains('?') { '&' } else { '?' };
+                format!("{}{}ed={}", spec.path, separator, spec.ws_max_early_data)
+            } else {
+                spec.path.clone()
+            };
+            stream["wsSettings"] = json!({
+                "path": path,
+                "host": spec.host_header
             });
-            if spec.ws_max_early_data > 0 {
-                settings["maxEarlyData"] = json!(spec.ws_max_early_data);
-            }
-            if !spec.ws_early_data_header.is_empty() {
-                settings["earlyDataHeaderName"] = json!(spec.ws_early_data_header);
-            }
-            stream["wsSettings"] = settings;
         }
         "grpc" => {
             let mut settings = json!({ "serviceName": spec.service_name });
@@ -776,7 +892,13 @@ fn singbox_transport(spec: &ProxySpec) -> Option<Value> {
             "path": spec.path,
             "headers": { "Host": spec.host_header },
             "max_early_data": if spec.ws_max_early_data > 0 { Some(spec.ws_max_early_data) } else { None },
-            "early_data_header_name": if spec.ws_early_data_header.is_empty() { None } else { Some(spec.ws_early_data_header.clone()) }
+            "early_data_header_name": if spec.ws_max_early_data == 0 {
+                None
+            } else if spec.ws_early_data_header.is_empty() {
+                Some("Sec-WebSocket-Protocol".to_string())
+            } else {
+                Some(spec.ws_early_data_header.clone())
+            }
         }))),
         "grpc" => Some(prune_nulls(json!({
             "type": "grpc",
@@ -875,9 +997,17 @@ mod tests {
         .unwrap();
         let ws_config = crate::config::config_from_spec(crate::CoreKind::Xray, &ws);
         let ws_settings = &ws_config["outbounds"][0]["streamSettings"]["wsSettings"];
-        assert_eq!(ws_settings["maxEarlyData"], json!(2048));
+        assert_eq!(ws_settings["path"], json!("/ws?ed=2048"));
+        assert_eq!(ws_settings["host"], json!("example.com"));
+        assert!(ws_settings.get("maxEarlyData").is_none());
+        assert!(ws_settings.get("earlyDataHeaderName").is_none());
+
+        let ws_singbox = crate::config::config_from_spec(crate::CoreKind::SingBox, &ws);
+        let transport = &ws_singbox["outbounds"][0]["transport"];
+        assert_eq!(transport["path"], json!("/ws"));
+        assert_eq!(transport["max_early_data"], json!(2048));
         assert_eq!(
-            ws_settings["earlyDataHeaderName"],
+            transport["early_data_header_name"],
             json!("Sec-WebSocket-Protocol")
         );
 
@@ -1009,6 +1139,61 @@ mod tests {
         let spec = parse(None, "trojan://password@example.com:443#T").unwrap();
         assert_eq!(spec.protocol, Protocol::Trojan);
         assert_eq!(spec.security, Security::Tls);
-        assert_eq!(xray_outbound(&spec)["protocol"], "trojan");
+        let outbound = xray_outbound(&spec);
+        assert_eq!(outbound["protocol"], "trojan");
+        assert_eq!(outbound["settings"]["address"], json!("example.com"));
+        assert_eq!(outbound["settings"]["password"], json!("password"));
+        assert!(outbound["settings"].get("servers").is_none());
+    }
+
+    #[test]
+    fn trojan_ws_matches_v2rayng_parsing_and_flat_xray_settings() {
+        let spec = parse(
+            None,
+            "trojan://user:secret@203.0.113.10:443?security=tls&type=ws&host=cdn.example.com&path=%2Fws+plus%3Fed%3D2048&insecure=1#T",
+        )
+        .unwrap();
+        assert_eq!(spec.secret, "user:secret");
+        assert_eq!(spec.sni, "cdn.example.com");
+        assert_eq!(spec.host_header, "cdn.example.com");
+        assert_eq!(spec.path, "/ws+plus");
+        assert_eq!(spec.ws_max_early_data, 2048);
+        assert!(spec.allow_insecure);
+
+        let xray = crate::config::config_from_spec(crate::CoreKind::Xray, &spec);
+        let outbound = &xray["outbounds"][0];
+        assert_eq!(
+            outbound["settings"],
+            json!({
+                "address": "203.0.113.10",
+                "port": 443,
+                "password": "user:secret"
+            })
+        );
+        assert_eq!(
+            outbound["streamSettings"]["wsSettings"]["host"],
+            json!("cdn.example.com")
+        );
+        assert_eq!(
+            outbound["streamSettings"]["wsSettings"]["path"],
+            json!("/ws+plus?ed=2048")
+        );
+        assert_eq!(
+            outbound["streamSettings"]["tlsSettings"]["serverName"],
+            json!("cdn.example.com")
+        );
+        assert_eq!(
+            outbound["streamSettings"]["tlsSettings"]["allowInsecure"],
+            json!(true)
+        );
+
+        let singbox = crate::config::config_from_spec(crate::CoreKind::SingBox, &spec);
+        let transport = &singbox["outbounds"][0]["transport"];
+        assert_eq!(transport["path"], json!("/ws+plus"));
+        assert_eq!(transport["max_early_data"], json!(2048));
+        assert_eq!(
+            transport["early_data_header_name"],
+            json!("Sec-WebSocket-Protocol")
+        );
     }
 }

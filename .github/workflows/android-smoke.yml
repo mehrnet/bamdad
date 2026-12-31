@@ -184,7 +184,7 @@ jobs:
           target/debug/examples/e2e_store "$GITHUB_WORKSPACE/android-e2e-profiles.json"
       - name: Fetch protocol servers
         env:
-          XRAY_VERSION: "26.11.9"
+          XRAY_VERSION: "26.12.31"
           SINGBOX_VERSION: "1.14.4"
         run: |
           BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh

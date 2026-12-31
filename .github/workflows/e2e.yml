@@ -2,6 +2,11 @@ name: E2E protocol matrix
 
 on:
   workflow_dispatch:
+    inputs:
+      job:
+        description: "Which e2e jobs to run: all, proxy-matrix, desktop-ui, desktop-ui-macos, macos-vmess-bisect"
+        type: string
+        default: all
   push:
     branches: [main]
     paths:
@@ -27,6 +32,7 @@ permissions:
 jobs:
   proxy-matrix:
     name: Proxy protocols (${{ matrix.os }})
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'proxy-matrix'
     strategy:
       fail-fast: false
       matrix:
@@ -41,7 +47,7 @@ jobs:
           key: e2e-${{ matrix.os }}
       - name: Fetch Xray and sing-box
         env:
-          XRAY_VERSION: "26.11.9"
+          XRAY_VERSION: "26.12.31"
           SINGBOX_VERSION: "1.14.4"
         run: |
           BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
@@ -70,6 +76,7 @@ jobs:
 
   desktop-ui:
     name: Desktop UI connect matrix
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'desktop-ui'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -104,7 +111,7 @@ jobs:
           ./scripts/build-desktop-ovpn.sh target/debug
       - name: Fetch cores and start protocol servers
         env:
-          XRAY_VERSION: "26.11.9"
+          XRAY_VERSION: "26.12.31"
           SINGBOX_VERSION: "1.14.4"
         run: |
           BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
@@ -177,6 +184,7 @@ jobs:
 
   desktop-ui-macos:
     name: Desktop UI connect matrix (macOS)
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'desktop-ui-macos'
     runs-on: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 45
     steps:
@@ -192,7 +200,7 @@ jobs:
           cargo build -p bamdad-core --example e2e_probe
       - name: Fetch cores and start protocol servers
         env:
-          XRAY_VERSION: "26.11.9"
+          XRAY_VERSION: "26.12.31"
           SINGBOX_VERSION: "1.14.4"
         run: |
           BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
@@ -227,6 +235,7 @@ jobs:
 
   macos-vmess-bisect:
     name: macOS VMess config bisect
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'macos-vmess-bisect'
     runs-on: ${{ (github.run_attempt == '1' || github.run_attempt == '3') && 'macos-15' || 'macos-latest' }}
     timeout-minutes: 30
     steps:
@@ -237,7 +246,7 @@ jobs:
           key: macos-vmess-bisect
       - name: Fetch cores and start protocol servers
         env:
-          XRAY_VERSION: "26.11.9"
+          XRAY_VERSION: "26.12.31"
           SINGBOX_VERSION: "1.14.4"
         run: |
           BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
