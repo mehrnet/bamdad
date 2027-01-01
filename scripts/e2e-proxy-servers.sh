@@ -24,13 +24,13 @@ PASSWORD="bamdad-e2e-pass"
 rm -rf "$DIR"
 mkdir -p "$DIR"
 
-# Self-signed certificate for the TLS WebSocket test. The Xray client pins the
-# leaf hash via `pcs=` so both old and new Xray TLS verification accept it.
-openssl req -x509 -newkey rsa:2048 -nodes \
-    -keyout "$DIR/trojan-wss.key" -out "$DIR/trojan-wss.crt" \
-    -days 2 -subj "/CN=example.com" >/dev/null 2>&1
-openssl x509 -in "$DIR/trojan-wss.crt" -noout -fingerprint -sha256 \
-    | awk -F= '{gsub(/:/, "", $2); print $2}' > "$DIR/trojan-wss.sha256"
+# Self-signed test certificate for the TLS WebSocket test. The Xray client pins
+# the leaf hash via `pcs=` so both old and new Xray TLS verification accept it.
+# The fixture avoids depending on a working OpenSSL config on Windows runners.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cp "$SCRIPT_DIR/testdata/trojan-wss.crt" "$DIR/trojan-wss.crt"
+cp "$SCRIPT_DIR/testdata/trojan-wss.key" "$DIR/trojan-wss.key"
+cp "$SCRIPT_DIR/testdata/trojan-wss.sha256" "$DIR/trojan-wss.sha256"
 test -s "$DIR/trojan-wss.sha256"
 
 cat > "$DIR/xray-server.json" <<JSON
