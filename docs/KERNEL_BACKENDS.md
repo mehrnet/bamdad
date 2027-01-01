@@ -15,7 +15,7 @@ the benefit.
 
 | Path | Data plane |
 | --- | --- |
-| Xray / sing-box proxy mode | Core SOCKS listener (userspace) |
+| Xray / sing-box proxy mode | Core SOCKS listener (userspace); Android VpnService uses in-process hev-socks5-tunnel |
 | Desktop tunnel mode | Privileged helper + kernel TUN + tun2socks |
 | OpenVPN desktop proxy mode | OpenVPN 3 userspace packet bridge + Go gVisor netstack |
 | Android WireGuard / AmneziaWG | Native `VpnService` + `amneziawg-android` |

@@ -1034,7 +1034,7 @@ pub fn config_from_outbound(outbound: Value) -> Value {
             { "tag": "block", "protocol": "blackhole" }
         ],
         "routing": {
-            "domainStrategy": "IPIfNonMatch",
+            "domainStrategy": "AsIs",
             "rules": [
                 {
                     "type": "field",
@@ -2505,6 +2505,20 @@ mod tests {
         assert!(outbounds[2]["settings"].get("servers").is_none());
         assert!(outbounds[3]["settings"].get("servers").is_none());
         assert_eq!(outbounds[4]["protocol"], "freedom");
+    }
+
+    #[test]
+    fn generated_xray_routing_does_not_resolve_every_domain() {
+        let settings = AppSettings::default();
+        let spec = crate::link::parse(
+            None,
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls#test",
+        )
+        .unwrap();
+        let generated = config_from_spec(CoreKind::Xray, &spec);
+        let prepared =
+            prepare_config(CoreKind::Xray, &generated, &settings, 12345).unwrap();
+        assert_eq!(prepared["routing"]["domainStrategy"], json!("AsIs"));
     }
 
     #[test]

@@ -784,17 +784,19 @@ the raw header value.
 
 Android has no general app-level proxy setting. Local SOCKS/HTTP listeners are
 only useful to apps that can be configured manually. For system-wide routing,
-Bamdad now uses an Android `VpnService` TUN and forwards it to the core's local
+Bamdad uses an Android `VpnService` TUN and forwards it to the core's local
 SOCKS listener with the MIT
-[tun2socks](https://github.com/xjasonlyu/tun2socks) executable. The tunnel
-descriptor is duplicated into the child's stdin (`fd://0`), and the core and
-tunnel processes are excluded from the VPN so their outbound connections use
-the physical network.
+[hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) C library
+loaded in-process (`libbamdad_hev.so`, built by `scripts/fetch-android-hev.sh`).
+That replaces the old separate Go tun2socks child process and its extra runtime,
+network stack and loopback process hop with a lightweight lwIP forwarder that
+reads the VpnService descriptor directly. The core process stays excluded from
+the VPN so its outbound connections use the physical network.
 
 The VPN is started automatically when the core reaches `Running`; Android asks
 for VPN consent on first use. Desktop keeps the system-proxy path.
 
-Native protocols take the same slot instead of tun2socks: WireGuard and
+Native protocols take the same slot instead of the proxy forwarder: WireGuard and
 AmneziaWG through `amneziawg-android`, OpenVPN through the pinned OpenVPN 3
 core with a Bamdad-owned `VpnService`. Global settings apply to all of them:
 custom DNS, per-app split tunneling, bypass CIDRs, and the kill-switch sinkhole

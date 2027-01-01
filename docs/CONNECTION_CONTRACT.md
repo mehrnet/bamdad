@@ -20,9 +20,10 @@ The UI may show `Connected` only while all applicable conditions hold:
    share-link parsing preserves V2rayNG-compatible WebSocket host/SNI,
    password, query and early-data handling.
 3. **Platform capture is live.**
-   - Android proxy: `BamdadVpnService` established its TUN, spawned
-     tun2socks, and reports ready with the current session token. A forwarder
-     exit tears the service down and reconnects; it cannot be reused as live.
+   - Android proxy: `BamdadVpnService` established its TUN, started the
+     in-process hev-socks5-tunnel forwarder (`HevForwarder`), and reports ready
+     with the current session token. A forwarder exit tears the service down
+     and reconnects; it cannot be reused as live.
    - Android native: the backend reports a real protocol handshake/SA
      (`UP` for WireGuard/AmneziaWG requires a peer handshake; while connecting,
      an app-captured WireGuard/AmneziaWG profile is actively nudged with a

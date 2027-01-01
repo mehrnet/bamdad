@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Emulator smoke test for Bamdad: launch, connect, accept VPN consent, verify
-# the tun2socks tunnel started and actually carried traffic.
+# the proxy tunnel forwarder started and actually carried traffic.
 set -euo pipefail
 
 OUT=/tmp/bamdad-smoke
@@ -218,16 +218,13 @@ fi
 
 adb logcat -d -v threadtime > "$OUT/full-logcat.txt"
 echo '--- vpn log ---'
-grep -Ei 'BamdadVpn|tun2socks|VpnService|FATAL EXCEPTION|AndroidRuntime' "$OUT/full-logcat.txt" || true
+grep -Ei 'BamdadVpn|BamdadHev|VpnService|FATAL EXCEPTION|AndroidRuntime' "$OUT/full-logcat.txt" || true
 
 test -n "$(adb shell pidof com.mehrnet.bamdad | tr -d '\r')"
 ! grep -q 'FATAL EXCEPTION' "$OUT/full-logcat.txt"
 grep -q 'VPN tunnel started' "$OUT/full-logcat.txt"
+grep -q 'hev tunnel started' "$OUT/full-logcat.txt"
 grep -Eq 'proxy check: SOCKS CONNECT (example\.com|www\.gstatic\.com):443 ok' "$OUT/full-logcat.txt"
-if grep -Eq '\[tun2socks\].*"level":"(info|debug)"' "$OUT/full-logcat.txt"; then
-    echo 'tun2socks-info-log-flood'
-    exit 1
-fi
 if grep -Eq 'ANR in com\.mehrnet\.bamdad|am_anr.*com\.mehrnet\.bamdad' "$OUT/full-logcat.txt"; then
     echo 'anr-while-connected'
     exit 1

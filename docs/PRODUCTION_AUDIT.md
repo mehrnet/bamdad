@@ -6,6 +6,19 @@ closed when there is a test or a reproducible CI check for it.
 
 ## Unreleased (audit follow-up)
 
+- **Android in-process tunnel forwarder.** Android proxy mode now uses
+  `heiher/hev-socks5-tunnel` as an in-process JNI C library
+  (`libbamdad_hev.so`, built by `scripts/fetch-android-hev.sh`) instead of the
+  separate Go xjasonlyu/tun2socks subprocess. This removes a second Go runtime,
+  its userspace netstack and the loopback process hop from every packet while
+  keeping generation reuse, unexpected-exit handling and VpnService lifecycle
+  behavior in `HevForwarder`/`HevTunnel`. The Android emulator protocol matrix
+  validates all Xray and sing-box profiles through the new forwarder.
+- **Xray generated routing skips local domain resolution.** Generated and
+  temporary probe Xray configs now use `routing.domainStrategy: AsIs` instead
+  of `IPIfNonMatch`. With only a private-IP direct rule, `IPIfNonMatch` forced a
+  local DNS lookup through the core for every proxied domain just to route it;
+  private-IP literals still go direct and port 53 still hits `dns-out`.
 - **Windows system proxy applies to every WinINET connection.** The Windows
   path now calls `InternetSetOptionW(INTERNET_OPTION_PER_CONNECTION_OPTION)`
   for LAN and every RAS/PPPoE/VPN connectoid instead of only writing the

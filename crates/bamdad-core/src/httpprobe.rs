@@ -535,7 +535,7 @@ fn merged_config(
             "inbounds": inbounds,
             "outbounds": outbounds,
             "routing": {
-                "domainStrategy": "IPIfNonMatch",
+                "domainStrategy": "AsIs",
                 "rules": rules
             }
         }),

@@ -39,10 +39,16 @@ const ENTRIES: &[Entry] = &[
         note: "Bundled sidecar proxy core for sing-box profiles and subscriptions.",
     },
     Entry {
+        name: "hev-socks5-tunnel",
+        version: "2.21.0",
+        license: "MIT",
+        note: "In-process Android tunnel forwarder for the proxy VpnService TUN.",
+    },
+    Entry {
         name: "tun2socks",
         version: "v2.7.0",
         license: "MIT",
-        note: "Forwards the Android proxy VpnService TUN to the core SOCKS listener.",
+        note: "Desktop tunnel-mode forwarder from the TUN device to the core SOCKS listener.",
     },
     Entry {
         name: "OpenVPN 3 Core",

@@ -165,4 +165,8 @@ done
 
 adb logcat -d -v threadtime > "$OUT/full-logcat.txt"
 ! grep -q 'FATAL EXCEPTION' "$OUT/full-logcat.txt"
+grep -q 'hev tunnel started' "$OUT/full-logcat.txt" || {
+    echo 'android-matrix-hev-forwarder-missing' >&2
+    exit 1
+}
 echo "android-matrix-ok"
