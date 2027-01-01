@@ -49,8 +49,10 @@ The UI may show `Connected` only while all applicable conditions hold:
      because sharing that identity moves the server endpoint and blackholes the
      live tunnel.
    - Desktop system proxy (not tunnel mode): OS proxy enable succeeds before
-     Connected. If OS proxy setup fails, apps are not routed and the attempt
-     fails visibly.
+     Connected, and on Windows it configures every WinINET connection (LAN and
+     RAS/PPPoE/VPN connectoids), preserves user PAC/auto-detect flags, and
+     sends the WinINET change notifications so running apps switch too. If OS
+     proxy setup fails, apps are not routed and the attempt fails visibly.
    - Desktop TUN: the helper TUN and its loopback DNS relay are ready, every
      profile endpoint (all WireGuard peers, OpenVPN remotes, and proxy config
      outbound servers, not only the primary display endpoint) is kept outside

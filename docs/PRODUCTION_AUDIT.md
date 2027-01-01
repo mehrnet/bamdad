@@ -6,6 +6,15 @@ closed when there is a test or a reproducible CI check for it.
 
 ## Unreleased (audit follow-up)
 
+- **Windows system proxy applies to every WinINET connection.** The Windows
+  path now calls `InternetSetOptionW(INTERNET_OPTION_PER_CONNECTION_OPTION)`
+  for LAN and every RAS/PPPoE/VPN connectoid instead of only writing the
+  top-level LAN registry values, preserves user PAC/auto-detect flags on
+  disable, announces the change with WinINET refresh notifications for
+  already-running applications, and verifies the LAN proxy flag stuck. The
+  Windows CI core test carries a real WinINET request through the enabled
+  proxy, and a Windows proxy-matrix job runs the Xray/sing-box protocol matrix
+  (including Trojan WebSocket/TLS) on `windows-latest`.
 - **Desktop tunnel DNS relay.** Tunnel-mode Xray/sing-box profiles route the
   core's DNS upstreams through a helper-owned loopback DNS-over-TCP relay whose
   outbound sockets bind to the physical interface (Linux high-metric physical

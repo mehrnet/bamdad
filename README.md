@@ -1018,6 +1018,12 @@ checks the Wintun adapter, address, MTU, route, graceful `down --state`, and
 stop-file teardown. The only Windows-specific step that still needs a real
 desktop is the interactive UAC prompt.
 
+Outside tunnel mode the Windows system proxy uses WinINET's per-connection
+options for the LAN connection and every dial-up/PPPoE/VPN connectoid, announces
+the change so running applications refresh, and restores any user PAC/auto
+flags on disconnect. The Windows proxy protocol matrix in CI runs the Xray and
+sing-box protocol cases, including Trojan WebSocket/TLS, on `windows-latest`.
+
 `scripts/test-desktop-tunnel.sh` proves the whole chain in CI: a network
 namespace with a veth "internet", a real sing-box SOCKS core, the helper and
 tun2socks, then `curl` must reach a host HTTP server through the tunnel and the

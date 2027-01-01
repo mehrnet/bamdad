@@ -538,7 +538,7 @@ dependencies = [
 
 [[package]]
 name = "bamdad-app"
-version = "2.3.10"
+version = "2.3.11"
 dependencies = [
  "anyhow",
  "arboard",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "bamdad-core"
-version = "2.3.10"
+version = "2.3.11"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -590,11 +590,11 @@ dependencies = [
 
 [[package]]
 name = "bamdad-netcheck"
-version = "2.3.10"
+version = "2.3.11"
 
 [[package]]
 name = "bamdad-tun-helper"
-version = "2.3.10"
+version = "2.3.11"
 dependencies = [
  "libc",
  "socket2",

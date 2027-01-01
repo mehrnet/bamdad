@@ -9,7 +9,7 @@
 //! GNOME/KDE, networksetup, and Windows Registry paths without mutating a
 //! runner's live proxy settings.
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -33,7 +33,7 @@ pub fn disable() -> Result<()> {
     platform_disable()
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlannedCommand {
     program: &'static str,
@@ -41,7 +41,7 @@ struct PlannedCommand {
     best_effort: bool,
 }
 
-#[cfg(any(test, target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 impl PlannedCommand {
     fn new(program: &'static str, args: &[&str]) -> Self {
         Self {
@@ -60,7 +60,7 @@ impl PlannedCommand {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run(program: &str, args: &[&str]) -> Result<()> {
     let mut command = Command::new(program);
     crate::process::hide_console(&mut command);
@@ -75,7 +75,7 @@ fn run(program: &str, args: &[&str]) -> Result<()> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run_planned(commands: &[PlannedCommand]) -> Result<()> {
     for command in commands {
         let args: Vec<&str> = command.args.iter().map(String::as_str).collect();
@@ -217,7 +217,7 @@ fn linux_disable_plan(backend: LinuxProxyBackend) -> Vec<PlannedCommand> {
     }
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn linux_desktop_is_kde() -> bool {
     if std::env::var("KDE_FULL_SESSION")
         .map(|value| !value.trim().is_empty() && !value.eq_ignore_ascii_case("false"))
