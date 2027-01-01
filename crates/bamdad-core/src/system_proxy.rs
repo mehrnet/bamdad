@@ -9,7 +9,7 @@
 //! GNOME/KDE, networksetup, and Windows Registry paths without mutating a
 //! runner's live proxy settings.
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::process::Command;
 use std::sync::Mutex;
 
@@ -542,7 +542,7 @@ mod windows_proxy {
             options[count].Value.pszValue = bypass.as_ptr() as *mut u16;
             count += 1;
         }
-        let mut list = INTERNET_PER_CONN_OPTION_LISTW {
+        let list = INTERNET_PER_CONN_OPTION_LISTW {
             dwSize: size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32,
             pszConnection: name
                 .as_ref()
@@ -555,7 +555,7 @@ mod windows_proxy {
             InternetSetOptionW(
                 std::ptr::null(),
                 INTERNET_OPTION_PER_CONNECTION_OPTION,
-                &mut list as *mut _ as *const c_void,
+                &list as *const _ as *const c_void,
                 size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32,
             )
         };
