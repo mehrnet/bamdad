@@ -14,7 +14,7 @@ case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*)
         # JSON configs are read by native Windows binaries, which do not
         # understand Git Bash's /d/... paths.
-        DIR_NATIVE="$(cygpath -w "$DIR" 2>/dev/null || printf '%s' "$DIR")"
+        DIR_NATIVE="$(cygpath -m "$DIR" 2>/dev/null || printf '%s' "$DIR")"
         ;;
     *) DIR_NATIVE="$DIR" ;;
 esac
