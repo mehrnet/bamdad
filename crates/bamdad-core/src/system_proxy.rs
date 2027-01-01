@@ -9,7 +9,7 @@
 //! GNOME/KDE, networksetup, and Windows Registry paths without mutating a
 //! runner's live proxy settings.
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 use std::sync::Mutex;
 
