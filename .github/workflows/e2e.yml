@@ -74,6 +74,51 @@ jobs:
           kill "$(cat /tmp/bamdad-e2e/xray.pid)" 2>/dev/null || true
           kill "$(cat /tmp/bamdad-e2e/singbox.pid)" 2>/dev/null || true
 
+  proxy-matrix-windows:
+    name: Proxy protocols (windows-latest)
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'proxy-matrix'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: e2e-windows
+      - name: Fetch Xray and sing-box
+        env:
+          XRAY_VERSION: "26.12.31"
+          SINGBOX_VERSION: "1.14.4"
+        run: |
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-xray.sh
+          BAMDAD_CORE_DIR="$PWD/e2e-cores" ./scripts/fetch-singbox.sh
+      - name: Start protocol servers
+        run: |
+          export BAMDAD_E2E_DIR="$PWD/e2e-data"
+          XRAY_BIN="$PWD/e2e-cores/bin/xray.exe" \
+          SINGBOX_BIN="$PWD/e2e-cores/bin/sing-box.exe" \
+            ./scripts/e2e-proxy-servers.sh
+      - name: Run the protocol/core matrix
+        run: |
+          export BAMDAD_E2E_DIR="$(cygpath -w "$PWD/e2e-data")"
+          BAMDAD_E2E_SERVERS=1 \
+          BAMDAD_XRAY_BIN="$(cygpath -w "$PWD/e2e-cores/bin/xray.exe")" \
+          BAMDAD_SINGBOX_BIN="$(cygpath -w "$PWD/e2e-cores/bin/sing-box.exe")" \
+            cargo test -p bamdad-core --test e2e_protocols -- --nocapture --test-threads=1
+      - name: Server logs
+        if: always()
+        run: |
+          cat "$PWD/e2e-data/xray.log" || true
+          cat "$PWD/e2e-data/singbox.log" || true
+      - name: Stop servers
+        if: always()
+        run: |
+          kill "$(cat "$PWD/e2e-data/xray.pid")" 2>/dev/null || true
+          kill "$(cat "$PWD/e2e-data/singbox.pid")" 2>/dev/null || true
+
   desktop-ui:
     name: Desktop UI connect matrix
     if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'desktop-ui'

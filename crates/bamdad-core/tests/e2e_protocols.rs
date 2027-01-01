@@ -5,6 +5,7 @@
 //! `BAMDAD_XRAY_BIN`/`BAMDAD_SINGBOX_BIN` to run it. Without the opt-in it is
 //! skipped, so the normal `cargo test` does not need network servers.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -53,8 +54,15 @@ fn vmess(port: u16) -> String {
     format!("vmess://{encoded}")
 }
 
+fn e2e_dir() -> PathBuf {
+    std::env::var_os("BAMDAD_E2E_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp/bamdad-e2e"))
+}
+
 fn trojan_wss(port: u16) -> Option<String> {
-    let fingerprint = std::fs::read_to_string("/tmp/bamdad-e2e/trojan-wss.sha256").ok()?;
+    let fingerprint =
+        std::fs::read_to_string(e2e_dir().join("trojan-wss.sha256")).ok()?;
     let fingerprint = fingerprint.trim();
     if fingerprint.is_empty() {
         return None;

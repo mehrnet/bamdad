@@ -10,6 +10,14 @@ set -euo pipefail
 XRAY_BIN="${XRAY_BIN:?set XRAY_BIN}"
 SINGBOX_BIN="${SINGBOX_BIN:?set SINGBOX_BIN}"
 DIR="${BAMDAD_E2E_DIR:-/tmp/bamdad-e2e}"
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*)
+        # JSON configs are read by native Windows binaries, which do not
+        # understand Git Bash's /d/... paths.
+        DIR_NATIVE="$(cygpath -w "$DIR" 2>/dev/null || printf '%s' "$DIR")"
+        ;;
+    *) DIR_NATIVE="$DIR" ;;
+esac
 UUID="11111111-2222-3333-4444-555555555555"
 PASSWORD="bamdad-e2e-pass"
 
@@ -83,8 +91,8 @@ cat > "$DIR/xray-server.json" <<JSON
         "security": "tls",
         "tlsSettings": {
           "certificates": [{
-            "certificateFile": "$DIR/trojan-wss.crt",
-            "keyFile": "$DIR/trojan-wss.key"
+            "certificateFile": "$DIR_NATIVE/trojan-wss.crt",
+            "keyFile": "$DIR_NATIVE/trojan-wss.key"
           }]
         },
         "wsSettings": { "path": "/trojan-wss?ed=2048" }
@@ -149,8 +157,8 @@ cat > "$DIR/singbox-server.json" <<JSON
       "users": [ { "password": "$PASSWORD" } ],
       "tls": {
         "enabled": true,
-        "certificate_path": "$DIR/trojan-wss.crt",
-        "key_path": "$DIR/trojan-wss.key"
+        "certificate_path": "$DIR_NATIVE/trojan-wss.crt",
+        "key_path": "$DIR_NATIVE/trojan-wss.key"
       },
       "transport": {
         "type": "ws",
@@ -165,9 +173,9 @@ cat > "$DIR/singbox-server.json" <<JSON
 }
 JSON
 
-"$XRAY_BIN" run -c "$DIR/xray-server.json" >"$DIR/xray.log" 2>&1 &
+"$XRAY_BIN" run -c "$DIR_NATIVE/xray-server.json" >"$DIR/xray.log" 2>&1 &
 echo $! > "$DIR/xray.pid"
-"$SINGBOX_BIN" run -c "$DIR/singbox-server.json" >"$DIR/singbox.log" 2>&1 &
+"$SINGBOX_BIN" run -c "$DIR_NATIVE/singbox-server.json" >"$DIR/singbox.log" 2>&1 &
 echo $! > "$DIR/singbox.pid"
 
 wait_listen() {
@@ -179,6 +187,14 @@ wait_listen() {
             fi
         elif command -v ss >/dev/null 2>&1; then
             if ss -ltn "sport = :$port" 2>/dev/null | grep -q LISTEN; then
+                return 0
+            fi
+        elif command -v powershell >/dev/null 2>&1 || command -v powershell.exe >/dev/null 2>&1; then
+            local ps="powershell"
+            command -v powershell >/dev/null 2>&1 || ps="powershell.exe"
+            if "$ps" -NoProfile -NonInteractive -Command \
+                "if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }" \
+                >/dev/null 2>&1; then
                 return 0
             fi
         fi
