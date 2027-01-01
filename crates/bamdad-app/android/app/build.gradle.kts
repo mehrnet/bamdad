@@ -78,8 +78,8 @@ android {
 }
 
 dependencies {
-    // The Android tunnel (tun2socks) is packaged as a native-library
-    // executable by scripts/fetch-android-tun2socks.sh; no AAR is needed.
+    // The Android tunnel forwarder (hev-socks5-tunnel) is packaged as a
+    // JNI shared library by scripts/fetch-android-hev.sh; no AAR is needed.
     // WireGuard and AmneziaWG use the vendored userspace backend.
     implementation(project(":amneziawg-tunnel"))
     implementation(project(":openvpn3-tunnel"))

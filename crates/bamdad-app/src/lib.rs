@@ -668,20 +668,6 @@ mod android {
         use jni::NativeMethod;
         use std::os::raw::c_void;
 
-        extern "system" fn start(
-            _env: jni::JNIEnv,
-            _class: JClass,
-            fd: jint,
-            socks_port: jint,
-            generation: jlong,
-        ) -> jboolean {
-            tunnel::start(fd, socks_port as u16, generation as u64) as jboolean
-        }
-
-        extern "system" fn stop(_env: jni::JNIEnv, _class: JClass) {
-            tunnel::stop();
-        }
-
         extern "system" fn native_log(mut env: jni::JNIEnv, _class: JClass, line: JString) {
             let Ok(line) = env.get_string(&line) else {
                 return;
@@ -960,6 +946,16 @@ mod android {
             });
         }
 
+        extern "system" fn proxy_forwarder_failed(
+            _env: jni::JNIEnv,
+            _class: JClass,
+            generation: jlong,
+        ) {
+            tunnel::emit_event(EngineEvent::ProxyForwarderFailed {
+                generation: generation as u64,
+            });
+        }
+
         extern "system" fn proxy_generation_current(
             _env: jni::JNIEnv,
             _class: JClass,
@@ -974,14 +970,6 @@ mod android {
             generation: jlong,
         ) -> jboolean {
             controller::native_session_current(generation as u64) as jboolean
-        }
-
-        extern "system" fn update_tunnel_generation(
-            _env: jni::JNIEnv,
-            _class: JClass,
-            generation: jlong,
-        ) -> jboolean {
-            tunnel::update_generation(generation as u64) as jboolean
         }
 
         extern "system" fn kill_switch_generation_current(
@@ -1029,6 +1017,11 @@ mod android {
                 fn_ptr: proxy_ready as *mut c_void,
             },
             NativeMethod {
+                name: "nativeProxyForwarderFailed".into(),
+                sig: "(J)V".into(),
+                fn_ptr: proxy_forwarder_failed as *mut c_void,
+            },
+            NativeMethod {
                 name: "nativeIsCurrentProxyGeneration".into(),
                 sig: "(J)Z".into(),
                 fn_ptr: proxy_generation_current as *mut c_void,
@@ -1037,11 +1030,6 @@ mod android {
                 name: "nativeIsCurrentNativeSession".into(),
                 sig: "(J)Z".into(),
                 fn_ptr: native_session_current as *mut c_void,
-            },
-            NativeMethod {
-                name: "updateTunnelGenerationNative".into(),
-                sig: "(J)Z".into(),
-                fn_ptr: update_tunnel_generation as *mut c_void,
             },
             NativeMethod {
                 name: "nativeIsCurrentKillSwitchGeneration".into(),
@@ -1062,16 +1050,6 @@ mod android {
                 name: "nativeSplitAppsSelected".into(),
                 sig: "(Ljava/lang/String;Ljava/lang/String;)V".into(),
                 fn_ptr: split_apps_selected as *mut c_void,
-            },
-            NativeMethod {
-                name: "startTunnelNative".into(),
-                sig: "(IIJ)Z".into(),
-                fn_ptr: start as *mut c_void,
-            },
-            NativeMethod {
-                name: "stopTunnelNative".into(),
-                sig: "()V".into(),
-                fn_ptr: stop as *mut c_void,
             },
             NativeMethod {
                 name: "nativeTunnelEvent".into(),

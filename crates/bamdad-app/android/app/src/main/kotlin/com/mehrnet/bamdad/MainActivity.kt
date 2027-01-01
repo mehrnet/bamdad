@@ -481,6 +481,10 @@ class MainActivity : NativeActivity() {
         @JvmStatic
         external fun nativeProxyReady(socksPort: Int, generation: Long)
 
+        /** Registered by Rust; reports that the live proxy forwarder exited unexpectedly. */
+        @JvmStatic
+        external fun nativeProxyForwarderFailed(generation: Long)
+
         /** Registered by Rust; true when a proxy start attempt is still current. */
         @JvmStatic
         external fun nativeIsCurrentProxyGeneration(generation: Long): Boolean
@@ -488,18 +492,6 @@ class MainActivity : NativeActivity() {
         /** Registered by Rust; true when a native tunnel start is still current. */
         @JvmStatic
         external fun nativeIsCurrentNativeSession(generation: Long): Boolean
-
-        /** Registered by Rust; retargets the live tun2socks monitor after reuse. */
-        @JvmStatic
-        external fun updateTunnelGenerationNative(generation: Long): Boolean
-
-        /** Registered by Rust; starts the userspace forwarder for a session. */
-        @JvmStatic
-        external fun startTunnelNative(fd: Int, socksPort: Int, generation: Long): Boolean
-
-        /** Registered by Rust; stops the userspace forwarder. */
-        @JvmStatic
-        external fun stopTunnelNative()
 
         /** Registered by Rust; imports one or more config bodies. */
         @JvmStatic
@@ -1267,26 +1259,6 @@ class MainActivity : NativeActivity() {
                     Log.e(TAG, "shareConfig failed", error)
                     Toast.makeText(activity, NativeLocale.string(activity, R.string.could_not_share_config), Toast.LENGTH_SHORT).show()
                 }
-            }
-        }
-
-        /** Starts tun2socks against the VpnService descriptor (Rust native). */
-        @JvmStatic
-        fun startTunnel(fd: Int, socksPort: Int, generation: Long): Boolean =
-            try {
-                startTunnelNative(fd, socksPort, generation)
-            } catch (error: Throwable) {
-                Log.e(TAG, "native startTunnel failed", error)
-                false
-            }
-
-        /** Stops the tun2socks child process (Rust native). */
-        @JvmStatic
-        fun stopTunnel() {
-            try {
-                stopTunnelNative()
-            } catch (error: Throwable) {
-                Log.e(TAG, "native stopTunnel failed", error)
             }
         }
 

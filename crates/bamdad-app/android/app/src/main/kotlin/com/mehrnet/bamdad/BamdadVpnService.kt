@@ -13,7 +13,7 @@ import java.net.InetAddress
 /**
  * Android has no general app-level proxy API. To route other apps through the
  * selected core we establish a VpnService TUN and forward it to the core's
- * local SOCKS listener with the bundled tun2socks process.
+ * local SOCKS listener with the in-process hev-socks5-tunnel forwarder.
  */
 class BamdadVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
@@ -85,9 +85,9 @@ class BamdadVpnService : VpnService() {
         } else if (fromApp) {
             // A reconnect can reuse the live VpnService/TUN, but the Rust
             // forwarder monitor must be retargeted to this session token. If
-            // tun2socks already died, rebuild the TUN instead of reporting a
-            // dead forwarder as ready.
-            if (MainActivity.updateTunnelGenerationNative(socksGeneration)) {
+            // The forwarder already died; rebuild the TUN instead of reporting
+            // a dead forwarder as ready.
+            if (HevForwarder.updateGeneration(socksGeneration)) {
                 runningGeneration = socksGeneration
                 MainActivity.nativeProxyReady(socksPort, socksGeneration)
             } else {
@@ -206,8 +206,8 @@ class BamdadVpnService : VpnService() {
             return
         }
 
-        if (!MainActivity.startTunnel(fd.fd, socksPort, socksGeneration)) {
-            Log.e(TAG, "tun2socks failed to start")
+        if (!HevForwarder.start(applicationContext, fd.fd, socksPort, socksGeneration)) {
+            Log.e(TAG, "tunnel forwarder failed to start")
             fd.close()
             failSetup("Could not start the traffic forwarder")
             return
@@ -227,9 +227,9 @@ class BamdadVpnService : VpnService() {
         Log.i(TAG, "stopping tunnel")
         if (running) {
             try {
-                MainActivity.stopTunnel()
+                HevForwarder.stop()
             } catch (error: Throwable) {
-                Log.e(TAG, "tun2socks stop failed: ${error.message}")
+                Log.e(TAG, "tunnel forwarder stop failed: ${error.message}")
             }
             running = false
         }
